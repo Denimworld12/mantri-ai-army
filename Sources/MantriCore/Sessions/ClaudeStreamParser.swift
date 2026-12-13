@@ -152,6 +152,11 @@ struct ClaudeStreamParser {
             "WebSearch": ["query"],
             "WebFetch": ["url"],
         ]
+        if tool == ContextMode.searchTool {
+            // What is searched for, not which stored output it is searched in.
+            let queries = (input["queries"] as? [String] ?? []).filter { !$0.isEmpty }
+            return shorten(queries.joined(separator: ", "), to: 200)
+        }
         let keys = keysByTool[tool] ?? ["file_path", "command", "pattern", "query", "url", "description"]
         for key in keys {
             if let value = input[key] as? String, !value.isEmpty {

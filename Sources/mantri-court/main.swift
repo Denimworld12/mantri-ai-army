@@ -97,6 +97,7 @@ case "check":
     for await event in events {
         if case .claudeChanged(let readiness) = event, readiness != .checking {
             print(describe(readiness))
+            print(await core.contextModeStatus())
             exit(readiness.isReady ? 0 : 1)
         }
     }

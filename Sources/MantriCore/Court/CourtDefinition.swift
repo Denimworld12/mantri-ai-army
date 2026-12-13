@@ -25,8 +25,14 @@ struct CourtDefinition: Sendable {
 
         /// Every tool name a session running as this persona may be offered.
         /// Anything beyond these means the session is not confined as intended.
+        ///
+        /// A persona with tools of the runtime's own may also be offered
+        /// Context Mode's search tool, and no other tool of Context Mode's:
+        /// see `ContextMode`.
         var offeredToolNames: Set<String> {
-            Set(tools.map { String($0.prefix { $0 != "(" }) } + courtTools.map(\.sessionName))
+            Set(
+                tools.map { String($0.prefix { $0 != "(" }) } + courtTools.map(\.sessionName)
+                    + (ContextMode.applies(to: self) ? [ContextMode.searchTool] : []))
         }
     }
 

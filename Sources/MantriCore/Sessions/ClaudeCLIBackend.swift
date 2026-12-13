@@ -15,10 +15,26 @@ struct ClaudeCLIBackend: SessionBackend {
     var modelOverride: String?
     /// Shared by every session of this backend, since sessions overlap in a folder.
     private let leftovers = ClaudeLeftovers.Shared()
+    /// The user's Context Mode, looked for once. See `ContextMode`.
+    private let contextMode: ContextModeLocator.Shared
 
-    init(locator: ClaudeLocator = ClaudeLocator(), modelOverride: String? = nil) {
+    init(
+        locator: ClaudeLocator = ClaudeLocator(), modelOverride: String? = nil,
+        contextMode: ContextModeLocator = ContextModeLocator(choice: .off)
+    ) {
         self.locator = locator
         self.modelOverride = modelOverride
+        self.contextMode = ContextModeLocator.Shared(contextMode)
+    }
+
+    /// The Context Mode that sessions are run with, if the user has one.
+    func locateContextMode() async -> ContextMode? {
+        guard let program = await locator.locate() else { return nil }
+        return await contextMode.locate(searchPath: locator.searchPath(for: program))
+    }
+
+    func contextModeInUse() async -> String? {
+        await locateContextMode().map { "\($0.version) at \($0.folder.path)" }
     }
 
     func checkReadiness() async -> ClaudeReadiness {
@@ -65,7 +81,10 @@ struct ClaudeCLIBackend: SessionBackend {
 
     func run(_ request: SessionRequest) throws -> SessionRun {
         let (events, continuation) = AsyncStream<SessionEvent>.makeStream(bufferingPolicy: .unbounded)
-        let arguments = try Self.arguments(for: request, modelOverride: modelOverride)
+        // Worked out here so that a persona that cannot be run fails the call itself.
+        let plainArguments = try Self.arguments(for: request, modelOverride: modelOverride)
+        let modelOverride = self.modelOverride
+        let contextMode = self.contextMode
         let courtTools = request.persona.courtTools
         let locator = self.locator
         let leftovers = self.leftovers
@@ -80,6 +99,13 @@ struct ClaudeCLIBackend: SessionBackend {
                 continuation.yield(.ended(exitCode: -1, errorOutput: "Claude Code was not found on this Mac."))
                 continuation.finish()
                 return
+            }
+            var arguments = plainArguments
+            if ContextMode.applies(to: request.persona),
+                let found = await contextMode.locate(searchPath: locator.searchPath(for: program)),
+                let wired = try? Self.arguments(for: request, modelOverride: modelOverride, contextMode: found)
+            {
+                arguments = wired
             }
             let tidied = [request.folder] + (request.kingsFolder.map { [$0] } ?? [])
             tidied.forEach(leftovers.sessionStarts(in:))
@@ -271,15 +297,24 @@ extension ClaudeCLIBackend {
     ///   servers and skills out of the court.
     /// - `--replay-user-messages` makes the CLI say when it has taken in a
     ///   message, which is how the app knows a steered task has heard it.
-    static func arguments(for request: SessionRequest, modelOverride: String? = nil) throws -> [String] {
+    ///
+    /// With `contextMode`, a persona that has tools of the runtime's own
+    /// is also given Context Mode's search tool, and the hooks that shorten
+    /// long output are added to the settings. Nothing above changes: see
+    /// `ContextMode` for what is taken from it and what is left out.
+    static func arguments(
+        for request: SessionRequest, modelOverride: String? = nil, contextMode: ContextMode? = nil
+    ) throws -> [String] {
         let persona = request.persona
+        let contextMode = ContextMode.applies(to: persona) ? contextMode : nil
+        let added = contextMode == nil ? [] : [ContextMode.searchTool]
         var arguments = [
             "-p",
             "--agent", persona.info.id.rawValue,
-            "--agents", try agentJSON(for: persona, modelOverride: modelOverride),
+            "--agents", try agentJSON(for: persona, modelOverride: modelOverride, adding: added),
             "--tools", builtInTools(for: persona).joined(separator: ","),
-            "--allowedTools", preapprovedTools(for: persona).joined(separator: ","),
-            "--mcp-config", CourtToolBridge.configuration,
+            "--allowedTools", (preapprovedTools(for: persona) + added).joined(separator: ","),
+            "--mcp-config", try CourtToolBridge.configuration(with: contextMode),
             "--output-format", "stream-json",
             "--input-format", "stream-json",
             "--verbose",
@@ -289,8 +324,11 @@ extension ClaudeCLIBackend {
             "--disable-slash-commands",
             "--permission-mode", "acceptEdits",
             "--permission-prompts", "none",
-            "--settings", sandboxSettings,
+            "--settings", try settings(with: contextMode),
         ]
+        if contextMode != nil {
+            arguments += ["--append-system-prompt", ContextMode.note]
+        }
         if let sessionID = request.resumeSessionID {
             arguments += ["--resume", sessionID]
         }
@@ -300,12 +338,22 @@ extension ClaudeCLIBackend {
     static let sandboxSettings =
         #"{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}}"#
 
+    /// The `--settings` value: the sandbox, and Context Mode's hooks when it is used.
+    static func settings(with contextMode: ContextMode?) throws -> String {
+        guard let contextMode else { return sandboxSettings }
+        var settings = try JSONSerialization.jsonObject(with: Data(sandboxSettings.utf8)) as? [String: Any] ?? [:]
+        settings["hooks"] = contextMode.hooks
+        return String(decoding: try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]), as: UTF8.self)
+    }
+
     /// The `--agents` definition of the one persona the session runs as.
-    static func agentJSON(for persona: CourtDefinition.Persona, modelOverride: String? = nil) throws -> String {
+    static func agentJSON(
+        for persona: CourtDefinition.Persona, modelOverride: String? = nil, adding added: [String] = []
+    ) throws -> String {
         let agent: [String: Any] = [
             "description": persona.summary ?? "\(persona.info.name), \(persona.info.title)",
             "prompt": persona.prompt ?? "",
-            "tools": persona.tools + persona.courtTools.map(\.sessionName),
+            "tools": persona.tools + persona.courtTools.map(\.sessionName) + added,
             "model": modelOverride ?? persona.model ?? "",
         ]
         let data = try JSONSerialization.data(

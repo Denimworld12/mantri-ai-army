@@ -78,4 +78,10 @@ protocol SessionBackend: Sendable {
     /// Is the backend installed and signed in?
     func checkReadiness() async -> ClaudeReadiness
     func run(_ request: SessionRequest) throws -> SessionRun
+    /// The Context Mode its sessions run with, in a few words, or `nil` if none.
+    func contextModeInUse() async -> String?
+}
+
+extension SessionBackend {
+    func contextModeInUse() async -> String? { nil }
 }

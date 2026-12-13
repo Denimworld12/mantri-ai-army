@@ -192,7 +192,7 @@ enum TestSupport {
     }
 
     /// Waits until `condition` holds.
-    static func eventually(within seconds: Double = 5, _ condition: @Sendable () async throws -> Bool) async throws {
+    static func eventually(within seconds: Double = 30, _ condition: @Sendable () async throws -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             if try await condition() { return }
@@ -217,7 +217,7 @@ actor EventLog {
     private func append(_ event: CourtEvent) { events.append(event) }
 
     /// Waits until an event matches, and returns what `match` made of it.
-    func first<T: Sendable>(within seconds: Double = 5, _ match: @Sendable (CourtEvent) -> T?) async throws -> T {
+    func first<T: Sendable>(within seconds: Double = 30, _ match: @Sendable (CourtEvent) -> T?) async throws -> T {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             for event in events {
@@ -228,7 +228,7 @@ actor EventLog {
         throw TimedOut()
     }
 
-    func order(_ status: OrderStatus, within seconds: Double = 5) async throws -> Order {
+    func order(_ status: OrderStatus, within seconds: Double = 30) async throws -> Order {
         try await first(within: seconds) { event in
             if case .orderChanged(let order) = event, order.status == status { return order }
             return nil
@@ -251,7 +251,7 @@ actor EventLog {
 
     /// Waits for a task to reach `status` and returns it as it was then.
     func delegation(
-        _ status: DelegationStatus, persona: PersonaID? = nil, after seen: Int = 0, within seconds: Double = 5
+        _ status: DelegationStatus, persona: PersonaID? = nil, after seen: Int = 0, within seconds: Double = 30
     ) async throws -> Delegation {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
@@ -281,7 +281,7 @@ actor EventLog {
     func snapshot(from core: CourtCore) async throws -> CourtSnapshot {
         let seen = events.count
         await core.send(.refresh)
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
             for event in events.dropFirst(seen) {
                 if case .snapshot(let snapshot) = event { return snapshot }

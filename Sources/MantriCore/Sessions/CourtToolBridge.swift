@@ -33,6 +33,19 @@ enum CourtToolBridge {
         #"{"mcpServers":{"\#(CourtTool.server)":{"type":"sdk","name":"\#(CourtTool.server)"}}}"#
     }
 
+    /// The same, with the server of Context Mode's search tool beside the
+    /// court's when a session is run with it. That one is a program of its
+    /// own, which the CLI starts; the court's tools are still answered here.
+    static func configuration(with contextMode: ContextMode?) throws -> String {
+        guard let contextMode else { return configuration }
+        let servers: [String: Any] = [
+            CourtTool.server: ["type": "sdk", "name": CourtTool.server],
+            ContextMode.server: contextMode.serverDeclaration,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: ["mcpServers": servers], options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
+    }
+
     /// The first line a session is sent: it tells the CLI this program answers for the court's tools.
     static func openingLine() -> Data {
         line([
