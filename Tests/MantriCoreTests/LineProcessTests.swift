@@ -167,7 +167,20 @@ import Testing
         #expect(await readiness(signedIn) == .ready(version: "9.9.9 (Claude Code)", path: signedIn.path))
         #expect(await readiness(signedOut) == .notSignedIn(version: "9.9.9 (Claude Code)", path: signedOut.path))
         if case .unusable = await readiness(broken) {} else { Issue.record("a broken program should be unusable") }
-        #expect(await readiness(folder.appendingPathComponent("missing")) == .notInstalled)
+    }
+
+    @Test func aSetPathThatIsNotAProgramIsNamedAsTheProblemNotAMissingInstall() async throws {
+        let folder = try TestSupport.temporaryFolder()
+        let missing = folder.appendingPathComponent("missing").path
+        let readiness = await ClaudeCLIBackend(
+            locator: ClaudeLocator(explicitPath: missing, environment: [:], homeDirectory: folder)
+        ).checkReadiness()
+        guard case .unusable(let reason) = readiness else {
+            Issue.record("a set path that is not a program should be unusable, got \(readiness)")
+            return
+        }
+        #expect(reason.contains("MANTRI_CLAUDE_PATH"))
+        #expect(reason.contains(missing))
     }
 }
 

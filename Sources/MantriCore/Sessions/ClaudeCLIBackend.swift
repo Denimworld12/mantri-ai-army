@@ -22,7 +22,16 @@ struct ClaudeCLIBackend: SessionBackend {
     }
 
     func checkReadiness() async -> ClaudeReadiness {
-        guard let program = await locator.locate() else { return .notInstalled }
+        guard let program = await locator.locate() else {
+            // Told to use one exact program that is not there: the setting is
+            // what is wrong, and installing Claude Code would not mend it.
+            if let explicitPath = locator.explicitPath {
+                return .unusable(
+                    reason: "MANTRI_CLAUDE_PATH is set to \(explicitPath), which is not a program that can be run. "
+                        + "Correct the setting or remove it, then open the app again.")
+            }
+            return .notInstalled
+        }
         let environment = environment(for: program)
 
         guard

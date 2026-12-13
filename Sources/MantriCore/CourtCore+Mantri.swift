@@ -150,20 +150,20 @@ extension CourtCore {
             end(orderID, as: .failed, reason: guardFailure)
             return
         }
-        guard let result = ended.lastResult, !result.isError,
-            let text = [result.text, ended.lastWords ?? ""].first(where: { !$0.isEmpty })
-        else {
-            let reason: String
-            if let result = ended.lastResult, result.isError, !result.text.isEmpty {
-                reason = result.text
-            } else if !errorOutput.isEmpty {
-                reason = errorOutput
-            } else {
-                reason = "Claude Code ended without a report (exit code \(exitCode))."
-            }
-            end(orderID, as: .failed, reason: reason)
+        /// Why a turn that left nothing to go on with ends the order.
+        func failure() -> String {
+            if let result = ended.lastResult, result.isError, !result.text.isEmpty { return result.text }
+            if !errorOutput.isEmpty { return errorOutput }
+            return "Claude Code ended without a report (exit code \(exitCode))."
+        }
+        guard let result = ended.lastResult, !result.isError else {
+            end(orderID, as: .failed, reason: failure())
             return
         }
+        // Only the turn that closes the order owes the King words. A turn
+        // that gave out work, or heard one result while others are still
+        // to come, has ended well even if MANTRI said nothing in it.
+        let text = [result.text, ended.lastWords ?? ""].first { !$0.isEmpty }
 
         // MANTRI has heard these. If that cannot be written down they would
         // be told again without end, so the order stops here instead.
@@ -180,6 +180,12 @@ extension CourtCore {
         guard tasksAtWork(on: orderID).isEmpty, !stillOwed else {
             refreshCourt()
             pump()
+            return
+        }
+        // Nothing is at work and nothing is left to tell, so no later turn
+        // can speak for this one: without words there is no report.
+        guard let text else {
+            end(orderID, as: .failed, reason: failure())
             return
         }
 

@@ -35,6 +35,9 @@ final class SQLiteDatabase {
     /// SQLite must copy bound text, because Swift frees it after the call.
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
+    /// How long a statement waits for another connection's lock to clear.
+    static let busyTimeoutMilliseconds = 5000
+
     init(url: URL) throws {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -43,6 +46,9 @@ final class SQLiteDatabase {
             sqlite3_close(handle)
             throw SQLiteError(message: message)
         }
+        // The app and `mantri-court` may have the same records open. A write
+        // that meets the other's lock waits for it instead of failing at once.
+        try execute("PRAGMA busy_timeout = \(Self.busyTimeoutMilliseconds)")
         try execute("PRAGMA journal_mode = WAL")
         try execute("PRAGMA foreign_keys = ON")
     }

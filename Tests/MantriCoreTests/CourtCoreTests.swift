@@ -565,6 +565,12 @@ struct CourtFixture {
         // The working folder is locked while anything is running.
         #expect(await log.notices == ["The working folder cannot change while an order is running."])
         #expect(snapshot.workspacePath == workspace.path)
+        // Choosing the folder it already has changes nothing, so it is accepted.
+        await core.send(.chooseWorkspace(path: workspace.path))
+        try await TestSupport.eventually {
+            await log.events.filter { $0 == .workspaceChanged(path: workspace.path) }.count == 2
+        }
+        #expect(await log.notices.count == 1)
 
         backend.sessions[0].push([.turnResult(text: "My King, first answer.", isError: false), fixture.ends])
         try await TestSupport.eventually { try await log.snapshot(from: core).runningOrderIDs.isEmpty }
@@ -890,6 +896,43 @@ struct CourtFixture {
         }
     }
 
+    @Test func aTurnThatGivesOutWorkAndSaysNothingLeavesTheWorkRunning() async throws {
+        let (core, log) = try await fixture.readyCore()
+        // MANTRI delegates and ends the turn cleanly, without a word.
+        backend.script(
+            .mantri,
+            [fixture.mantriStarts] + fixture.delegates("c1", to: "acharya", "Plan it")
+                + [.turnResult(text: "", isError: false), fixture.ends])
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+        backend.script(.mantri, fixture.turn(saying: "My King, the plan is ready."))
+        await core.send(.issueOrder(text: "Plan it"))
+
+        let task = try await log.delegation(.running, persona: .acharya)
+        try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+        try await Task.sleep(for: .milliseconds(100))
+        // The order goes on, and the task it gave out is not stopped.
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.runningOrderIDs.count == 1)
+        #expect(snapshot.orders.first?.order.status == .running)
+        let member = try #require(backend.sessions(of: .acharya).first)
+        #expect(member.stopCount == 0)
+
+        member.push(fixture.reports("The plan."))
+        #expect(try await log.order(.reported).failure == nil)
+        let record = try #require(try await log.snapshot(from: core).orders.first)
+        #expect(record.report?.text == "My King, the plan is ready.")
+        #expect(record.delegations.map(\.status) == [.completed])
+        #expect(record.delegations.first?.id == task.id)
+    }
+
+    @Test func aTurnThatSaysNothingWithNothingLeftToWaitForStillFails() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [fixture.mantriStarts, .turnResult(text: "", isError: false), fixture.ends])
+        await core.send(.issueOrder(text: "Say something"))
+        #expect(try await log.order(.failed).failure == "Claude Code ended without a report (exit code 0).")
+        #expect(try await log.snapshot(from: core).runningOrderIDs.isEmpty)
+    }
+
     @Test func anOrderThatCannotBeSentFailsAndTheNextStillRuns() async throws {
         let (core, log) = try await fixture.readyCore()
         backend.refuses = [.mantri]
@@ -1113,6 +1156,48 @@ struct CourtFixture {
         #expect(failed.failure == "The app closed while this order was running.")
         #expect(try await log.snapshot(from: core).runningOrderIDs.isEmpty)
         #expect(backend.sessions.isEmpty)
+    }
+
+    @Test func aCourtThatOnlyLooksLeavesUnfinishedWorkAsItFoundIt() async throws {
+        do {
+            let (core, log) = try await fixture.readyCore()
+            backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "My King, planning."))
+            backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+            await core.send(.issueOrder(text: "Plan it"))
+            _ = try await log.delegation(.running, persona: .acharya)
+            try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+            #expect(await core.shutdown())
+            // And an order with nothing left to wait for, which a court at work would close.
+            let store = try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite"))
+            try store.save(Order(id: "stranded", text: "Lost", workspacePath: fixture.workspace.path, status: .running, createdAt: Date()))
+        }
+        let started = backend.sessions.count
+
+        // As `mantri-court check` and `mantri-court show` open the court.
+        let looking = try TestSupport.core(in: fixture.records, backend: backend, takesUpWork: false)
+        let log = await EventLog(looking)
+        await looking.send(.checkClaude)
+        _ = try await log.first { event -> Bool? in
+            if case .claudeChanged(let readiness) = event, readiness.isReady { return true }
+            return nil
+        }
+        await looking.send(.issueOrder(text: "Another"))
+        await looking.send(.stopOrder(orderID: "stranded"))
+        try await Task.sleep(for: .milliseconds(100))
+
+        // No session was started, and every order is as it was.
+        #expect(backend.sessions.count == started)
+        let snapshot = try await log.snapshot(from: looking)
+        #expect(snapshot.orders.map(\.order.status) == [.running, .running])
+        #expect(snapshot.orders.first?.delegations.map(\.status) == [.running])
+        #expect(await log.notices == ["This court is only looking at the records, so it cannot take an order."])
+
+        // The app, opening afterwards, still finds the task to take up.
+        let (core, appLog) = try await fixture.readyCore()
+        try await TestSupport.eventually { backend.sessions(of: .acharya).count == 2 }
+        #expect(backend.sessions(of: .acharya).last?.request.resumeSessionID == "a-1")
+        #expect(try await appLog.order(.failed).id == "stranded")
+        _ = core
     }
 
     @Test func workLeftUnfinishedWaitsUntilClaudeIsReady() async throws {

@@ -12,6 +12,10 @@ import MantriCore
 //   mantri-court order --workspace <folder> "<order>"
 //
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set.
+//
+// Only `order` carries work out. `check`, `show` and `folder` look and never
+// take up what the app left unfinished: that would start sessions this
+// command does not stay to watch, and would change the orders it is showing.
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
@@ -30,9 +34,28 @@ var arguments = Array(CommandLine.arguments.dropFirst())
 guard let verb = arguments.first else { fail(usage) }
 arguments.removeFirst()
 
+// Settled before the records are opened, so asking for help or mistyping a
+// command creates and changes nothing.
+if ["help", "--help", "-h"].contains(verb) {
+    print(usage)
+    exit(0)
+}
+switch verb {
+case "check", "show":
+    guard arguments.isEmpty else { fail(usage) }
+case "folder":
+    guard arguments.count == 1 else { fail(usage) }
+case "order":
+    guard arguments.count == 3, arguments[0] == "--workspace" else { fail(usage) }
+default:
+    fail(usage)
+}
+
 let core: CourtCore
 do {
-    core = try CourtCore(configuration: .standard(), notifier: nil)
+    var configuration = CourtCore.Configuration.standard()
+    configuration.takesUpWork = verb == "order"
+    core = try CourtCore(configuration: configuration, notifier: nil)
 } catch {
     fail("\(error)")
 }
@@ -89,7 +112,6 @@ case "show":
     }
 
 case "folder":
-    guard arguments.count == 1 else { fail(usage) }
     await core.send(.chooseWorkspace(path: arguments[0]))
     for await event in events {
         switch event {
@@ -104,7 +126,6 @@ case "folder":
     }
 
 case "order":
-    guard arguments.count == 3, arguments[0] == "--workspace" else { fail(usage) }
     let (folder, text) = (arguments[1], arguments[2])
 
     await core.send(.checkClaude)
@@ -113,6 +134,7 @@ case "order":
     var names: [PersonaID: String] = [:]
     var orderID: String?
     var sent = false
+    var accepted: String?
 
     for await event in events {
         switch event {
@@ -120,7 +142,12 @@ case "order":
             names = Dictionary(uniqueKeysWithValues: snapshot.court.map { ($0.id, $0.name) })
             guard !sent else { break }
             guard snapshot.claude.isReady else { fail(describe(snapshot.claude)) }
-            guard snapshot.workspacePath != nil else { fail("The working folder was not accepted.") }
+            guard let accepted, snapshot.workspacePath == accepted else {
+                // Work left by an earlier launch may already have been taken up
+                // again in another folder, which keeps the folder as it was.
+                await core.shutdown()
+                fail("The working folder was not accepted.")
+            }
             sent = true
             await core.send(.issueOrder(text: text))
         case .orderChanged(let order):
@@ -157,7 +184,9 @@ case "order":
             print(report.text)
         case .notice(let text):
             line("NOTICE", text)
-        case .claudeChanged, .workspaceChanged:
+        case .workspaceChanged(let path):
+            accepted = path
+        case .claudeChanged:
             break
         }
         // DOOT's delivery note is the last thing that happens for an order.

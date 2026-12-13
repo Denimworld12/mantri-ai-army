@@ -126,4 +126,18 @@ import Testing
         #expect(state.personas[.mantri] == working)
         #expect(state.notices == ["Something to know"])
     }
+
+    @Test func aNoticeAlreadyShowingIsNotShownTwice() {
+        var state = CourtState()
+        state.apply(.snapshot(snapshot()))
+        for _ in 0..<3 { state.apply(.notice("The court's records could not be used: disk full")) }
+        state.apply(.notice("Something else"))
+        state.apply(.notice("The court's records could not be used: disk full"))
+        #expect(state.notices == ["The court's records could not be used: disk full", "Something else"])
+
+        // Once dismissed, the same thing happening again is told again.
+        state.notices.removeFirst()
+        state.apply(.notice("The court's records could not be used: disk full"))
+        #expect(state.notices == ["Something else", "The court's records could not be used: disk full"])
+    }
 }
