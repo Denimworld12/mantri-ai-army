@@ -306,12 +306,11 @@ public actor CourtCore: CourtClient {
 
         let order = Order(
             id: UUID().uuidString, text: text, workspacePath: workspace.path, status: .running, createdAt: now())
-        // The order and MANTRI's notice of it are written together, so an
-        // order can never exist that MANTRI will not hear.
         let saved = persist {
-            try store.save(order)
-            try store.enqueue(
-                CourtStore.InboxItem(id: UUID().uuidString, orderID: order.id, delegationID: nil, text: text, createdAt: now()))
+            try store.save(
+                order,
+                heardAs: CourtStore.InboxItem(
+                    id: UUID().uuidString, orderID: order.id, delegationID: nil, text: text, createdAt: now()))
         }
         guard saved else { return }
         orders[order.id] = order

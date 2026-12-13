@@ -11,6 +11,10 @@ import Foundation
 ///
 /// - Hooks are switched off. A repository can point `core.hooksPath` at a
 ///   tracked folder, which would let a persona plant a hook for the app to run.
+/// - A folder is never taken for a repository because of what is in it.
+///   Below the top of a repository a persona can write `HEAD`, `objects`,
+///   `refs` and a `config` naming a command, and git would otherwise read
+///   that folder as a bare repository and run the command.
 /// - Commit signing is switched off and git may not prompt, so a command
 ///   can never wait for a person who is not there.
 /// - `GIT_*` variables from the app's own environment are dropped, so git
@@ -37,7 +41,9 @@ struct Git: Sendable {
         self.environment = cleaned
     }
 
-    private static let safetyArguments = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
+    private static let safetyArguments = [
+        "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit", "-c", "commit.gpgsign=false",
+    ]
 
     /// Runs `git <arguments>` in `folder` and returns what it printed, trimmed.
     @discardableResult

@@ -174,19 +174,15 @@ extension CourtCore {
             return
         }
 
-        // What the member handed back with `report`; failing that, the last thing it said.
-        var result = session.reported
-        if result == nil, let spoken = session.lastResult, !spoken.isError, !spoken.text.isEmpty {
-            result = spoken.text
-        }
-        guard let result else {
+        // Only what the member handed back with `report` is a finished task.
+        guard let result = session.reported else {
             let reason: String
             if let spoken = session.lastResult, spoken.isError, !spoken.text.isEmpty {
                 reason = spoken.text
             } else if !errorOutput.isEmpty {
                 reason = errorOutput
             } else {
-                reason = "The session ended without handing anything back (exit code \(exitCode))."
+                reason = "The session ended without handing its work back with the report tool (exit code \(exitCode))."
             }
             closeDelegation(delegation, as: .failed, result: reason, tellMantri: true)
             return

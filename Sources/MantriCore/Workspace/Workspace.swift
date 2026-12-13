@@ -145,11 +145,17 @@ extension Workspace {
     /// Files in a task's folder that the King's ignore rules leave out of
     /// every commit, so they are not brought in with the rest. Ask before
     /// `land`, which removes the worktree.
+    ///
+    /// Asked from the top of the worktree, which is a repository by its own
+    /// `.git`, and named as the persona's folder sees them.
     func filesLeftOut(of worktree: TaskWorktree, git: Git) -> [String] {
-        let listing = (try? git.run(["status", "--porcelain", "--ignored", "."], in: worktree.url)) ?? ""
+        let below = worktree.url.path.dropFirst(worktree.root.path.count).drop { $0 == "/" }
+        let prefix = below.isEmpty ? "" : below + "/"
+        let listing = (try? git.run(["status", "--porcelain", "--ignored", "--", prefix.isEmpty ? "." : String(below)], in: worktree.root)) ?? ""
         return listing.split(whereSeparator: \.isNewline)
             .filter { $0.hasPrefix("!! ") }
             .map { String($0.dropFirst(3)) }
+            .map { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : $0 }
             // The session's own housekeeping is not the task's work.
             .filter { !$0.hasPrefix(".claude/") }
     }

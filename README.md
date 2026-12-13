@@ -110,7 +110,7 @@ Personas are words, not code. To change what a persona is told or which tools it
 1. Your order is saved, and put in the inbox for MANTRI.
 2. MANTRI hears what is in the inbox in one turn: one headless `claude` process, continuing the folder's conversation. In that turn it can call `delegate`, which starts a task in a session of its own and returns at once with the task's id.
 3. The turn ends. The tasks work on, side by side. Each one's activity is shown and saved as it happens.
-4. When a task calls `report`, its result is saved to the inbox. For SENAPATI, the app first commits the work and merges it into your folder.
+4. When a task calls `report`, its result is saved to the inbox. For SENAPATI, the app first commits the work and merges it into your folder. A task whose session ends without calling `report` has failed: MANTRI is told so, and nothing it wrote is committed or merged. SENAPATI's files stay in the task's worktree, on its branch.
 5. MANTRI hears the result in a new turn, and may give out more work.
 6. When a turn of MANTRI's ends with no task at work for the order and nothing left in the inbox for it, what MANTRI said in that turn is the report.
 

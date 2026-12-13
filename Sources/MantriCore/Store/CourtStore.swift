@@ -179,6 +179,15 @@ final class CourtStore {
             ])
     }
 
+    /// Saves a new order together with MANTRI's notice of it: both are
+    /// written or neither is, so no order exists that MANTRI will not hear.
+    func save(_ order: Order, heardAs item: InboxItem) throws {
+        try database.transaction {
+            try save(order)
+            try enqueue(item)
+        }
+    }
+
     /// `worktreeRoot` is the top of the task's own copy of the working
     /// folder, when it has one. It is written when the task is first saved
     /// and kept from then on.

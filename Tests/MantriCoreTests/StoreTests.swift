@@ -129,6 +129,20 @@ import Testing
         #expect(try store.waitingInbox().map(\.id) == ["other"])
     }
 
+    @Test func anOrderIsSavedWithMantrisNoticeOfItOrNotAtAll() throws {
+        let store = try CourtStore(url: databaseURL)
+        let first = Order(id: "o1", text: "a", workspacePath: "/work", status: .running, createdAt: date(1))
+        try store.save(first, heardAs: .init(id: "i1", orderID: "o1", delegationID: nil, text: "a", createdAt: date(1)))
+        #expect(try store.waitingInbox().map(\.id) == ["i1"])
+
+        // The notice cannot be written (its id is taken), so the order is not kept either.
+        let second = Order(id: "o2", text: "b", workspacePath: "/work", status: .running, createdAt: date(2))
+        #expect(throws: (any Error).self) {
+            try store.save(second, heardAs: .init(id: "i1", orderID: "o2", delegationID: nil, text: "b", createdAt: date(2)))
+        }
+        #expect(try store.runningOrders().map(\.id) == ["o1"])
+    }
+
     @Test func recordsFromTheFirstVersionAreBroughtForwardAndItsUnfinishedOrdersClosed() throws {
         do {
             // The schema version 1 of the app wrote, with an order it left running.

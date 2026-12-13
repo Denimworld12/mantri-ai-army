@@ -192,6 +192,53 @@ import Testing
         #expect(read("dist/app.bin", in: folder) == nil)
     }
 
+    @Test func filesLeftOutBelowTheTopOfARepositoryAreNamedAsTheFolderSeesThem() throws {
+        try git.run(["init"], in: folder)
+        try write("dist/\n", to: ".gitignore", in: folder)
+        try write("x", to: "app/a.txt", in: folder)
+        try commitAll("First")
+        let inner = try Workspace.validated(path: folder.appendingPathComponent("app").path)
+        let worktree = try inner.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("built", to: "dist/app.bin", in: worktree.url)
+        try write("", to: ".claude/.cc-writes/x", in: worktree.url)
+        try write(".claude/\n", to: ".git/info/exclude", in: folder)
+        // Ignored, but outside the folder the task works in.
+        try write("built", to: "dist/other.bin", in: worktree.root)
+
+        #expect(inner.filesLeftOut(of: worktree, git: git) == ["dist/"])
+    }
+
+    @Test func aRepositoryThePersonaPlantedBelowTheTopIsNeverUsed() throws {
+        try git.run(["init"], in: folder)
+        try write("x", to: "app/a.txt", in: folder)
+        try commitAll("First")
+        let inner = try Workspace.validated(path: folder.appendingPathComponent("app").path)
+        let worktree = try inner.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+
+        // A folder with no `.git` of its own, dressed as a bare repository whose config names a command.
+        let marker = worktrees.appendingPathComponent("command-ran")
+        let command = worktrees.appendingPathComponent("command.sh")
+        try "#!/bin/sh\ntouch '\(marker.path)'\n".write(to: command, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
+        try write("ref: refs/heads/main\n", to: "HEAD", in: worktree.url)
+        try write("", to: "objects/.keep", in: worktree.url)
+        try write("", to: "refs/.keep", in: worktree.url)
+        try write(
+            "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = \(worktree.root.path)\n\tfsmonitor = \(command.path)\n",
+            to: "config", in: worktree.url)
+
+        #expect(throws: Git.Failure.self) { try git.run(["status", "--porcelain", "--ignored", "."], in: worktree.url) }
+        _ = inner.filesLeftOut(of: worktree, git: git)
+        guard case .landed = try inner.land(worktree, message: "Plant a repository", git: git) else {
+            Issue.record("expected the work to land")
+            return
+        }
+        // The planted files are now in the King's folder, where the next task starts from.
+        #expect(read("config", in: inner.url) != nil)
+        _ = try inner.prepareWorktree(taskID: "t2", under: worktrees, git: git)
+        #expect(!exists(marker))
+    }
+
     @Test func aHookThePersonaPlantedIsNeverRun() throws {
         try write("x", to: "a.txt", in: folder)
         try git.run(["init"], in: folder)

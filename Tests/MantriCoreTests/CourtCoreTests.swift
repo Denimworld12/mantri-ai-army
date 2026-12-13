@@ -324,22 +324,33 @@ struct CourtFixture {
         #expect(snapshot.runningOrderIDs.isEmpty)
     }
 
-    @Test func aMemberThatSaysItsAnswerWithoutTheReportToolIsStillHeard() async throws {
+    @Test func aMemberThatEndsWithoutTheReportToolHasFailedAndItsWorkIsNotBroughtIn() async throws {
         let (core, log) = try await fixture.readyCore()
-        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Work it out"), saying: "My King, asking."))
-        backend.script(
-            .acharya,
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "My King, asking."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        backend.script(.mantri, fixture.turn(saying: "My King, SENAPATI did not finish."))
+        await core.send(.issueOrder(text: "Build it"))
+
+        let building = try await log.delegation(.running, persona: .senapati)
+        let folder = URL(fileURLWithPath: try #require(building.folder))
+        try fixture.write("half", to: "app.py", in: folder)
+        let senapati = try #require(backend.sessions(of: .senapati).first)
+        senapati.push(
             [
-                fixture.starts(.acharya, session: "a-1"), .said(.orchestrator, text: "The answer is 42."),
-                .turnResult(text: "The answer is 42.", isError: false), fixture.ends,
+                .said(.orchestrator, text: "I'll continue with step 2."),
+                .turnResult(text: "I'll continue with step 2.", isError: false), fixture.ends,
             ])
-        backend.script(.mantri, fixture.turn(saying: "My King, 42."))
-        await core.send(.issueOrder(text: "Work it out"))
 
         _ = try await log.order(.reported)
         let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
-        #expect(task.status == .completed)
-        #expect(task.result == "The answer is 42.")
+        #expect(task.status == .failed)
+        #expect(task.result == "The session ended without handing its work back with the report tool (exit code 0).")
+        // Nothing was committed or merged: the files are where the task left them.
+        #expect(fixture.read("app.py", in: workspace) == nil)
+        #expect(fixture.read("app.py", in: folder) == "half")
+        #expect(task.outcome == "Whatever was written is kept in \(folder.path), on branch mantri/task-\(task.id).")
+        let told = try #require(backend.sessions(of: .mantri).last?.request.message)
+        #expect(told.contains("SENAPATI did not finish task \(task.id) (\"Build it\")"))
     }
 
     // MARK: Steering and status
