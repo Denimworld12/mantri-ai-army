@@ -16,6 +16,10 @@ import MantriCore
 // Only `order` carries work out. `check`, `show` and `folder` look and never
 // take up what the app left unfinished: that would start sessions this
 // command does not stay to watch, and would change the orders it is showing.
+//
+// Like the app, `order` holds the court's records while it runs, and refuses
+// to start while the app or another `order` is at work on them, so the same
+// unfinished work is never taken up twice. The others need no such hold.
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
