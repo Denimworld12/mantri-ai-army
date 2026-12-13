@@ -35,6 +35,7 @@ struct Git: Sendable {
     init(environment: [String: String] = ProcessInfo.processInfo.environment, searchPath: String? = nil) {
         var cleaned = environment.filter { !$0.key.hasPrefix("GIT_") }
         if let searchPath { cleaned["PATH"] = searchPath }
+        cleaned["LC_ALL"] = "C"
         cleaned["GIT_TERMINAL_PROMPT"] = "0"
         cleaned["GIT_EDITOR"] = "true"
         cleaned["GIT_MERGE_AUTOEDIT"] = "no"
@@ -70,6 +71,16 @@ struct Git: Sendable {
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard process.terminationStatus == 0 else { throw Failure(command: command, output: text) }
         return text
+    }
+
+    /// Whether `folder` is in a repository's working tree. Throws when git
+    /// cannot say, which is not the same as the folder being in none.
+    func isInsideWorkTree(_ folder: URL) throws -> Bool {
+        do {
+            return try run(["rev-parse", "--is-inside-work-tree"], in: folder) == "true"
+        } catch let failure as Failure where failure.output.contains("not a git repository") {
+            return false
+        }
     }
 
     /// Whether `git <arguments>` exits cleanly in `folder`.

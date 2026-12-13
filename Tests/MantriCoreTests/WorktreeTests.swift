@@ -208,6 +208,21 @@ import Testing
         #expect(inner.filesLeftOut(of: worktree, git: git) == ["dist/"])
     }
 
+    @Test func filesLeftOutAreNamedPlainlyWhenNamesHaveSpacesOrOtherScripts() throws {
+        try git.run(["init"], in: folder)
+        try write("dist/\nbuild out/\n", to: ".gitignore", in: folder)
+        try write("x", to: "My App/a.txt", in: folder)
+        try commitAll("First")
+        let inner = try Workspace.validated(path: folder.appendingPathComponent("My App").path)
+        let worktree = try inner.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("built", to: "dist/app.bin", in: worktree.url)
+        try write("built", to: "build out/काम.bin", in: worktree.url)
+        try write("", to: ".claude/.cc-writes/x", in: worktree.url)
+        try write(".claude/\n", to: ".git/info/exclude", in: folder)
+
+        #expect(inner.filesLeftOut(of: worktree, git: git).sorted() == ["build out/", "dist/"])
+    }
+
     @Test func aRepositoryThePersonaPlantedBelowTheTopIsNeverUsed() throws {
         try git.run(["init"], in: folder)
         try write("x", to: "app/a.txt", in: folder)
@@ -235,7 +250,10 @@ import Testing
         }
         // The planted files are now in the King's folder, where the next task starts from.
         #expect(read("config", in: inner.url) != nil)
-        _ = try inner.prepareWorktree(taskID: "t2", under: worktrees, git: git)
+        // The next task is refused, and the folder is not made into a repository of its own.
+        #expect(throws: Git.Failure.self) { try inner.prepareWorktree(taskID: "t2", under: worktrees, git: git) }
+        #expect(!exists(inner.url.appendingPathComponent(".git")))
+        #expect(!exists(worktrees.appendingPathComponent("t2")))
         #expect(!exists(marker))
     }
 

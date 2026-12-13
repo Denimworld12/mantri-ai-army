@@ -88,8 +88,7 @@ extension Workspace {
     /// committed to it. Such a folder becomes a repository of its own, and
     /// the one around it is not touched.
     func prepareWorktree(taskID: String, under folder: URL, git: Git) throws -> TaskWorktree {
-        let insideRepository = (try? git.run(["rev-parse", "--is-inside-work-tree"], in: url)) == "true"
-        if !insideRepository || git.succeeds(["check-ignore", "--quiet", "."], in: url) {
+        if try !git.isInsideWorkTree(url) || git.succeeds(["check-ignore", "--quiet", "."], in: url) {
             try git.run(["init"], in: url)
         }
         var uncommitted = false
@@ -151,8 +150,10 @@ extension Workspace {
     func filesLeftOut(of worktree: TaskWorktree, git: Git) -> [String] {
         let below = worktree.url.path.dropFirst(worktree.root.path.count).drop { $0 == "/" }
         let prefix = below.isEmpty ? "" : below + "/"
-        let listing = (try? git.run(["status", "--porcelain", "--ignored", "--", prefix.isEmpty ? "." : String(below)], in: worktree.root)) ?? ""
-        return listing.split(whereSeparator: \.isNewline)
+        let listing =
+            (try? git.run(["status", "--porcelain", "-z", "--ignored", "--", prefix.isEmpty ? "." : String(below)], in: worktree.root))
+            ?? ""
+        return listing.split(separator: "\0")
             .filter { $0.hasPrefix("!! ") }
             .map { String($0.dropFirst(3)) }
             .map { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : $0 }
