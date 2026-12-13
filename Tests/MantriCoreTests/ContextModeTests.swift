@@ -125,3 +125,161 @@ private enum ContextModeFixture {
         #expect(await locator.locate(searchPath: both)?.node.path == new.path)
     }
 }
+
+@Suite struct ContextModeCommandLineTests {
+    private func request(_ persona: PersonaID) throws -> SessionRequest {
+        SessionRequest(
+            persona: try #require(TestSupport.court().persona(persona)), message: "Build it",
+            folder: URL(fileURLWithPath: "/work"))
+    }
+
+    private func value(after flag: String, in arguments: [String]) -> String? {
+        arguments.firstIndex(of: flag).map { arguments[$0 + 1] }
+    }
+
+    private func object(_ flag: String, in arguments: [String]) throws -> [String: Any] {
+        let json = try #require(value(after: flag, in: arguments))
+        return try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    }
+
+    @Test func aCourtMemberIsGivenTheSearchToolAndNoOtherToolOfContextModes() throws {
+        for (persona, own) in [(PersonaID.acharya, "Read,Glob,Grep,WebSearch,WebFetch"), (.senapati, "Read,Glob,Grep,Edit,Write,Bash")] {
+            let plain = try ClaudeCLIBackend.arguments(for: request(persona))
+            let arguments = try ClaudeCLIBackend.arguments(for: request(persona), contextMode: ContextModeFixture.wired)
+
+            // The runtime's own tools are exactly what they were.
+            #expect(value(after: "--tools", in: arguments) == own)
+            #expect(value(after: "--allowedTools", in: arguments) == value(after: "--allowedTools", in: plain)! + "," + ContextMode.searchTool)
+            let agent = try #require(try object("--agents", in: arguments)[persona.rawValue] as? [String: Any])
+            let plainAgent = try #require(try object("--agents", in: plain)[persona.rawValue] as? [String: Any])
+            #expect(agent["tools"] as? [String] == (plainAgent["tools"] as? [String] ?? []) + [ContextMode.searchTool])
+            #expect(agent["prompt"] as? String == plainAgent["prompt"] as? String)
+
+            let servers = try #require(try object("--mcp-config", in: arguments)["mcpServers"] as? [String: [String: Any]])
+            #expect(Set(servers.keys) == ["court", ContextMode.server])
+            #expect(servers["court"]?["type"] as? String == "sdk")
+            #expect(servers[ContextMode.server]?["command"] as? String == "/opt/it's/node")
+            #expect(servers[ContextMode.server]?["args"] as? [String] == ["/opt/context mode/server.mjs", "--agent", "claude-code"])
+            #expect(value(after: "--append-system-prompt", in: arguments) == ContextMode.note)
+            #expect(arguments.contains("--strict-mcp-config"))
+            #expect(value(after: "--setting-sources", in: arguments) == "")
+        }
+    }
+
+    @Test func theSandboxIsUntouchedAndNoHookCanRefuseOrRedirectAToolCall() throws {
+        let arguments = try ClaudeCLIBackend.arguments(for: request(.senapati), contextMode: ContextModeFixture.wired)
+        let settings = try object("--settings", in: arguments)
+        #expect(
+            settings["sandbox"] as? [String: Bool]
+                == ["enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false])
+        #expect(Set(settings.keys) == ["sandbox", "hooks"])
+
+        let hooks = try #require(settings["hooks"] as? [String: [[String: Any]]])
+        // Only after a tool has run, and when a message is taken in. Never before a tool runs.
+        #expect(Set(hooks.keys) == ["PostToolUse", "UserPromptSubmit"])
+        #expect(hooks["PostToolUse"]?.first?["matcher"] as? String == "^(Bash|Grep|WebFetch)$")
+        #expect(hooks["UserPromptSubmit"]?.first?["matcher"] == nil)
+        for entries in hooks.values {
+            #expect(entries.count == 1)
+            let run = try #require(entries.first?["hooks"] as? [[String: Any]])
+            #expect(run.count == 1)
+            #expect(run.first?["type"] as? String == "command")
+            // Paths with spaces and quotes stay one word each.
+            #expect(run.first?["command"] as? String == #"'/opt/it'\''s/node' '/opt/context mode/hook.mjs' --agent claude-code"#)
+        }
+    }
+
+    @Test func mantriAndASessionWithoutContextModeAreExactlyAsBefore() throws {
+        let mantri = try request(.mantri)
+        #expect(
+            try ClaudeCLIBackend.arguments(for: mantri, contextMode: ContextModeFixture.wired)
+                == ClaudeCLIBackend.arguments(for: mantri))
+
+        let plain = try ClaudeCLIBackend.arguments(for: request(.senapati))
+        #expect(value(after: "--settings", in: plain) == ClaudeCLIBackend.sandboxSettings)
+        #expect(value(after: "--mcp-config", in: plain) == CourtToolBridge.configuration)
+        #expect(!plain.contains("--append-system-prompt"))
+        #expect(!plain.joined().contains("ctx_"))
+    }
+
+    @Test func onlyTheSearchToolCountsAsOneAPersonaMayBeOffered() throws {
+        let court = try TestSupport.court()
+        for member in court.agents {
+            #expect(member.offeredToolNames.contains(ContextMode.searchTool))
+            for other in ["ctx_execute", "ctx_batch", "ctx_index", "ctx_resume", "ctx_purge", "ctx_upgrade"] {
+                #expect(!member.offeredToolNames.contains("mcp__\(ContextMode.server)__\(other)"))
+            }
+        }
+        #expect(!court.orchestrator.offeredToolNames.contains(ContextMode.searchTool))
+        #expect(!ContextMode.applies(to: court.orchestrator))
+    }
+
+    @Test func aSearchIsDescribedByWhatIsSearchedFor() {
+        let input: [String: Any] = ["queries": ["FAILED", "", "ticket"], "source": "s3"]
+        #expect(ClaudeStreamParser.describe(tool: ContextMode.searchTool, input: input) == "FAILED, ticket")
+        #expect(ClaudeStreamParser.describe(tool: ContextMode.searchTool, input: [:]) == "")
+    }
+}
+
+@Suite struct ContextModeCourtTests {
+    let fixture: CourtFixture
+    var backend: FakeBackend { fixture.backend }
+
+    init() throws {
+        fixture = try CourtFixture()
+    }
+
+    @Test func aMemberSearchingStoredOutputIsShownAndCarriesOn() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Read the log"), saying: "My King, at work."))
+        backend.script(
+            .acharya,
+            [
+                .started(sessionID: "a-1", tools: CourtFixture.memberTools[.acharya]! + [ContextMode.searchTool], sandboxed: true),
+                .toolUsed(.orchestrator, tool: ContextMode.searchTool, detail: "FAILED"),
+            ] + fixture.reports("One check failed."))
+        backend.script(.mantri, fixture.turn(saying: "My King, one check failed."))
+        await core.send(.issueOrder(text: "Read the log"))
+
+        _ = try await log.order(.reported)
+        let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
+        #expect(task.status == .completed)
+        #expect(await log.activity.contains { $0.persona == .acharya && $0.kind == .tool && $0.text == "ctx_search: FAILED" })
+        #expect(backend.sessions(of: .acharya).first?.stopCount == 0)
+        await core.shutdown()
+    }
+
+    @Test func anyOtherToolOfContextModesStopsTheSession() async throws {
+        let (core, log) = try await fixture.readyCore()
+        let execute = "mcp__\(ContextMode.server)__ctx_execute"
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "senapati", "Build it") + fixture.delegates("c2", to: "acharya", "Review it"),
+                saying: "My King, at work."))
+        // Offered the tool that runs code outside the sandbox; and using it without being offered it.
+        backend.script(
+            .senapati,
+            [.started(sessionID: "s-1", tools: CourtFixture.memberTools[.senapati]! + [ContextMode.searchTool, execute], sandboxed: true)])
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1"), .toolUsed(.orchestrator, tool: execute, detail: "")])
+        backend.script(.mantri, fixture.turn(saying: "My King, the court was stopped for safety."))
+        backend.script(.mantri, fixture.turn(saying: "My King, the court was stopped for safety."))
+        await core.send(.issueOrder(text: "Build and review"))
+
+        _ = try await log.order(.reported)
+        let tasks = try #require(try await log.snapshot(from: core).orders.first?.delegations)
+        #expect(tasks.map(\.status) == [.failed, .failed])
+        #expect(tasks[0].result == "Stopped for safety: SENAPATI was offered tools it should not have (\(execute)).")
+        #expect(tasks[1].result == "Stopped for safety: ACHARYA tried to use \(execute), which it was not given.")
+        await core.shutdown()
+    }
+
+    @Test func mantriOfferedTheSearchToolIsStopped() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [.started(sessionID: "m", tools: CourtFixture.mantriTools + [ContextMode.searchTool], sandboxed: true)])
+        await core.send(.issueOrder(text: "Go"))
+        let failed = try await log.order(.failed)
+        #expect(failed.failure == "Stopped for safety: MANTRI was offered tools it should not have (\(ContextMode.searchTool)).")
+        await core.shutdown()
+    }
+}

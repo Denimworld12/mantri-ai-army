@@ -34,6 +34,9 @@ public actor CourtCore: CourtClient {
         /// nothing the last launch left unfinished, tells MANTRI nothing,
         /// and refuses orders, so looking never changes what it looks at.
         public var takesUpWork = true
+        /// `off` to run sessions without Context Mode, or the folder of the
+        /// copy to use. Unset, the user's own install is used if there is one.
+        public var contextMode: String?
 
         public init(
             databaseURL: URL, stallAfter: TimeInterval = 120, claudePath: String? = nil, modelOverride: String? = nil
@@ -46,7 +49,8 @@ public actor CourtCore: CourtClient {
         }
 
         /// The configuration the app runs with. Developer overrides, all optional:
-        /// `MANTRI_DATA_DIR`, `MANTRI_STALL_SECONDS`, `MANTRI_CLAUDE_PATH`, `MANTRI_MODEL`.
+        /// `MANTRI_DATA_DIR`, `MANTRI_STALL_SECONDS`, `MANTRI_CLAUDE_PATH`, `MANTRI_MODEL`,
+        /// `MANTRI_CONTEXT_MODE`.
         public static func standard(environment: [String: String] = ProcessInfo.processInfo.environment) -> Configuration {
             let folder: URL
             if let override = environment["MANTRI_DATA_DIR"], !override.isEmpty {
@@ -61,6 +65,7 @@ public actor CourtCore: CourtClient {
             }
             configuration.claudePath = environment["MANTRI_CLAUDE_PATH"].flatMap { $0.isEmpty ? nil : $0 }
             configuration.modelOverride = environment["MANTRI_MODEL"].flatMap { $0.isEmpty ? nil : $0 }
+            configuration.contextMode = environment["MANTRI_CONTEXT_MODE"].flatMap { $0.isEmpty ? nil : $0 }
             return configuration
         }
     }
@@ -152,7 +157,9 @@ public actor CourtCore: CourtClient {
         try self.init(
             court: CourtDefinition.load(from: CourtDefinition.bundledDirectory()),
             store: CourtStore(url: configuration.databaseURL),
-            backend: ClaudeCLIBackend(locator: locator, modelOverride: configuration.modelOverride),
+            backend: ClaudeCLIBackend(
+                locator: locator, modelOverride: configuration.modelOverride,
+                contextMode: ContextModeLocator(choice: .init(setting: configuration.contextMode))),
             notifier: notifier,
             stallAfter: configuration.stallAfter,
             worktreesFolder: configuration.worktreesURL,
@@ -444,6 +451,14 @@ public actor CourtCore: CourtClient {
     /// Stops watching a session, and says so if it had been flagged.
     func stopWatching(key: String) {
         if supervisor.end(key: key) { emit(.stallsChanged(supervisor.flags)) }
+    }
+
+    /// Whether court members' sessions run with Context Mode, in one line.
+    public func contextModeStatus() async -> String {
+        guard let inUse = await backend.contextModeInUse() else {
+            return "Context Mode: not in use"
+        }
+        return "Context Mode: \(inUse)"
     }
 
     /// Why a session that has just started must not carry on, if it must not.

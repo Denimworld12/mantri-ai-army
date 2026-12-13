@@ -106,7 +106,8 @@ extension CourtCore {
             }
             // Paths inside the task's folder read better without it in front.
             let shown = delegation.folder.map { detail.replacingOccurrences(of: $0 + "/", with: "") } ?? detail
-            let text = shown.isEmpty ? tool : "\(tool): \(shown)"
+            let named = tool == ContextMode.searchTool ? ContextMode.searchToolShortName : tool
+            let text = shown.isEmpty ? named : "\(named): \(shown)"
             record(delegation.persona, .tool, text, orderID: orderID, delegationID: id)
             latestLine[id] = text
             lastActiveTask[delegation.persona] = id
