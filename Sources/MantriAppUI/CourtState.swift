@@ -107,7 +107,9 @@ public struct CourtState: Equatable, Sendable {
             stalls = flags
 
         case .notice(let text):
-            notices.append(text)
+            // One failure can be told many times over (every write to records
+            // that cannot be written, say). It is shown once while it stands.
+            if !notices.contains(text) { notices.append(text) }
         }
     }
 }
