@@ -81,8 +81,15 @@ extension Workspace {
     /// repository with no commit gets a first commit of what is in the
     /// folder, because a worktree needs a commit to start from. A repository
     /// that already has commits is not committed to here.
+    ///
+    /// A working folder that sits inside some other repository which ignores
+    /// it (a scratch folder under a project, say) is not part of that
+    /// repository as far as its work goes: nothing written there could be
+    /// committed to it. Such a folder becomes a repository of its own, and
+    /// the one around it is not touched.
     func prepareWorktree(taskID: String, under folder: URL, git: Git) throws -> TaskWorktree {
-        if (try? git.run(["rev-parse", "--is-inside-work-tree"], in: url)) != "true" {
+        let insideRepository = (try? git.run(["rev-parse", "--is-inside-work-tree"], in: url)) == "true"
+        if !insideRepository || git.succeeds(["check-ignore", "--quiet", "."], in: url) {
             try git.run(["init"], in: url)
         }
         var uncommitted = false
@@ -133,6 +140,18 @@ extension Workspace {
         }
         remove(worktree, git: git)
         return .landed(commit: commit)
+    }
+
+    /// Files in a task's folder that the King's ignore rules leave out of
+    /// every commit, so they are not brought in with the rest. Ask before
+    /// `land`, which removes the worktree.
+    func filesLeftOut(of worktree: TaskWorktree, git: Git) -> [String] {
+        let listing = (try? git.run(["status", "--porcelain", "--ignored", "."], in: worktree.url)) ?? ""
+        return listing.split(whereSeparator: \.isNewline)
+            .filter { $0.hasPrefix("!! ") }
+            .map { String($0.dropFirst(3)) }
+            // The session's own housekeeping is not the task's work.
+            .filter { !$0.hasPrefix(".claude/") }
     }
 
     private func remove(_ worktree: TaskWorktree, git: Git) {

@@ -30,6 +30,8 @@ Known limits in M2:
 
 - A task starts from your folder's last commit. Changes you have not committed are not seen by SENAPATI, and MANTRI is told to say so.
 - If a task's work clashes with what is in your folder by the time it is handed back, it is not merged. It stays on its branch and in its worktree, and the report says where.
+- Only what git would commit is brought in. Files your `.gitignore` leaves out (build output, say) stay in the task's worktree and go when it is removed; the report names them.
+- If your working folder sits inside a larger repository that ignores it, the folder becomes a repository of its own.
 - The worktree of a stopped, failed or unmerged task is kept (under the app's data folder, in `worktrees/`) and is not cleaned up for you.
 - Taking work up again after a quit covers a normal quit. If the app is killed or crashes, sessions it had started may be left running.
 - MANTRI hears one thing at a time. A second order waits for MANTRI's current turn to end, though the tasks already given out keep working meanwhile.

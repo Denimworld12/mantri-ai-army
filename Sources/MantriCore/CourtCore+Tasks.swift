@@ -199,12 +199,22 @@ extension CourtCore {
         guard let worktree = worktree(of: delegation) else { return nil }
         let message =
             "\(delegation.summary)\n\nTask \(delegation.id), carried out by \(name(delegation.persona)) for the order:\n\(order.text)"
+        let workspace = Workspace(url: URL(fileURLWithPath: order.workspacePath))
+        // Asked first: bringing the work in removes the copy these are in.
+        let leftOut = workspace.filesLeftOut(of: worktree, git: git)
+        var lost = ""
+        if !leftOut.isEmpty {
+            let examples = leftOut.prefix(3).joined(separator: ", ") + (leftOut.count > 3 ? ", and others" : "")
+            lost =
+                " Not brought in, because the folder's ignore rules leave them out: \(examples). "
+                + "They went with the task's copy; if they matter, they must be made again in a place that is not ignored."
+        }
         do {
-            switch try Workspace(url: URL(fileURLWithPath: order.workspacePath)).land(worktree, message: message, git: git) {
+            switch try workspace.land(worktree, message: message, git: git) {
             case .unchanged:
-                return "No files were changed."
+                return "No files were changed." + lost
             case .landed(let commit):
-                return "The work is recorded as commit \(commit) and is now in the King's working folder."
+                return "The work is recorded as commit \(commit) and is now in the King's working folder." + lost
             case .kept(let commit, let reason):
                 return
                     "The work is recorded as commit \(commit) on branch \(worktree.branch), but it could not be brought into "

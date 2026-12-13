@@ -153,6 +153,45 @@ import Testing
         #expect(read("app/more.txt", in: folder) == "y")
     }
 
+    @Test func aFolderIgnoredByTheRepositoryAroundItBecomesARepositoryOfItsOwn() throws {
+        // The King's folder is a scratch folder inside a project that ignores it.
+        try git.run(["init"], in: folder)
+        try write("scratch/\n", to: ".gitignore", in: folder)
+        try commitAll("The project")
+        let scratch = folder.appendingPathComponent("scratch")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let inner = try Workspace.validated(path: scratch.path)
+
+        let worktree = try inner.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        // The task's copy is a copy of the scratch folder, not of the project.
+        #expect(worktree.url == worktree.root)
+        #expect(read(".gitignore", in: worktree.url) == nil)
+        try write("built", to: "app.txt", in: worktree.url)
+        #expect(try inner.land(worktree, message: "Build", git: git) == .landed(commit: try git.run(["rev-parse", "--short", "HEAD"], in: scratch)))
+        #expect(read("app.txt", in: scratch) == "built")
+
+        // The project around it has no new branch, worktree or commit.
+        #expect(try git.run(["branch", "--list", "mantri/*"], in: folder).isEmpty)
+        #expect(try git.run(["worktree", "list"], in: folder).split(whereSeparator: \.isNewline).count == 1)
+        #expect(try git.run(["log", "--format=%s"], in: folder) == "The project")
+    }
+
+    @Test func filesTheIgnoreRulesLeaveOutAreNamedBeforeTheCopyIsRemoved() throws {
+        try git.run(["init"], in: folder)
+        try write("dist/\n", to: ".gitignore", in: folder)
+        try commitAll("First")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("kept", to: "source.txt", in: worktree.url)
+        try write("built", to: "dist/app.bin", in: worktree.url)
+        try write("", to: ".claude/.cc-writes/x", in: worktree.url)
+        try write(".claude/\n", to: ".git/info/exclude", in: folder)
+
+        #expect(workspace.filesLeftOut(of: worktree, git: git) == ["dist/"])
+        _ = try workspace.land(worktree, message: "Build", git: git)
+        #expect(read("source.txt", in: folder) == "kept")
+        #expect(read("dist/app.bin", in: folder) == nil)
+    }
+
     @Test func aHookThePersonaPlantedIsNeverRun() throws {
         try write("x", to: "a.txt", in: folder)
         try git.run(["init"], in: folder)
