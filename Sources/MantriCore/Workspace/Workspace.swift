@@ -1,6 +1,7 @@
 import Foundation
 
-/// The King's working folder: the one place SENAPATI may change files.
+/// The King's working folder. SENAPATI works in a copy of it made for each
+/// task (`TaskWorktree`); only the court's own git work changes the folder.
 struct Workspace: Sendable, Equatable {
     var url: URL
 
