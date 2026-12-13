@@ -1,4 +1,5 @@
 # MANTRI AI Army
+<img width="620" height="330" alt="शिवकवी कविराज भूषण" src="https://github.com/user-attachments/assets/4f485c9b-cc6f-4889-b4b0-6254ec29eaa5" />
 
 A native multi-agent AI orchestration app, built our own way (studying [infinitary-apps](https://github.com/infinitary-labs/infinitary-apps) for ideas, not forking it). Royal-court themed agent personas lead by MANTRI (मंत्री), the chief advisor, commanding a crew of specialized agents.
 
