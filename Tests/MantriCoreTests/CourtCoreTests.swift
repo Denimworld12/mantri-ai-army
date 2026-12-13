@@ -21,19 +21,19 @@ struct CourtFixture {
 
     /// A core over the fixture's records. A second call stands in for quitting and reopening the app.
     func core(
-        stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10, git: Git = Git()
+        stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, git: Git = Git()
     ) async throws -> (CourtCore, EventLog) {
         let core = try TestSupport.core(
-            in: records, backend: backend, notifier: notifier, stallAfter: stallAfter, shutdownTimeout: shutdownTimeout,
+            in: records, backend: backend, notifier: notifier, stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout,
             git: git)
         return (core, await EventLog(core))
     }
 
     /// A core that has passed the first-run check and has a working folder.
     func readyCore(
-        stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10, git: Git = Git()
+        stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, git: Git = Git()
     ) async throws -> (CourtCore, EventLog) {
-        let (core, log) = try await core(stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, git: git)
+        let (core, log) = try await core(stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, git: git)
         await core.send(.checkClaude)
         await core.send(.chooseWorkspace(path: workspace.path))
         return (core, log)

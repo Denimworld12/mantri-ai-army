@@ -342,11 +342,16 @@ extension CourtCore {
         let atWork = tasks.values
             .compactMap { delegations[$0.delegationID] }
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
-        guard !atWork.isEmpty else { return "No task is running." }
+        let beingBroughtIn = landing.compactMap { delegations[$0] }
+            .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        guard !atWork.isEmpty || !beingBroughtIn.isEmpty else { return "No task is running." }
 
         let flagged = Dictionary(
             supervisor.flags.compactMap { flag in flag.delegationID.map { ($0, flag) } }, uniquingKeysWith: { first, _ in first })
         var lines = ["Running now:"]
+        for delegation in beingBroughtIn {
+            lines.append("- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", work being brought in")
+        }
         for delegation in atWork {
             var line =
                 "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", "

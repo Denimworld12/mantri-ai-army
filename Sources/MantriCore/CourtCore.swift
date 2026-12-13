@@ -80,6 +80,9 @@ public actor CourtCore: CourtClient {
     /// How long `shutdown` waits for sessions to end. Longer than the time
     /// a stopped process is given before it is killed and its output drained.
     private let shutdownTimeout: TimeInterval
+    /// How long `shutdown` waits for git work under way, which is longer so
+    /// that a landing can finish and have its result recorded.
+    private let gitShutdownTimeout: TimeInterval
 
     var supervisor: Supervisor
     private var personas: [PersonaID: PersonaState] = [:]
@@ -184,9 +187,11 @@ public actor CourtCore: CourtClient {
         notifier: (any NotificationPosting)?, stallAfter: TimeInterval, worktreesFolder: URL, takesUpWork: Bool = true,
         git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
+        gitShutdownTimeout: TimeInterval = 120,
         now: @escaping @Sendable () -> Date = { Date() }
     ) throws {
         self.shutdownTimeout = shutdownTimeout
+        self.gitShutdownTimeout = max(gitShutdownTimeout, shutdownTimeout)
         self.takesUpWork = takesUpWork
         self.court = court
         self.store = store
@@ -267,8 +272,13 @@ public actor CourtCore: CourtClient {
         shuttingDown = true
         turn?.run.stop()
         for session in tasks.values { session.run.stop() }
-        let deadline = Date().addingTimeInterval(shutdownTimeout)
-        while turn != nil || !tasks.isEmpty || gitJobs > 0, Date() < deadline {
+        let started = Date()
+        let sessionsDeadline = started.addingTimeInterval(shutdownTimeout)
+        let gitDeadline = started.addingTimeInterval(gitShutdownTimeout)
+        while turn != nil || !tasks.isEmpty, Date() < sessionsDeadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        while gitJobs > 0, Date() < gitDeadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
         ticker?.cancel()
@@ -501,6 +511,7 @@ public actor CourtCore: CourtClient {
         let atWork = tasks.values
             .compactMap { delegations[$0.delegationID] }
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        let beingBroughtIn = landing.compactMap { delegations[$0] }
 
         for persona in court.agents.map(\.info.id) {
             let mine = atWork.filter { $0.persona == persona }
@@ -521,6 +532,7 @@ public actor CourtCore: CourtClient {
                 for delegation in atWork where !waitingOn.contains(name(delegation.persona)) {
                     waitingOn.append(name(delegation.persona))
                 }
+                if !beingBroughtIn.isEmpty { waitingOn.append("work being brought in") }
                 set(.mantri, .waiting, waitingOn.isEmpty ? "Waiting" : "Waiting for \(waitingOn.joined(separator: ", "))")
             }
         }

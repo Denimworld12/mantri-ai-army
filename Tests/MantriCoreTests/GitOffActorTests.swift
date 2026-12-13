@@ -327,7 +327,7 @@ import Testing
     }
 
     @Test func shutdownGivesUpOnGitThatNeverFinishes() async throws {
-        let (core, log) = try await fixture.readyCore(shutdownTimeout: 0.3, git: gate.git)
+        let (core, log) = try await fixture.readyCore(shutdownTimeout: 0.3, gitShutdownTimeout: 0.3, git: gate.git)
         let atWork = try await twoAtWork(core, log)
         try fixture.write("one", to: "one.txt", in: try folder(of: atWork[0].task))
 
@@ -343,5 +343,43 @@ import Testing
         // Let the held command go, so nothing is left running after the test.
         gate.open()
         try await TestSupport.eventually { await isCompleted(atWork[0].task.id, log) }
+    }
+
+    @Test func shutdownWaitsLongerForGitThanForSessions() async throws {
+        let (core, log) = try await fixture.readyCore(shutdownTimeout: 0.2, gitShutdownTimeout: 10, git: gate.git)
+        let atWork = try await twoAtWork(core, log)
+        try fixture.write("one", to: "one.txt", in: try folder(of: atWork[0].task))
+
+        gate.shut()
+        atWork[0].session.push(fixture.reports("Built one."))
+        try await gate.holdsACommand()
+
+        let quitting = Task { await core.shutdown() }
+        try await Task.sleep(for: .milliseconds(600))
+        gate.open()
+        #expect(await quitting.value)
+        #expect(await isCompleted(atWork[0].task.id, log))
+    }
+
+    @Test func courtStatusShowsATaskWhoseWorkIsBeingBroughtIn() async throws {
+        let (core, log) = try await fixture.readyCore(git: gate.git)
+        backend.script(.mantri, [fixture.mantriStarts] + fixture.delegates("c1", to: "senapati", "Build it"))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        await core.send(.issueOrder(text: "Build it"))
+        let task = try await log.delegation(.running, persona: .senapati)
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 1 }
+        try fixture.write("one", to: "one.txt", in: try folder(of: task))
+
+        gate.shut()
+        try #require(backend.sessions(of: .senapati).first).push(fixture.reports("Built it."))
+        try await gate.holdsACommand()
+
+        let mantri = try #require(backend.sessions(of: .mantri).first)
+        mantri.push([.toolCalled(callID: "cs", tool: .courtStatus, arguments: [:])])
+        try await TestSupport.eventually { mantri.answer(to: "cs") != nil }
+        let status = try #require(mantri.answer(to: "cs")?.text)
+        #expect(status.contains("task \(task.id)") && status.contains("work being brought in"))
+        gate.open()
+        await core.shutdown()
     }
 }
