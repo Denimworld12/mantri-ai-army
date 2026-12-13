@@ -4,12 +4,17 @@ import Foundation
 /// Reaches Claude through the `claude` program the user installed and signed
 /// in to. The app never sees or stores a token.
 ///
-/// One process is started per order, in headless stream-json mode. The flags
-/// were checked against CLI 2.1.346.
+/// One process is started per session, in headless stream-json mode: one
+/// for each of MANTRI's turns, one for each task a court member is given.
+/// Its input stays open while it works, which is how it is offered the
+/// court's tools and how a running task is sent a new instruction. The
+/// flags were checked against CLI 2.1.346.
 struct ClaudeCLIBackend: SessionBackend {
     var locator: ClaudeLocator
     /// Replaces every persona's model. For cheap test runs only.
     var modelOverride: String?
+    /// Shared by every session of this backend, since sessions overlap in a folder.
+    private let leftovers = ClaudeLeftovers.Shared()
 
     init(locator: ClaudeLocator = ClaudeLocator(), modelOverride: String? = nil) {
         self.locator = locator
@@ -52,37 +57,64 @@ struct ClaudeCLIBackend: SessionBackend {
     func run(_ request: SessionRequest) throws -> SessionRun {
         let (events, continuation) = AsyncStream<SessionEvent>.makeStream(bufferingPolicy: .unbounded)
         let arguments = try Self.arguments(for: request, modelOverride: modelOverride)
-        let input = try Self.input(for: request.orderText)
+        let courtTools = request.persona.courtTools
         let locator = self.locator
-        let stopper = Stopper()
+        let leftovers = self.leftovers
+        let io = SessionIO()
+        // Held until the process exists, then written in this order.
+        io.write(CourtToolBridge.openingLine())
+        _ = io.send(request.message)
 
         let task = Task {
             guard let program = await locator.locate() else {
+                io.finished()
                 continuation.yield(.ended(exitCode: -1, errorOutput: "Claude Code was not found on this Mac."))
                 continuation.finish()
                 return
             }
-            let leftovers = ClaudeLeftovers(before: request.workspace)
+            let tidied = [request.folder] + (request.kingsFolder.map { [$0] } ?? [])
+            tidied.forEach(leftovers.sessionStarts(in:))
             let process: LineProcess
             do {
                 process = try LineProcess(
                     executable: program, arguments: arguments, environment: environment(for: program),
-                    workingDirectory: request.workspace, input: input)
+                    workingDirectory: request.folder, input: nil, keepInputOpen: true)
             } catch {
+                io.finished()
+                tidied.forEach(leftovers.sessionEnded(in:))
                 continuation.yield(.ended(exitCode: -1, errorOutput: "Claude Code could not be started: \(error.localizedDescription)"))
                 continuation.finish()
                 return
             }
-            stopper.attach(process)
+            io.attach(process)
 
             var parser = ClaudeStreamParser()
             for await item in process.output {
                 switch item {
                 case .line(let line):
-                    for event in parser.parse(line: line) { continuation.yield(event) }
+                    guard let event = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
+                    // The court's tools travel on the same stream as the session's events.
+                    if event["type"] as? String == "control_request" {
+                        switch CourtToolBridge.read(event, offering: courtTools) {
+                        case .reply(let answer):
+                            io.write(answer)
+                        case .call(let call):
+                            io.expectAnswer(to: call)
+                            continuation.yield(.toolCalled(callID: call.requestID, tool: call.tool, arguments: call.arguments))
+                        case nil:
+                            break
+                        }
+                        continue
+                    }
+                    for event in parser.parse(event: event) {
+                        if event == .inputAcknowledged { io.messageWasTakenIn() }
+                        continuation.yield(event)
+                        if case .turnResult = event { io.stretchOfWorkEnded() }
+                    }
                 case .exit(let code, let errorOutput):
-                    // Before `ended`, so the folder is already tidy when the order is settled.
-                    leftovers.removeAfterSession()
+                    io.finished()
+                    // Before `ended`, so the folder is already tidy when the session is settled.
+                    tidied.forEach(leftovers.sessionEnded(in:))
                     if request.resumeSessionID != nil, errorOutput.contains(Self.lostConversationMarker) {
                         continuation.yield(.conversationLost)
                     }
@@ -92,7 +124,11 @@ struct ClaudeCLIBackend: SessionBackend {
             continuation.finish()
         }
         _ = task
-        return SessionRun(events: events, stop: { stopper.stop() })
+        return SessionRun(
+            events: events,
+            stop: { io.stop() },
+            send: { io.send($0) },
+            answer: { io.answer(callID: $0, text: $1, isError: $2) })
     }
 
     private func environment(for program: URL) -> [String: String] {
@@ -101,17 +137,37 @@ struct ClaudeCLIBackend: SessionBackend {
         return environment
     }
 
-    /// Holds a stop request that may arrive before the process exists.
-    private final class Stopper: @unchecked Sendable {
+    /// The session's standard input: what is written to it, and when it is closed.
+    ///
+    /// A session ends when its input is closed and its work is done, so the
+    /// input must stay open exactly as long as a message is still owed an
+    /// answer. The CLI echoes each message back when it takes it in, and
+    /// reports a `result` when it has nothing left to do. A message sent
+    /// while the session is busy is taken in during that same stretch of
+    /// work; one sent just as it finishes starts another stretch. Either
+    /// way: once a `result` arrives with every sent message taken in, the
+    /// session has answered everything, and its input is closed.
+    private final class SessionIO: @unchecked Sendable {
         private let lock = NSLock()
         private var process: LineProcess?
+        /// Lines written before the process existed.
+        private var held: [Data] = []
         private var stopRequested = false
+        private var inputClosed = false
+        private var messagesSent = 0
+        private var messagesTakenIn = 0
+        /// The tool message id to echo back, by call id.
+        private var openCalls: [String: Any?] = [:]
 
         func attach(_ process: LineProcess) {
             lock.lock()
             self.process = process
-            let stopNow = stopRequested
+            let lines = held
+            held = []
+            let (stopNow, closeNow) = (stopRequested, inputClosed)
             lock.unlock()
+            for line in lines { process.write(line) }
+            if closeNow { process.closeInput() }
             if stopNow { process.stop() }
         }
 
@@ -122,6 +178,57 @@ struct ClaudeCLIBackend: SessionBackend {
             lock.unlock()
             process?.stop()
         }
+
+        func write(_ line: Data) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !inputClosed else { return }
+            if let process { process.write(line) } else { held.append(line) }
+        }
+
+        func send(_ message: String) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !inputClosed else { return false }
+            messagesSent += 1
+            let line = CourtToolBridge.messageLine(message)
+            if let process { process.write(line) } else { held.append(line) }
+            return true
+        }
+
+        func messageWasTakenIn() {
+            lock.lock()
+            messagesTakenIn += 1
+            lock.unlock()
+        }
+
+        func stretchOfWorkEnded() {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !inputClosed, messagesTakenIn >= messagesSent else { return }
+            inputClosed = true
+            process?.closeInput()
+        }
+
+        func expectAnswer(to call: CourtToolBridge.Call) {
+            lock.lock()
+            openCalls[call.requestID] = .some(call.messageID)
+            lock.unlock()
+        }
+
+        func answer(callID: String, text: String, isError: Bool) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let messageID = openCalls.removeValue(forKey: callID) else { return }
+            process?.write(CourtToolBridge.answer(requestID: callID, messageID: messageID, text: text, isError: isError))
+        }
+
+        /// The process is gone (or never started): nothing more can be sent.
+        func finished() {
+            lock.lock()
+            inputClosed = true
+            lock.unlock()
+        }
     }
 }
 
@@ -131,39 +238,43 @@ extension ClaudeCLIBackend {
     /// What the CLI prints when `--resume` names a conversation it no longer has.
     static let lostConversationMarker = "No conversation found"
 
-    /// Names the CLI may report for the delegation tool when the session starts.
-    static let delegationToolNames: Set<String> = ["Agent", "Task"]
-
-    /// The full `claude` command line for one order.
+    /// The full `claude` command line for one session.
     ///
-    /// What keeps each persona inside its limits:
+    /// What keeps the persona inside its limits:
     ///
-    /// - `--agent <orchestrator>` runs the main session *as* MANTRI, with the
-    ///   tool list from its court entry: `Agent(acharya, senapati)`. MANTRI is
-    ///   offered nothing but delegation, and only to those two. (`--tools`
-    ///   alone cannot do this: it also strips the tools from the delegates.)
-    /// - `--tools` is the complete set the session may use at all.
+    /// - `--agent <persona>` runs the session *as* that persona, with the
+    ///   prompt, model and tools from its court entry and nothing else.
+    /// - `--tools` is the complete set of the CLI's own tools the session
+    ///   may use. For MANTRI it is empty: MANTRI can read no file and run
+    ///   no command. No persona is given the CLI's own delegation tool, so
+    ///   no session can start a helper the court does not know about.
+    /// - `--mcp-config` declares the court's tools, which this app answers
+    ///   (see `CourtToolBridge`). The persona is offered only the ones in
+    ///   its court entry.
     /// - `--permission-mode acceptEdits` with `--permission-prompts none` lets
-    ///   file edits through inside the working folder and refuses anything
+    ///   file edits through inside the session's folder and refuses anything
     ///   that would need a person to approve it, such as a write outside it.
-    /// - The sandbox setting confines commands to the working folder (and the
-    ///   system's temporary folder), and `allowUnsandboxedCommands: false`
+    /// - The sandbox setting confines commands to the session's folder (and
+    ///   the system's temporary folder), and `allowUnsandboxedCommands: false`
     ///   removes the way out of it.
     /// - `--setting-sources ''`, `--strict-mcp-config` and
     ///   `--disable-slash-commands` keep the user's own Claude Code settings,
     ///   servers and skills out of the court.
+    /// - `--replay-user-messages` makes the CLI say when it has taken in a
+    ///   message, which is how the app knows a steered task has heard it.
     static func arguments(for request: SessionRequest, modelOverride: String? = nil) throws -> [String] {
-        let court = request.court
+        let persona = request.persona
         var arguments = [
             "-p",
-            "--agent", court.orchestrator.info.id.rawValue,
-            "--agents", try agentsJSON(for: court, modelOverride: modelOverride),
-            "--tools", sessionTools(for: court).joined(separator: ","),
-            "--allowedTools", preapprovedTools(for: court).joined(separator: ","),
+            "--agent", persona.info.id.rawValue,
+            "--agents", try agentJSON(for: persona, modelOverride: modelOverride),
+            "--tools", builtInTools(for: persona).joined(separator: ","),
+            "--allowedTools", preapprovedTools(for: persona).joined(separator: ","),
+            "--mcp-config", CourtToolBridge.configuration,
             "--output-format", "stream-json",
             "--input-format", "stream-json",
             "--verbose",
-            "--forward-subagent-text",
+            "--replay-user-messages",
             "--setting-sources", "",
             "--strict-mcp-config",
             "--disable-slash-commands",
@@ -180,29 +291,25 @@ extension ClaudeCLIBackend {
     static let sandboxSettings =
         #"{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}}"#
 
-    /// The `--agents` definition: every model-backed persona, orchestrator included.
-    static func agentsJSON(for court: CourtDefinition, modelOverride: String? = nil) throws -> String {
-        var agents: [String: [String: Any]] = [:]
-        for persona in court.personas where persona.info.kind != .service {
-            agents[persona.info.id.rawValue] = [
-                "description": persona.summary ?? "\(persona.info.name), \(persona.info.title)",
-                "prompt": persona.prompt ?? "",
-                "tools": persona.tools,
-                "model": modelOverride ?? persona.model ?? "",
-            ]
-        }
-        let data = try JSONSerialization.data(withJSONObject: agents, options: [.sortedKeys])
+    /// The `--agents` definition of the one persona the session runs as.
+    static func agentJSON(for persona: CourtDefinition.Persona, modelOverride: String? = nil) throws -> String {
+        let agent: [String: Any] = [
+            "description": persona.summary ?? "\(persona.info.name), \(persona.info.title)",
+            "prompt": persona.prompt ?? "",
+            "tools": persona.tools + persona.courtTools.map(\.sessionName),
+            "model": modelOverride ?? persona.model ?? "",
+        ]
+        let data = try JSONSerialization.data(
+            withJSONObject: [persona.info.id.rawValue: agent], options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// Every built-in tool any persona needs, by bare name.
-    static func sessionTools(for court: CourtDefinition) -> [String] {
+    /// The CLI's own tools the persona needs, by bare name.
+    static func builtInTools(for persona: CourtDefinition.Persona) -> [String] {
         var tools: [String] = []
-        for persona in court.personas {
-            for tool in persona.tools {
-                let name = String(tool.prefix { $0 != "(" })
-                if !tools.contains(name) { tools.append(name) }
-            }
+        for tool in persona.tools {
+            let name = String(tool.prefix { $0 != "(" })
+            if !tools.contains(name) { tools.append(name) }
         }
         return tools
     }
@@ -210,25 +317,15 @@ extension ClaudeCLIBackend {
     /// Tools that would otherwise wait for a person's approval, which a
     /// headless session can never get.
     ///
-    /// The read-only tools are safe to approve outright. `Bash` is approved
-    /// because the sandbox, not the approval prompt, is what confines it:
-    /// every command runs sandboxed with no way out, so a write outside the
-    /// working folder still fails. Without this, the CLI holds back ordinary
-    /// commands such as `python3 -m unittest; echo "exit=$?"` for approval and
-    /// SENAPATI cannot check its own work.
-    static func preapprovedTools(for court: CourtDefinition) -> [String] {
+    /// The read-only tools are safe to approve outright, and so are the
+    /// court's own, which only ask this app to do something. `Bash` is
+    /// approved because the sandbox, not the approval prompt, is what
+    /// confines it: every command runs sandboxed with no way out, so a write
+    /// outside the session's folder still fails. Without this, the CLI holds
+    /// back ordinary commands such as `python3 -m unittest; echo "exit=$?"`
+    /// for approval and SENAPATI cannot check its own work.
+    static func preapprovedTools(for persona: CourtDefinition.Persona) -> [String] {
         let approved: Set<String> = ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash"]
-        return sessionTools(for: court).filter(approved.contains)
-    }
-
-    /// The order as one stream-json user message.
-    static func input(for orderText: String) throws -> Data {
-        let message: [String: Any] = [
-            "type": "user",
-            "message": ["role": "user", "content": [["type": "text", "text": orderText]]],
-        ]
-        var data = try JSONSerialization.data(withJSONObject: message)
-        data.append(0x0A)
-        return data
+        return builtInTools(for: persona).filter(approved.contains) + persona.courtTools.map(\.sessionName)
     }
 }

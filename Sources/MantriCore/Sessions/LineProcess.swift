@@ -21,6 +21,7 @@ final class LineProcess: @unchecked Sendable {
     private var buffer = Data()
     private var errorOutput = Data()
     private var outputClosed = false
+    private var errorClosed = false
     private var exitCode: Int32?
     private var finished = false
     private let continuation: AsyncStream<Output>.Continuation
@@ -28,11 +29,17 @@ final class LineProcess: @unchecked Sendable {
 
     private let stdout = Pipe()
     private let stderr = Pipe()
+    private let stdin = Pipe()
+    /// Writes happen here, in order, so a slow reader cannot block a caller.
+    private let inputQueue = DispatchQueue(label: "mantri.line-process.input")
+    private var inputClosed = false
 
-    /// Starts the program. `input` is written to its standard input, which is then closed.
+    /// Starts the program. `input` is written to its standard input, which
+    /// is then closed, unless `keepInputOpen` is set: then more can be
+    /// written with `write` until `closeInput` is called.
     init(
         executable: URL, arguments: [String], environment: [String: String],
-        workingDirectory: URL?, input: Data?
+        workingDirectory: URL?, input: Data?, keepInputOpen: Bool = false
     ) throws {
         (output, continuation) = AsyncStream<Output>.makeStream(bufferingPolicy: .unbounded)
 
@@ -42,8 +49,10 @@ final class LineProcess: @unchecked Sendable {
         if let workingDirectory { process.currentDirectoryURL = workingDirectory }
         process.standardOutput = stdout
         process.standardError = stderr
-        let stdin = Pipe()
         process.standardInput = stdin
+        // A program that has gone away must fail the write, not kill this
+        // process with SIGPIPE.
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
 
         stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
             self?.receive(handle.availableData)
@@ -64,9 +73,33 @@ final class LineProcess: @unchecked Sendable {
             throw error
         }
 
-        // Written off the caller's thread so a large input cannot block it.
-        DispatchQueue.global().async {
-            if let input { try? stdin.fileHandleForWriting.write(contentsOf: input) }
+        if let input { write(input) }
+        if !keepInputOpen { closeInput() }
+    }
+
+    /// Queues `data` for the program's standard input. Returns `false` if
+    /// the input was already closed, in which case nothing is written.
+    @discardableResult
+    func write(_ data: Data) -> Bool {
+        lock.lock()
+        let closed = inputClosed
+        lock.unlock()
+        guard !closed else { return false }
+        inputQueue.async { [stdin] in
+            try? stdin.fileHandleForWriting.write(contentsOf: data)
+        }
+        return true
+    }
+
+    /// Closes the program's standard input once everything queued has been
+    /// written. Safe to call more than once.
+    func closeInput() {
+        lock.lock()
+        let alreadyClosed = inputClosed
+        inputClosed = true
+        lock.unlock()
+        guard !alreadyClosed else { return }
+        inputQueue.async { [stdin] in
             try? stdin.fileHandleForWriting.close()
         }
     }
@@ -106,8 +139,11 @@ final class LineProcess: @unchecked Sendable {
     private func receiveError(_ data: Data, from handle: FileHandle) {
         lock.lock()
         defer { lock.unlock() }
+        guard !finished else { return }
         if data.isEmpty {
+            errorClosed = true
             handle.readabilityHandler = nil
+            finishIfDone()
             return
         }
         errorOutput.append(data)
@@ -128,14 +164,16 @@ final class LineProcess: @unchecked Sendable {
             guard let self else { return }
             self.lock.lock()
             self.outputClosed = true
+            self.errorClosed = true
             self.finishIfDone()
             self.lock.unlock()
         }
     }
 
-    /// Call with the lock held.
+    /// Call with the lock held. Waits for both pipes to close as well as
+    /// for the exit, so what the program wrote last, to either, is not lost.
     private func finishIfDone() {
-        guard !finished, outputClosed, let exitCode else { return }
+        guard !finished, outputClosed, errorClosed, let exitCode else { return }
         finished = true
         stdout.fileHandleForReading.readabilityHandler = nil
         stderr.fileHandleForReading.readabilityHandler = nil

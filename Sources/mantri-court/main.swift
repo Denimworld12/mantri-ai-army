@@ -57,6 +57,7 @@ func printRecord(_ record: OrderRecord, names: [PersonaID: String]) {
     for delegation in record.delegations {
         line(names[delegation.persona] ?? "?", "\(delegation.status.rawValue): \(delegation.summary)")
         if let result = delegation.result { print(result) }
+        if let outcome = delegation.outcome { line("FILES", outcome) }
     }
     if let report = record.report {
         line("REPORT", "")
@@ -123,9 +124,17 @@ case "order":
             sent = true
             await core.send(.issueOrder(text: text))
         case .orderChanged(let order):
-            orderID = order.id
+            // Work left by an earlier launch is taken up again alongside this
+            // order; only this order decides when the command is done.
+            if orderID == nil, sent, order.status == .running,
+                order.text == text.trimmingCharacters(in: .whitespacesAndNewlines)
+            {
+                orderID = order.id
+            }
             line("ORDER", "\(order.status.rawValue): \(order.text)")
-            if order.status != .running, order.status != .reported {
+            if order.id == orderID, order.status != .running, order.status != .reported {
+                // Stops whatever else is still at work, so nothing outlives this command.
+                await core.shutdown()
                 exit(1)
             }
         case .personaChanged(let state):
@@ -133,9 +142,16 @@ case "order":
         case .activity(let activity):
             line("\(names[activity.persona] ?? "?") \(activity.kind.rawValue)", activity.text)
         case .delegationChanged(let delegation):
-            line("DELEGATION", "\(names[delegation.persona] ?? "?") \(delegation.status.rawValue): \(delegation.summary)")
-        case .stallChanged(let flag):
-            line("STALL", flag.map { "flagged after \($0.quietSeconds)s" } ?? "cleared")
+            line(
+                "TASK \(delegation.id)",
+                "\(names[delegation.persona] ?? "?") \(delegation.status.rawValue): \(delegation.summary)"
+                    + (delegation.outcome.map { " (\($0))" } ?? ""))
+        case .stallsChanged(let flags):
+            line(
+                "STALL",
+                flags.isEmpty
+                    ? "cleared"
+                    : flags.map { "\(names[$0.persona] ?? "?") quiet for \($0.quietSeconds)s" }.joined(separator: ", "))
         case .reportArrived(let report):
             line("REPORT", "")
             print(report.text)
@@ -146,6 +162,7 @@ case "order":
         }
         // DOOT's delivery note is the last thing that happens for an order.
         if case .activity(let activity) = event, activity.persona == .doot, activity.orderID == orderID {
+            await core.shutdown()
             exit(0)
         }
     }

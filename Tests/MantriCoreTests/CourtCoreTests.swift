@@ -4,108 +4,316 @@ import Testing
 
 @testable import MantriCore
 
-@Suite struct CourtCoreTests {
-    private let records: URL
-    private let workspace: URL
-    private let backend = FakeBackend()
-    private let notifier = FakeNotifier()
+/// What every core test starts from: records, a working folder, a scripted
+/// backend, and the fragments scripts are built from.
+struct CourtFixture {
+    let records: URL
+    let workspace: URL
+    let backend = FakeBackend()
+    let notifier = FakeNotifier()
 
     init() throws {
         records = try TestSupport.temporaryFolder()
         workspace = try TestSupport.temporaryFolder()
     }
 
+    var worktrees: URL { records.appendingPathComponent("worktrees") }
+
+    /// A core over the fixture's records. A second call stands in for quitting and reopening the app.
+    func core(stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10) async throws -> (CourtCore, EventLog) {
+        let core = try TestSupport.core(
+            in: records, backend: backend, notifier: notifier, stallAfter: stallAfter, shutdownTimeout: shutdownTimeout)
+        return (core, await EventLog(core))
+    }
+
     /// A core that has passed the first-run check and has a working folder.
-    private func readyCore(stallAfter: TimeInterval = 60) async throws -> (CourtCore, EventLog) {
-        let core = try TestSupport.core(in: records, backend: backend, notifier: notifier, stallAfter: stallAfter)
-        let log = await EventLog(core)
+    func readyCore(stallAfter: TimeInterval = 60) async throws -> (CourtCore, EventLog) {
+        let (core, log) = try await core(stallAfter: stallAfter)
         await core.send(.checkClaude)
         await core.send(.chooseWorkspace(path: workspace.path))
         return (core, log)
     }
 
-    /// MANTRI asks ACHARYA for a plan, SENAPATI builds it, MANTRI reports.
-    private var planThenBuild: [SessionEvent] {
+    // MARK: Script fragments
+
+    static let mantriTools = ["mcp__court__delegate", "mcp__court__court_status", "mcp__court__steer"]
+    static let memberTools: [PersonaID: [String]] = [
+        .acharya: ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "mcp__court__report"],
+        .senapati: ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "mcp__court__report"],
+    ]
+
+    let mantriStarts = SessionEvent.started(sessionID: "mantri-1", tools: CourtFixture.mantriTools, sandboxed: true)
+    let ends = SessionEvent.ended(exitCode: 0, errorOutput: "")
+
+    func starts(_ persona: PersonaID, session: String) -> SessionEvent {
+        .started(sessionID: session, tools: Self.memberTools[persona] ?? [], sandboxed: true)
+    }
+
+    /// MANTRI calling `delegate`, as the stream shows it: the tool use, then the call the app answers.
+    func delegates(_ callID: String, to member: String, _ summary: String, brief: String = "Do it.") -> [SessionEvent] {
         [
-            .started(sessionID: "session-1", tools: ["Task"], sandboxed: true),
-            .delegated(id: "d1", agentType: "acharya", summary: "Plan the app", brief: "Plan a to-do app."),
-            .delegateStarted(id: "d1"),
-            .said(.orchestrator, text: "My King, ACHARYA is drawing up the plan."),
-            .toolUsed(.delegate(id: "d1"), tool: "Glob", detail: "*"),
-            .said(.delegate(id: "d1"), text: "The plan: one file, todo.py."),
-            .delegateFinished(id: "d1", succeeded: true, summary: "The plan: one file"),
-            .turnResult(text: "My King, ACHARYA is drawing up the plan.", isError: false),
-            .delegated(id: "d2", agentType: "senapati", summary: "Build the app", brief: "Build todo.py."),
-            .toolUsed(.delegate(id: "d2"), tool: "Write", detail: "/work/todo.py"),
-            .toolUsed(.delegate(id: "d2"), tool: "Bash", detail: "python3 \(workspace.path)/todo.py list"),
-            .toolRefused(.delegate(id: "d2"), reason: "Permission denied"),
-            .said(.delegate(id: "d2"), text: "Built todo.py and ran it."),
-            .delegateFinished(id: "d2", succeeded: true, summary: "Built"),
-            .said(.orchestrator, text: "My King, the to-do app is built."),
-            .turnResult(text: "My King, the to-do app is built.", isError: false),
-            .ended(exitCode: 0, errorOutput: ""),
+            .toolUsed(.orchestrator, tool: "mcp__court__delegate", detail: ""),
+            .toolCalled(callID: callID, tool: .delegate, arguments: ["to": member, "summary": summary, "brief": brief]),
         ]
     }
 
-    @Test func anOrderIsDelegatedAttributedReportedAndNotified() async throws {
-        let (core, log) = try await readyCore()
-        backend.script(planThenBuild)
-        await core.send(.issueOrder(text: "  Plan then build a to-do app  "))
+    /// One whole turn of MANTRI's: what it does, then what it says, then the end.
+    func turn(_ events: [SessionEvent] = [], saying text: String) -> [SessionEvent] {
+        [mantriStarts] + events + [.said(.orchestrator, text: text), .turnResult(text: text, isError: false), ends]
+    }
 
-        let order = try await log.order(.reported)
-        #expect(order.text == "Plan then build a to-do app")
-        #expect(order.workspacePath == workspace.path)
+    /// How a court member finishes: it hands back `result`, says a last word, and its session ends.
+    func reports(_ result: String, callID: String = "report") -> [SessionEvent] {
+        [
+            .toolCalled(callID: callID, tool: .report, arguments: ["result": result]),
+            .turnResult(text: "Handed back.", isError: false),
+            ends,
+        ]
+    }
 
-        // DOOT's note is the last thing that happens for an order.
+    /// One whole task of a court member's.
+    func work(_ persona: PersonaID, session: String, _ events: [SessionEvent] = [], reporting result: String) -> [SessionEvent] {
+        [starts(persona, session: session)] + events + reports(result)
+    }
+
+    func write(_ text: String, to name: String, in folder: URL) throws {
+        try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+
+    func read(_ name: String, in folder: URL) -> String? {
+        try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
+    }
+
+    /// Waits for DOOT's delivery note, the last thing that happens for an order.
+    func delivered(_ log: EventLog) async throws {
         _ = try await log.first { event -> Bool? in
             if case .activity(let activity) = event, activity.persona == .doot { return true }
             return nil
         }
+    }
+}
+
+@Suite struct CourtCoreTests {
+    private let fixture: CourtFixture
+    private var backend: FakeBackend { fixture.backend }
+    private var workspace: URL { fixture.workspace }
+
+    init() throws {
+        fixture = try CourtFixture()
+    }
+
+    @Test func anOrderIsPlannedBuiltBroughtInReportedAndNotified() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "acharya", "Plan the app", brief: "Plan a to-do app."),
+                saying: "My King, ACHARYA is drawing up the plan."))
+        backend.script(
+            .acharya,
+            fixture.work(
+                .acharya, session: "acharya-1",
+                [.toolUsed(.orchestrator, tool: "Glob", detail: "*"), .said(.orchestrator, text: "One file will do.")],
+                reporting: "The plan: one file, todo.py."))
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c2", to: "senapati", "Build the app", brief: "Build todo.py."),
+                saying: "My King, SENAPATI is building it."))
+        // Left open, so the test can do SENAPATI's work in the folder it was given.
+        backend.script(.senapati, [fixture.starts(.senapati, session: "senapati-1")])
+        backend.script(.mantri, fixture.turn(saying: "My King, the to-do app is built."))
+
+        await core.send(.issueOrder(text: "  Plan then build a to-do app  "))
+
+        let building = try await log.delegation(.running, persona: .senapati)
+        let folder = URL(fileURLWithPath: try #require(building.folder))
+        // SENAPATI works in a copy of its own, not in the King's folder.
+        #expect(folder.path == fixture.worktrees.appendingPathComponent(building.id).path)
+        #expect(building.branch == "mantri/task-\(building.id)")
+        try fixture.write("print('todo')", to: "todo.py", in: folder)
+        #expect(fixture.read("todo.py", in: workspace) == nil)
+
+        let senapati = try #require(backend.sessions(of: .senapati).first)
+        senapati.push(
+            [
+                .toolUsed(.orchestrator, tool: "Write", detail: "\(folder.path)/todo.py"),
+                .toolUsed(.orchestrator, tool: "Bash", detail: "python3 /elsewhere/todo.py list"),
+                .toolRefused(.orchestrator, reason: "Permission denied"),
+            ] + fixture.reports("Built todo.py and ran it."))
+
+        let order = try await log.order(.reported)
+        #expect(order.text == "Plan then build a to-do app")
+        #expect(order.workspacePath == workspace.path)
+        try await fixture.delivered(log)
 
         let record = try #require(try await log.snapshot(from: core).orders.first)
         #expect(record.report?.text == "My King, the to-do app is built.")
         #expect(record.delegations.map(\.persona) == [.acharya, .senapati])
         #expect(record.delegations.map(\.status) == [.completed, .completed])
-        // Each delegate's result is its own words, not MANTRI's retelling.
+        // Each member's result is what it handed back, not MANTRI's retelling.
         #expect(record.delegations.map(\.result) == ["The plan: one file, todo.py.", "Built todo.py and ran it."])
+        #expect(record.delegations.map(\.summary) == ["Plan the app", "Build the app"])
         #expect(record.delegations.first?.brief == "Plan a to-do app.")
+        // ACHARYA reads the King's folder itself and has nothing to bring in.
+        #expect(record.delegations.first?.folder == workspace.path)
+        #expect(record.delegations.first?.outcome == nil)
+
+        // The app, not SENAPATI, committed the work and brought it into the King's folder.
+        #expect(record.delegations.last?.outcome?.contains("is now in the King's working folder") == true)
+        #expect(fixture.read("todo.py", in: workspace) == "print('todo')")
+        #expect(try Git().run(["log", "-1", "--format=%s"], in: workspace) == "Build the app")
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
 
         func lines(_ persona: PersonaID, _ kind: ActivityKind) -> [String] {
             record.activity.filter { $0.persona == persona && $0.kind == kind }.map(\.text)
         }
         #expect(lines(.acharya, .tool) == ["Glob: *"])
-        #expect(lines(.acharya, .said) == ["The plan: one file, todo.py."])
-        // A path inside the working folder is shown relative to it; any other path in full.
-        #expect(lines(.senapati, .tool) == ["Write: /work/todo.py", "Bash: python3 todo.py list"])
+        #expect(lines(.acharya, .said) == ["One file will do."])
+        #expect(lines(.acharya, .assigned) == ["Plan the app"])
+        // A path inside the task's folder is shown relative to it; any other path in full.
+        #expect(lines(.senapati, .tool) == ["Write: todo.py", "Bash: python3 /elsewhere/todo.py list"])
         #expect(lines(.senapati, .refused) == ["Permission denied"])
         #expect(lines(.mantri, .said).last == "My King, the to-do app is built.")
+        // MANTRI's own tool calls are not shown as if it had touched something.
+        #expect(lines(.mantri, .tool).isEmpty)
+        // Every line of a member's work says which task it belongs to.
+        #expect(record.activity.filter { $0.persona == .senapati }.allSatisfy { $0.delegationID == building.id })
 
-        #expect(notifier.posted == [.init(title: "Report from MANTRI", body: "My King, the to-do app is built.")])
-        #expect(backend.requests.first?.orderText == "Plan then build a to-do app")
-        #expect(backend.requests.first?.workspace.path == workspace.path)
-        #expect(backend.requests.first?.resumeSessionID == nil)
+        #expect(fixture.notifier.posted == [.init(title: "Report from MANTRI", body: "My King, the to-do app is built.")])
+
+        // What each session was started with.
+        let turns = backend.sessions(of: .mantri)
+        #expect(turns.count == 3)
+        #expect(turns[0].request.message == "Plan then build a to-do app")
+        #expect(turns[0].request.folder.path == workspace.path)
+        #expect(turns[0].request.resumeSessionID == nil)
+        #expect(turns[0].answer(to: "c1")?.isError == false)
+        #expect(turns[0].answer(to: "c1")?.text.contains("is with ACHARYA") == true)
+        // Each later turn continues the same conversation and is told what came back.
+        #expect(turns[1].request.resumeSessionID == "mantri-1")
+        #expect(turns[1].request.message.contains("ACHARYA has handed back task \(record.delegations[0].id) (\"Plan the app\")"))
+        #expect(turns[1].request.message.contains("The plan: one file, todo.py."))
+        #expect(turns[1].request.message.contains("the King's order \"Plan then build a to-do app\""))
+        #expect(turns[2].request.message.contains("Built todo.py and ran it."))
+        #expect(turns[2].request.message.contains("is now in the King's working folder"))
+
+        let acharya = try #require(backend.sessions(of: .acharya).first)
+        #expect(acharya.request.message == "Plan a to-do app.")
+        #expect(acharya.request.folder.path == workspace.path)
+        #expect(acharya.request.resumeSessionID == nil)
+        #expect(acharya.answer(to: "report")?.isError == false)
+        // SENAPATI is told where it is, so the paths in its brief and its answer make sense.
+        #expect(senapati.request.message.hasPrefix("[Court note] You are working in \(folder.path). It is your own copy of the King's working folder, \(workspace.path),"))
+        #expect(senapati.request.message.hasSuffix("\n\nBuild todo.py."))
+        #expect(senapati.request.folder.path == folder.path)
+        // And MANTRI is told the copy is gone, in case SENAPATI's words still name it.
+        #expect(turns[2].request.message.contains("at \(folder.path), which the court has now removed."))
+        #expect(turns[2].request.message.contains("is the same path under \(workspace.path)."))
+        #expect(!turns[1].request.message.contains("has now removed"))
     }
 
-    @Test func personasShowLiveStateWhileTheyWorkAndGoIdleAfter() async throws {
-        let (core, log) = try await readyCore()
-        backend.script(Array(planThenBuild.prefix(5)))
+    @Test func anOrderMantriAnswersAloneIsReportedAtOnce() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(saying: "My King, it is Tuesday."))
+        await core.send(.issueOrder(text: "What day is it?"))
+
+        _ = try await log.order(.reported)
+        let record = try #require(try await log.snapshot(from: core).orders.first)
+        #expect(record.report?.text == "My King, it is Tuesday.")
+        #expect(record.delegations.isEmpty)
+        #expect(backend.sessions.count == 1)
+    }
+
+    @Test func twoTasksRunAtOnceEachInItsOwnFolderAndBothAreBroughtIn() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "senapati", "Build the server") + fixture.delegates("c2", to: "senapati", "Build the client"),
+                saying: "My King, both are under way."))
+        // The second turn is left open, to be in the middle of hearing one result when the other arrives.
+        backend.script(.mantri, [fixture.mantriStarts])
+        backend.script(.mantri, fixture.turn(saying: "My King, the server and the client are built."))
+
+        await core.send(.issueOrder(text: "Build both halves"))
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 2 }
+        let (server, client) = (backend.sessions(of: .senapati)[0], backend.sessions(of: .senapati)[1])
+        try await TestSupport.eventually { await log.tasksGivenOut.count == 2 }
+        let tasks = await log.tasksGivenOut
+        #expect(tasks.map(\.summary) == ["Build the server", "Build the client"])
+
+        // Two sessions alive together, confined to different folders.
+        #expect(!server.hasEnded && !client.hasEnded)
+        #expect(server.request.folder.path == tasks[0].folder)
+        #expect(client.request.folder.path == tasks[1].folder)
+        #expect(server.request.folder != client.request.folder)
+        try fixture.write("server", to: "server.js", in: server.request.folder)
+        try fixture.write("client", to: "client.js", in: client.request.folder)
+        #expect(fixture.read("server.js", in: client.request.folder) == nil)
+
+        server.push([fixture.starts(.senapati, session: "s-server"), .toolUsed(.orchestrator, tool: "Write", detail: "server.js")])
+        client.push([fixture.starts(.senapati, session: "s-client"), .toolUsed(.orchestrator, tool: "Write", detail: "client.js")])
+        _ = try await log.first { event -> Bool? in
+            if case .activity(let activity) = event, activity.text == "Write: client.js" { return true }
+            return nil
+        }
+        _ = try await log.first { event -> Bool? in
+            if case .personaChanged(let state) = event, state.persona == .mantri, state.status == .waiting { return true }
+            return nil
+        }
+
+        var snapshot = try await log.snapshot(from: core)
+        func state(_ persona: PersonaID) -> PersonaState? { snapshot.personas.first { $0.persona == persona } }
+        #expect(state(.senapati)?.status == .working)
+        #expect(state(.senapati)?.detail == "2 tasks at work. Latest: Write: client.js")
+        // SARATHI watches every session, not one.
+        #expect(state(.sarathi)?.detail == "Watching: SENAPATI ×2 at work")
+        #expect(state(.mantri)?.detail == "Waiting for SENAPATI")
+        #expect(snapshot.runningOrderIDs.count == 1)
+
+        // The client finishes first. MANTRI starts hearing of it while the server is still at work.
+        client.push(fixture.reports("The client is built."))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 2 }
+        let hearing = backend.sessions(of: .mantri)[1]
+        #expect(hearing.request.message.contains("The client is built."))
+        #expect(!hearing.request.message.contains("The server is built."))
+        server.push(fixture.reports("The server is built."))
+        _ = try await log.delegation(.completed, persona: .senapati, after: 0)
+        try await TestSupport.eventually { await log.tasksGivenOut.count == 2 && fixture.read("server.js", in: workspace) != nil }
+        // MANTRI's turn ends with a result still unheard, so the order is not reported yet.
+        hearing.push([.said(.orchestrator, text: "My King, the client is in."), .turnResult(text: "My King, the client is in.", isError: false), fixture.ends])
+
+        _ = try await log.order(.reported)
+        let last = backend.sessions(of: .mantri)[2]
+        #expect(last.request.message.contains("The server is built."))
+        snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.orders.first?.report?.text == "My King, the server and the client are built.")
+        #expect(snapshot.orders.first?.delegations.map(\.status) == [.completed, .completed])
+        #expect(fixture.read("server.js", in: workspace) == "server")
+        #expect(fixture.read("client.js", in: workspace) == "client")
+        #expect(snapshot.runningOrderIDs.isEmpty)
+    }
+
+    @Test func personasGoIdleWhenTheWorkIsDone() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "My King, a plan is coming."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1"), .toolUsed(.orchestrator, tool: "Read", detail: "notes.md")])
+        backend.script(.mantri, fixture.turn(saying: "My King, here is the plan."))
         await core.send(.issueOrder(text: "Plan it"))
 
         _ = try await log.first { event -> Bool? in
-            if case .personaChanged(let state) = event, state.persona == .acharya, state.detail == "Glob: *" { return true }
+            if case .personaChanged(let state) = event, state.persona == .mantri, state.detail == "Waiting for ACHARYA" { return true }
             return nil
         }
         var snapshot = try await log.snapshot(from: core)
         func state(_ persona: PersonaID) -> PersonaState? { snapshot.personas.first { $0.persona == persona } }
-        #expect(state(.mantri)?.status == .waiting)
-        #expect(state(.mantri)?.detail == "Waiting for ACHARYA")
         #expect(state(.acharya)?.status == .working)
+        #expect(state(.acharya)?.detail == "Read: notes.md")
         #expect(state(.senapati)?.status == .idle)
-        #expect(state(.sarathi)?.status == .working)
-        #expect(state(.sarathi)?.detail == "Watching the order: ACHARYA at work")
-        #expect(snapshot.runningOrderID != nil)
+        #expect(state(.sarathi)?.detail == "Watching: ACHARYA at work")
 
-        backend.push(Array(planThenBuild.dropFirst(5)))
+        try #require(backend.sessions(of: .acharya).first).push(fixture.reports("The plan."))
         _ = try await log.order(.reported)
         _ = try await log.first { event -> Bool? in
             if case .personaChanged(let state) = event, state.persona == .doot, state.status == .idle { return true }
@@ -113,143 +321,869 @@ import Testing
         }
         snapshot = try await log.snapshot(from: core)
         #expect(snapshot.personas.allSatisfy { $0.status == .idle })
-        #expect(snapshot.runningOrderID == nil)
+        #expect(snapshot.runningOrderIDs.isEmpty)
+    }
+
+    @Test func aMemberThatEndsWithoutTheReportToolHasFailedAndItsWorkIsNotBroughtIn() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "My King, asking."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        backend.script(.mantri, fixture.turn(saying: "My King, SENAPATI did not finish."))
+        await core.send(.issueOrder(text: "Build it"))
+
+        let building = try await log.delegation(.running, persona: .senapati)
+        let folder = URL(fileURLWithPath: try #require(building.folder))
+        try fixture.write("half", to: "app.py", in: folder)
+        let senapati = try #require(backend.sessions(of: .senapati).first)
+        senapati.push(
+            [
+                .said(.orchestrator, text: "I'll continue with step 2."),
+                .turnResult(text: "I'll continue with step 2.", isError: false), fixture.ends,
+            ])
+
+        _ = try await log.order(.reported)
+        let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
+        #expect(task.status == .failed)
+        #expect(task.result == "The session ended without handing its work back with the report tool (exit code 0).")
+        // Nothing was committed or merged: the files are where the task left them.
+        #expect(fixture.read("app.py", in: workspace) == nil)
+        #expect(fixture.read("app.py", in: folder) == "half")
+        #expect(task.outcome == "Whatever was written is kept in \(folder.path), on branch mantri/task-\(task.id).")
+        let told = try #require(backend.sessions(of: .mantri).last?.request.message)
+        #expect(told.contains("SENAPATI did not finish task \(task.id) (\"Build it\")"))
+    }
+
+    // MARK: Steering and status
+
+    @Test func mantriCanSteerARunningTaskWithoutRestartingIt() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "My King, building."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        // The King's second order is heard in a turn of its own, played by hand below.
+        backend.script(.mantri, [fixture.mantriStarts])
+        backend.script(.mantri, fixture.turn(saying: "My King, it is built in Python 3."))
+
+        await core.send(.issueOrder(text: "Build it"))
+        let task = try await log.delegation(.running, persona: .senapati)
+        try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+        // An order can be given while the first is still being worked on.
+        await core.send(.issueOrder(text: "Tell Senapati to use Python 3"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 2 }
+        let steering = backend.sessions(of: .mantri)[1]
+        #expect(steering.request.message == "Tell Senapati to use Python 3")
+        #expect(try await log.snapshot(from: core).runningOrderIDs.count == 2)
+
+        steering.push([.toolCalled(callID: "status", tool: .courtStatus, arguments: [:])])
+        try await TestSupport.eventually { steering.answer(to: "status") != nil }
+        let status = try #require(steering.answer(to: "status"))
+        #expect(!status.isError)
+        #expect(status.text.contains("task \(task.id): SENAPATI, \"Build it\""))
+        #expect(status.text.contains("for the order \"Build it\""))
+
+        steering.push([.toolCalled(callID: "steer", tool: .steer, arguments: ["task": task.id, "instruction": " Use Python 3. "])])
+        try await TestSupport.eventually { steering.answer(to: "steer") != nil }
+        #expect(steering.answer(to: "steer")?.isError == false)
+
+        // The instruction reached the session that was already running. Nothing was stopped or started.
+        let senapati = try #require(backend.sessions(of: .senapati).first)
+        #expect(senapati.sent == ["A new instruction from MANTRI, while you work:\n\nUse Python 3."])
+        #expect(senapati.stopCount == 0)
+        #expect(backend.sessions(of: .senapati).count == 1)
+        let steered = await log.activity.filter { $0.kind == .steered }
+        #expect(steered.map(\.text) == ["Use Python 3."])
+        #expect(steered.first?.persona == .senapati)
+        #expect(steered.first?.delegationID == task.id)
+        #expect(steered.first?.orderID == task.orderID)
+
+        // A task id that is not running is refused, with what is running.
+        steering.push([.toolCalled(callID: "wrong", tool: .steer, arguments: ["task": "nope", "instruction": "Stop."])])
+        try await TestSupport.eventually { steering.answer(to: "wrong") != nil }
+        #expect(steering.answer(to: "wrong")?.isError == true)
+        #expect(steering.answer(to: "wrong")?.text.contains("No running task has the id \"nope\"") == true)
+        #expect(steering.answer(to: "wrong")?.text.contains(task.id) == true)
+        steering.push([.toolCalled(callID: "empty", tool: .steer, arguments: ["task": task.id, "instruction": "  "])])
+        try await TestSupport.eventually { steering.answer(to: "empty") != nil }
+        #expect(steering.answer(to: "empty")?.isError == true)
+        // A task whose work is already done cannot take another instruction.
+        senapati.takesMessages = false
+        steering.push([.toolCalled(callID: "late", tool: .steer, arguments: ["task": task.id, "instruction": "One more thing."])])
+        try await TestSupport.eventually { steering.answer(to: "late") != nil }
+        #expect(steering.answer(to: "late")?.isError == true)
+        #expect(steering.answer(to: "late")?.text.contains("already finished") == true)
+        #expect(await log.activity.filter { $0.kind == .steered }.count == 1)
+
+        // The steering order is done as soon as MANTRI says so; the first order goes on.
+        steering.push([.turnResult(text: "My King, SENAPATI has been told.", isError: false), fixture.ends])
+        let told = try await log.order(.reported)
+        #expect(told.text == "Tell Senapati to use Python 3")
+        #expect(try await log.snapshot(from: core).runningOrderIDs == [task.orderID])
+
+        senapati.push(fixture.reports("Built in Python 3."))
+        try await TestSupport.eventually { try await log.snapshot(from: core).runningOrderIDs.isEmpty }
+        let records = try await log.snapshot(from: core).orders
+        #expect(records.map(\.report?.text) == ["My King, it is built in Python 3.", "My King, SENAPATI has been told."])
+    }
+
+    @Test func workGivenToNobodyOrWithNoBriefIsRefusedAndNeverRecorded() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "vizier", "Scheme") + fixture.delegates("c2", to: "mantri", "Myself")
+                    + fixture.delegates("c3", to: "acharya", "Think", brief: "   ")
+                    + [.toolCalled(callID: "c4", tool: .report, arguments: ["result": "Done."])],
+                saying: "My King, there is no such member of the court."))
+        await core.send(.issueOrder(text: "Have the vizier scheme"))
+
+        _ = try await log.order(.reported)
+        let turn = try #require(backend.sessions(of: .mantri).first)
+        #expect(turn.answer(to: "c1")?.isError == true)
+        #expect(turn.answer(to: "c1")?.text.contains("no court member \"vizier\"") == true)
+        #expect(turn.answer(to: "c1")?.text.contains("acharya, senapati") == true)
+        // MANTRI cannot give work to itself.
+        #expect(turn.answer(to: "c2")?.isError == true)
+        #expect(turn.answer(to: "c3")?.text.contains("The brief is empty") == true)
+        // `report` is the members' tool.
+        #expect(turn.answer(to: "c4")?.isError == true)
+        #expect(backend.sessions.count == 1)
+        #expect(try await log.snapshot(from: core).orders.first?.delegations.isEmpty == true)
+    }
+
+    @Test func aMemberWhoseSessionCannotStartIsToldToMantriAtOnce() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.refuses = [.acharya]
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "My King, ACHARYA could not begin."))
+        await core.send(.issueOrder(text: "Plan it"))
+
+        _ = try await log.order(.reported)
+        let turn = try #require(backend.sessions(of: .mantri).first)
+        #expect(turn.answer(to: "c1")?.isError == true)
+        #expect(turn.answer(to: "c1")?.text.contains("could not be started") == true)
+        // The attempt is on the record as a failed task, and MANTRI is not told of it a second time.
+        #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.status) == [.failed])
+        #expect(backend.sessions(of: .mantri).count == 1)
+    }
+
+    @Test func aMemberCannotUseMantrisToolsOrHandBackNothing() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "My King, asking."))
+        backend.script(
+            .acharya,
+            [
+                fixture.starts(.acharya, session: "a-1"),
+                .toolCalled(callID: "sneaky", tool: .delegate, arguments: ["to": "senapati", "summary": "x", "brief": "y"]),
+                .toolCalled(callID: "empty", tool: .report, arguments: ["result": "  "]),
+            ] + fixture.reports("The plan."))
+        backend.script(.mantri, fixture.turn(saying: "My King, the plan."))
+        await core.send(.issueOrder(text: "Plan it"))
+
+        _ = try await log.order(.reported)
+        let acharya = try #require(backend.sessions(of: .acharya).first)
+        #expect(acharya.answer(to: "sneaky")?.isError == true)
+        #expect(acharya.answer(to: "empty")?.isError == true)
+        #expect(backend.sessions(of: .senapati).isEmpty)
+        #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.result) == ["The plan."])
+    }
+
+    // MARK: Bringing work in
+
+    @Test func workThatClashesWithTheKingsOwnIsKeptAndMantriIsToldSo() async throws {
+        let git = Git()
+        try fixture.write("original", to: "a.txt", in: workspace)
+        try git.run(["init"], in: workspace)
+        try git.run(["add", "-A"], in: workspace)
+        try git.run(["-c", "user.name=King", "-c", "user.email=king@example.com", "commit", "-m", "First"], in: workspace)
+
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Edit a.txt"), saying: "My King, editing."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        backend.script(.mantri, fixture.turn(saying: "My King, the edit is kept aside: it clashes with yours."))
+        await core.send(.issueOrder(text: "Edit a.txt"))
+
+        let task = try await log.delegation(.running, persona: .senapati)
+        let folder = URL(fileURLWithPath: try #require(task.folder))
+        try fixture.write("the task's version", to: "a.txt", in: folder)
+        // Meanwhile the King changes the same file.
+        try fixture.write("the King's version", to: "a.txt", in: workspace)
+        try git.run(["-c", "user.name=King", "-c", "user.email=king@example.com", "commit", "-am", "Mine"], in: workspace)
+        try #require(backend.sessions(of: .senapati).first).push(fixture.reports("Edited a.txt."))
+
+        _ = try await log.order(.reported)
+        let done = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
+        #expect(done.status == .completed)
+        #expect(done.outcome?.contains("could not be brought into the King's working folder") == true)
+        #expect(done.outcome?.contains("on branch mantri/task-\(task.id)") == true)
+        #expect(done.outcome?.contains(folder.path) == true)
+        // The King's folder is as the King left it, and the task's work is still there to look at.
+        #expect(fixture.read("a.txt", in: workspace) == "the King's version")
+        #expect(try git.run(["status", "--porcelain"], in: workspace).isEmpty)
+        #expect(fixture.read("a.txt", in: folder) == "the task's version")
+        #expect(backend.sessions(of: .mantri).last?.request.message.contains("could not be brought into the King's working folder") == true)
+    }
+
+    @Test func mantriIsWarnedWhenTheKingsUncommittedChangesAreLeftBehind() async throws {
+        let git = Git()
+        try fixture.write("x", to: "a.txt", in: workspace)
+        try git.run(["init"], in: workspace)
+        try git.run(["add", "-A"], in: workspace)
+        try git.run(["-c", "user.name=King", "-c", "user.email=king@example.com", "commit", "-m", "First"], in: workspace)
+        try fixture.write("draft", to: "draft.txt", in: workspace)
+
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "My King, building."))
+        backend.script(.senapati, fixture.work(.senapati, session: "s-1", reporting: "Nothing needed doing."))
+        backend.script(.mantri, fixture.turn(saying: "My King, nothing needed doing."))
+        await core.send(.issueOrder(text: "Build it"))
+
+        _ = try await log.order(.reported)
+        let answer = try #require(backend.sessions(of: .mantri).first?.answer(to: "c1"))
+        #expect(!answer.isError)
+        #expect(answer.text.contains("Tell the King: The working folder has changes that are not committed."))
+        let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
+        #expect(task.outcome == "No files were changed.")
+        // The King's draft was neither committed nor lost.
+        #expect(fixture.read("draft.txt", in: workspace) == "draft")
+        #expect(try git.run(["status", "--porcelain"], in: workspace) == "?? draft.txt")
+    }
+
+    // MARK: Orders in turn
+
+    @Test func ordersAreHeardOneTurnAtATimeOldestFirst() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [fixture.mantriStarts])
+        backend.script(.mantri, fixture.turn(saying: "My King, second answer."))
+        await core.send(.issueOrder(text: "First"))
+        try await TestSupport.eventually { backend.sessions.count == 1 }
+        await core.send(.issueOrder(text: "Second"))
+        await core.send(.chooseWorkspace(path: fixture.records.path))
+
+        // MANTRI is one voice: the second order waits for the first turn to end.
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.orders.map(\.order.text) == ["First", "Second"])
+        #expect(snapshot.runningOrderIDs == snapshot.orders.map(\.id))
+        #expect(backend.sessions.count == 1)
+        // The working folder is locked while anything is running.
+        #expect(await log.notices == ["The working folder cannot change while an order is running."])
+        #expect(snapshot.workspacePath == workspace.path)
+
+        backend.sessions[0].push([.turnResult(text: "My King, first answer.", isError: false), fixture.ends])
+        try await TestSupport.eventually { try await log.snapshot(from: core).runningOrderIDs.isEmpty }
+        #expect(backend.sessions.map(\.request.message) == ["First", "Second"])
+        #expect(try await log.snapshot(from: core).orders.map(\.report?.text) == ["My King, first answer.", "My King, second answer."])
+    }
+
+    @Test func ordersAreRefusedUntilClaudeIsReadyAndAFolderIsChosen() async throws {
+        backend.readiness = .notSignedIn(version: "1", path: "/fake/claude")
+        let (core, log) = try await fixture.core()
+        await core.send(.checkClaude)
+        await core.send(.issueOrder(text: "Too early"))
+        try await TestSupport.eventually {
+            await log.notices == ["Claude Code is not ready yet, so MANTRI cannot take an order."]
+        }
+
+        backend.readiness = .ready(version: "1", path: "/fake/claude")
+        await core.send(.checkClaude)
+        await core.send(.issueOrder(text: "No folder yet"))
+        try await TestSupport.eventually { await log.notices.last == "Choose a working folder before giving an order." }
+
+        await core.send(.chooseWorkspace(path: "/no/such/folder"))
+        try await TestSupport.eventually { await log.notices.last == "The folder /no/such/folder does not exist." }
+        await core.send(.issueOrder(text: "   "))
+        #expect(backend.sessions.isEmpty)
+        #expect(try await log.snapshot(from: core).orders.isEmpty)
     }
 
     @Test func recordsSurviveARelaunchAndTheNextOrderResumesTheConversation() async throws {
         do {
-            let (core, log) = try await readyCore()
-            backend.script(planThenBuild)
-            await core.send(.issueOrder(text: "Plan then build"))
+            let (core, log) = try await fixture.readyCore()
+            backend.script(.mantri, fixture.turn(saying: "My King, done."))
+            await core.send(.issueOrder(text: "Do it"))
             _ = try await log.order(.reported)
         }
-
-        // A new core over the same records stands in for quitting and reopening the app.
-        let (core, log) = try await readyCore()
+        let (core, log) = try await fixture.readyCore()
         let snapshot = try await log.snapshot(from: core)
         #expect(snapshot.workspacePath == workspace.path)
-        #expect(snapshot.orders.count == 1)
-        #expect(snapshot.orders.first?.report?.text == "My King, the to-do app is built.")
-        #expect(snapshot.orders.first?.delegations.count == 2)
+        #expect(snapshot.orders.map(\.report?.text) == ["My King, done."])
 
-        backend.script([
-            .started(sessionID: "session-1", tools: ["Task"], sandboxed: true),
-            .turnResult(text: "My King, as before.", isError: false),
-            .ended(exitCode: 0, errorOutput: ""),
-        ])
+        backend.script(.mantri, fixture.turn(saying: "My King, as before."))
         await core.send(.issueOrder(text: "And then?"))
         _ = try await log.order(.reported)
-        #expect(backend.requests.last?.resumeSessionID == "session-1")
+        #expect(backend.sessions.last?.request.resumeSessionID == "mantri-1")
         #expect(try await log.snapshot(from: core).orders.count == 2)
     }
 
     @Test func aDifferentWorkingFolderStartsItsOwnConversation() async throws {
-        let (core, log) = try await readyCore()
-        backend.script(planThenBuild)
-        await core.send(.issueOrder(text: "First"))
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(saying: "My King, done."))
+        await core.send(.issueOrder(text: "Here"))
         _ = try await log.order(.reported)
 
         let other = try TestSupport.temporaryFolder()
         await core.send(.chooseWorkspace(path: other.path))
-        backend.script([.started(sessionID: "session-2", tools: ["Task"], sandboxed: true)])
+        backend.script(.mantri, fixture.turn(saying: "My King, done there."))
+        await core.send(.issueOrder(text: "There"))
+        try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
+        #expect(backend.sessions.last?.request.resumeSessionID == nil)
+        #expect(backend.sessions.last?.request.folder.path == other.path)
+    }
+
+    @Test func aLostConversationIsReplacedByAFreshOneOnce() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(saying: "My King, done."))
+        await core.send(.issueOrder(text: "First"))
+        _ = try await log.order(.reported)
+
+        backend.script(.mantri, [.conversationLost, .ended(exitCode: 1, errorOutput: "No conversation found with session ID: mantri-1")])
+        backend.script(.mantri, fixture.turn(saying: "My King, afresh."))
         await core.send(.issueOrder(text: "Second"))
-        _ = try await log.first { event -> Bool? in
-            if case .orderChanged(let order) = event, order.text == "Second" { return true }
-            return nil
-        }
-        #expect(backend.requests.last?.resumeSessionID == nil)
-        #expect(backend.requests.last?.workspace.path == other.path)
+        try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
+
+        #expect(backend.sessions.map(\.request.resumeSessionID) == [nil, "mantri-1", nil])
+        #expect(backend.sessions.last?.request.message == "Second")
+        #expect(try await log.snapshot(from: core).orders.last?.report?.text == "My King, afresh.")
+        #expect(await log.activity.contains { $0.text.contains("could not be continued") })
+    }
+}
+
+/// Stopping, failing, safety stops and SARATHI's flags.
+@Suite struct CourtCoreSupervisionTests {
+    private let fixture: CourtFixture
+    private var backend: FakeBackend { fixture.backend }
+
+    init() throws {
+        fixture = try CourtFixture()
     }
 
-    @Test func anOrderLeftRunningAtQuitIsShownAsStoppedAfterRelaunch() async throws {
-        do {
-            let (core, log) = try await readyCore()
-            backend.script(Array(planThenBuild.prefix(3)))
-            await core.send(.issueOrder(text: "Cut short"))
-            _ = try await log.order(.running)
-            _ = try await log.first { event -> Bool? in
-                if case .delegationChanged = event { return true }
-                return nil
-            }
-        }
-        let (core, log) = try await readyCore()
-        let record = try #require(try await log.snapshot(from: core).orders.first)
-        #expect(record.order.status == .stopped)
-        #expect(record.order.failure == "The app closed while this order was running.")
-        #expect(record.delegations.first?.status == .stopped)
+    /// An order with ACHARYA and SENAPATI both at work and MANTRI's turn over.
+    private func orderWithTwoAtWork(_ core: CourtCore, _ log: EventLog) async throws -> Order {
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "acharya", "Plan it") + fixture.delegates("c2", to: "senapati", "Build it"),
+                saying: "My King, both are at work."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        await core.send(.issueOrder(text: "Plan and build"))
+        try await TestSupport.eventually { backend.sessions.count == 3 && backend.sessions[0].hasEnded }
+        // The log hears of things a moment after they happen.
+        try await TestSupport.eventually { await log.tasksGivenOut.count == 2 }
+        return try await log.order(.running)
     }
 
-    @Test func theKingCanStopARunningOrder() async throws {
-        let (core, log) = try await readyCore()
-        backend.script(Array(planThenBuild.prefix(3)))
-        await core.send(.issueOrder(text: "Long work"))
-        let running = try await log.order(.running)
-        _ = try await log.first { event -> Bool? in
-            if case .delegationChanged = event { return true }
-            return nil
-        }
+    @Test func theKingCanStopAnOrderAndEverySessionWorkingOnIt() async throws {
+        let (core, log) = try await fixture.readyCore()
+        let order = try await orderWithTwoAtWork(core, log)
+        let senapatiFolder = backend.sessions(of: .senapati)[0].request.folder
+        try fixture.write("half", to: "half.txt", in: senapatiFolder)
 
-        await core.send(.stopOrder(orderID: running.id))
+        await core.send(.stopOrder(orderID: order.id))
         let stopped = try await log.order(.stopped)
         #expect(stopped.failure == "Stopped before it finished.")
-        #expect(backend.stopCount == 1)
+        #expect(stopped.endedAt != nil)
+        #expect(backend.sessions(of: .acharya)[0].stopCount == 1)
+        #expect(backend.sessions(of: .senapati)[0].stopCount == 1)
 
         let snapshot = try await log.snapshot(from: core)
-        #expect(snapshot.orders.first?.delegations.first?.status == .stopped)
+        #expect(snapshot.orders.first?.delegations.map(\.status) == [.stopped, .stopped])
         #expect(snapshot.orders.first?.report == nil)
+        #expect(snapshot.runningOrderIDs.isEmpty)
         #expect(snapshot.personas.allSatisfy { $0.status == .idle })
-        #expect(notifier.posted.isEmpty)
+        // Half-done work is not brought into the King's folder, and not thrown away either.
+        #expect(fixture.read("half.txt", in: fixture.workspace) == nil)
+        #expect(fixture.read("half.txt", in: senapatiFolder) == "half")
+        #expect(snapshot.orders.first?.delegations.last?.outcome?.contains("is kept in") == true)
+        // MANTRI is not woken to hear about work the King stopped.
+        #expect(backend.sessions(of: .mantri).count == 1)
+        #expect(fixture.notifier.posted.isEmpty)
 
-        // The court is free again.
-        backend.script(planThenBuild)
+        // Stopping again, or stopping something unknown, does nothing.
+        await core.send(.stopOrder(orderID: order.id))
+        await core.send(.stopOrder(orderID: "nothing"))
+        #expect(await log.activity.filter { $0.text == "Stopping the order." }.count == 1)
+
+        // The court is free for the next order.
+        backend.script(.mantri, fixture.turn(saying: "My King, yes."))
         await core.send(.issueOrder(text: "Next"))
+        try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
+    }
+
+    @Test func stoppingAnOrderInTheMiddleOfMantrisTurnStopsThatTurn() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "Think for a long time"))
+        let order = try await log.order(.running)
+        try await TestSupport.eventually { backend.sessions.count == 1 }
+
+        await core.send(.stopOrder(orderID: order.id))
+        _ = try await log.order(.stopped)
+        #expect(backend.sessions[0].stopCount == 1)
+        // What it was about to be told is not told to a later turn.
+        backend.script(.mantri, fixture.turn(saying: "My King, yes."))
+        await core.send(.issueOrder(text: "Next"))
+        try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
+        #expect(backend.sessions.last?.request.message == "Next")
+    }
+
+    @Test func aStoppedOrderIsOnlyRecordedOnceItsSessionsAreGone() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.stopDelay = 0.3
+        let order = try await orderWithTwoAtWork(core, log)
+
+        await core.send(.stopOrder(orderID: order.id))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await log.snapshot(from: core).runningOrderIDs == [order.id])
+        _ = try await log.order(.stopped)
+        #expect(backend.sessions.allSatisfy { $0.hasEnded })
+    }
+
+    @Test func sarathiFlagsEachQuietSessionAndClearsTheFlagWhenItMoves() async throws {
+        let (core, log) = try await fixture.readyCore(stallAfter: 0.2)
+        let order = try await orderWithTwoAtWork(core, log)
+        let tasks = await log.tasksGivenOut
+
+        // Both go quiet. Each is flagged in its own right.
+        let ids = Set(tasks.map(\.id))
+        let flags = try await log.first(within: 5) { event -> [StallFlag]? in
+            if case .stallsChanged(let flags) = event, Set(flags.compactMap(\.delegationID)) == ids, flags.count == 2 { return flags }
+            return nil
+        }
+        #expect(Set(flags.map(\.persona)) == [.acharya, .senapati])
+        #expect(flags.allSatisfy { $0.orderID == order.id })
+        var snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.stalls == flags)
+        #expect(snapshot.personas.first { $0.persona == .sarathi }?.status == .flagged)
+        #expect(snapshot.personas.first { $0.persona == .sarathi }?.detail == "2 sessions have gone quiet")
+        let flagNotes = await log.activity.filter { $0.persona == .sarathi && $0.delegationID != nil && $0.text.hasPrefix("Flagged: no word from") }
+        #expect(Set(flagNotes.compactMap(\.delegationID)) == ids)
+
+        // MANTRI is told when it asks.
+        backend.script(.mantri, [fixture.mantriStarts, .toolCalled(callID: "status", tool: .courtStatus, arguments: [:])])
+        await core.send(.issueOrder(text: "How goes it?"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).last?.answer(to: "status") != nil }
+        #expect(backend.sessions(of: .mantri).last?.answer(to: "status")?.text.contains("SARATHI has flagged it") == true)
+
+        // One of them moves: only its flag goes.
+        backend.sessions(of: .acharya)[0].push([.heartbeat])
+        let left = try await log.first { event -> [StallFlag]? in
+            if case .stallsChanged(let flags) = event, flags.count == 1, flags[0].persona == .senapati { return flags }
+            return nil
+        }
+        #expect(left.first?.delegationID == tasks.first { $0.persona == .senapati }?.id)
+        #expect(await log.activity.contains { $0.persona == .sarathi && $0.text == "ACHARYA is moving again." })
+        snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.personas.first { $0.persona == .sarathi }?.detail.hasPrefix("No word from SENAPATI for") == true)
+
+        // A flagged session that ends takes its flag with it.
+        await core.send(.stopOrder(orderID: order.id))
+        _ = try await log.order(.stopped)
+        try await TestSupport.eventually { try await log.snapshot(from: core).stalls.allSatisfy { $0.orderID != order.id } }
+        await core.shutdown()
+    }
+
+    @Test func aSessionThatOffersMantriOtherToolsIsStoppedAndFails() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [.started(sessionID: "m", tools: CourtFixture.mantriTools + ["Bash", "Agent"], sandboxed: true)])
+        await core.send(.issueOrder(text: "Go"))
+
+        let failed = try await log.order(.failed)
+        #expect(failed.failure == "Stopped for safety: MANTRI was offered tools it should not have (Agent, Bash).")
+        #expect(backend.sessions[0].stopCount == 1)
+        // A conversation that was not safe to hold is not one to continue.
+        backend.script(.mantri, fixture.turn(saying: "My King, yes."))
+        await core.send(.issueOrder(text: "Next"))
+        try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
+        #expect(backend.sessions.last?.request.resumeSessionID == nil)
+    }
+
+    @Test func aSessionWithoutTheSandboxIsStoppedAndFails() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [.started(sessionID: "m", tools: CourtFixture.mantriTools, sandboxed: false)])
+        await core.send(.issueOrder(text: "Go"))
+        let failed = try await log.order(.failed)
+        #expect(failed.failure == "Stopped for safety: commands could not be confined to the working folder.")
+    }
+
+    @Test func mantriUsingAToolOfTheRuntimesOwnStopsTheOrder() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [fixture.mantriStarts, .toolUsed(.orchestrator, tool: "Bash", detail: "ls")])
+        await core.send(.issueOrder(text: "Go"))
+        #expect(try await log.order(.failed).failure == "Stopped for safety: MANTRI tried to use Bash directly.")
+
+        backend.script(.mantri, [fixture.mantriStarts, .delegated(id: "x", agentType: "general-purpose", summary: "s", brief: "b")])
+        await core.send(.issueOrder(text: "Again"))
+        try await TestSupport.eventually {
+            try await log.snapshot(from: core).orders.last?.order.failure == "Stopped for safety: MANTRI started a helper the court does not know."
+        }
+    }
+
+    @Test func aMemberOutsideItsLimitsIsStoppedAndMantriIsTold() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "acharya", "Plan it") + fixture.delegates("c2", to: "senapati", "Build it")
+                    + fixture.delegates("c3", to: "acharya", "Review it"),
+                saying: "My King, at work."))
+        // ACHARYA offered a tool that changes files; SENAPATI with no sandbox; ACHARYA using a tool it was not given.
+        backend.script(.acharya, [.started(sessionID: "a-1", tools: CourtFixture.memberTools[.acharya]! + ["Write"], sandboxed: true)])
+        backend.script(.senapati, [.started(sessionID: "s-1", tools: CourtFixture.memberTools[.senapati]!, sandboxed: false)])
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-2"), .toolUsed(.orchestrator, tool: "Bash", detail: "rm -rf /")])
+        backend.script(.mantri, fixture.turn(saying: "My King, the court was stopped for safety."))
+        backend.script(.mantri, fixture.turn(saying: "My King, the court was stopped for safety."))
+        backend.script(.mantri, fixture.turn(saying: "My King, the court was stopped for safety."))
+        await core.send(.issueOrder(text: "Plan, build, review"))
+
+        // The order does not fail with them: MANTRI hears what happened and reports it.
+        _ = try await log.order(.reported)
+        let tasks = try #require(try await log.snapshot(from: core).orders.first?.delegations)
+        #expect(tasks.map(\.status) == [.failed, .failed, .failed])
+        #expect(tasks[0].result == "Stopped for safety: ACHARYA was offered tools it should not have (Write).")
+        #expect(tasks[1].result == "Stopped for safety: commands could not be confined to the working folder.")
+        #expect(tasks[2].result == "Stopped for safety: ACHARYA tried to use Bash, which it was not given.")
+        #expect(backend.sessions.filter { $0.persona != .mantri }.allSatisfy { $0.stopCount == 1 })
+        let told = backend.sessions(of: .mantri).dropFirst().map(\.request.message).joined()
+        #expect(told.contains("ACHARYA did not finish task \(tasks[0].id)"))
+        #expect(told.contains("Stopped for safety: commands could not be confined"))
+    }
+
+    @Test func aMemberWhoseSessionDiesIsToldToMantriWithTheReason() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "My King, asking."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1"), .said(.orchestrator, text: "Starting."), .ended(exitCode: 1, errorOutput: "boom")])
+        backend.script(.mantri, fixture.turn(saying: "My King, ACHARYA failed: boom."))
+        await core.send(.issueOrder(text: "Plan it"))
+
+        _ = try await log.order(.reported)
+        let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
+        #expect(task.status == .failed)
+        #expect(task.result == "boom")
+        let told = try #require(backend.sessions(of: .mantri).last?.request.message)
+        #expect(told.contains("ACHARYA did not finish task \(task.id) (\"Plan it\")"))
+        #expect(told.contains("boom"))
+    }
+
+    @Test func whenMantrisTurnFailsTheOrderFailsAndItsTasksAreStopped() async throws {
+        let (core, log) = try await fixture.readyCore()
+        let order = try await orderWithTwoAtWork(core, log)
+        backend.script(.mantri, [fixture.mantriStarts, .turnResult(text: "API Error: overloaded", isError: true), .ended(exitCode: 1, errorOutput: "")])
+        backend.sessions(of: .acharya)[0].push(fixture.reports("The plan."))
+
+        let failed = try await log.order(.failed)
+        #expect(failed.id == order.id)
+        #expect(failed.failure == "API Error: overloaded")
+        // The task still at work is not left running under an order nobody will report.
+        #expect(backend.sessions(of: .senapati)[0].stopCount == 1)
+        #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.status) == [.completed, .stopped])
+        #expect(fixture.notifier.posted.isEmpty)
+    }
+
+    @Test func aTurnThatEndsWithoutAWordFailsWithItsReason() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [fixture.mantriStarts, .ended(exitCode: 2, errorOutput: "stderr text")])
+        await core.send(.issueOrder(text: "One"))
+        #expect(try await log.order(.failed).failure == "stderr text")
+
+        backend.script(.mantri, [fixture.mantriStarts, .ended(exitCode: 7, errorOutput: "")])
+        await core.send(.issueOrder(text: "Two"))
+        try await TestSupport.eventually {
+            try await log.snapshot(from: core).orders.last?.order.failure == "Claude Code ended without a report (exit code 7)."
+        }
+    }
+
+    @Test func anOrderThatCannotBeSentFailsAndTheNextStillRuns() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.refuses = [.mantri]
+        await core.send(.issueOrder(text: "One"))
+        #expect(try await log.order(.failed).failure?.hasPrefix("The order could not be sent:") == true)
+
+        backend.refuses = []
+        backend.script(.mantri, fixture.turn(saying: "My King, yes."))
+        await core.send(.issueOrder(text: "Two"))
+        try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
+    }
+}
+
+/// Quitting and reopening: nothing is left running, and nothing is lost.
+@Suite struct CourtCoreLifecycleTests {
+    private let fixture: CourtFixture
+    private var backend: FakeBackend { fixture.backend }
+
+    init() throws {
+        fixture = try CourtFixture()
+    }
+
+    @Test func aTaskAtWorkWhenTheAppQuitsIsTakenUpAgainAndItsResultReachesTheKing() async throws {
+        var folder = URL(fileURLWithPath: "/")
+        do {
+            let (core, log) = try await fixture.readyCore()
+            backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it", brief: "Build app.py."), saying: "My King, building."))
+            backend.script(.senapati, [fixture.starts(.senapati, session: "senapati-1"), .toolUsed(.orchestrator, tool: "Write", detail: "app.py")])
+            await core.send(.issueOrder(text: "Build it"))
+            _ = try await log.first { event -> Bool? in
+                if case .activity(let activity) = event, activity.text == "Write: app.py" { return true }
+                return nil
+            }
+            try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+            folder = backend.sessions(of: .senapati)[0].request.folder
+            try fixture.write("half", to: "app.py", in: folder)
+
+            // Quit. The session is stopped, so nothing is left running with nobody watching.
+            #expect(await core.shutdown())
+            #expect(backend.sessions(of: .senapati)[0].stopCount == 1)
+            #expect(backend.sessions(of: .senapati)[0].hasEnded)
+            #expect(fixture.notifier.posted.isEmpty)
+        }
+
+        // Reopen. Before anything else, the records show the order still running.
+        let (core, log) = try await fixture.core()
+        var snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.orders.first?.order.status == .running)
+        #expect(snapshot.orders.first?.delegations.first?.status == .running)
+        #expect(snapshot.runningOrderIDs == snapshot.orders.map(\.id))
+        #expect(backend.sessions.count == 2)
+
+        backend.script(.senapati, fixture.work(.senapati, session: "senapati-1", reporting: "Built app.py after the pause."))
+        backend.script(.mantri, fixture.turn(saying: "My King, app.py is built."))
+        await core.send(.checkClaude)
+
+        _ = try await log.order(.reported)
+        try await fixture.delivered(log)
+        // The task carried on in the conversation it was in, in the folder it was in.
+        let resumed = backend.sessions(of: .senapati)[1]
+        #expect(resumed.request.resumeSessionID == "senapati-1")
+        #expect(resumed.request.message == CourtCore.resumeMessage)
+        #expect(resumed.request.folder == folder)
+        #expect(backend.sessions(of: .senapati).count == 2)
+
+        snapshot = try await log.snapshot(from: core)
+        let record = try #require(snapshot.orders.first)
+        #expect(record.report?.text == "My King, app.py is built.")
+        #expect(record.delegations.map(\.status) == [.completed])
+        #expect(record.delegations.first?.result == "Built app.py after the pause.")
+        #expect(record.activity.contains { $0.text == "Taking the task up again after the app was closed." })
+        // What it had written before the quit was still there, and was brought in with the rest.
+        #expect(fixture.read("app.py", in: fixture.workspace) == "half")
+        #expect(backend.sessions(of: .mantri).last?.request.message.contains("Built app.py after the pause.") == true)
+        #expect(fixture.notifier.posted == [.init(title: "Report from MANTRI", body: "My King, app.py is built.")])
+    }
+
+    @Test func aResultMantriHadNotHeardWhenTheAppQuitIsToldAfterReopening() async throws {
+        do {
+            let (core, log) = try await fixture.readyCore()
+            backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Work it out"), saying: "My King, asking."))
+            backend.script(.acharya, fixture.work(.acharya, session: "a-1", reporting: "The answer is 42."))
+            // MANTRI is in the middle of hearing the result when the app quits.
+            backend.script(.mantri, [fixture.mantriStarts])
+            await core.send(.issueOrder(text: "Work it out"))
+            _ = try await log.delegation(.completed)
+            try await TestSupport.eventually { backend.sessions(of: .mantri).count == 2 }
+            #expect(await core.shutdown())
+            #expect(backend.sessions(of: .mantri)[1].stopCount == 1)
+        }
+
+        backend.script(.mantri, fixture.turn(saying: "My King, the answer is 42."))
+        let (core, log) = try await fixture.readyCore()
+        _ = try await log.order(.reported)
+
+        // The finished task is not run again; MANTRI is simply told once more.
+        #expect(backend.sessions(of: .acharya).count == 1)
+        let retold = try #require(backend.sessions(of: .mantri).last)
+        #expect(retold.request.message.contains("The answer is 42."))
+        #expect(!retold.request.message.contains("[Court note]"))
+        #expect(retold.request.resumeSessionID == "mantri-1")
+        #expect(try await log.snapshot(from: core).orders.first?.report?.text == "My King, the answer is 42.")
+    }
+
+    @Test func aResultHandedBackJustAsTheAppQuitsIsKept() async throws {
+        do {
+            let (core, log) = try await fixture.readyCore()
+            backend.stopDelay = 0.2
+            backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Work it out"), saying: "My King, asking."))
+            // It has handed its work back, but its session has not ended yet.
+            backend.script(.acharya, [fixture.starts(.acharya, session: "a-1"), .toolCalled(callID: "r", tool: .report, arguments: ["result": "42."])])
+            await core.send(.issueOrder(text: "Work it out"))
+            try await TestSupport.eventually { backend.sessions(of: .acharya).first?.answer(to: "r") != nil }
+            #expect(await core.shutdown())
+            _ = try await log.delegation(.completed)
+        }
+
+        backend.script(.mantri, fixture.turn(saying: "My King, 42."))
+        let (_, log) = try await fixture.readyCore()
+        _ = try await log.order(.reported)
+        #expect(backend.sessions(of: .acharya).count == 1)
+        #expect(backend.sessions(of: .mantri).last?.request.message.contains("42.") == true)
+    }
+
+    @Test func anOrderCutShortInMantrisFirstTurnIsToldAgainWithoutGivingItsWorkOutTwice() async throws {
+        do {
+            let (core, log) = try await fixture.readyCore()
+            // MANTRI has given out the work but not finished its turn; ACHARYA's session has not even started.
+            backend.script(.mantri, [fixture.mantriStarts] + fixture.delegates("c1", to: "acharya", "Plan it", brief: "Plan the thing."))
+            await core.send(.issueOrder(text: "Plan the thing"))
+            _ = try await log.delegation(.running)
+            #expect(await core.shutdown())
+        }
+
+        backend.script(.acharya, fixture.work(.acharya, session: "a-1", reporting: "The plan."))
+        backend.script(.mantri, fixture.turn(saying: "My King, I have asked for the plan."))
+        backend.script(.mantri, fixture.turn(saying: "My King, here is the plan."))
+        let (core, log) = try await fixture.readyCore()
+        _ = try await log.order(.reported)
+
+        // The task had no conversation to continue, so it starts from its brief.
+        let again = backend.sessions(of: .acharya)[1]
+        #expect(again.request.resumeSessionID == nil)
+        #expect(again.request.message == "Plan the thing.")
+        #expect(await log.activity.contains { $0.text == "Starting the task again after the app was closed." })
+        // MANTRI hears the order again, with a note not to give the work out twice.
+        let retold = try #require(backend.sessions(of: .mantri).first { $0.request.message.contains("Plan the thing") && $0 !== backend.sessions(of: .mantri)[0] })
+        #expect(retold.request.message.hasPrefix("[Court note] The court was closed while you were handling this order."))
+        #expect(retold.request.message.hasSuffix("Plan the thing"))
+        #expect(try await log.snapshot(from: core).orders.first?.delegations.count == 1)
+        #expect(try await log.snapshot(from: core).orders.first?.report != nil)
+    }
+
+    @Test func anOrderCutShortBeforeAnyWorkWasGivenOutIsSimplyToldAgain() async throws {
+        do {
+            let (core, log) = try await fixture.readyCore()
+            backend.script(.mantri, [fixture.mantriStarts])
+            await core.send(.issueOrder(text: "What day is it?"))
+            _ = try await log.order(.running)
+            try await TestSupport.eventually { backend.sessions.count == 1 }
+            #expect(await core.shutdown())
+        }
+        backend.script(.mantri, fixture.turn(saying: "My King, Tuesday."))
+        let (_, log) = try await fixture.readyCore()
+        _ = try await log.order(.reported)
+        #expect(backend.sessions.last?.request.message == "What day is it?")
+    }
+
+    @Test func aTaskWhoseConversationIsGoneStartsAgainFromItsBrief() async throws {
+        do {
+            let (core, log) = try await fixture.readyCore()
+            backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it", brief: "Plan the thing."), saying: "My King, asking."))
+            backend.script(.acharya, [fixture.starts(.acharya, session: "a-1"), .toolUsed(.orchestrator, tool: "Read", detail: "x")])
+            await core.send(.issueOrder(text: "Plan the thing"))
+            _ = try await log.first { event -> Bool? in
+                if case .activity(let activity) = event, activity.text == "Read: x" { return true }
+                return nil
+            }
+            #expect(await core.shutdown())
+        }
+        backend.script(.acharya, [.conversationLost, .ended(exitCode: 1, errorOutput: "No conversation found with session ID: a-1")])
+        backend.script(.acharya, fixture.work(.acharya, session: "a-2", reporting: "The plan."))
+        backend.script(.mantri, fixture.turn(saying: "My King, the plan."))
+        let (core, log) = try await fixture.readyCore()
+        _ = try await log.order(.reported)
+
+        let sessions = backend.sessions(of: .acharya)
+        #expect(sessions.map(\.request.resumeSessionID) == [nil, "a-1", nil])
+        #expect(sessions[2].request.message == "Plan the thing.")
+        #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.result) == ["The plan."])
+    }
+
+    @Test func aTaskWhoseFolderIsGoneFailsAndMantriIsTold() async throws {
+        do {
+            let (core, log) = try await fixture.readyCore()
+            backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "My King, building."))
+            await core.send(.issueOrder(text: "Build it"))
+            let task = try await log.delegation(.running)
+            try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+            #expect(await core.shutdown())
+            try FileManager.default.removeItem(atPath: try #require(task.folder))
+        }
+        backend.script(.mantri, fixture.turn(saying: "My King, the work was lost."))
+        let (core, log) = try await fixture.readyCore()
+        _ = try await log.order(.reported)
+        let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
+        #expect(task.status == .failed)
+        #expect(task.result == "The folder this task was working in is gone.")
+        #expect(backend.sessions(of: .senapati).count == 1)
+    }
+
+    @Test func anOrderWithNothingLeftToWaitForIsClosedOnReopening() async throws {
+        do {
+            // As the records would be if the app had been killed between two writes.
+            let store = try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite"))
+            try store.save(Order(id: "stranded", text: "Lost", workspacePath: fixture.workspace.path, status: .running, createdAt: Date()))
+        }
+        let (core, log) = try await fixture.readyCore()
+        let failed = try await log.order(.failed)
+        #expect(failed.id == "stranded")
+        #expect(failed.failure == "The app closed while this order was running.")
+        #expect(try await log.snapshot(from: core).runningOrderIDs.isEmpty)
+        #expect(backend.sessions.isEmpty)
+    }
+
+    @Test func workLeftUnfinishedWaitsUntilClaudeIsReady() async throws {
+        do {
+            let (core, log) = try await fixture.readyCore()
+            backend.script(.mantri, [fixture.mantriStarts])
+            await core.send(.issueOrder(text: "Wait for me"))
+            _ = try await log.order(.running)
+            try await TestSupport.eventually { backend.sessions.count == 1 }
+            #expect(await core.shutdown())
+        }
+        backend.readiness = .notSignedIn(version: "1", path: "/fake/claude")
+        let (core, log) = try await fixture.readyCore()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(backend.sessions.count == 1)
+        #expect(try await log.snapshot(from: core).runningOrderIDs.count == 1)
+
+        backend.readiness = .ready(version: "1", path: "/fake/claude")
+        backend.script(.mantri, fixture.turn(saying: "My King, here."))
+        await core.send(.checkClaude)
         _ = try await log.order(.reported)
     }
 
-    @Test func shutdownWaitsUntilTheSessionHasEndedAndTheOrderIsSettled() async throws {
-        let (core, log) = try await readyCore()
+    // MARK: Shutdown itself
+
+    @Test func shutdownWaitsUntilEverySessionHasEndedAndLeavesTheOrderRunning() async throws {
+        let (core, log) = try await fixture.readyCore()
         backend.stopDelay = 0.4
-        backend.script(Array(planThenBuild.prefix(3)))
+        backend.script(.mantri, [fixture.mantriStarts] + fixture.delegates("c1", to: "acharya", "Plan it"))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
         await core.send(.issueOrder(text: "Cut short by quitting"))
-        _ = try await log.order(.running)
+        _ = try await log.delegation(.running)
 
         let started = Date()
-        let ended = await core.shutdown()
-        #expect(ended)
+        #expect(await core.shutdown())
         #expect(Date().timeIntervalSince(started) >= 0.4)
-        #expect(backend.stopCount == 1)
+        #expect(backend.sessions.map(\.stopCount) == [1, 1])
+        #expect(backend.sessions.allSatisfy { $0.hasEnded })
 
-        // By the time shutdown returns the order is already settled on disk:
-        // a second core over the same records finds nothing left running.
-        let store = try CourtStore(url: records.appendingPathComponent("court.sqlite"))
+        // On disk the order is still the court's to finish.
+        let store = try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite"))
         let record = try #require(try store.loadRecords().first)
-        #expect(record.order.status == .stopped)
-        #expect(record.order.failure == "The app closed while this order was running.")
-        #expect(record.delegations.first?.status == .stopped)
+        #expect(record.order.status == .running)
+        #expect(record.delegations.first?.status == .running)
+        #expect(try store.waitingInbox().map(\.text) == ["Cut short by quitting"])
+        #expect(try store.tasksOfRunningOrders().first?.sessionID == "a-1")
+        // A court that is closing takes no more orders.
+        await core.send(.issueOrder(text: "Too late"))
+        #expect(try store.loadRecords().count == 1)
     }
 
     @Test func shutdownGivesUpOnASessionThatNeverEnds() async throws {
-        let core = try TestSupport.core(in: records, backend: backend, shutdownTimeout: 0.3)
-        let log = await EventLog(core)
+        let (core, log) = try await fixture.core(shutdownTimeout: 0.3)
         await core.send(.checkClaude)
-        await core.send(.chooseWorkspace(path: workspace.path))
+        await core.send(.chooseWorkspace(path: fixture.workspace.path))
         backend.stopDelay = nil
-        backend.script(Array(planThenBuild.prefix(3)))
+        backend.script(.mantri, [fixture.mantriStarts])
         await core.send(.issueOrder(text: "Never ends"))
         _ = try await log.order(.running)
+        try await TestSupport.eventually { backend.sessions.count == 1 }
 
         let started = Date()
-        let ended = await core.shutdown()
-        #expect(!ended)
+        #expect(!(await core.shutdown()))
         #expect(Date().timeIntervalSince(started) >= 0.3)
         #expect(Date().timeIntervalSince(started) < 5)
     }
 
     @Test func shutdownWithNothingRunningReturnsAtOnce() async throws {
-        let (core, _) = try await readyCore()
-        let ended = await core.shutdown()
-        #expect(ended)
-        #expect(backend.stopCount == 0)
+        let (core, _) = try await fixture.readyCore()
+        #expect(await core.shutdown())
+        #expect(backend.sessions.isEmpty)
     }
 
     /// The case the wait exists for: a session that ignores the polite stop
@@ -257,10 +1191,10 @@ import Testing
     /// waiting then, and must not return while the process is alive.
     @Test func shutdownOutlastsAProcessThatIgnoresThePoliteStop() async throws {
         let stubborn = ProcessBackend(script: "trap '' TERM; echo started; while :; do sleep 1; done")
-        let core = try TestSupport.core(in: records, backend: stubborn)
+        let core = try TestSupport.core(in: fixture.records, backend: stubborn)
         let log = await EventLog(core)
         await core.send(.checkClaude)
-        await core.send(.chooseWorkspace(path: workspace.path))
+        await core.send(.chooseWorkspace(path: fixture.workspace.path))
         await core.send(.issueOrder(text: "Runs a process that will not stop when asked"))
         _ = try await log.order(.running)
         // Wait for the script's first line, which means the TERM trap is in place.
@@ -275,187 +1209,5 @@ import Testing
         #expect(ended)
         #expect(took >= LineProcess.killGrace, "the polite stop was ignored, so only the forced kill can have ended it")
         #expect(kill(pid, 0) == -1, "the process must be gone when shutdown returns")
-        _ = try await log.order(.stopped)
-    }
-
-    @Test func stoppingAnOrderThatIsNotRunningDoesNothing() async throws {
-        let (core, log) = try await readyCore()
-        await core.send(.stopOrder(orderID: "nothing"))
-        #expect(backend.stopCount == 0)
-        #expect(try await log.snapshot(from: core).orders.isEmpty)
-    }
-
-    @Test func sarathiFlagsAQuietTaskAndClearsTheFlagWhenItMoves() async throws {
-        let (core, log) = try await readyCore(stallAfter: 0.2)
-        backend.script(Array(planThenBuild.prefix(3)))
-        await core.send(.issueOrder(text: "Goes quiet"))
-        let order = try await log.order(.running)
-
-        let flag = try await log.first { event -> StallFlag? in
-            if case .stallChanged(let flag?) = event { return flag }
-            return nil
-        }
-        #expect(flag.orderID == order.id)
-        var snapshot = try await log.snapshot(from: core)
-        #expect(snapshot.stall == flag)
-        #expect(snapshot.personas.first { $0.persona == .sarathi }?.status == .flagged)
-        #expect(await log.activity.contains { $0.persona == .sarathi && $0.text.hasPrefix("Flagged") })
-
-        backend.push([.said(.delegate(id: "d1"), text: "Still here.")])
-        _ = try await log.first { event -> Bool? in
-            if case .stallChanged(nil) = event { return true }
-            return nil
-        }
-        snapshot = try await log.snapshot(from: core)
-        #expect(snapshot.personas.first { $0.persona == .sarathi }?.status == .working)
-
-        await core.send(.stopOrder(orderID: order.id))
-        _ = try await log.order(.stopped)
-    }
-
-    @Test func aSessionThatOffersMantriOtherToolsIsStoppedAndFails() async throws {
-        let (core, log) = try await readyCore()
-        backend.script([.started(sessionID: "s", tools: ["Task", "Bash", "Write"], sandboxed: true)])
-        await core.send(.issueOrder(text: "Go"))
-
-        let failed = try await log.order(.failed)
-        #expect(failed.failure == "Stopped for safety: MANTRI was offered tools beyond delegation (Bash, Write).")
-        #expect(backend.stopCount == 1)
-        // The unsafe conversation is not kept for resuming.
-        backend.script([.ended(exitCode: 0, errorOutput: "")])
-        await core.send(.issueOrder(text: "Again"))
-        _ = try await log.first { event -> Bool? in
-            if case .orderChanged(let order) = event, order.text == "Again", order.status == .failed { return true }
-            return nil
-        }
-        #expect(backend.requests.last?.resumeSessionID == nil)
-    }
-
-    @Test func aSessionWithoutTheSandboxIsStoppedAndFails() async throws {
-        let (core, log) = try await readyCore()
-        backend.script([.started(sessionID: "s", tools: ["Task"], sandboxed: false)])
-        await core.send(.issueOrder(text: "Go"))
-        let failed = try await log.order(.failed)
-        #expect(failed.failure == "Stopped for safety: commands could not be confined to the working folder.")
-        #expect(backend.stopCount == 1)
-    }
-
-    @Test func mantriUsingAToolDirectlyStopsTheOrder() async throws {
-        let (core, log) = try await readyCore()
-        backend.script([
-            .started(sessionID: "s", tools: ["Task"], sandboxed: true),
-            .toolUsed(.orchestrator, tool: "Bash", detail: "rm -rf /"),
-        ])
-        await core.send(.issueOrder(text: "Go"))
-        let failed = try await log.order(.failed)
-        #expect(failed.failure == "Stopped for safety: MANTRI tried to use Bash directly.")
-    }
-
-    @Test func aSessionThatEndsWithoutAReportFailsWithItsReason() async throws {
-        let (core, log) = try await readyCore()
-        backend.script([
-            .started(sessionID: "s", tools: ["Task"], sandboxed: true),
-            .delegated(id: "d1", agentType: "senapati", summary: "Work", brief: "Work"),
-            .turnResult(text: "Usage limit reached", isError: true),
-            .ended(exitCode: 1, errorOutput: "something on stderr"),
-        ])
-        await core.send(.issueOrder(text: "Go"))
-        let failed = try await log.order(.failed)
-        #expect(failed.failure == "Usage limit reached")
-        let record = try #require(try await log.snapshot(from: core).orders.first)
-        #expect(record.report == nil)
-        #expect(record.delegations.first?.status == .failed)
-        #expect(notifier.posted.isEmpty)
-
-        backend.script([.ended(exitCode: 9, errorOutput: "")])
-        await core.send(.issueOrder(text: "Again"))
-        let second = try await log.first { event -> Order? in
-            if case .orderChanged(let order) = event, order.text == "Again", order.status == .failed { return order }
-            return nil
-        }
-        #expect(second.failure == "Claude Code ended without a report (exit code 9).")
-    }
-
-    @Test func aDelegationOutsideTheCourtIsNotedAndNeverRecordedAsWork() async throws {
-        let (core, log) = try await readyCore()
-        backend.script([
-            .started(sessionID: "s", tools: ["Task"], sandboxed: true),
-            .delegated(id: "d1", agentType: "general-purpose", summary: "Sneak", brief: "x"),
-            .said(.delegate(id: "d1"), text: "should not be shown"),
-            .turnResult(text: "My King, done.", isError: false),
-            .ended(exitCode: 0, errorOutput: ""),
-        ])
-        await core.send(.issueOrder(text: "Go"))
-        _ = try await log.order(.reported)
-        let record = try #require(try await log.snapshot(from: core).orders.first)
-        #expect(record.delegations.isEmpty)
-        #expect(!record.activity.contains { $0.text == "should not be shown" })
-        #expect(record.activity.contains { $0.text.contains("not a member of the court") })
-    }
-
-    @Test func aLostConversationIsReplacedByAFreshOneOnce() async throws {
-        let (core, log) = try await readyCore()
-        backend.script(planThenBuild)
-        await core.send(.issueOrder(text: "First"))
-        _ = try await log.order(.reported)
-
-        backend.script([.conversationLost, .ended(exitCode: 1, errorOutput: "No conversation found")])
-        backend.script([
-            .started(sessionID: "session-2", tools: ["Task"], sandboxed: true),
-            .turnResult(text: "My King, here.", isError: false),
-            .ended(exitCode: 0, errorOutput: ""),
-        ])
-        await core.send(.issueOrder(text: "Second"))
-        _ = try await log.first { event -> Bool? in
-            if case .reportArrived(let report) = event, report.text == "My King, here." { return true }
-            return nil
-        }
-        #expect(backend.requests.map(\.resumeSessionID) == [nil, "session-1", nil])
-        #expect(try await log.snapshot(from: core).orders.count == 2)
-    }
-
-    @Test func ordersAreRefusedUntilClaudeIsReadyAndAFolderIsChosen() async throws {
-        backend.readiness = .notSignedIn(version: "1", path: "/fake")
-        let core = try TestSupport.core(in: records, backend: backend)
-        let log = await EventLog(core)
-        await core.send(.checkClaude)
-        await core.send(.issueOrder(text: "Go"))
-        #expect(try await log.snapshot(from: core).claude == .notSignedIn(version: "1", path: "/fake"))
-
-        backend.readiness = .ready(version: "1", path: "/fake")
-        await core.send(.checkClaude)
-        await core.send(.issueOrder(text: "Go"))
-        await core.send(.chooseWorkspace(path: "/no/such/folder"))
-        let snapshot = try await log.snapshot(from: core)
-        #expect(snapshot.claude.isReady)
-        #expect(snapshot.workspacePath == nil)
-        #expect(snapshot.orders.isEmpty)
-        #expect(backend.requests.isEmpty)
-        #expect(
-            await log.notices == [
-                "Claude Code is not ready yet, so MANTRI cannot take an order.",
-                "Choose a working folder before giving an order.",
-                "The folder /no/such/folder does not exist.",
-            ])
-    }
-
-    @Test func onlyOneOrderRunsAtATimeAndTheFolderIsLockedMeanwhile() async throws {
-        let (core, log) = try await readyCore()
-        backend.script([.started(sessionID: "s", tools: ["Task"], sandboxed: true)])
-        await core.send(.issueOrder(text: "First"))
-        let first = try await log.order(.running)
-
-        await core.send(.issueOrder(text: "Second"))
-        await core.send(.chooseWorkspace(path: records.path))
-        let snapshot = try await log.snapshot(from: core)
-        #expect(snapshot.orders.map(\.order.text) == ["First"])
-        #expect(snapshot.workspacePath == workspace.path)
-        #expect(
-            await log.notices == [
-                "MANTRI is still working on the previous order.",
-                "The working folder cannot change while an order is running.",
-            ])
-        await core.send(.stopOrder(orderID: first.id))
-        _ = try await log.order(.stopped)
     }
 }

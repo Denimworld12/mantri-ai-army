@@ -16,9 +16,14 @@ struct ClaudeStreamParser {
     mutating func parse(line: Data) -> [SessionEvent] {
         guard
             let object = try? JSONSerialization.jsonObject(with: line),
-            let event = object as? [String: Any],
-            let type = event["type"] as? String
+            let event = object as? [String: Any]
         else { return [] }
+        return parse(event: event)
+    }
+
+    /// As `parse(line:)`, for a line that has already been read as JSON.
+    mutating func parse(event: [String: Any]) -> [SessionEvent] {
+        guard let type = event["type"] as? String else { return [] }
 
         switch type {
         case "system": return parseSystem(event)
@@ -92,6 +97,12 @@ struct ClaudeStreamParser {
     private mutating func parseUser(_ event: [String: Any]) -> [SessionEvent] {
         let actor = actor(of: event)
         var events: [SessionEvent] = []
+        // A message that was sent in comes back when the session takes it
+        // in (`--replay-user-messages`). Tool results come back as `user`
+        // lines too, but hold no text of their own.
+        if actor == .orchestrator, contentBlocks(of: event).contains(where: { $0["type"] as? String == "text" }) {
+            events.append(.inputAcknowledged)
+        }
         for block in contentBlocks(of: event) where block["type"] as? String == "tool_result" {
             guard block["is_error"] as? Bool == true else { continue }
             let reason = Self.shorten(Self.text(of: block["content"]), to: 300)

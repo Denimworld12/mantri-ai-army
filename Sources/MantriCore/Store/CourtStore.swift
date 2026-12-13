@@ -5,6 +5,11 @@ import Foundation
 /// of truth for what work exists: every order, delegation, line of activity
 /// and report is written here as it happens.
 ///
+/// It also holds the inbox: what is waiting to be told to MANTRI. An order
+/// or a court member's result goes in the moment it exists and is marked
+/// delivered only once MANTRI's turn on it has ended well, so nothing is
+/// lost if the app quits in between.
+///
 /// Times are stored as seconds since the reference date (1 January 2001),
 /// which is how `Date` holds them, so a time read back equals the time
 /// written. Converting through the Unix epoch loses the last bits.
@@ -12,7 +17,7 @@ final class CourtStore {
     private let database: SQLiteDatabase
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
-    private static let schemaVersion: Int64 = 1
+    private static let schemaVersion: Int64 = 2
 
     init(url: URL) throws {
         database = try SQLiteDatabase(url: url)
@@ -24,7 +29,11 @@ final class CourtStore {
         guard current <= Self.schemaVersion else {
             throw SQLiteError(message: "they were written by a newer version of the app")
         }
-        guard current < 1 else { return }
+        if current < 1 { try createFirstSchema() }
+        if current < 2 { try addSessionsAndInbox() }
+    }
+
+    private func createFirstSchema() throws {
         try database.transaction {
             try database.execute(
                 """
@@ -88,6 +97,38 @@ final class CourtStore {
         }
     }
 
+    /// Version 2: each task is a session of its own, in a folder of its own,
+    /// and what MANTRI is owed is kept in an inbox.
+    private func addSessionsAndInbox() throws {
+        try database.transaction {
+            // An order left running by version 1 belongs to a session that
+            // cannot be taken up again: version 1 kept nothing to resume it by.
+            let date = SQLiteValue.real(Date().timeIntervalSinceReferenceDate)
+            try database.execute("UPDATE delegations SET status = 'stopped', ended_at = ? WHERE status = 'running'", [date])
+            try database.execute(
+                "UPDATE orders SET status = 'stopped', ended_at = ?, failure = ? WHERE status = 'running'",
+                [date, .text("The app closed while this order was running.")])
+
+            for column in ["session_id", "folder", "worktree_root", "branch", "outcome"] {
+                try database.execute("ALTER TABLE delegations ADD COLUMN \(column) TEXT")
+            }
+            try database.execute("ALTER TABLE activity ADD COLUMN delegation_id TEXT")
+            try database.execute(
+                """
+                CREATE TABLE inbox (
+                    id TEXT PRIMARY KEY,
+                    order_id TEXT NOT NULL REFERENCES orders(id),
+                    delegation_id TEXT,
+                    text TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    delivered_at REAL
+                )
+                """)
+            try database.execute("CREATE INDEX inbox_waiting ON inbox(delivered_at, created_at)")
+            try database.execute("PRAGMA user_version = 2")
+        }
+    }
+
     // MARK: Settings
 
     var workspacePath: String? {
@@ -138,20 +179,45 @@ final class CourtStore {
             ])
     }
 
-    func save(_ delegation: Delegation) throws {
+    /// Saves a new order together with MANTRI's notice of it: both are
+    /// written or neither is, so no order exists that MANTRI will not hear.
+    func save(_ order: Order, heardAs item: InboxItem) throws {
+        try database.transaction {
+            try save(order)
+            try enqueue(item)
+        }
+    }
+
+    /// `worktreeRoot` is the top of the task's own copy of the working
+    /// folder, when it has one. It is written when the task is first saved
+    /// and kept from then on.
+    func save(_ delegation: Delegation, worktreeRoot: String? = nil) throws {
         try database.execute(
             """
-            INSERT INTO delegations (id, order_id, persona, summary, brief, status, result, started_at, ended_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO delegations
+                (id, order_id, persona, summary, brief, status, result, started_at, ended_at, folder, branch, outcome, worktree_root)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
-                status = excluded.status, result = excluded.result, ended_at = excluded.ended_at
+                status = excluded.status, result = excluded.result, ended_at = excluded.ended_at,
+                outcome = excluded.outcome
             """,
             [
                 .text(delegation.id), .text(delegation.orderID), .text(delegation.persona.rawValue),
                 .text(delegation.summary), .text(delegation.brief), .text(delegation.status.rawValue),
                 Self.value(delegation.result), .real(delegation.startedAt.timeIntervalSinceReferenceDate),
-                Self.value(delegation.endedAt),
+                Self.value(delegation.endedAt), Self.value(delegation.folder), Self.value(delegation.branch),
+                Self.value(delegation.outcome), Self.value(worktreeRoot),
             ])
+    }
+
+    /// Remembers the model conversation a task runs in, so the task can be
+    /// taken up again after a quit.
+    func saveSessionID(_ sessionID: String?, forDelegation id: String) throws {
+        try database.execute("UPDATE delegations SET session_id = ? WHERE id = ?", [Self.value(sessionID), .text(id)])
+    }
+
+    func delegationExists(_ id: String) throws -> Bool {
+        try !database.query("SELECT 1 FROM delegations WHERE id = ?", [.text(id)]).isEmpty
     }
 
     func save(_ report: Report) throws {
@@ -162,28 +228,94 @@ final class CourtStore {
 
     func save(_ activity: Activity) throws {
         try database.execute(
-            "INSERT INTO activity (id, order_id, persona, kind, text, at) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO activity (id, order_id, persona, kind, text, at, delegation_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
             [
                 .text(activity.id), .text(activity.orderID), .text(activity.persona.rawValue),
                 .text(activity.kind.rawValue), .text(activity.text), .real(activity.at.timeIntervalSinceReferenceDate),
+                Self.value(activity.delegationID),
             ])
     }
 
-    /// Closes orders that were still running when the app last quit: their
-    /// model session died with it. Returns how many were closed.
-    @discardableResult
-    func closeInterruptedOrders(at date: Date, reason: String) throws -> Int {
-        let running = try database.query("SELECT id FROM orders WHERE status = 'running'")
-        guard !running.isEmpty else { return 0 }
-        try database.transaction {
-            try database.execute(
-                "UPDATE delegations SET status = 'stopped', ended_at = ? WHERE status = 'running'",
-                [.real(date.timeIntervalSinceReferenceDate)])
-            try database.execute(
-                "UPDATE orders SET status = 'stopped', ended_at = ?, failure = ? WHERE status = 'running'",
-                [.real(date.timeIntervalSinceReferenceDate), .text(reason)])
+    // MARK: The inbox
+
+    /// Something MANTRI is to be told: the King's order, or what became of a task.
+    struct InboxItem: Equatable {
+        var id: String
+        var orderID: String
+        /// The task whose result this is. `nil` for the order itself.
+        var delegationID: String?
+        /// The message as MANTRI will read it.
+        var text: String
+        var createdAt: Date
+    }
+
+    func enqueue(_ item: InboxItem) throws {
+        try database.execute(
+            "INSERT INTO inbox (id, order_id, delegation_id, text, created_at) VALUES (?, ?, ?, ?, ?)",
+            [
+                .text(item.id), .text(item.orderID), Self.value(item.delegationID), .text(item.text),
+                .real(item.createdAt.timeIntervalSinceReferenceDate),
+            ])
+    }
+
+    /// What has not yet been delivered, for orders that are still running, oldest first.
+    func waitingInbox() throws -> [InboxItem] {
+        try database.query(
+            """
+            SELECT inbox.id, inbox.order_id, inbox.delegation_id, inbox.text, inbox.created_at
+            FROM inbox JOIN orders ON orders.id = inbox.order_id
+            WHERE inbox.delivered_at IS NULL AND orders.status = 'running'
+            ORDER BY inbox.created_at, inbox.rowid
+            """
+        ).compactMap { row in
+            guard let id = row[0].string, let orderID = row[1].string, let text = row[3].string, let createdAt = row[4].double
+            else { return nil }
+            return InboxItem(
+                id: id, orderID: orderID, delegationID: row[2].string, text: text,
+                createdAt: Date(timeIntervalSinceReferenceDate: createdAt))
         }
-        return running.count
+    }
+
+    func markDelivered(_ items: [InboxItem], at date: Date) throws {
+        try database.transaction {
+            for item in items {
+                try database.execute(
+                    "UPDATE inbox SET delivered_at = ? WHERE id = ?",
+                    [.real(date.timeIntervalSinceReferenceDate), .text(item.id)])
+            }
+        }
+    }
+
+    // MARK: Work in progress
+
+    /// A task as it must be known to take it up again after a quit.
+    struct TaskRecord: Equatable {
+        var delegation: Delegation
+        /// The model conversation it runs in, once that has started.
+        var sessionID: String?
+        /// The top of its own copy of the working folder, if it has one.
+        var worktreeRoot: String?
+    }
+
+    /// Orders the court had not finished, oldest first.
+    func runningOrders() throws -> [Order] {
+        try loadOrders(where: "WHERE status = 'running'")
+    }
+
+    /// Every task of every running order, oldest first, finished or not.
+    func tasksOfRunningOrders() throws -> [TaskRecord] {
+        try database.query(
+            """
+            SELECT \(Self.delegationColumns), delegations.session_id, delegations.worktree_root
+            FROM delegations JOIN orders ON orders.id = delegations.order_id
+            WHERE orders.status = 'running'
+            ORDER BY delegations.started_at, delegations.rowid
+            """
+        ).compactMap { row in
+            Self.delegation(from: row).map {
+                TaskRecord(delegation: $0, sessionID: row[12].string, worktreeRoot: row[13].string)
+            }
+        }
     }
 
     // MARK: Reading
@@ -193,42 +325,21 @@ final class CourtStore {
         var records: [OrderRecord] = []
         var indexByOrder: [String: Int] = [:]
 
-        for row in try database.query(
-            "SELECT id, text, workspace_path, status, created_at, ended_at, failure FROM orders ORDER BY created_at, rowid")
-        {
-            guard
-                let id = row[0].string, let text = row[1].string, let workspace = row[2].string,
-                let status = row[3].string.flatMap(OrderStatus.init(rawValue:)), let createdAt = row[4].double
-            else { continue }
-            indexByOrder[id] = records.count
-            records.append(
-                OrderRecord(
-                    order: Order(
-                        id: id, text: text, workspacePath: workspace, status: status,
-                        createdAt: Date(timeIntervalSinceReferenceDate: createdAt),
-                        endedAt: row[5].double.map(Date.init(timeIntervalSinceReferenceDate:)), failure: row[6].string)))
+        for order in try loadOrders(where: "") {
+            indexByOrder[order.id] = records.count
+            records.append(OrderRecord(order: order))
         }
 
         for row in try database.query(
-            """
-            SELECT id, order_id, persona, summary, brief, status, result, started_at, ended_at
-            FROM delegations ORDER BY started_at, rowid
-            """)
+            "SELECT \(Self.delegationColumns) FROM delegations ORDER BY started_at, rowid")
         {
-            guard
-                let id = row[0].string, let orderID = row[1].string, let index = indexByOrder[orderID],
-                let persona = row[2].string.flatMap(PersonaID.init(rawValue:)),
-                let summary = row[3].string, let brief = row[4].string,
-                let status = row[5].string.flatMap(DelegationStatus.init(rawValue:)), let startedAt = row[7].double
-            else { continue }
-            records[index].delegations.append(
-                Delegation(
-                    id: id, orderID: orderID, persona: persona, summary: summary, brief: brief, status: status,
-                    result: row[6].string, startedAt: Date(timeIntervalSinceReferenceDate: startedAt),
-                    endedAt: row[8].double.map(Date.init(timeIntervalSinceReferenceDate:))))
+            guard let delegation = Self.delegation(from: row), let index = indexByOrder[delegation.orderID] else { continue }
+            records[index].delegations.append(delegation)
         }
 
-        for row in try database.query("SELECT id, order_id, persona, kind, text, at FROM activity ORDER BY at, rowid") {
+        for row in try database.query(
+            "SELECT id, order_id, persona, kind, text, at, delegation_id FROM activity ORDER BY at, rowid")
+        {
             guard
                 let id = row[0].string, let orderID = row[1].string, let index = indexByOrder[orderID],
                 let persona = row[2].string.flatMap(PersonaID.init(rawValue:)),
@@ -237,7 +348,7 @@ final class CourtStore {
             else { continue }
             records[index].activity.append(
                 Activity(
-                    id: id, orderID: orderID, persona: persona, kind: kind, text: text,
+                    id: id, orderID: orderID, persona: persona, delegationID: row[6].string, kind: kind, text: text,
                     at: Date(timeIntervalSinceReferenceDate: at)))
         }
 
@@ -250,6 +361,41 @@ final class CourtStore {
                 id: id, orderID: orderID, text: text, createdAt: Date(timeIntervalSinceReferenceDate: createdAt))
         }
         return records
+    }
+
+    private func loadOrders(where condition: String) throws -> [Order] {
+        try database.query(
+            "SELECT id, text, workspace_path, status, created_at, ended_at, failure FROM orders \(condition) ORDER BY created_at, rowid"
+        ).compactMap { row in
+            guard
+                let id = row[0].string, let text = row[1].string, let workspace = row[2].string,
+                let status = row[3].string.flatMap(OrderStatus.init(rawValue:)), let createdAt = row[4].double
+            else { return nil }
+            return Order(
+                id: id, text: text, workspacePath: workspace, status: status,
+                createdAt: Date(timeIntervalSinceReferenceDate: createdAt),
+                endedAt: row[5].double.map(Date.init(timeIntervalSinceReferenceDate:)), failure: row[6].string)
+        }
+    }
+
+    /// The columns `delegation(from:)` reads, in the order it reads them.
+    private static let delegationColumns = [
+        "id", "order_id", "persona", "summary", "brief", "status", "result", "started_at", "ended_at",
+        "folder", "branch", "outcome",
+    ].map { "delegations.\($0)" }.joined(separator: ", ")
+
+    private static func delegation(from row: [SQLiteValue]) -> Delegation? {
+        guard
+            let id = row[0].string, let orderID = row[1].string,
+            let persona = row[2].string.flatMap(PersonaID.init(rawValue:)),
+            let summary = row[3].string, let brief = row[4].string,
+            let status = row[5].string.flatMap(DelegationStatus.init(rawValue:)), let startedAt = row[7].double
+        else { return nil }
+        return Delegation(
+            id: id, orderID: orderID, persona: persona, summary: summary, brief: brief, status: status,
+            result: row[6].string, folder: row[9].string, branch: row[10].string, outcome: row[11].string,
+            startedAt: Date(timeIntervalSinceReferenceDate: startedAt),
+            endedAt: row[8].double.map(Date.init(timeIntervalSinceReferenceDate:)))
     }
 
     private static func value(_ date: Date?) -> SQLiteValue {

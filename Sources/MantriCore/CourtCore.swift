@@ -5,11 +5,25 @@ import Foundation
 ///
 /// Commands come in through `send`, everything that happens goes out through
 /// `events`. Nothing else about the core is visible to a client.
+///
+/// How work moves through it:
+///
+/// - The King's order goes into the inbox (see `CourtStore`).
+/// - MANTRI hears the inbox one turn at a time, each turn a session of its
+///   own (`CourtCore+Mantri`). MANTRI's only tools are the court's:
+///   `delegate` starts a court member on a task and returns at once.
+/// - Each task is a session of its own, watched by SARATHI
+///   (`CourtCore+Tasks`). Several run at once. When one hands its work
+///   back, that goes into the inbox too, and MANTRI hears it in a later turn.
+/// - An order is finished when MANTRI ends a turn with none of its tasks at
+///   work and nothing in the inbox for it. What MANTRI said is the report.
 public actor CourtCore: CourtClient {
     public struct Configuration: Sendable {
         /// Where the court's records are kept.
         public var databaseURL: URL
-        /// How long a task may be silent before SARATHI flags it.
+        /// Where each task's own copy of the working folder is made.
+        public var worktreesURL: URL
+        /// How long a session may be silent before SARATHI flags it.
         public var stallAfter: TimeInterval
         /// Use this exact `claude` program instead of searching for one.
         public var claudePath: String?
@@ -20,6 +34,7 @@ public actor CourtCore: CourtClient {
             databaseURL: URL, stallAfter: TimeInterval = 120, claudePath: String? = nil, modelOverride: String? = nil
         ) {
             self.databaseURL = databaseURL
+            self.worktreesURL = databaseURL.deletingLastPathComponent().appendingPathComponent("worktrees")
             self.stallAfter = stallAfter
             self.claudePath = claudePath
             self.modelOverride = modelOverride
@@ -45,62 +60,102 @@ public actor CourtCore: CourtClient {
         }
     }
 
-    private let court: CourtDefinition
-    private let store: CourtStore
-    private let backend: any SessionBackend
-    private let dispatch: Dispatch
-    private let now: @Sendable () -> Date
+    let court: CourtDefinition
+    let store: CourtStore
+    let backend: any SessionBackend
+    let dispatch: Dispatch
+    let git: Git
+    let worktreesFolder: URL
+    let now: @Sendable () -> Date
 
-    /// How long `shutdown` waits for a session to end. Longer than the time
+    /// How long `shutdown` waits for sessions to end. Longer than the time
     /// a stopped process is given before it is killed and its output drained.
     private let shutdownTimeout: TimeInterval
 
-    private var supervisor: Supervisor
+    var supervisor: Supervisor
     private var personas: [PersonaID: PersonaState] = [:]
-    private var claude: ClaudeReadiness = .unknown
+    var claude: ClaudeReadiness = .unknown
     private var workspace: Workspace?
-    private var active: ActiveRun?
     private var ticker: Task<Void, Never>?
     private var listeners: [UUID: AsyncStream<CourtEvent>.Continuation] = [:]
 
-    /// The order being worked on and what is known about its session so far.
-    private struct ActiveRun {
-        /// Tells this run's events apart from a run that was replaced.
+    /// Orders the court has not finished, by id.
+    var orders: [String: Order] = [:]
+    /// Every task of those orders, finished or not, by task id.
+    var delegations: [String: Delegation] = [:]
+    /// The top of a task's own copy of the working folder, by task id.
+    var worktreeRoots: [String: String] = [:]
+    /// The model conversation a task from the last launch can be taken up in, by task id.
+    var resumable: [String: String] = [:]
+    /// MANTRI's turn, while there is one. There is never more than one.
+    var turn: MantriTurn?
+    /// The tasks that have a session running now, by task id.
+    var tasks: [String: TaskSession] = [:]
+    /// Orders that are being stopped or have failed, until their sessions are gone.
+    var endings: [String: Ending] = [:]
+    /// What each running task is doing right now, by task id.
+    var latestLine: [String: String] = [:]
+    /// The task each court member was last seen working on.
+    var lastActiveTask: [PersonaID: String] = [:]
+    /// Work left by the last launch has been taken up again.
+    var recovered = false
+    var shuttingDown = false
+
+    /// One of MANTRI's turns: a session that hears what the inbox holds for one order.
+    struct MantriTurn {
+        /// Tells this turn's events apart from a turn that was replaced.
         var token = UUID()
-        var order: Order
+        var orderID: String
+        /// What the turn was started to tell MANTRI. Marked delivered only if the turn ends well.
+        var items: [CourtStore.InboxItem]
         var run: SessionRun
-        /// The run continued an earlier conversation.
+        /// The turn continued an earlier conversation.
         var resumed: Bool
         /// The conversation it tried to continue no longer exists.
         var conversationLost = false
-        var stopRequested = false
-        /// What the order's record says about why it stopped.
-        var stopReason = "Stopped before it finished."
         /// Set when a safety check on the session failed; the order fails with it.
         var guardFailure: String?
         var lastResult: (text: String, isError: Bool)?
-        var lastOrchestratorWords: String?
-        var delegations: [String: Delegation] = [:]
-        /// The latest thing each delegate said, by delegation id.
-        var lastWords: [String: String] = [:]
+        var lastWords: String?
+    }
+
+    /// The session working on one task.
+    struct TaskSession {
+        var token = UUID()
+        var delegationID: String
+        var run: SessionRun
+        var resumed: Bool
+        var conversationLost = false
+        var guardFailure: String?
+        /// What the court member handed back with the `report` tool.
+        var reported: String?
+        var lastResult: (text: String, isError: Bool)?
+    }
+
+    /// How an order that is being wound up will be recorded.
+    struct Ending {
+        var status: OrderStatus
+        var reason: String
     }
 
     /// Opens the court with its bundled personas, its records at
     /// `configuration.databaseURL`, and the user's `claude` CLI as the model.
     public init(configuration: Configuration, notifier: (any NotificationPosting)?) throws {
+        let locator = ClaudeLocator(explicitPath: configuration.claudePath)
         try self.init(
             court: CourtDefinition.load(from: CourtDefinition.bundledDirectory()),
             store: CourtStore(url: configuration.databaseURL),
-            backend: ClaudeCLIBackend(
-                locator: ClaudeLocator(explicitPath: configuration.claudePath),
-                modelOverride: configuration.modelOverride),
+            backend: ClaudeCLIBackend(locator: locator, modelOverride: configuration.modelOverride),
             notifier: notifier,
-            stallAfter: configuration.stallAfter)
+            stallAfter: configuration.stallAfter,
+            worktreesFolder: configuration.worktreesURL,
+            // An app started from the Dock has a bare PATH; look where the locator looks.
+            git: Git(searchPath: locator.searchPath(for: URL(fileURLWithPath: "/usr/bin/git"))))
     }
 
     init(
         court: CourtDefinition, store: sending CourtStore, backend: any SessionBackend,
-        notifier: (any NotificationPosting)?, stallAfter: TimeInterval,
+        notifier: (any NotificationPosting)?, stallAfter: TimeInterval, worktreesFolder: URL, git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         now: @escaping @Sendable () -> Date = { Date() }
     ) throws {
@@ -109,6 +164,8 @@ public actor CourtCore: CourtClient {
         self.store = store
         self.backend = backend
         self.dispatch = Dispatch(poster: notifier)
+        self.git = git
+        self.worktreesFolder = worktreesFolder
         self.now = now
         self.supervisor = Supervisor(stallAfter: stallAfter)
 
@@ -116,8 +173,16 @@ public actor CourtCore: CourtClient {
         for info in court.infos {
             personas[info.id] = PersonaState(persona: info.id, status: .idle, detail: "", since: start)
         }
-        // An order still marked running belongs to a session that died with the last launch.
-        try store.closeInterruptedOrders(at: start, reason: "The app closed while this order was running.")
+        // Work the last launch left unfinished. It is taken up again once
+        // Claude Code is known to be ready (see `recover`).
+        for order in try store.runningOrders() {
+            orders[order.id] = order
+        }
+        for record in try store.tasksOfRunningOrders() {
+            delegations[record.delegation.id] = record.delegation
+            worktreeRoots[record.delegation.id] = record.worktreeRoot
+            resumable[record.delegation.id] = record.sessionID
+        }
         if let saved = try store.workspacePath {
             workspace = try? Workspace.validated(path: saved)
         }
@@ -150,50 +215,53 @@ public actor CourtCore: CourtClient {
         }
     }
 
-    /// Stops any running session and waits until its `claude` process is
-    /// really gone and the order is settled. Call before the app exits.
+    /// Stops every running session and waits until each `claude` process is
+    /// really gone. Call before the app exits.
+    ///
+    /// The orders themselves are not ended. A task that had not handed its
+    /// work back stays recorded as running, with the conversation it was
+    /// in, and is taken up again at the next launch; what MANTRI had not yet
+    /// heard stays in the inbox.
     ///
     /// The wait matters: a session that ignores the polite stop is only
     /// killed a few seconds later, by code in this process. An app that quit
     /// straight after asking would exit before that could happen and leave
     /// the session running with nobody watching it.
     ///
-    /// Returns `false` if the session was still there when the wait ran out.
+    /// Returns `false` if a session was still there when the wait ran out.
     @discardableResult
     public func shutdown() async -> Bool {
-        guard var run = active else { return true }
-        if !run.stopRequested {
-            run.stopRequested = true
-            run.stopReason = "The app closed while this order was running."
-            active = run
-            run.run.stop()
-        }
+        shuttingDown = true
+        turn?.run.stop()
+        for session in tasks.values { session.run.stop() }
         let deadline = Date().addingTimeInterval(shutdownTimeout)
-        while active != nil, Date() < deadline {
+        while turn != nil || !tasks.isEmpty, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
-        return active == nil
+        ticker?.cancel()
+        ticker = nil
+        return turn == nil && tasks.isEmpty
     }
 
     private func removeListener(_ id: UUID) {
         listeners[id] = nil
     }
 
-    private func emit(_ event: CourtEvent) {
+    func emit(_ event: CourtEvent) {
         for listener in listeners.values { listener.yield(event) }
     }
 
     private func snapshot() -> CourtSnapshot {
-        var orders: [OrderRecord] = []
-        persist { orders = try store.loadRecords() }
+        var records: [OrderRecord] = []
+        persist { records = try store.loadRecords() }
         return CourtSnapshot(
             court: court.infos,
             personas: court.infos.compactMap { personas[$0.id] },
             claude: claude,
             workspacePath: workspace?.path,
-            orders: orders,
-            runningOrderID: active?.order.id,
-            stall: supervisor.running?.flag)
+            orders: records,
+            runningOrderIDs: records.map(\.id).filter { orders[$0] != nil },
+            stalls: supervisor.flags)
     }
 
     // MARK: - Commands
@@ -203,10 +271,14 @@ public actor CourtCore: CourtClient {
         emit(.claudeChanged(claude))
         claude = await backend.checkReadiness()
         emit(.claudeChanged(claude))
+        if claude.isReady {
+            recover()
+            pump()
+        }
     }
 
     private func chooseWorkspace(path: String) {
-        guard active == nil else {
+        guard orders.isEmpty else {
             emit(.notice("The working folder cannot change while an order is running."))
             return
         }
@@ -222,11 +294,7 @@ public actor CourtCore: CourtClient {
 
     private func issueOrder(text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        guard active == nil else {
-            emit(.notice("\(name(.mantri)) is still working on the previous order."))
-            return
-        }
+        guard !text.isEmpty, !shuttingDown else { return }
         guard claude.isReady else {
             emit(.notice("Claude Code is not ready yet, so \(name(.mantri)) cannot take an order."))
             return
@@ -238,256 +306,74 @@ public actor CourtCore: CourtClient {
 
         let order = Order(
             id: UUID().uuidString, text: text, workspacePath: workspace.path, status: .running, createdAt: now())
-        persist { try store.save(order) }
+        let saved = persist {
+            try store.save(
+                order,
+                heardAs: CourtStore.InboxItem(
+                    id: UUID().uuidString, orderID: order.id, delegationID: nil, text: text, createdAt: now()))
+        }
+        guard saved else { return }
+        orders[order.id] = order
         emit(.orderChanged(order))
-
-        var sessionID: String?
-        persist { sessionID = try store.sessionID(forWorkspace: workspace.path) }
-        start(order: order, in: workspace, resuming: sessionID)
+        refreshCourt()
+        pump()
     }
 
     private func stopOrder(orderID: String) {
-        guard var run = active, run.order.id == orderID, !run.stopRequested else { return }
-        run.stopRequested = true
-        active = run
+        guard orders[orderID] != nil, endings[orderID] == nil else { return }
         note(.sarathi, "Stopping the order.", orderID: orderID)
-        run.run.stop()
+        end(orderID, as: .stopped, reason: "Stopped before it finished.")
     }
 
-    // MARK: - Running an order
+    // MARK: - Ending an order
 
-    private func start(order: Order, in workspace: Workspace, resuming sessionID: String?) {
-        let request = SessionRequest(
-            orderText: order.text, workspace: workspace.url, resumeSessionID: sessionID, court: court)
-        let run: SessionRun
-        do {
-            run = try backend.run(request)
-        } catch {
-            close(order, as: .failed, failure: "The order could not be sent: \(error)")
-            return
+    /// Winds an order up early: stops every session working on it, and
+    /// records it as `status` once they are gone.
+    func end(_ orderID: String, as status: OrderStatus, reason: String) {
+        guard orders[orderID] != nil, endings[orderID] == nil else { return }
+        endings[orderID] = Ending(status: status, reason: reason)
+        if turn?.orderID == orderID { turn?.run.stop() }
+        for session in tasks.values where delegations[session.delegationID]?.orderID == orderID {
+            session.run.stop()
         }
-
-        let activeRun = ActiveRun(order: order, run: run, resumed: sessionID != nil)
-        active = activeRun
-        supervisor.begin(orderID: order.id, at: now())
-        set(.mantri, .working, "Considering the order")
-        updateSarathi()
-        startTicker()
-
-        let token = activeRun.token
-        Task {
-            for await event in run.events {
-                await self.handle(event, token: token)
-            }
-        }
+        settleEnding(of: orderID)
     }
 
-    private func handle(_ event: SessionEvent, token: UUID) async {
-        guard var run = active, run.token == token else { return }
-        let orderID = run.order.id
-
-        if supervisor.noteEvent(at: now()) {
-            emit(.stallChanged(nil))
-            // The session's last gasp after Stop is not the court moving again.
-            if !run.stopRequested {
-                note(.sarathi, "The court is moving again.", orderID: orderID)
-                updateSarathi()
-            }
+    /// Records an order that is being wound up, once none of its sessions is left.
+    func settleEnding(of orderID: String) {
+        guard let ending = endings[orderID], let order = orders[orderID] else { return }
+        guard turn?.orderID != orderID,
+            !tasks.values.contains(where: { delegations[$0.delegationID]?.orderID == orderID })
+        else { return }
+        // Tasks left by an earlier launch that were never taken up again.
+        for delegation in tasksAtWork(on: orderID) {
+            closeDelegation(delegation, as: .stopped, result: nil, tellMantri: false)
         }
-
-        switch event {
-        case .started(let sessionID, let tools, let sandboxed):
-            let extraTools = tools.filter { !ClaudeCLIBackend.delegationToolNames.contains($0) }
-            if !extraTools.isEmpty {
-                run.guardFailure =
-                    "Stopped for safety: \(name(.mantri)) was offered tools beyond delegation (\(extraTools.joined(separator: ", ")))."
-            } else if !sandboxed {
-                run.guardFailure =
-                    "Stopped for safety: commands could not be confined to the working folder."
-            }
-            if run.guardFailure != nil {
-                active = run
-                run.run.stop()
-                return
-            }
-            persist { try store.saveSessionID(sessionID, forWorkspace: run.order.workspacePath, at: now()) }
-
-        case .said(let actor, let text):
-            switch actor {
-            case .orchestrator:
-                run.lastOrchestratorWords = text
-                record(.mantri, .said, text, orderID: orderID)
-            case .delegate(let id):
-                guard let delegation = run.delegations[id] else { break }
-                run.lastWords[id] = text
-                record(delegation.persona, .said, text, orderID: orderID)
-            }
-
-        case .delegated(let id, let agentType, let summary, let brief):
-            guard let persona = court.agent(named: agentType) else {
-                note(.mantri, "Tried to delegate to \"\(agentType)\", who is not a member of the court.", orderID: orderID)
-                break
-            }
-            let delegation = Delegation(
-                id: id, orderID: orderID, persona: persona, summary: summary, brief: brief,
-                status: .running, startedAt: now())
-            run.delegations[id] = delegation
-            persist { try store.save(delegation) }
-            emit(.delegationChanged(delegation))
-            record(persona, .assigned, summary.isEmpty ? "Given work by \(name(.mantri))" : summary, orderID: orderID)
-            set(persona, .working, summary)
-            set(.mantri, .waiting, "Waiting for \(name(persona))")
-            updateSarathi(for: run)
-
-        case .delegateStarted:
-            break
-
-        case .delegateRejected(let id, let reason):
-            finishDelegation(id, in: &run, as: .failed, result: reason)
-
-        case .delegateFinished(let id, let succeeded, let summary):
-            let result = run.lastWords[id] ?? summary
-            finishDelegation(id, in: &run, as: succeeded ? .completed : .failed, result: result)
-
-        case .toolUsed(let actor, let tool, let detail):
-            switch actor {
-            case .orchestrator:
-                // MANTRI is offered no tool but delegation, so this cannot
-                // happen unless the CLI changed underneath us. Do not carry on.
-                run.guardFailure = "Stopped for safety: \(name(.mantri)) tried to use \(tool) directly."
-                active = run
-                run.run.stop()
-                return
-            case .delegate(let id):
-                guard let delegation = run.delegations[id] else { break }
-                // Paths inside the working folder read better without it in front.
-                let shown = detail.replacingOccurrences(of: run.order.workspacePath + "/", with: "")
-                let text = shown.isEmpty ? tool : "\(tool): \(shown)"
-                record(delegation.persona, .tool, text, orderID: orderID)
-                set(delegation.persona, .working, text)
-            }
-
-        case .toolRefused(let actor, let reason):
-            switch actor {
-            case .orchestrator:
-                record(.mantri, .refused, reason, orderID: orderID)
-            case .delegate(let id):
-                guard let delegation = run.delegations[id] else { break }
-                record(delegation.persona, .refused, reason, orderID: orderID)
-            }
-
-        case .heartbeat:
-            break
-
-        case .conversationLost:
-            run.conversationLost = true
-
-        case .turnResult(let text, let isError):
-            run.lastResult = (text, isError)
-
-        case .ended(let exitCode, let errorOutput):
-            active = run
-            await finish(exitCode: exitCode, errorOutput: errorOutput)
-            return
-        }
-        active = run
+        endings[orderID] = nil
+        close(order, as: ending.status, failure: ending.reason)
+        pump()
     }
 
-    private func finishDelegation(_ id: String, in run: inout ActiveRun, as status: DelegationStatus, result: String?) {
-        guard var delegation = run.delegations[id], delegation.status == .running else { return }
-        delegation.status = status
-        delegation.result = result
-        delegation.endedAt = now()
-        run.delegations[id] = delegation
-        persist { try store.save(delegation) }
-        emit(.delegationChanged(delegation))
-
-        let orderID = run.order.id
-        switch status {
-        case .completed: record(delegation.persona, .finished, "Handed the work back to \(name(.mantri)).", orderID: orderID)
-        case .failed: record(delegation.persona, .refused, result ?? "The work did not finish.", orderID: orderID)
-        case .stopped: record(delegation.persona, .note, "Stopped before finishing.", orderID: orderID)
-        case .running: break
-        }
-
-        let stillWorking = run.delegations.values.contains { $0.persona == delegation.persona && $0.status == .running }
-        if !stillWorking { set(delegation.persona, .idle, "") }
-        if let waitingOn = run.delegations.values.first(where: { $0.status == .running }) {
-            set(.mantri, .waiting, "Waiting for \(name(waitingOn.persona))")
-        } else if active != nil {
-            set(.mantri, .working, "Reading what the court handed back")
-        }
-        updateSarathi(for: run)
-    }
-
-    /// The session process is gone: settle the order one way or another.
-    private func finish(exitCode: Int32, errorOutput: String) async {
-        guard var run = active else { return }
-
-        // A conversation that can no longer be continued (its transcript was
-        // removed, say) must not block the King: start a fresh one, once.
-        if run.resumed, run.conversationLost, !run.stopRequested, let workspace {
-            persist { try store.forgetSession(forWorkspace: run.order.workspacePath) }
-            note(.mantri, "The earlier conversation could not be continued, so this order starts a new one.", orderID: run.order.id)
-            active = nil
-            supervisor.end()
-            start(order: run.order, in: workspace, resuming: nil)
-            return
-        }
-
-        let endStatus: DelegationStatus = run.stopRequested ? .stopped : .failed
-        for id in run.delegations.keys.sorted() where run.delegations[id]?.status == .running {
-            finishDelegation(id, in: &run, as: endStatus, result: run.lastWords[id])
-        }
-
-        let order = run.order
-        let wasFlagged = supervisor.running?.flag != nil
-        active = nil
-        supervisor.end()
-        ticker?.cancel()
-        ticker = nil
-        if wasFlagged { emit(.stallChanged(nil)) }
-
-        if run.stopRequested {
-            close(order, as: .stopped, failure: run.stopReason)
-        } else if let guardFailure = run.guardFailure {
-            close(order, as: .failed, failure: guardFailure)
-        } else if let result = run.lastResult, !result.isError,
-            let text = [result.text, run.lastOrchestratorWords ?? ""].first(where: { !$0.isEmpty })
-        {
-            let report = Report(id: UUID().uuidString, orderID: order.id, text: text, createdAt: now())
-            persist { try store.save(report) }
-            close(order, as: .reported, failure: nil)
-            emit(.reportArrived(report))
-            await deliver(report, for: order)
-        } else {
-            let reason: String
-            if let result = run.lastResult, result.isError, !result.text.isEmpty {
-                reason = result.text
-            } else if !errorOutput.isEmpty {
-                reason = errorOutput
-            } else {
-                reason = "Claude Code ended without a report (exit code \(exitCode))."
-            }
-            close(order, as: .failed, failure: reason)
-        }
-    }
-
-    /// Writes the order's final state and stands the court down.
-    private func close(_ order: Order, as status: OrderStatus, failure: String?) {
+    /// Writes the order's final state and forgets its work in progress.
+    func close(_ order: Order, as status: OrderStatus, failure: String?) {
         var order = order
         order.status = status
         order.endedAt = now()
         order.failure = failure
         persist { try store.save(order) }
+        orders[order.id] = nil
+        for id in delegations.values.filter({ $0.orderID == order.id }).map(\.id) {
+            delegations[id] = nil
+            worktreeRoots[id] = nil
+            resumable[id] = nil
+            latestLine[id] = nil
+        }
         emit(.orderChanged(order))
         if let failure { note(.mantri, failure, orderID: order.id) }
-        for persona in [PersonaID.mantri, .acharya, .senapati, .sarathi] {
-            set(persona, .idle, "")
-        }
+        refreshCourt()
     }
 
-    private func deliver(_ report: Report, for order: Order) async {
+    func deliver(_ report: Report, for order: Order) async {
         set(.doot, .working, "Carrying \(name(.mantri))'s report")
         let posted = await dispatch.deliver(report, for: order, from: court.orchestrator.info)
         note(
@@ -497,10 +383,17 @@ public actor CourtCore: CourtClient {
         set(.doot, .idle, posted ? "Delivered the last report" : "Last report not notified")
     }
 
+    /// An order's tasks that have not ended, oldest first.
+    func tasksAtWork(on orderID: String) -> [Delegation] {
+        delegations.values
+            .filter { $0.orderID == orderID && $0.status == .running }
+            .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+    }
+
     // MARK: - SARATHI
 
     private func startTicker() {
-        ticker?.cancel()
+        guard ticker == nil else { return }
         let interval = max(0.05, min(1, supervisor.stallAfter / 4))
         ticker = Task { [weak self] in
             while !Task.isCancelled {
@@ -511,30 +404,114 @@ public actor CourtCore: CourtClient {
     }
 
     private func tick() {
-        guard let run = active, let flag = supervisor.check(at: now()) else { return }
-        emit(.stallChanged(flag))
-        set(.sarathi, .flagged, "No word from the court for \(flag.quietSeconds) seconds")
-        note(.sarathi, "Flagged: nothing has happened for \(flag.quietSeconds) seconds.", orderID: run.order.id)
+        let raised = supervisor.check(at: now())
+        guard !raised.isEmpty else { return }
+        emit(.stallsChanged(supervisor.flags))
+        for flag in raised {
+            note(
+                .sarathi, "Flagged: no word from \(name(flag.persona)) for \(flag.quietSeconds) seconds.",
+                orderID: flag.orderID, delegationID: flag.delegationID)
+        }
+        refreshCourt()
     }
 
-    /// SARATHI's line says who is at work on the running order.
-    private func updateSarathi(for run: ActiveRun? = nil) {
-        guard let run = run ?? active, supervisor.running?.flag == nil else { return }
-        let atWork = run.delegations.values
-            .filter { $0.status == .running }
-            .sorted { $0.startedAt < $1.startedAt }
-            .map { name($0.persona) }
-        let who = atWork.isEmpty ? name(.mantri) : atWork.joined(separator: ", ")
-        set(.sarathi, .working, "Watching the order: \(who) at work")
+    /// A session showed it is alive. Clears its flag if it had one.
+    func noteSignOfLife(key: String, persona: PersonaID, orderID: String, delegationID: String?) {
+        guard supervisor.noteEvent(key: key, at: now()) else { return }
+        emit(.stallsChanged(supervisor.flags))
+        // A session's last gasp after it was told to stop is not the court moving again.
+        if endings[orderID] == nil, !shuttingDown {
+            note(.sarathi, "\(name(persona)) is moving again.", orderID: orderID, delegationID: delegationID)
+        }
+        refreshCourt()
+    }
+
+    /// Stops watching a session, and says so if it had been flagged.
+    func stopWatching(key: String) {
+        if supervisor.end(key: key) { emit(.stallsChanged(supervisor.flags)) }
+    }
+
+    /// Why a session that has just started must not carry on, if it must not.
+    func confinementFailure(of persona: CourtDefinition.Persona, tools: [String], sandboxed: Bool) -> String? {
+        let extra = tools.filter { !persona.offeredToolNames.contains($0) }.sorted()
+        if !extra.isEmpty {
+            return "Stopped for safety: \(persona.info.name) was offered tools it should not have (\(extra.joined(separator: ", ")))."
+        }
+        if !sandboxed {
+            return "Stopped for safety: commands could not be confined to the working folder."
+        }
+        return nil
+    }
+
+    // MARK: - What the court panel shows
+
+    /// Works out each persona's line from what is running now.
+    func refreshCourt() {
+        let atWork = tasks.values
+            .compactMap { delegations[$0.delegationID] }
+            .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+
+        for persona in court.agents.map(\.info.id) {
+            let mine = atWork.filter { $0.persona == persona }
+            guard let newest = mine.last else {
+                set(persona, .idle, "")
+                continue
+            }
+            let shown = mine.first { $0.id == lastActiveTask[persona] } ?? newest
+            let line = latestLine[shown.id] ?? shown.summary
+            set(persona, .working, mine.count == 1 ? line : "\(mine.count) tasks at work. Latest: \(line)")
+        }
+
+        if turn == nil {
+            if orders.isEmpty {
+                set(.mantri, .idle, "")
+            } else {
+                var waitingOn: [String] = []
+                for delegation in atWork where !waitingOn.contains(name(delegation.persona)) {
+                    waitingOn.append(name(delegation.persona))
+                }
+                set(.mantri, .waiting, waitingOn.isEmpty ? "Waiting" : "Waiting for \(waitingOn.joined(separator: ", "))")
+            }
+        }
+
+        let flags = supervisor.flags
+        let watched = supervisor.sessions
+        if let flag = flags.first {
+            set(
+                .sarathi, .flagged,
+                flags.count == 1
+                    ? "No word from \(name(flag.persona)) for \(flag.quietSeconds) seconds"
+                    : "\(flags.count) sessions have gone quiet")
+        } else if watched.isEmpty {
+            set(.sarathi, .idle, "")
+        } else {
+            var counts: [(name: String, count: Int)] = []
+            for session in watched {
+                if let index = counts.firstIndex(where: { $0.name == name(session.persona) }) {
+                    counts[index].count += 1
+                } else {
+                    counts.append((name(session.persona), 1))
+                }
+            }
+            let who = counts.map { $0.count == 1 ? $0.name : "\($0.name) ×\($0.count)" }.joined(separator: ", ")
+            set(.sarathi, .working, "Watching: \(who) at work")
+        }
+
+        if watched.isEmpty {
+            ticker?.cancel()
+            ticker = nil
+        } else {
+            startTicker()
+        }
     }
 
     // MARK: - Helpers
 
-    private func name(_ persona: PersonaID) -> String {
+    func name(_ persona: PersonaID) -> String {
         court.persona(persona)?.info.name ?? persona.rawValue.uppercased()
     }
 
-    private func set(_ persona: PersonaID, _ status: PersonaStatus, _ detail: String) {
+    func set(_ persona: PersonaID, _ status: PersonaStatus, _ detail: String) {
         guard let current = personas[persona], current.status != status || current.detail != detail else { return }
         let since = current.status == status ? current.since : now()
         let state = PersonaState(persona: persona, status: status, detail: detail, since: since)
@@ -543,23 +520,30 @@ public actor CourtCore: CourtClient {
     }
 
     /// Saves one line of activity and tells the clients.
-    private func record(_ persona: PersonaID, _ kind: ActivityKind, _ text: String, orderID: String) {
+    func record(
+        _ persona: PersonaID, _ kind: ActivityKind, _ text: String, orderID: String, delegationID: String? = nil
+    ) {
         let activity = Activity(
-            id: UUID().uuidString, orderID: orderID, persona: persona, kind: kind, text: text, at: now())
+            id: UUID().uuidString, orderID: orderID, persona: persona, delegationID: delegationID, kind: kind,
+            text: text, at: now())
         persist { try store.save(activity) }
         emit(.activity(activity))
     }
 
-    private func note(_ persona: PersonaID, _ text: String, orderID: String) {
-        record(persona, .note, text, orderID: orderID)
+    func note(_ persona: PersonaID, _ text: String, orderID: String, delegationID: String? = nil) {
+        record(persona, .note, text, orderID: orderID, delegationID: delegationID)
     }
 
     /// Runs a store operation; a failure is told to the King, not swallowed.
-    private func persist(_ body: () throws -> Void) {
+    /// Returns `false` if it failed.
+    @discardableResult
+    func persist(_ body: () throws -> Void) -> Bool {
         do {
             try body()
+            return true
         } catch {
             emit(.notice("\(error)"))
+            return false
         }
     }
 }

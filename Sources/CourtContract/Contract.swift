@@ -6,7 +6,7 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
-    public static let version = 1
+    public static let version = 2
 }
 
 // MARK: - The court
@@ -20,7 +20,8 @@ public enum PersonaID: String, Codable, Sendable, CaseIterable, Hashable {
 public enum PersonaKind: String, Codable, Sendable {
     /// The single model session the King talks to.
     case orchestrator
-    /// A model sub-agent the orchestrator delegates to.
+    /// A court member the orchestrator delegates to. Each piece of work it
+    /// is given runs as a model session of its own.
     case agent
     /// App code with a face: no model session of its own.
     case service
@@ -47,9 +48,9 @@ public enum PersonaStatus: String, Codable, Sendable {
     case idle
     /// Actively working on the current order.
     case working
-    /// Waiting on someone else (MANTRI while a delegate works).
+    /// Waiting on someone else (MANTRI while the court works).
     case waiting
-    /// Needs the King's attention (SARATHI when a task has gone quiet).
+    /// Needs the King's attention (SARATHI when a session has gone quiet).
     case flagged
 }
 
@@ -74,13 +75,14 @@ public struct PersonaState: Codable, Sendable, Hashable, Identifiable {
 // MARK: - Work
 
 public enum OrderStatus: String, Codable, Sendable {
-    /// MANTRI is working on it.
+    /// The court is working on it. An order stays running across a quit:
+    /// its work is taken up again when the app reopens.
     case running
     /// MANTRI reported back.
     case reported
-    /// The King stopped it, or the app quit while it ran.
+    /// The King stopped it.
     case stopped
-    /// The model session ended without a report.
+    /// It ended without a report.
     case failed
 }
 
@@ -113,8 +115,10 @@ public enum DelegationStatus: String, Codable, Sendable {
     case running, completed, failed, stopped
 }
 
-/// One piece of work MANTRI handed to a court member.
+/// One piece of work MANTRI handed to a court member: a task. Each task
+/// runs as a session of its own, so several can be at work at once.
 public struct Delegation: Codable, Sendable, Hashable, Identifiable {
+    /// The task id. MANTRI uses it to steer the task while it runs.
     public var id: String
     public var orderID: String
     public var persona: PersonaID
@@ -125,12 +129,21 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
     public var status: DelegationStatus
     /// What the persona handed back, in its own words.
     public var result: String?
+    /// The folder the persona works in. For a persona that changes files
+    /// this is the task's own copy of the working folder (a git worktree).
+    public var folder: String?
+    /// The git branch the task's own copy is on, when it has one.
+    public var branch: String?
+    /// What became of the task's files when it ended, in the app's words:
+    /// brought into the working folder, kept on the branch, and so on.
+    public var outcome: String?
     public var startedAt: Date
     public var endedAt: Date?
 
     public init(
         id: String, orderID: String, persona: PersonaID, summary: String, brief: String,
-        status: DelegationStatus, result: String? = nil, startedAt: Date, endedAt: Date? = nil
+        status: DelegationStatus, result: String? = nil, folder: String? = nil, branch: String? = nil,
+        outcome: String? = nil, startedAt: Date, endedAt: Date? = nil
     ) {
         self.id = id
         self.orderID = orderID
@@ -139,6 +152,9 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
         self.brief = brief
         self.status = status
         self.result = result
+        self.folder = folder
+        self.branch = branch
+        self.outcome = outcome
         self.startedAt = startedAt
         self.endedAt = endedAt
     }
@@ -168,6 +184,8 @@ public enum ActivityKind: String, Codable, Sendable {
     case assigned
     /// The persona handed its work back.
     case finished
+    /// MANTRI sent the persona a new instruction while it worked.
+    case steered
     /// A tool use was refused or failed.
     case refused
     /// A note from the app itself (stall flagged, order stopped, ...).
@@ -179,14 +197,21 @@ public struct Activity: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var orderID: String
     public var persona: PersonaID
+    /// The task the line belongs to, when it belongs to one. Tells apart
+    /// two tasks the same persona is working on at once.
+    public var delegationID: String?
     public var kind: ActivityKind
     public var text: String
     public var at: Date
 
-    public init(id: String, orderID: String, persona: PersonaID, kind: ActivityKind, text: String, at: Date) {
+    public init(
+        id: String, orderID: String, persona: PersonaID, delegationID: String? = nil, kind: ActivityKind,
+        text: String, at: Date
+    ) {
         self.id = id
         self.orderID = orderID
         self.persona = persona
+        self.delegationID = delegationID
         self.kind = kind
         self.text = text
         self.at = at
@@ -243,15 +268,15 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var workspacePath: String?
     /// Oldest first.
     public var orders: [OrderRecord]
-    /// The order MANTRI is working on now, if any.
-    public var runningOrderID: String?
-    /// Set while SARATHI has flagged the running order as stalled.
-    public var stall: StallFlag?
+    /// The orders the court is working on now, oldest first.
+    public var runningOrderIDs: [String]
+    /// Every session SARATHI has flagged as gone quiet, oldest flag first.
+    public var stalls: [StallFlag]
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
         claude: ClaudeReadiness, workspacePath: String?, orders: [OrderRecord],
-        runningOrderID: String?, stall: StallFlag?
+        runningOrderIDs: [String], stalls: [StallFlag]
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -259,20 +284,26 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.claude = claude
         self.workspacePath = workspacePath
         self.orders = orders
-        self.runningOrderID = runningOrderID
-        self.stall = stall
+        self.runningOrderIDs = runningOrderIDs
+        self.stalls = stalls
     }
 }
 
-/// SARATHI's flag on a task that has gone quiet.
+/// SARATHI's flag on one session that has gone quiet.
 public struct StallFlag: Codable, Sendable, Hashable {
     public var orderID: String
-    /// How long the task had been silent when it was flagged.
+    /// The task whose session went quiet. `nil` when it is MANTRI's own turn.
+    public var delegationID: String?
+    /// Whose session it is.
+    public var persona: PersonaID
+    /// How long the session had been silent when it was flagged.
     public var quietSeconds: Int
     public var flaggedAt: Date
 
-    public init(orderID: String, quietSeconds: Int, flaggedAt: Date) {
+    public init(orderID: String, delegationID: String?, persona: PersonaID, quietSeconds: Int, flaggedAt: Date) {
         self.orderID = orderID
+        self.delegationID = delegationID
+        self.persona = persona
         self.quietSeconds = quietSeconds
         self.flaggedAt = flaggedAt
     }
@@ -288,9 +319,10 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case checkClaude
     /// Set the King's working folder.
     case chooseWorkspace(path: String)
-    /// Give MANTRI an order.
+    /// Give MANTRI an order. Orders may be given while earlier ones are
+    /// still being worked on; MANTRI hears them in turn.
     case issueOrder(text: String)
-    /// Stop the order that is running.
+    /// Stop a running order and every session working on it.
     case stopOrder(orderID: String)
 }
 
@@ -305,8 +337,8 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case delegationChanged(Delegation)
     case activity(Activity)
     case reportArrived(Report)
-    /// `nil` clears the flag.
-    case stallChanged(StallFlag?)
+    /// The full list of flagged sessions, whenever it changes. Empty when none are.
+    case stallsChanged([StallFlag])
     /// Something the King should be told that belongs to no order.
     case notice(String)
 }

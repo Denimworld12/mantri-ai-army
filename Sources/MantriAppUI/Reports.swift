@@ -70,7 +70,8 @@ struct ReportRow: View {
 /// words, and the activity as it happened.
 struct OrderDetail: View {
     var state: CourtState
-    var stop: () -> Void
+    /// Stops the order with this id.
+    var stop: (String) -> Void
 
     var body: some View {
         if let record = state.selectedRecord {
@@ -79,8 +80,8 @@ struct OrderDetail: View {
                     VStack(alignment: .leading, spacing: 18) {
                         header(record)
                             .id("start")
-                        if record.id == state.runningOrderID {
-                            RunningBar(state: state, stop: stop)
+                        if state.isRunning(record.id) {
+                            RunningBar(state: state, record: record) { stop(record.id) }
                         }
                         if let failure = record.order.failure {
                             Label(failure, systemImage: "exclamationmark.triangle")
@@ -115,7 +116,7 @@ struct OrderDetail: View {
                 // Follow the activity while the order runs; when it ends, go
                 // back up to the report, which is what the King came for.
                 .onChange(of: record.activity.count) {
-                    if record.id == state.runningOrderID { proxy.scrollTo("end", anchor: .bottom) }
+                    if state.isRunning(record.id) { proxy.scrollTo("end", anchor: .bottom) }
                 }
                 .onChange(of: record.order.status) {
                     if record.order.status != .running { proxy.scrollTo("start", anchor: .top) }
@@ -163,22 +164,39 @@ struct OrderDetail: View {
     }
 }
 
-/// What SARATHI knows about the running order, and the way to stop it.
+/// What SARATHI knows about a running order, and the way to stop it.
 struct RunningBar: View {
     var state: CourtState
+    var record: OrderRecord
     var stop: () -> Void
+
+    private var stalls: [StallFlag] { state.stalls(under: record.id) }
+
+    /// Who is at work on this order now, by name, each once.
+    private var atWork: String {
+        var names: [String] = []
+        for delegation in record.delegations where delegation.status == .running {
+            let name = state.name(delegation.persona)
+            if !names.contains(name) { names.append(name) }
+        }
+        return names.isEmpty ? "\(state.name(.mantri)) has the order" : "At work: \(names.joined(separator: ", "))"
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            if let stall = state.stall {
+            if let stall = stalls.first {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
-                Text("\(state.name(.sarathi)) flagged this order: nothing has happened for \(stall.quietSeconds) seconds.")
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("stallFlag")
+                Text(
+                    stalls.count == 1
+                        ? "\(state.name(.sarathi)) flagged this order: no word from \(state.name(stall.persona)) for \(stall.quietSeconds) seconds."
+                        : "\(state.name(.sarathi)) flagged this order: \(stalls.count) of its sessions have gone quiet."
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("stallFlag")
             } else {
                 ProgressView().controlSize(.small)
-                Text(state.personas[.sarathi]?.detail ?? "Running")
+                Text(atWork)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
@@ -186,7 +204,7 @@ struct RunningBar: View {
                 .accessibilityIdentifier("stopOrder")
         }
         .padding(12)
-        .background((state.stall == nil ? Color.secondary : Color.orange).opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .background((stalls.isEmpty ? Color.secondary : Color.orange).opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -210,6 +228,18 @@ struct DelegationCard: View {
             if let result = delegation.result, !result.isEmpty {
                 MarkdownText(result)
             }
+            if let outcome = delegation.outcome, !outcome.isEmpty {
+                Label(outcome, systemImage: "tray.and.arrow.down")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("delegationOutcome")
+            }
+            Text(delegation.branch.map { "Task \(delegation.id), on branch \($0)" } ?? "Task \(delegation.id)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
             DisclosureGroup("The brief \(name) was given", isExpanded: $showsBrief) {
                 Text(delegation.brief)
                     .font(.callout)
@@ -266,6 +296,7 @@ extension ActivityKind {
         case .tool: "wrench.and.screwdriver"
         case .assigned: "arrow.turn.down.right"
         case .finished: "checkmark"
+        case .steered: "arrow.uturn.right"
         case .refused: "xmark.octagon"
         case .note: "info.circle"
         }

@@ -14,8 +14,20 @@ struct CourtDefinition: Sendable {
         var prompt: String?
         /// One line telling MANTRI what the persona is for.
         var summary: String?
-        /// Tools the persona may use. Empty for services.
+        /// The model runtime's own tools the persona may use (read a file,
+        /// run a command, ...). Empty for services and for MANTRI.
         var tools: [String]
+        /// The court's tools the persona is offered. Empty for services.
+        var courtTools: [CourtTool] = []
+        /// The persona changes files, so each of its tasks works in its own
+        /// copy of the working folder instead of the folder itself.
+        var worksInOwnCopy = false
+
+        /// Every tool name a session running as this persona may be offered.
+        /// Anything beyond these means the session is not confined as intended.
+        var offeredToolNames: Set<String> {
+            Set(tools.map { String($0.prefix { $0 != "(" }) } + courtTools.map(\.sessionName))
+        }
     }
 
     var personas: [Persona]
@@ -66,6 +78,8 @@ extension CourtDefinition {
             var promptFile: String?
             var summary: String?
             var tools: [String]?
+            var courtTools: [CourtTool]?
+            var worksInOwnCopy: Bool?
         }
         var version: Int
         var personas: [Entry]
@@ -100,8 +114,16 @@ extension CourtDefinition {
                 guard entry.model != nil else {
                     throw CourtDefinitionError.invalid("\(entry.name) has no model")
                 }
-                guard let tools = entry.tools, !tools.isEmpty else {
+                let courtTools = entry.courtTools ?? []
+                guard !(entry.tools ?? []).isEmpty || !courtTools.isEmpty else {
                     throw CourtDefinitionError.invalid("\(entry.name) has no tools")
+                }
+                // Without these the persona could never give out work, or never hand it back.
+                if entry.kind == .orchestrator, !courtTools.contains(.delegate) {
+                    throw CourtDefinitionError.invalid("\(entry.name) must be offered the delegate tool")
+                }
+                if entry.kind == .agent, !courtTools.contains(.report) {
+                    throw CourtDefinitionError.invalid("\(entry.name) must be offered the report tool")
                 }
             }
             personas.append(
@@ -110,7 +132,9 @@ extension CourtDefinition {
                     model: entry.model,
                     prompt: prompt,
                     summary: entry.summary,
-                    tools: entry.tools ?? []
+                    tools: entry.tools ?? [],
+                    courtTools: entry.kind == .service ? [] : entry.courtTools ?? [],
+                    worksInOwnCopy: entry.worksInOwnCopy ?? false
                 )
             )
         }

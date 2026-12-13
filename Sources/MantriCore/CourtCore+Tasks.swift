@@ -1,0 +1,346 @@
+import CourtContract
+import Foundation
+
+/// The court members' side: each task as a session of its own, what
+/// becomes of its work when it ends, and taking work up again after a quit.
+extension CourtCore {
+    /// What a task is told when it is taken up again after the app was closed.
+    static let resumeMessage =
+        "The court was closed while you were at work on this task, and has now reopened. "
+        + "Carry on from where you stopped. When the work is done, hand it back with the report tool."
+
+    /// Starts a session on `delegation`. Returns why it could not, if it could not.
+    func startTask(_ delegation: Delegation, resuming sessionID: String?) -> String? {
+        guard let persona = court.persona(delegation.persona), let folder = delegation.folder else {
+            return "The task has no court member or no folder."
+        }
+        let message = sessionID == nil ? openingMessage(for: delegation) : Self.resumeMessage
+        var request = SessionRequest(
+            persona: persona, message: message, folder: URL(fileURLWithPath: folder), resumeSessionID: sessionID)
+        if let kingsFolder = orders[delegation.orderID]?.workspacePath, kingsFolder != folder {
+            request.kingsFolder = URL(fileURLWithPath: kingsFolder)
+        }
+        let run: SessionRun
+        do {
+            run = try backend.run(request)
+        } catch {
+            return "\(error)"
+        }
+
+        let session = TaskSession(delegationID: delegation.id, run: run, resumed: sessionID != nil)
+        tasks[delegation.id] = session
+        supervisor.begin(
+            key: delegation.id, orderID: delegation.orderID, delegationID: delegation.id, persona: delegation.persona,
+            at: now())
+        latestLine[delegation.id] = delegation.summary
+        lastActiveTask[delegation.persona] = delegation.id
+        refreshCourt()
+
+        let (id, token) = (delegation.id, session.token)
+        Task {
+            for await event in run.events {
+                await self.handleTask(event, id: id, token: token)
+            }
+        }
+        return nil
+    }
+
+    /// What a task's session is first told: the brief, and for a member that
+    /// works in a copy of the King's folder, where it is and what that means
+    /// for the paths in the brief and in its answer.
+    func openingMessage(for delegation: Delegation) -> String {
+        guard court.persona(delegation.persona)?.worksInOwnCopy == true, let folder = delegation.folder,
+            let kingsFolder = orders[delegation.orderID]?.workspacePath, folder != kingsFolder
+        else { return delegation.brief }
+        return """
+            [Court note] You are working in \(folder). It is your own copy of the King's working folder, \(kingsFolder), \
+            made for this task. Where the brief names a file in the King's folder, use the same file in your copy. \
+            When you hand back, the court moves your changes into the King's folder and removes the copy, so in your \
+            answer name files by their path inside the folder, not by the copy's full path.
+
+            \(delegation.brief)
+            """
+    }
+
+    private func handleTask(_ event: SessionEvent, id: String, token: UUID) async {
+        guard var session = tasks[id], session.token == token, let delegation = delegations[id],
+            let persona = court.persona(delegation.persona)
+        else { return }
+        let orderID = delegation.orderID
+        noteSignOfLife(key: id, persona: delegation.persona, orderID: orderID, delegationID: id)
+
+        func stopForSafety(_ failure: String) {
+            session.guardFailure = failure
+            tasks[id] = session
+            session.run.stop()
+        }
+
+        switch event {
+        case .started(let sessionID, let tools, let sandboxed):
+            if let failure = confinementFailure(of: persona, tools: tools, sandboxed: sandboxed) {
+                stopForSafety(failure)
+                return
+            }
+            persist { try store.saveSessionID(sessionID, forDelegation: id) }
+
+        case .said(.orchestrator, let text):
+            record(delegation.persona, .said, text, orderID: orderID, delegationID: id)
+
+        case .toolCalled(let callID, let tool, let arguments):
+            let result = (arguments["result"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if tool != .report {
+                session.run.answer(callID, "That tool is \(name(.mantri))'s, not yours.", true)
+            } else if result.isEmpty {
+                session.run.answer(callID, "The result is empty. Say what you found or did.", true)
+            } else {
+                session.reported = result
+                session.run.answer(callID, "Received. Your work is handed back. End your turn now.", false)
+            }
+
+        case .toolUsed(.orchestrator, let tool, let detail):
+            // The court's own tools are handled as `toolCalled`.
+            guard !persona.courtTools.map(\.sessionName).contains(tool) else { break }
+            guard persona.offeredToolNames.contains(tool) else {
+                stopForSafety("Stopped for safety: \(persona.info.name) tried to use \(tool), which it was not given.")
+                return
+            }
+            // Paths inside the task's folder read better without it in front.
+            let shown = delegation.folder.map { detail.replacingOccurrences(of: $0 + "/", with: "") } ?? detail
+            let text = shown.isEmpty ? tool : "\(tool): \(shown)"
+            record(delegation.persona, .tool, text, orderID: orderID, delegationID: id)
+            latestLine[id] = text
+            lastActiveTask[delegation.persona] = id
+            refreshCourt()
+
+        case .delegated, .toolUsed(.delegate, _, _):
+            stopForSafety("Stopped for safety: \(persona.info.name) started a helper the court does not know.")
+            return
+
+        case .toolRefused(_, let reason):
+            record(delegation.persona, .refused, reason, orderID: orderID, delegationID: id)
+
+        case .conversationLost:
+            session.conversationLost = true
+
+        case .turnResult(let text, let isError):
+            session.lastResult = (text, isError)
+
+        case .ended(let exitCode, let errorOutput):
+            tasks[id] = session
+            finishTask(id, exitCode: exitCode, errorOutput: errorOutput)
+            return
+
+        case .said(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat, .inputAcknowledged:
+            break
+        }
+        tasks[id] = session
+    }
+
+    /// The task's session is gone: decide what became of the task.
+    private func finishTask(_ id: String, exitCode: Int32, errorOutput: String) {
+        guard let session = tasks.removeValue(forKey: id) else { return }
+        stopWatching(key: id)
+        latestLine[id] = nil
+        guard let delegation = delegations[id], let order = orders[delegation.orderID] else {
+            refreshCourt()
+            return
+        }
+
+        // The King stopped the order, or it failed: nothing more is brought in.
+        guard endings[order.id] == nil else {
+            closeDelegation(delegation, as: .stopped, result: nil, tellMantri: false)
+            settleEnding(of: order.id)
+            return
+        }
+        // Quitting before the work was handed back: the task stays recorded
+        // as running and is taken up again at the next launch.
+        if shuttingDown, session.reported == nil {
+            refreshCourt()
+            return
+        }
+        if let guardFailure = session.guardFailure {
+            closeDelegation(delegation, as: .failed, result: guardFailure, tellMantri: true)
+            return
+        }
+        // Its conversation from before the quit is gone: start the task over, once.
+        if session.reported == nil, session.resumed, session.conversationLost {
+            persist { try store.saveSessionID(nil, forDelegation: id) }
+            note(
+                delegation.persona, "The earlier conversation could not be continued, so the task starts again from its brief.",
+                orderID: order.id, delegationID: id)
+            if let failure = startTask(delegation, resuming: nil) {
+                closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
+            }
+            return
+        }
+
+        // Only what the member handed back with `report` is a finished task.
+        guard let result = session.reported else {
+            let reason: String
+            if let spoken = session.lastResult, spoken.isError, !spoken.text.isEmpty {
+                reason = spoken.text
+            } else if !errorOutput.isEmpty {
+                reason = errorOutput
+            } else {
+                reason = "The session ended without handing its work back with the report tool (exit code \(exitCode))."
+            }
+            closeDelegation(delegation, as: .failed, result: reason, tellMantri: true)
+            return
+        }
+        closeDelegation(
+            delegation, as: .completed, result: result, outcome: bringIn(delegation, for: order), tellMantri: true)
+    }
+
+    /// Records a finished task's files and brings them into the King's
+    /// working folder. Returns what happened, in words; `nil` for a task
+    /// that works in the folder itself and has nothing to bring in.
+    private func bringIn(_ delegation: Delegation, for order: Order) -> String? {
+        guard let worktree = worktree(of: delegation) else { return nil }
+        let message =
+            "\(delegation.summary)\n\nTask \(delegation.id), carried out by \(name(delegation.persona)) for the order:\n\(order.text)"
+        let workspace = Workspace(url: URL(fileURLWithPath: order.workspacePath))
+        // Asked first: bringing the work in removes the copy these are in.
+        let leftOut = workspace.filesLeftOut(of: worktree, git: git)
+        var lost = ""
+        if !leftOut.isEmpty {
+            let examples = leftOut.prefix(3).joined(separator: ", ") + (leftOut.count > 3 ? ", and others" : "")
+            lost =
+                " Not brought in, because the folder's ignore rules leave them out: \(examples). "
+                + "They went with the task's copy; if they matter, they must be made again in a place that is not ignored."
+        }
+        do {
+            switch try workspace.land(worktree, message: message, git: git) {
+            case .unchanged:
+                return "No files were changed." + lost
+            case .landed(let commit):
+                return "The work is recorded as commit \(commit) and is now in the King's working folder." + lost
+            case .kept(let commit, let reason):
+                return
+                    "The work is recorded as commit \(commit) on branch \(worktree.branch), but it could not be brought into "
+                    + "the King's working folder (\(reason)). It is kept in \(worktree.root.path)."
+            }
+        } catch {
+            return "The work could not be recorded (\(error)). The files are kept in \(worktree.root.path)."
+        }
+    }
+
+    private func worktree(of delegation: Delegation) -> TaskWorktree? {
+        guard let root = worktreeRoots[delegation.id], let folder = delegation.folder, let branch = delegation.branch else {
+            return nil
+        }
+        return TaskWorktree(
+            url: URL(fileURLWithPath: folder), root: URL(fileURLWithPath: root), branch: branch,
+            leftUncommittedChangesBehind: false)
+    }
+
+    /// Writes a task's end to the records. With `tellMantri`, what became of
+    /// it goes into the inbox, so MANTRI hears of it in a turn of its own.
+    func closeDelegation(
+        _ delegation: Delegation, as status: DelegationStatus, result: String?, outcome: String? = nil, tellMantri: Bool
+    ) {
+        var delegation = delegation
+        delegation.status = status
+        delegation.result = result
+        delegation.endedAt = now()
+        delegation.outcome = outcome
+        // Unfinished work in a task's own copy is never thrown away.
+        if outcome == nil, status != .completed, let worktree = worktree(of: delegation),
+            FileManager.default.fileExists(atPath: worktree.root.path)
+        {
+            delegation.outcome = "Whatever was written is kept in \(worktree.root.path), on branch \(worktree.branch)."
+        }
+        delegations[delegation.id] = delegation
+        persist { try store.save(delegation) }
+        emit(.delegationChanged(delegation))
+
+        let (persona, orderID, id) = (delegation.persona, delegation.orderID, delegation.id)
+        switch status {
+        case .completed: record(persona, .finished, "Handed the work back to \(name(.mantri)).", orderID: orderID, delegationID: id)
+        case .failed: record(persona, .refused, result ?? "The work did not finish.", orderID: orderID, delegationID: id)
+        case .stopped: note(persona, "Stopped before finishing.", orderID: orderID, delegationID: id)
+        case .running: break
+        }
+        if let outcome = delegation.outcome {
+            note(persona, outcome, orderID: orderID, delegationID: id)
+        }
+
+        if tellMantri, let order = orders[orderID] {
+            persist {
+                try store.enqueue(
+                    CourtStore.InboxItem(
+                        id: UUID().uuidString, orderID: orderID, delegationID: id,
+                        text: inboxMessage(for: delegation, under: order), createdAt: now()))
+            }
+        }
+        refreshCourt()
+        if tellMantri { pump() }
+    }
+
+    /// What MANTRI is told when a task ends.
+    private func inboxMessage(for delegation: Delegation, under order: Order) -> String {
+        let who = name(delegation.persona)
+        let task = "task \(delegation.id) (\"\(delegation.summary)\")"
+        let orderText = "the King's order \"\(ClaudeStreamParser.shorten(order.text, to: 200))\""
+        var parts: [String]
+        if delegation.status == .completed {
+            parts = [
+                "[Court inbox] \(who) has handed back \(task), given under \(orderText).",
+                "\(who)'s words:\n\(delegation.result ?? "")",
+            ]
+        } else {
+            parts = [
+                "[Court inbox] \(who) did not finish \(task), given under \(orderText): \(delegation.result ?? "no reason was given.")"
+            ]
+        }
+        if let outcome = delegation.outcome {
+            parts.append("What became of the files: \(outcome)")
+        }
+        // The copy is gone once its work is in the King's folder, and the member's words may still name it.
+        if delegation.branch != nil, let folder = delegation.folder, !FileManager.default.fileExists(atPath: folder) {
+            parts.append(
+                "\(who) worked in a copy of the King's folder at \(folder), which the court has now removed. "
+                    + "A path under it in \(who)'s words is the same path under \(order.workspacePath).")
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
+    // MARK: - After a quit
+
+    /// Takes up the work the last launch left unfinished. Runs once, when
+    /// Claude Code is first known to be ready.
+    ///
+    /// A task that was at work is continued in the conversation it was in.
+    /// What MANTRI had not heard is still in the inbox and is told by `pump`.
+    func recover() {
+        guard !recovered, claude.isReady else { return }
+        recovered = true
+
+        let unfinished = delegations.values
+            .filter { $0.status == .running && tasks[$0.id] == nil }
+            .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        for delegation in unfinished {
+            guard let folder = delegation.folder, FileManager.default.fileExists(atPath: folder) else {
+                closeDelegation(delegation, as: .failed, result: "The folder this task was working in is gone.", tellMantri: true)
+                continue
+            }
+            let sessionID = resumable[delegation.id]
+            note(
+                delegation.persona,
+                sessionID == nil ? "Starting the task again after the app was closed." : "Taking the task up again after the app was closed.",
+                orderID: delegation.orderID, delegationID: delegation.id)
+            if let failure = startTask(delegation, resuming: sessionID) {
+                closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
+            }
+        }
+
+        // An order with nothing at work and nothing for MANTRI to hear can never finish.
+        var waiting: [CourtStore.InboxItem] = []
+        persist { waiting = try store.waitingInbox() }
+        let stranded = orders.values
+            .filter { order in tasksAtWork(on: order.id).isEmpty && !waiting.contains { $0.orderID == order.id } }
+            .sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+        for order in stranded {
+            end(order.id, as: .failed, reason: "The app closed while this order was running.")
+        }
+    }
+}

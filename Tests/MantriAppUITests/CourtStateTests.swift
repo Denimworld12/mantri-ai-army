@@ -11,12 +11,12 @@ import Testing
         Order(id: id, text: "Order \(id)", workspacePath: "/work", status: status, createdAt: at)
     }
 
-    private func snapshot(orders: [OrderRecord] = [], running: String? = nil) -> CourtSnapshot {
+    private func snapshot(orders: [OrderRecord] = [], running: [String] = []) -> CourtSnapshot {
         CourtSnapshot(
             court: [PersonaInfo(id: .mantri, name: "MANTRI", title: "Chief minister", kind: .orchestrator)],
             personas: [PersonaState(persona: .mantri, status: .idle, detail: "", since: at)],
             claude: .ready(version: "1", path: "/c"), workspacePath: "/work", orders: orders,
-            runningOrderID: running, stall: nil)
+            runningOrderIDs: running, stalls: [])
     }
 
     @Test func aSnapshotLoadsEverythingAndSelectsTheNewestOrder() {
@@ -44,7 +44,7 @@ import Testing
         state.apply(.snapshot(snapshot(orders: [OrderRecord(order: order("a", .reported))])))
         state.apply(.orderChanged(order("b", .running)))
         #expect(state.selectedOrderID == "b")
-        #expect(state.runningOrderID == "b")
+        #expect(state.runningOrderIDs == ["b"])
 
         let delegation = Delegation(
             id: "d", orderID: "b", persona: .acharya, summary: "Plan", brief: "Plan it", status: .running, startedAt: at)
@@ -63,7 +63,7 @@ import Testing
         #expect(record?.activity.map(\.text) == ["The plan"])
         #expect(record?.report?.text == "My King, done.")
         #expect(record?.order.status == .reported)
-        #expect(state.runningOrderID == nil)
+        #expect(state.runningOrderIDs.isEmpty)
         #expect(state.records.first?.activity.isEmpty == true)
     }
 
@@ -71,12 +71,34 @@ import Testing
         var state = CourtState()
         state.apply(.snapshot(snapshot()))
         state.apply(.orderChanged(order("a", .running)))
-        let flag = StallFlag(orderID: "a", quietSeconds: 120, flaggedAt: at)
-        state.apply(.stallChanged(flag))
-        #expect(state.stall == flag)
+        let flag = StallFlag(orderID: "a", delegationID: "t1", persona: .senapati, quietSeconds: 120, flaggedAt: at)
+        state.apply(.stallsChanged([flag]))
+        #expect(state.stalls(under: "a") == [flag])
+        #expect(state.stalls(under: "b").isEmpty)
         state.apply(.orderChanged(order("a", .stopped)))
-        #expect(state.stall == nil)
-        #expect(state.runningOrderID == nil)
+        #expect(state.stalls.isEmpty)
+        #expect(state.runningOrderIDs.isEmpty)
+    }
+
+    @Test func severalOrdersRunAtOnceAndEachEndsOnItsOwn() {
+        var state = CourtState()
+        state.apply(.snapshot(snapshot(orders: [OrderRecord(order: order("a", .running))], running: ["a"])))
+        #expect(state.selectedOrderID == "a")
+        state.apply(.orderChanged(order("b", .running)))
+        // Hearing of a running order again does not list it twice.
+        state.apply(.orderChanged(order("b", .running)))
+        #expect(state.runningOrderIDs == ["a", "b"])
+        #expect(state.isRunning("a") && state.isRunning("b"))
+
+        let flags = [
+            StallFlag(orderID: "a", delegationID: "t1", persona: .senapati, quietSeconds: 120, flaggedAt: at),
+            StallFlag(orderID: "b", delegationID: nil, persona: .mantri, quietSeconds: 130, flaggedAt: at),
+        ]
+        state.apply(.stallsChanged(flags))
+        state.apply(.orderChanged(order("a", .reported)))
+        #expect(state.runningOrderIDs == ["b"])
+        // Only the ended order's flags go with it.
+        #expect(state.stalls == [flags[1]])
     }
 
     @Test func theOrderBoxExplainsWhyItIsClosed() {
@@ -84,8 +106,9 @@ import Testing
         state.apply(.snapshot(snapshot()))
         #expect(state.orderBlocker == nil)
 
+        // Work under way does not close the box: MANTRI hears orders in turn.
         state.apply(.orderChanged(order("a", .running)))
-        #expect(state.orderBlocker == "MANTRI is working on the current order.")
+        #expect(state.orderBlocker == nil)
         state.apply(.orderChanged(order("a", .reported)))
 
         state.apply(.workspaceChanged(path: nil))
