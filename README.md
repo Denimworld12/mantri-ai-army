@@ -169,7 +169,7 @@ Things to know:
 
 ### Developer settings
 
-Environment variables read at launch, all optional: `MANTRI_DATA_DIR` (where the records and the task worktrees are kept; default `~/Library/Application Support/MANTRI AI Army`), `MANTRI_STALL_SECONDS` (how long a session may be silent before SARATHI flags it; default 120), `MANTRI_CLAUDE_PATH` (use this exact `claude`), `MANTRI_MODEL` (run every persona on one model), `MANTRI_CONTEXT_MODE` (`off` to run without Context Mode, or the folder of the copy to use instead of looking for one).
+Environment variables read at launch, all optional: `MANTRI_DATA_DIR` (where the records and the task worktrees are kept; default `~/Library/Application Support/MANTRI AI Army`), `MANTRI_STALL_SECONDS` (how long a session may be silent before SARATHI flags it; default 120), `MANTRI_CLAUDE_PATH` (use this exact `claude`), `MANTRI_MODEL` (run every persona on one model), `MANTRI_CONTEXT_MODE` (`off` to run without Context Mode).
 
 ## Not decided yet
 

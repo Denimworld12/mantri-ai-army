@@ -18,6 +18,13 @@ private enum ContextModeFixture {
         return folder
     }
 
+    /// The `context-mode` command in `bin`, linked into `package` as npm links it.
+    static func link(in bin: URL, to package: URL) throws {
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: bin.appendingPathComponent("context-mode"), withDestinationURL: package.appendingPathComponent("cli.mjs"))
+    }
+
     /// A folder holding a `node` that says it is `version`.
     static func node(_ version: String, in folder: URL) throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -37,12 +44,12 @@ private enum ContextModeFixture {
         [found.folder.path, found.node.path, found.version]
     }
 
-    @Test func theSettingIsOffAFolderOrLeftToTheApp() {
+    @Test func theSettingIsOffOrLeftToTheApp() {
         #expect(ContextModeLocator.Choice(setting: nil) == .automatic)
         #expect(ContextModeLocator.Choice(setting: "  ") == .automatic)
         #expect(ContextModeLocator.Choice(setting: "off") == .off)
         #expect(ContextModeLocator.Choice(setting: "OFF") == .off)
-        #expect(ContextModeLocator.Choice(setting: "/opt/context-mode") == .folder("/opt/context-mode"))
+        #expect(ContextModeLocator.Choice(setting: "/opt/context-mode") == .automatic)
     }
 
     @Test func versionsAreReadAndCompared() {
@@ -68,11 +75,10 @@ private enum ContextModeFixture {
 
     @Test func itFindsACopyInstalledWithNpmThroughItsCommand() async throws {
         let home = try TestSupport.temporaryFolder()
-        let package = try ContextModeFixture.install(at: home.appendingPathComponent("lib/node_modules/context-mode"))
+        let package = try ContextModeFixture.install(at: home.appendingPathComponent("packages/context-mode"))
         let bin = home.appendingPathComponent("bin")
         let node = try ContextModeFixture.node("v26.8.1", in: bin)
-        try FileManager.default.createSymbolicLink(
-            at: bin.appendingPathComponent("context-mode"), withDestinationURL: package.appendingPathComponent("cli.mjs"))
+        try ContextModeFixture.link(in: bin, to: package)
 
         let found = await ContextModeLocator(homeDirectory: home).locate(searchPath: bin.path)
         // Following the link gives the package's folder, by whichever of its names the system prefers.
@@ -86,10 +92,12 @@ private enum ContextModeFixture {
         for (index, (version, name)) in [("1.9.0", "context-mode"), ("2.1.9", "context-mode"), ("3.0.0", "context-mode"), ("2.2.18", "other")]
             .enumerated()
         {
+            let bin = home.appendingPathComponent("bin-\(index)")
             let folder = try ContextModeFixture.install(
                 at: home.appendingPathComponent("copy-\(index)"), version: version, name: name)
+            try ContextModeFixture.link(in: bin, to: folder)
             #expect(ContextModeLocator.version(in: folder) == nil)
-            #expect(ContextModeLocator(choice: .folder(folder.path), homeDirectory: home).install(pathFolders: []) == nil)
+            #expect(ContextModeLocator(homeDirectory: home).install(pathFolders: [bin.path]) == nil)
         }
         // A folder that only looks like one: the programs are missing.
         let empty = home.appendingPathComponent("empty")
@@ -98,27 +106,23 @@ private enum ContextModeFixture {
         #expect(ContextModeLocator.version(in: empty) == nil)
     }
 
-    @Test func offFindsNothingAndANamedFolderIsTheOnlyPlaceLooked() async throws {
+    @Test func offFindsNothingEvenWhenACopyIsInstalled() async throws {
         let home = try TestSupport.temporaryFolder()
         let cache = home.appendingPathComponent(".claude/plugins/cache/context-mode/context-mode/2.2.18")
         try ContextModeFixture.install(at: cache)
         let node = try ContextModeFixture.node("v24.15.0", in: home.appendingPathComponent("bin"))
         let path = node.deletingLastPathComponent().path
 
+        #expect(await ContextModeLocator(homeDirectory: home).locate(searchPath: path) != nil)
         #expect(await ContextModeLocator(choice: .off, homeDirectory: home).locate(searchPath: path) == nil)
-        let missing = home.appendingPathComponent("not-there").path
-        #expect(await ContextModeLocator(choice: .folder(missing), homeDirectory: home).locate(searchPath: path) == nil)
-        let named = try ContextModeFixture.install(at: home.appendingPathComponent("mine"), version: "2.3.0")
-        let found = await ContextModeLocator(choice: .folder(named.path), homeDirectory: home).locate(searchPath: path)
-        #expect(found.map(Self.summary) == [named.path, node.path, "2.3.0"])
     }
 
     @Test func aNodeThatIsTooOldIsPassedOverAndWithoutOneNothingIsUsed() async throws {
         let home = try TestSupport.temporaryFolder()
-        let install = try ContextModeFixture.install(at: home.appendingPathComponent("mine"))
+        try ContextModeFixture.install(at: home.appendingPathComponent(".claude/plugins/cache/context-mode/context-mode/2.2.18"))
         let old = try ContextModeFixture.node("v22.11.0", in: home.appendingPathComponent("old"))
         let new = try ContextModeFixture.node("v24.15.0", in: home.appendingPathComponent("new"))
-        let locator = ContextModeLocator(choice: .folder(install.path), homeDirectory: home)
+        let locator = ContextModeLocator(homeDirectory: home)
 
         #expect(await locator.locate(searchPath: old.deletingLastPathComponent().path) == nil)
         let both = "\(old.deletingLastPathComponent().path):\(new.deletingLastPathComponent().path)"

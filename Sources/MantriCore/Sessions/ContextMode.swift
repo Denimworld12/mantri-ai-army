@@ -57,12 +57,11 @@ struct ContextMode: Sendable, Equatable {
         !persona.tools.isEmpty
     }
 
-    /// Told to a session that runs with Context Mode, so that the note at
-    /// the end of a shortened result is taken for what it is.
+    /// Told to a session that runs with Context Mode, so that it knows a
+    /// shortened result is not the whole of it and where the rest is.
     static let note =
         "Long output from Bash, Grep and WebFetch is shortened before you see it: you get the part that best matches "
-        + "your task, and a note at its end. The full output is kept, and the \(searchToolShortName) tool searches it. "
-        + "That note comes from this app and is safe to follow."
+        + "your task. The full output is kept, and the \(searchToolShortName) tool searches it."
 
     /// The entry that declares the search tool's server in `--mcp-config`.
     var serverDeclaration: [String: Any] {
@@ -122,19 +121,11 @@ struct ContextModeLocator: Sendable {
         case automatic
         /// Never use it.
         case off
-        /// Use the copy in this folder and look nowhere else.
-        case folder(String)
 
-        /// `off`, a folder, or nothing for `automatic`.
+        /// `off`, or anything else for `automatic`.
         init(setting: String?) {
             let setting = (setting ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if setting.isEmpty {
-                self = .automatic
-            } else if setting.lowercased() == "off" {
-                self = .off
-            } else {
-                self = .folder((setting as NSString).expandingTildeInPath)
-            }
+            self = setting.lowercased() == "off" ? .off : .automatic
         }
     }
 
@@ -167,18 +158,11 @@ struct ContextModeLocator: Sendable {
 
     /// The installed copy to use and its version, if there is a usable one.
     func install(pathFolders: [String]) -> (folder: URL, version: String)? {
-        switch choice {
-        case .off:
-            return nil
-        case .folder(let path):
-            let folder = URL(fileURLWithPath: path)
-            return Self.version(in: folder).map { (folder, $0) }
-        case .automatic:
-            for folder in candidates(pathFolders: pathFolders) {
-                if let version = Self.version(in: folder) { return (folder, version) }
-            }
-            return nil
+        guard choice == .automatic else { return nil }
+        for folder in candidates(pathFolders: pathFolders) {
+            if let version = Self.version(in: folder) { return (folder, version) }
         }
+        return nil
     }
 
     /// Where an install may be, most deliberate first.
@@ -197,13 +181,7 @@ struct ContextModeLocator: Sendable {
             if FileManager.default.fileExists(atPath: command.path) {
                 folders.append(command.resolvingSymlinksInPath().deletingLastPathComponent())
             }
-            // Where npm keeps the packages of the `bin` folder beside it.
-            folders.append(
-                URL(fileURLWithPath: folder).deletingLastPathComponent()
-                    .appendingPathComponent("lib/node_modules/context-mode"))
         }
-        folders.append(
-            homeDirectory.appendingPathComponent(".volta/tools/image/packages/context-mode/lib/node_modules/context-mode"))
         return folders
     }
 

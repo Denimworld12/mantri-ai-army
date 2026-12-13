@@ -34,8 +34,8 @@ public actor CourtCore: CourtClient {
         /// nothing the last launch left unfinished, tells MANTRI nothing,
         /// and refuses orders, so looking never changes what it looks at.
         public var takesUpWork = true
-        /// `off` to run sessions without Context Mode, or the folder of the
-        /// copy to use. Unset, the user's own install is used if there is one.
+        /// `off` to run sessions without Context Mode. Otherwise the user's
+        /// own install is used if there is one.
         public var contextMode: String?
 
         public init(
