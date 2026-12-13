@@ -1,0 +1,161 @@
+import Foundation
+
+/// Turns the `claude` CLI's stream-json output, one JSON object per line,
+/// into backend-neutral `SessionEvent`s.
+///
+/// The shapes handled here were read off real runs of CLI 2.1.346; samples
+/// are kept in `Tests/MantriCoreTests/Fixtures`. Lines the parser does not
+/// know still count as a sign of life, so they become `heartbeat`.
+struct ClaudeStreamParser {
+    /// Names the CLI has used for its delegation tool.
+    private static let delegationTools: Set<String> = ["Agent", "Task"]
+
+    /// Delegations the orchestrator has made, by tool-use id.
+    private var delegationIDs: Set<String> = []
+
+    mutating func parse(line: Data) -> [SessionEvent] {
+        guard
+            let object = try? JSONSerialization.jsonObject(with: line),
+            let event = object as? [String: Any],
+            let type = event["type"] as? String
+        else { return [] }
+
+        switch type {
+        case "system": return parseSystem(event)
+        case "assistant": return parseAssistant(event)
+        case "user": return parseUser(event)
+        case "result":
+            let text = event["result"] as? String ?? ""
+            let isError = event["is_error"] as? Bool ?? false
+            return [.turnResult(text: text, isError: isError)]
+        default:
+            return [.heartbeat]
+        }
+    }
+
+    private mutating func parseSystem(_ event: [String: Any]) -> [SessionEvent] {
+        switch event["subtype"] as? String {
+        case "init":
+            guard let sessionID = event["session_id"] as? String else { return [.heartbeat] }
+            return [
+                .started(
+                    sessionID: sessionID,
+                    tools: event["tools"] as? [String] ?? [],
+                    sandboxed: event["sandbox_enabled"] as? Bool ?? false
+                )
+            ]
+        case "task_started":
+            guard let id = event["tool_use_id"] as? String, delegationIDs.contains(id) else { return [.heartbeat] }
+            return [.delegateStarted(id: id)]
+        case "task_notification":
+            guard let id = event["tool_use_id"] as? String, delegationIDs.contains(id) else { return [.heartbeat] }
+            let status = event["status"] as? String ?? ""
+            return [
+                .delegateFinished(id: id, succeeded: status == "completed", summary: event["summary"] as? String ?? "")
+            ]
+        default:
+            return [.heartbeat]
+        }
+    }
+
+    private mutating func parseAssistant(_ event: [String: Any]) -> [SessionEvent] {
+        let actor = actor(of: event)
+        var events: [SessionEvent] = []
+        for block in contentBlocks(of: event) {
+            switch block["type"] as? String {
+            case "text":
+                let text = (block["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { events.append(.said(actor, text: text)) }
+            case "tool_use":
+                let name = block["name"] as? String ?? "tool"
+                let input = block["input"] as? [String: Any] ?? [:]
+                if actor == .orchestrator, Self.delegationTools.contains(name), let id = block["id"] as? String {
+                    delegationIDs.insert(id)
+                    events.append(
+                        .delegated(
+                            id: id,
+                            agentType: input["subagent_type"] as? String ?? "",
+                            summary: input["description"] as? String ?? "",
+                            brief: input["prompt"] as? String ?? ""
+                        )
+                    )
+                } else {
+                    events.append(.toolUsed(actor, tool: name, detail: Self.describe(tool: name, input: input)))
+                }
+            default:
+                break
+            }
+        }
+        return events.isEmpty ? [.heartbeat] : events
+    }
+
+    private mutating func parseUser(_ event: [String: Any]) -> [SessionEvent] {
+        let actor = actor(of: event)
+        var events: [SessionEvent] = []
+        for block in contentBlocks(of: event) where block["type"] as? String == "tool_result" {
+            guard block["is_error"] as? Bool == true else { continue }
+            let reason = Self.shorten(Self.text(of: block["content"]), to: 300)
+            if actor == .orchestrator, let id = block["tool_use_id"] as? String, delegationIDs.contains(id) {
+                events.append(.delegateRejected(id: id, reason: reason))
+            } else {
+                events.append(.toolRefused(actor, reason: reason))
+            }
+        }
+        return events.isEmpty ? [.heartbeat] : events
+    }
+
+    /// A message with `parent_tool_use_id` belongs to the court member working
+    /// on that delegation; one without belongs to the orchestrator.
+    private func actor(of event: [String: Any]) -> SessionActor {
+        if let parent = event["parent_tool_use_id"] as? String, !parent.isEmpty {
+            return .delegate(id: parent)
+        }
+        return .orchestrator
+    }
+
+    private func contentBlocks(of event: [String: Any]) -> [[String: Any]] {
+        guard let message = event["message"] as? [String: Any] else { return [] }
+        if let blocks = message["content"] as? [[String: Any]] { return blocks }
+        if let text = message["content"] as? String { return [["type": "text", "text": text]] }
+        return []
+    }
+
+    /// A tool result's content is either a string or a list of text blocks.
+    private static func text(of content: Any?) -> String {
+        if let text = content as? String { return text }
+        if let blocks = content as? [[String: Any]] {
+            return blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        }
+        return ""
+    }
+
+    /// One line saying what a tool call is doing, for the activity feed.
+    static func describe(tool: String, input: [String: Any]) -> String {
+        let keysByTool: [String: [String]] = [
+            "Bash": ["command"],
+            "Read": ["file_path"],
+            "Write": ["file_path"],
+            "Edit": ["file_path"],
+            "Glob": ["pattern"],
+            "Grep": ["pattern"],
+            "WebSearch": ["query"],
+            "WebFetch": ["url"],
+        ]
+        let keys = keysByTool[tool] ?? ["file_path", "command", "pattern", "query", "url", "description"]
+        for key in keys {
+            if let value = input[key] as? String, !value.isEmpty {
+                return shorten(value, to: 200)
+            }
+        }
+        return ""
+    }
+
+    /// First line of `text`, cut to `limit` characters.
+    static func shorten(_ text: String, to limit: Int) -> String {
+        let firstLine =
+            text.split(whereSeparator: \.isNewline).first.map(String.init)?
+            .trimmingCharacters(in: .whitespaces) ?? ""
+        guard firstLine.count > limit else { return firstLine }
+        return String(firstLine.prefix(limit - 1)) + "…"
+    }
+}

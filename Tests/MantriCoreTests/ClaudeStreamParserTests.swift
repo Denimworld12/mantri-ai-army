@@ -1,0 +1,110 @@
+import Foundation
+import Testing
+
+@testable import MantriCore
+
+/// The fixtures are real output from `claude` 2.1.346, with paths scrubbed.
+@Suite struct ClaudeStreamParserTests {
+    private func events(_ fixture: String) throws -> [SessionEvent] {
+        var parser = ClaudeStreamParser()
+        return try TestSupport.fixture(fixture).flatMap { parser.parse(line: $0) }.filter { $0 != .heartbeat }
+    }
+
+    @Test func foregroundDelegationIsAttributedToTheDelegate() throws {
+        let events = try events("foreground-delegation")
+
+        guard case .started(_, let offered, let sandboxed) = events.first else {
+            Issue.record("the stream should open with the session start")
+            return
+        }
+        #expect(offered == ["Task"])
+        #expect(sandboxed)
+
+        let delegations = events.compactMap { event -> (id: String, agent: String)? in
+            if case .delegated(let id, let agentType, _, _) = event { return (id, agentType) }
+            return nil
+        }
+        #expect(delegations.map(\.agent) == ["senapati", "general-purpose"])
+        let senapati = delegations[0].id
+
+        // The delegate's tool calls and words carry its delegation id, never the orchestrator's.
+        let tools = events.compactMap { event -> String? in
+            if case .toolUsed(.delegate(let id), let tool, _) = event, id == senapati { return tool }
+            return nil
+        }
+        #expect(tools == ["Bash", "Bash", "Bash", "Write", "Bash", "Bash"])
+        #expect(!events.contains { if case .toolUsed(.orchestrator, _, _) = $0 { true } else { false } })
+
+        // Two writes outside the folder failed in the sandbox, and one was refused outright.
+        let refusals = events.filter { if case .toolRefused(.delegate(senapati), _) = $0 { true } else { false } }
+        #expect(refusals.count == 3)
+
+        #expect(events.contains(.delegateStarted(id: senapati)))
+        #expect(events.contains { if case .delegateFinished(senapati, true, _) = $0 { true } else { false } })
+    }
+
+    @Test func delegatingOutsideTheCourtIsReportedAsRejected() throws {
+        let events = try events("foreground-delegation")
+        let rejected = events.compactMap { event -> String? in
+            if case .delegateRejected(_, let reason) = event { return reason }
+            return nil
+        }
+        #expect(rejected == ["Agent type 'general-purpose' not found. Available agents: acharya, senapati"])
+    }
+
+    @Test func backgroundDelegationProducesSeveralResultsBeforeTheTurnEnds() throws {
+        let events = try events("background-delegation")
+
+        let starts = events.filter { if case .started = $0 { true } else { false } }
+        #expect(starts.count == 3)
+
+        let agents = events.compactMap { event -> String? in
+            if case .delegated(_, let agentType, _, _) = event { return agentType }
+            return nil
+        }
+        #expect(agents == ["acharya", "senapati"])
+
+        let results = events.compactMap { event -> String? in
+            if case .turnResult(let text, false) = event { return text }
+            return nil
+        }
+        #expect(results.count == 3)
+        #expect(results.last?.hasPrefix("My King, Senapati's run is complete") == true)
+
+        let finished = events.filter { if case .delegateFinished(_, true, _) = $0 { true } else { false } }
+        #expect(finished.count == 2)
+    }
+
+    @Test func orchestratorWordsAndDelegateWordsAreKeptApart() throws {
+        let events = try events("background-delegation")
+        let orchestrator = events.filter { if case .said(.orchestrator, _) = $0 { true } else { false } }
+        let delegates = events.filter { if case .said(.delegate, _) = $0 { true } else { false } }
+        #expect(orchestrator.count == 3)
+        #expect(delegates.count == 3)
+    }
+
+    private func parse(_ line: String) -> [SessionEvent] {
+        var parser = ClaudeStreamParser()
+        return parser.parse(line: Data(line.utf8))
+    }
+
+    @Test func junkAndUnknownLinesNeverCrashTheParser() {
+        #expect(parse("not json").isEmpty)
+        #expect(parse("[1,2]").isEmpty)
+        #expect(parse(#"{"type":"something_new"}"#) == [.heartbeat])
+        #expect(parse(#"{"type":"assistant"}"#) == [.heartbeat])
+    }
+
+    @Test func aFailedResultIsMarkedAsAnError() {
+        let line = #"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Not logged in"}"#
+        #expect(parse(line) == [.turnResult(text: "Not logged in", isError: true)])
+    }
+
+    @Test func toolCallsAreDescribedByWhatTheyTouch() {
+        #expect(ClaudeStreamParser.describe(tool: "Bash", input: ["command": "ls -la\necho two"]) == "ls -la")
+        #expect(ClaudeStreamParser.describe(tool: "Write", input: ["file_path": "/a/b.txt", "content": "x"]) == "/a/b.txt")
+        #expect(ClaudeStreamParser.describe(tool: "Grep", input: ["pattern": "TODO"]) == "TODO")
+        #expect(ClaudeStreamParser.describe(tool: "Mystery", input: [:]) == "")
+        #expect(ClaudeStreamParser.shorten(String(repeating: "a", count: 50), to: 10).count == 10)
+    }
+}

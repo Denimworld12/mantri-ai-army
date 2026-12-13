@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "personas": [
+    {
+      "id": "mantri",
+      "name": "MANTRI",
+      "title": "Chief minister",
+      "kind": "orchestrator",
+      "model": "claude-opus-5-5",
+      "promptFile": "mantri.md",
+      "summary": "MANTRI, chief minister. Hears every order from the King and delegates to the court.",
+      "tools": ["Agent(acharya, senapati)"]
+    },
+    {
+      "id": "acharya",
+      "name": "ACHARYA",
+      "title": "Teacher and strategist",
+      "kind": "agent",
+      "model": "claude-opus-5-5",
+      "promptFile": "acharya.md",
+      "summary": "ACHARYA, teacher and strategist. Research, analysis, plans, and review of finished work. Read-only: cannot change files or run commands.",
+      "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"]
+    },
+    {
+      "id": "senapati",
+      "name": "SENAPATI",
+      "title": "Commander",
+      "kind": "agent",
+      "model": "claude-sonnet-5-5",
+      "promptFile": "senapati.md",
+      "summary": "SENAPATI, commander. Carries out the work: edits files, runs commands, builds. Works only inside the King's working folder.",
+      "tools": ["Read", "Glob", "Grep", "Edit", "Write", "Bash"]
+    },
+    {
+      "id": "sarathi",
+      "name": "SARATHI",
+      "title": "Charioteer",
+      "kind": "service"
+    },
+    {
+      "id": "doot",
+      "name": "DOOT",
+      "title": "Messenger",
+      "kind": "service"
+    }
+  ]
+}
