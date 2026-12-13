@@ -1,0 +1,294 @@
+import CourtContract
+import SwiftUI
+
+/// Every order and its report, newest first.
+struct ReportList: View {
+    var state: CourtState
+    @Binding var selection: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Reports")
+                .font(.headline)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+            if state.records.isEmpty {
+                Text("No orders yet.")
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                Spacer()
+            } else {
+                List(selection: $selection) {
+                    ForEach(state.records.reversed()) { record in
+                        ReportRow(record: record)
+                            .tag(record.id)
+                    }
+                }
+                .listStyle(.inset)
+            }
+        }
+        .accessibilityIdentifier("reportList")
+    }
+}
+
+struct ReportRow: View {
+    var record: OrderRecord
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(record.order.createdAt, format: .dateTime.day().month().hour().minute())
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                StatusBadge(text: record.order.status.label, tint: record.order.status.tint)
+            }
+            Text(record.order.text)
+                .font(.body.weight(.medium))
+                .lineLimit(2)
+            if let summary {
+                Text(summary)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// The report's opening, or why there is none.
+    private var summary: String? {
+        if let report = record.report {
+            return report.text.split(whereSeparator: \.isNewline).first.map(String.init)
+        }
+        return record.order.failure
+    }
+}
+
+/// One order in full: the order, MANTRI's report, each court member's own
+/// words, and the activity as it happened.
+struct OrderDetail: View {
+    var state: CourtState
+    var stop: () -> Void
+
+    var body: some View {
+        if let record = state.selectedRecord {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        header(record)
+                            .id("start")
+                        if record.id == state.runningOrderID {
+                            RunningBar(state: state, stop: stop)
+                        }
+                        if let failure = record.order.failure {
+                            Label(failure, systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(record.order.status == .failed ? .red : .secondary)
+                                .textSelection(.enabled)
+                        }
+                        if let report = record.report {
+                            section("\(state.name(.mantri))'s report") {
+                                MarkdownText(report.text)
+                                    .accessibilityIdentifier("reportText")
+                            }
+                        }
+                        if !record.delegations.isEmpty {
+                            section("The court's work") {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    ForEach(record.delegations) { delegation in
+                                        DelegationCard(delegation: delegation, name: state.name(delegation.persona))
+                                    }
+                                }
+                            }
+                        }
+                        if !record.activity.isEmpty {
+                            section("Activity") {
+                                ActivityLog(activity: record.activity, state: state)
+                            }
+                        }
+                        Color.clear.frame(height: 1).id("end")
+                    }
+                    .padding(20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                // Follow the activity while the order runs; when it ends, go
+                // back up to the report, which is what the King came for.
+                .onChange(of: record.activity.count) {
+                    if record.id == state.runningOrderID { proxy.scrollTo("end", anchor: .bottom) }
+                }
+                .onChange(of: record.order.status) {
+                    if record.order.status != .running { proxy.scrollTo("start", anchor: .top) }
+                }
+                .id(record.id)
+            }
+            .accessibilityIdentifier("orderDetail")
+        } else {
+            Text(state.records.isEmpty ? "Give \(state.name(.mantri)) an order to begin." : "Choose a report.")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func header(_ record: OrderRecord) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Order")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(record.order.createdAt, format: .dateTime.day().month().year().hour().minute())
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                StatusBadge(text: record.order.status.label, tint: record.order.status.tint)
+            }
+            Text(record.order.text)
+                .font(.title3.weight(.semibold))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(record.order.workspacePath)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.head)
+        }
+    }
+
+    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.headline)
+            content()
+        }
+    }
+}
+
+/// What SARATHI knows about the running order, and the way to stop it.
+struct RunningBar: View {
+    var state: CourtState
+    var stop: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            if let stall = state.stall {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text("\(state.name(.sarathi)) flagged this order: nothing has happened for \(stall.quietSeconds) seconds.")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("stallFlag")
+            } else {
+                ProgressView().controlSize(.small)
+                Text(state.personas[.sarathi]?.detail ?? "Running")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Stop", role: .destructive, action: stop)
+                .accessibilityIdentifier("stopOrder")
+        }
+        .padding(12)
+        .background((state.stall == nil ? Color.secondary : Color.orange).opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// One court member's piece of work, in that member's own words.
+struct DelegationCard: View {
+    var delegation: Delegation
+    var name: String
+    @State private var showsBrief = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(name)
+                    .font(.body.weight(.semibold))
+                Text(delegation.summary)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                StatusBadge(text: delegation.status.label, tint: delegation.status.tint)
+            }
+            if let result = delegation.result, !result.isEmpty {
+                MarkdownText(result)
+            }
+            DisclosureGroup("The brief \(name) was given", isExpanded: $showsBrief) {
+                Text(delegation.brief)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 4)
+            }
+            .font(.callout)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityIdentifier("delegation-\(delegation.persona.rawValue)")
+    }
+}
+
+/// Every line of activity under an order, each under the name it belongs to.
+struct ActivityLog: View {
+    var activity: [Activity]
+    var state: CourtState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(activity) { entry in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(entry.at, format: .dateTime.hour().minute().second())
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Text(state.name(entry.persona))
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 76, alignment: .leading)
+                    Image(systemName: entry.kind.symbol)
+                        .font(.caption)
+                        .foregroundStyle(entry.kind == .refused ? .red : .secondary)
+                        .frame(width: 14)
+                    Text(entry.text)
+                        .font(entry.kind == .tool ? .callout.monospaced() : .callout)
+                        .lineLimit(entry.kind == .said ? 4 : 2)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .accessibilityIdentifier("activityLog")
+    }
+}
+
+extension ActivityKind {
+    var symbol: String {
+        switch self {
+        case .said: "text.bubble"
+        case .tool: "wrench.and.screwdriver"
+        case .assigned: "arrow.turn.down.right"
+        case .finished: "checkmark"
+        case .refused: "xmark.octagon"
+        case .note: "info.circle"
+        }
+    }
+}
+
+/// Model text shown with its inline formatting and its line breaks kept.
+struct MarkdownText: View {
+    var text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(attributed)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var attributed: AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+}
