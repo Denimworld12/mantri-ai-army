@@ -41,6 +41,41 @@ import Testing
         #expect(result.exit == 0)
     }
 
+    @Test func inputKeptOpenTakesMoreUntilItIsClosed() async throws {
+        let process = try LineProcess(
+            executable: URL(fileURLWithPath: "/bin/cat"), arguments: [], environment: [:],
+            workingDirectory: nil, input: Data("first\n".utf8), keepInputOpen: true)
+        var lines: [String] = []
+        var exit: Int32?
+        for await item in process.output {
+            switch item {
+            case .line(let data):
+                lines.append(String(decoding: data, as: UTF8.self))
+                // `cat` is still reading: it answers the second line only because input stayed open.
+                if lines.count == 1 {
+                    #expect(process.write(Data("second\n".utf8)))
+                    process.closeInput()
+                    #expect(!process.write(Data("too late\n".utf8)))
+                }
+            case .exit(let code, _):
+                exit = code
+            }
+        }
+        #expect(lines == ["first", "second"])
+        #expect(exit == 0)
+    }
+
+    @Test func writingToAProgramThatHasGoneDoesNotKillTheCaller() async throws {
+        let process = try LineProcess(
+            executable: shell, arguments: ["-c", "exit 0"], environment: [:],
+            workingDirectory: nil, input: nil, keepInputOpen: true)
+        #expect(await collect(process).exit == 0)
+        // The pipe has no reader now. Without F_SETNOSIGPIPE this write ends the test run.
+        process.write(Data(repeating: 0x41, count: 200_000))
+        process.closeInput()
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
     @Test func itRunsInTheGivenFolder() async throws {
         let folder = try TestSupport.temporaryFolder()
         let process = try LineProcess(
