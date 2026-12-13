@@ -1,0 +1,16 @@
+# Per-repo no-mistakes overrides.
+
+# Pin the canonical check so the no-mistakes gate and GitHub CI run the same
+# thing. `no-mistakes ci-workflow` mirrors this command into
+# .github/workflows/ci.yml.
+#
+# `swift build` compiles every target, including the MantriApp and mantri-court
+# executables. `swift test` runs the unit suites; the live acceptance tests in
+# Tests/AcceptanceTests need a signed-in `claude` CLI and skip themselves unless
+# MANTRI_LIVE_ACCEPTANCE=1, so they stay a local-only check.
+#
+# The generator assumes a Linux runner with a Go toolchain. This is a macOS-only
+# Swift package, so ci.yml is corrected by hand after generation: a macOS runner
+# and no setup-go step. After `no-mistakes ci-workflow --force`, reapply both.
+commands:
+  test: 'swift build && swift test'
