@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "CourtContract", targets: ["CourtContract"]),
         .library(name: "MantriCore", targets: ["MantriCore"]),
+        .executable(name: "mantri-court", targets: ["mantri-court"]),
     ],
     targets: [
         .target(name: "CourtContract"),
@@ -15,6 +16,7 @@ let package = Package(
             dependencies: ["CourtContract"],
             resources: [.copy("Court/Resources")]
         ),
+        .executableTarget(name: "mantri-court", dependencies: ["MantriCore", "CourtContract"]),
         .testTarget(
             name: "MantriCoreTests",
             dependencies: ["MantriCore", "CourtContract"],
