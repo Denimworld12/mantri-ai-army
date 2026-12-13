@@ -70,6 +70,8 @@ public actor CourtCore: CourtClient {
     let backend: any SessionBackend
     let dispatch: Dispatch
     let git: Git
+    /// Where git runs, so that a slow command never holds this actor.
+    let gitLane = GitLane()
     let worktreesFolder: URL
     let now: @Sendable () -> Date
     /// See `Configuration.takesUpWork`.
@@ -78,6 +80,9 @@ public actor CourtCore: CourtClient {
     /// How long `shutdown` waits for sessions to end. Longer than the time
     /// a stopped process is given before it is killed and its output drained.
     private let shutdownTimeout: TimeInterval
+    /// How long `shutdown` waits for git work under way, which is longer so
+    /// that a landing can finish and have its result recorded.
+    private let gitShutdownTimeout: TimeInterval
 
     var supervisor: Supervisor
     private var personas: [PersonaID: PersonaState] = [:]
@@ -98,6 +103,14 @@ public actor CourtCore: CourtClient {
     var turn: MantriTurn?
     /// The tasks that have a session running now, by task id.
     var tasks: [String: TaskSession] = [:]
+    /// Tasks whose folder git is still making, by the id they will have.
+    /// Such a task is not yet in the records.
+    var preparing: [String: Preparation] = [:]
+    /// Tasks whose session has ended and whose work is being brought into
+    /// the King's folder, by task id. Still the order's work until that is done.
+    var landing: Set<String> = []
+    /// Git jobs handed to the lane and not yet finished.
+    private var gitJobs = 0
     /// Orders that are being stopped or have failed, until their sessions are gone.
     var endings: [String: Ending] = [:]
     /// What each running task is doing right now, by task id.
@@ -139,6 +152,14 @@ public actor CourtCore: CourtClient {
         var lastResult: (text: String, isError: Bool)?
     }
 
+    /// A task that MANTRI has given out and that waits for its folder.
+    struct Preparation {
+        /// The turn of MANTRI's that gave the task out. It is not over until `work` is.
+        var turn: UUID
+        /// Ends when the task has been started, or given up and its folder taken away.
+        var work: Task<Void, Never>
+    }
+
     /// How an order that is being wound up will be recorded.
     struct Ending {
         var status: OrderStatus
@@ -166,9 +187,11 @@ public actor CourtCore: CourtClient {
         notifier: (any NotificationPosting)?, stallAfter: TimeInterval, worktreesFolder: URL, takesUpWork: Bool = true,
         git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
+        gitShutdownTimeout: TimeInterval = 120,
         now: @escaping @Sendable () -> Date = { Date() }
     ) throws {
         self.shutdownTimeout = shutdownTimeout
+        self.gitShutdownTimeout = max(gitShutdownTimeout, shutdownTimeout)
         self.takesUpWork = takesUpWork
         self.court = court
         self.store = store
@@ -238,19 +261,40 @@ public actor CourtCore: CourtClient {
     /// straight after asking would exit before that could happen and leave
     /// the session running with nobody watching it.
     ///
-    /// Returns `false` if a session was still there when the wait ran out.
+    /// Git work that is under way is waited for in the same way, so that a
+    /// task's work is not left half brought in. It does not delay the
+    /// stopping of the sessions, which are told to stop at once.
+    ///
+    /// Returns `false` if a session or a git command was still there when
+    /// the wait ran out.
     @discardableResult
     public func shutdown() async -> Bool {
         shuttingDown = true
         turn?.run.stop()
         for session in tasks.values { session.run.stop() }
-        let deadline = Date().addingTimeInterval(shutdownTimeout)
-        while turn != nil || !tasks.isEmpty, Date() < deadline {
+        let started = Date()
+        let sessionsDeadline = started.addingTimeInterval(shutdownTimeout)
+        let gitDeadline = started.addingTimeInterval(gitShutdownTimeout)
+        while turn != nil || !tasks.isEmpty, Date() < sessionsDeadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        while gitJobs > 0, Date() < gitDeadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
         ticker?.cancel()
         ticker = nil
-        return turn == nil && tasks.isEmpty
+        return turn == nil && tasks.isEmpty && gitJobs == 0
+    }
+
+    /// Runs a piece of git work off this actor and waits for what it made.
+    ///
+    /// The actor is free while it waits: other sessions are heard, SARATHI
+    /// checks for stalls, commands are taken. So whatever the caller knew
+    /// before the wait may have changed after it, and must be looked at again.
+    func offActor<T: Sendable>(_ job: @escaping @Sendable () -> T) async -> T {
+        gitJobs += 1
+        defer { gitJobs -= 1 }
+        return await gitLane.run(job)
     }
 
     private func removeListener(_ id: UUID) {
@@ -358,7 +402,9 @@ public actor CourtCore: CourtClient {
     func settleEnding(of orderID: String) {
         guard let ending = endings[orderID], let order = orders[orderID] else { return }
         guard turn?.orderID != orderID,
-            !tasks.values.contains(where: { delegations[$0.delegationID]?.orderID == orderID })
+            !tasks.values.contains(where: { delegations[$0.delegationID]?.orderID == orderID }),
+            // Work that is being brought in is finished first: git is not cut short.
+            !landing.contains(where: { delegations[$0]?.orderID == orderID })
         else { return }
         // Tasks left by an earlier launch that were never taken up again.
         for delegation in tasksAtWork(on: orderID) {
@@ -465,6 +511,7 @@ public actor CourtCore: CourtClient {
         let atWork = tasks.values
             .compactMap { delegations[$0.delegationID] }
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        let beingBroughtIn = landing.compactMap { delegations[$0] }
 
         for persona in court.agents.map(\.info.id) {
             let mine = atWork.filter { $0.persona == persona }
@@ -485,6 +532,7 @@ public actor CourtCore: CourtClient {
                 for delegation in atWork where !waitingOn.contains(name(delegation.persona)) {
                     waitingOn.append(name(delegation.persona))
                 }
+                if !beingBroughtIn.isEmpty { waitingOn.append("work being brought in") }
                 set(.mantri, .waiting, waitingOn.isEmpty ? "Waiting" : "Waiting for \(waitingOn.joined(separator: ", "))")
             }
         }

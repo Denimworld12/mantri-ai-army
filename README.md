@@ -125,7 +125,7 @@ Every session is one headless `claude` process (`ClaudeCLIBackend.arguments` has
 - ACHARYA's tool list has no write, edit or command tool. It runs in your working folder.
 - SENAPATI runs in its task's worktree, not in your folder. File edits are accepted only inside it; anything that would need a person's approval is refused, because a headless session has nobody to ask.
 - Commands run in Claude Code's sandbox, with the way out of it switched off. A command that writes outside the session's folder fails.
-- The sandbox refuses writes to `.git`, and the court leaves that as it is. All git work (making the worktree, committing, merging) is done by the app's own code, outside any model session, with repository hooks and commit signing switched off for those commands.
+- The sandbox refuses writes to `.git`, and the court leaves that as it is. All git work (making the worktree, committing, merging) is done by the app's own code, outside any model session, with repository hooks and commit signing switched off for those commands. It runs one command at a time, away from the core's own work, so other git work waits its turn; sessions at work, the stall check and quitting carry on. Quitting waits longer for git work under way than for sessions, so a landing can finish and be recorded.
 - When a session starts, the core checks what it was actually given. If a persona was offered any tool beyond its own list, or the sandbox is off, the session is stopped. The same happens if a persona uses a tool it was not given.
 - Your own Claude Code settings, MCP servers and skills are not loaded into the court.
 

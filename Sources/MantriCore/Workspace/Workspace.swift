@@ -178,7 +178,9 @@ extension Workspace {
             .filter { !$0.hasPrefix(".claude/") }
     }
 
-    private func remove(_ worktree: TaskWorktree, git: Git) {
+    /// Takes a task's worktree and its branch away. The branch goes only if
+    /// the King's folder already has everything on it, so this never loses work.
+    func remove(_ worktree: TaskWorktree, git: Git) {
         _ = try? git.run(["worktree", "remove", "--force", worktree.root.path], in: url)
         _ = try? git.run(["branch", "-d", worktree.branch], in: url)
     }
