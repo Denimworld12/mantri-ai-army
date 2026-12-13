@@ -1,7 +1,7 @@
 import AppKit
 import CourtContract
 import Foundation
-import MantriAppUI
+@testable import MantriAppUI
 import MantriCore
 import SwiftUI
 import Testing
@@ -256,6 +256,76 @@ struct LiveAcceptanceTests {
         }
         Issue.record("Timed out waiting for \(what)")
         throw CancellationError()
+    }
+}
+
+/// The window over the real core, for behaviour that needs no model: these
+/// always run.
+@Suite @MainActor
+struct WindowOverCoreTests {
+    private func court() async throws -> (CourtViewModel, CourtCore) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mantri-window-\(UUID().uuidString)")
+        let core = try CourtCore(
+            configuration: .init(databaseURL: folder.appendingPathComponent("court.sqlite"), claudePath: "/no/such/claude"),
+            notifier: nil)
+        let model = CourtViewModel(client: core)
+        model.start()
+        try await wait("the court to load") { model.state.isLoaded }
+        return (model, core)
+    }
+
+    private func wait(_ what: String, until condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        Issue.record("Timed out waiting for \(what)")
+        throw CancellationError()
+    }
+
+    @Test func aFolderTheCourtRefusesIsExplainedInTheWindow() async throws {
+        let (model, _) = try await court()
+        let missing = "/no/such/folder-\(UUID().uuidString)"
+        model.folderChoiceEnded(.success(URL(fileURLWithPath: missing)))
+        try await wait("the refusal to be shown") { !model.state.notices.isEmpty }
+        #expect(model.state.notices == ["The folder \(missing) does not exist."])
+        #expect(model.state.workspacePath == nil)
+    }
+
+    @Test func aFileChosenInsteadOfAFolderIsExplainedInTheWindow() async throws {
+        let (model, _) = try await court()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("mantri-file-\(UUID().uuidString).txt")
+        try "x".write(to: file, atomically: true, encoding: .utf8)
+        model.folderChoiceEnded(.success(file))
+        try await wait("the refusal to be shown") { !model.state.notices.isEmpty }
+        #expect(model.state.notices.first?.hasSuffix("is a file, not a folder.") == true)
+        #expect(model.state.workspacePath == nil)
+    }
+
+    @Test func aGoodFolderIsAcceptedWithoutANotice() async throws {
+        let (model, _) = try await court()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mantri-good-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        model.folderChoiceEnded(.success(folder))
+        try await wait("the folder to be accepted") { model.state.workspacePath != nil }
+        #expect(model.state.notices.isEmpty)
+        #expect(model.state.workspacePath?.hasSuffix(folder.lastPathComponent) == true)
+    }
+
+    @Test func aFolderDialogFailureIsDrawnInTheWindow() async throws {
+        let (model, _) = try await court()
+        model.folderChoiceEnded(.failure(CocoaError(.fileReadNoPermission)))
+        #expect(model.state.notices.count == 1)
+        // The notice list is part of the window that is actually drawn.
+        let picture = FileManager.default.temporaryDirectory.appendingPathComponent("mantri-notice-\(UUID().uuidString).png")
+        let window = OffscreenWindow(NoticeList(notices: model.state.notices) { _ in }, size: CGSize(width: 700, height: 120))
+        try window.savePicture(to: picture)
+        if let keep = ProcessInfo.processInfo.environment["MANTRI_ACCEPTANCE_DIR"] {
+            try? FileManager.default.createDirectory(atPath: keep, withIntermediateDirectories: true)
+            try? FileManager.default.copyItem(at: picture, to: URL(fileURLWithPath: keep).appendingPathComponent("folder-failure-notice.png"))
+        }
+        #expect(FileManager.default.fileExists(atPath: picture.path))
     }
 }
 

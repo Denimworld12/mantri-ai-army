@@ -31,7 +31,7 @@ public struct CourtWindow: View {
                 .frame(width: 270)
             Divider()
             VStack(spacing: 0) {
-                WorkspaceBar(state: model.state) { model.chooseWorkspace(path: $0) }
+                WorkspaceBar(state: model.state) { model.folderChoiceEnded($0) }
                 Divider()
                 NoticeList(notices: model.state.notices) { model.dismissNotice(at: $0) }
                 HStack(spacing: 0) {
@@ -141,7 +141,8 @@ struct SetupView: View {
 /// The working folder and the button that changes it.
 struct WorkspaceBar: View {
     var state: CourtState
-    var choose: (String) -> Void
+    /// Gets the folder dialog's outcome, a failure included, so it can be shown.
+    var chose: (Result<URL, any Error>) -> Void
     @State private var isChoosing = false
 
     var body: some View {
@@ -165,9 +166,7 @@ struct WorkspaceBar: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result { choose(url.path) }
-        }
+        .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder], onCompletion: chose)
     }
 }
 
