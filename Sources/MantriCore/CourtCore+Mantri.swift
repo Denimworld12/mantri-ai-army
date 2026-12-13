@@ -81,8 +81,10 @@ extension CourtCore {
             record(.mantri, .said, text, orderID: orderID)
 
         case .toolCalled(let callID, let tool, let arguments):
-            let (answer, isError) = carryOut(tool, arguments, orderID: orderID)
-            current.run.answer(callID, answer, isError)
+            let run = current.run
+            carryOut(tool, arguments, orderID: orderID, turn: token) { answer, isError in
+                run.answer(callID, answer, isError)
+            }
 
         case .toolUsed(.orchestrator, let tool, _):
             // The court's own tools arrive as `toolCalled`. Anything else
@@ -110,6 +112,12 @@ extension CourtCore {
 
         case .ended(let exitCode, let errorOutput):
             turn = current
+            // A tool the turn called is carried out in full before the
+            // turn's end is acted on: a task whose folder git is still
+            // making belongs to this turn until it is started or given up.
+            for preparation in preparing.values where preparation.turn == token {
+                await preparation.work.value
+            }
             await finishTurn(exitCode: exitCode, errorOutput: errorOutput)
             return
 
@@ -199,55 +207,112 @@ extension CourtCore {
 
     // MARK: - The court's tools
 
-    /// Carries out a tool MANTRI called and returns what MANTRI is told.
-    private func carryOut(_ tool: CourtTool, _ arguments: [String: String], orderID: String) -> (String, isError: Bool) {
+    /// What MANTRI is told when a tool it called has been carried out.
+    typealias ToolAnswer = @Sendable (_ text: String, _ isError: Bool) -> Void
+
+    private static let orderStoppedAnswer = "This order has been stopped. No more work can be given out for it."
+
+    /// Carries out a tool that MANTRI called in the turn `token`, and tells
+    /// MANTRI the outcome through `answer`. Every tool answers before this
+    /// returns, except a `delegate` that needs a folder made first: that
+    /// one answers when git has made it.
+    private func carryOut(
+        _ tool: CourtTool, _ arguments: [String: String], orderID: String, turn token: UUID, answer: @escaping ToolAnswer
+    ) {
         func argument(_ name: String) -> String {
             (arguments[name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
         switch tool {
         case .delegate:
-            return delegate(to: argument("to"), summary: argument("summary"), brief: argument("brief"), orderID: orderID)
+            delegate(
+                to: argument("to"), summary: argument("summary"), brief: argument("brief"), orderID: orderID, turn: token,
+                answer: answer)
         case .courtStatus:
-            return (courtStatus(), false)
+            answer(courtStatus(), false)
         case .steer:
-            return steer(taskID: argument("task"), instruction: argument("instruction"))
+            let (text, isError) = steer(taskID: argument("task"), instruction: argument("instruction"))
+            answer(text, isError)
         case .report:
-            return ("That tool is for the members of the court, not for \(name(.mantri)).", true)
+            answer("That tool is for the members of the court, not for \(name(.mantri)).", true)
         }
     }
 
-    private func delegate(to: String, summary: String, brief: String, orderID: String) -> (String, isError: Bool) {
+    private func delegate(
+        to: String, summary: String, brief: String, orderID: String, turn token: UUID, answer: @escaping ToolAnswer
+    ) {
         guard let order = orders[orderID], endings[orderID] == nil else {
-            return ("This order has been stopped. No more work can be given out for it.", true)
+            return answer(Self.orderStoppedAnswer, true)
         }
         guard let personaID = court.agent(named: to), let persona = court.persona(personaID) else {
             let members = court.agents.map(\.info.id.rawValue).joined(separator: ", ")
-            return ("There is no court member \"\(to)\" to give work to. Give it to one of: \(members).", true)
+            return answer("There is no court member \"\(to)\" to give work to. Give it to one of: \(members).", true)
         }
         guard !brief.isEmpty else {
-            return ("The brief is empty. \(persona.info.name) sees only the brief, so it must say what is wanted.", true)
+            return answer("The brief is empty. \(persona.info.name) sees only the brief, so it must say what is wanted.", true)
         }
 
         let id = newTaskID()
-        var delegation = Delegation(
+        let delegation = Delegation(
             id: id, orderID: orderID, persona: personaID,
             summary: summary.isEmpty ? ClaudeStreamParser.shorten(brief, to: 80) : summary, brief: brief,
             status: .running, folder: order.workspacePath, startedAt: now())
 
-        var worktree: TaskWorktree?
-        if persona.worksInOwnCopy {
-            do {
-                let made = try Workspace(url: URL(fileURLWithPath: order.workspacePath))
-                    .prepareWorktree(taskID: id, under: worktreesFolder, git: git)
-                worktree = made
-                delegation.folder = made.url.path
-                delegation.branch = made.branch
-            } catch {
+        guard persona.worksInOwnCopy else {
+            let (text, isError) = begin(delegation, in: nil, with: persona)
+            return answer(text, isError)
+        }
+        // Git makes the folder off the actor, so the court carries on
+        // meanwhile and MANTRI is answered when the folder is there.
+        let work = Task {
+            await self.giveOwnCopy(to: delegation, with: persona, of: order, turn: token, answer: answer)
+        }
+        preparing[id] = Preparation(turn: token, work: work)
+    }
+
+    /// Makes the task's own copy of the King's folder, then starts the task in it.
+    private func giveOwnCopy(
+        to delegation: Delegation, with persona: CourtDefinition.Persona, of order: Order, turn token: UUID,
+        answer: ToolAnswer
+    ) async {
+        let (id, orderID) = (delegation.id, delegation.orderID)
+        let workspace = Workspace(url: URL(fileURLWithPath: order.workspacePath))
+        let (folder, git) = (worktreesFolder, git)
+        let made = await offActor {
+            Result { try workspace.prepareWorktree(taskID: id, under: folder, git: git) }
+        }
+        // Still this task's until the function returns: see `Preparation`.
+        defer { preparing[id] = nil }
+
+        let worktree: TaskWorktree
+        do {
+            worktree = try made.get()
+        } catch {
+            // An order that ended meanwhile has its last word already.
+            if orders[orderID] != nil {
                 note(.mantri, "\(persona.info.name) could not be given a folder to work in: \(error)", orderID: orderID)
-                return ("\(persona.info.name) could not be given a folder to work in: \(error)", true)
             }
+            return answer("\(persona.info.name) could not be given a folder to work in: \(error)", true)
+        }
+        // While git worked the order may have been stopped or the court may
+        // have begun to close. Then the task is not started, and the copy,
+        // which nothing has been written to, is taken away again.
+        guard turn?.token == token, orders[orderID] != nil, endings[orderID] == nil, !shuttingDown else {
+            await offActor { workspace.remove(worktree, git: git) }
+            return answer(Self.orderStoppedAnswer, true)
         }
 
+        var delegation = delegation
+        delegation.folder = worktree.url.path
+        delegation.branch = worktree.branch
+        let (text, isError) = begin(delegation, in: worktree, with: persona)
+        answer(text, isError)
+    }
+
+    /// Puts a task on record and starts its session. Returns what MANTRI is told.
+    private func begin(
+        _ delegation: Delegation, in worktree: TaskWorktree?, with persona: CourtDefinition.Persona
+    ) -> (String, isError: Bool) {
+        let (id, orderID, personaID) = (delegation.id, delegation.orderID, delegation.persona)
         guard persist({ try store.save(delegation, worktreeRoot: worktree?.root.path) }) else {
             return ("The task could not be written to the court's records, so it was not started.", true)
         }
@@ -320,7 +385,7 @@ extension CourtCore {
     private func newTaskID() -> String {
         while true {
             let id = String(UUID().uuidString.prefix(8)).lowercased()
-            var taken = delegations[id] != nil
+            var taken = delegations[id] != nil || preparing[id] != nil
             persist { taken = try taken || store.delegationExists(id) }
             if !taken { return id }
         }

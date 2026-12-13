@@ -46,6 +46,142 @@ import Testing
         }
     }
 
+    // MARK: Making a task's folder
+
+    /// No task has a folder or a branch left in the King's repository.
+    private func nothingIsLeftOfAnyTaskFolder() throws -> Bool {
+        let folders = (try? FileManager.default.contentsOfDirectory(atPath: fixture.worktrees.path)) ?? []
+        return try folders.isEmpty && Git().run(["branch", "--list", "mantri/*"], in: workspace).isEmpty
+    }
+
+    @Test func aFolderThatIsSlowToMakeDoesNotHoldUpATaskAtWorkOrSarathi() async throws {
+        let (core, log) = try await fixture.readyCore(stallAfter: 0.3, git: gate.git)
+        // ACHARYA needs no folder of its own and starts at once; SENAPATI's is held up.
+        backend.script(
+            .mantri,
+            [fixture.mantriStarts] + fixture.delegates("c1", to: "acharya", "Plan it")
+                + fixture.delegates("c2", to: "senapati", "Build it"))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        gate.shut()
+        await core.send(.issueOrder(text: "Plan and build"))
+        try await gate.holdsACommand()
+
+        // The task already at work is heard all the while.
+        let planning = try await log.delegation(.running, persona: .acharya)
+        let acharya = try #require(backend.sessions(of: .acharya).first)
+        acharya.push([.toolUsed(.orchestrator, tool: "Read", detail: "notes.txt")])
+        _ = try await log.first { event -> Bool? in
+            if case .activity(let activity) = event, activity.delegationID == planning.id, activity.kind == .tool {
+                return true
+            }
+            return nil
+        }
+        // The court answers a client, and MANTRI's other tools.
+        #expect(try await log.snapshot(from: core).runningOrderIDs.count == 1)
+        let mantri = try #require(backend.sessions(of: .mantri).first)
+        mantri.push([.toolCalled(callID: "c3", tool: .courtStatus, arguments: [:])])
+        try await TestSupport.eventually { mantri.answer(to: "c3") != nil }
+        #expect(mantri.answer(to: "c3")?.text.contains("task \(planning.id)") == true)
+        // SARATHI's check runs: the quiet task is flagged.
+        _ = try await log.first { event -> StallFlag? in
+            if case .stallsChanged(let flags) = event { return flags.first { $0.delegationID == planning.id } }
+            return nil
+        }
+
+        // None of that was SENAPATI's task starting: git is still held up.
+        #expect(gate.isHoldingACommand)
+        #expect(mantri.answer(to: "c2") == nil)
+        #expect(backend.sessions(of: .senapati).isEmpty)
+        #expect(await log.tasksGivenOut.map(\.persona) == [.acharya])
+
+        gate.open()
+        let building = try await log.delegation(.running, persona: .senapati)
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 1 }
+        #expect(mantri.answer(to: "c2")?.isError == false)
+        #expect(building.branch == "mantri/task-\(building.id)")
+        #expect(FileManager.default.fileExists(atPath: try folder(of: building).path))
+        await core.shutdown()
+    }
+
+    @Test func aTurnDoesNotEndBeforeTheTaskItGaveOutHasItsFolder() async throws {
+        let (core, log) = try await fixture.readyCore(git: gate.git)
+        // The whole turn is played at once: its end is known before git has made the folder.
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "My King, building."))
+        backend.script(.senapati, fixture.work(.senapati, session: "s-1", reporting: "Built it."))
+        backend.script(.mantri, fixture.turn(saying: "My King, it is built."))
+        gate.shut()
+        await core.send(.issueOrder(text: "Build it"))
+        try await gate.holdsACommand()
+        try await Task.sleep(for: .milliseconds(200))
+        // The order is not taken for finished while its only task waits for a folder.
+        #expect(try await log.snapshot(from: core).runningOrderIDs.count == 1)
+        #expect(backend.sessions(of: .senapati).isEmpty)
+
+        gate.open()
+        let order = try await log.order(.reported)
+        #expect(order.failure == nil)
+        #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.status) == [.completed])
+        #expect(backend.sessions(of: .mantri).last?.request.message.contains("Built it.") == true)
+    }
+
+    @Test func anOrderStoppedWhileATaskFolderIsMadeStartsNoTaskAndLeavesNoFolder() async throws {
+        let (core, log) = try await fixture.readyCore(git: gate.git)
+        backend.script(.mantri, [fixture.mantriStarts] + fixture.delegates("c1", to: "senapati", "Build it"))
+        gate.shut()
+        await core.send(.issueOrder(text: "Build it"))
+        try await gate.holdsACommand()
+        let order = try await log.order(.running)
+
+        // The stop is taken at once, though git is held up.
+        await core.send(.stopOrder(orderID: order.id))
+        let mantri = try #require(backend.sessions(of: .mantri).first)
+        try await TestSupport.eventually { mantri.hasEnded }
+        #expect(gate.isHoldingACommand)
+
+        gate.open()
+        _ = try await log.order(.stopped)
+        #expect(mantri.answer(to: "c1")?.isError == true)
+        #expect(backend.sessions(of: .senapati).isEmpty)
+        #expect(await log.tasksGivenOut.isEmpty)
+        #expect(try nothingIsLeftOfAnyTaskFolder())
+    }
+
+    @Test func aCourtThatClosesWhileATaskFolderIsMadeStartsNoTaskAndLeavesNoFolder() async throws {
+        let (core, log) = try await fixture.readyCore(git: gate.git)
+        backend.script(.mantri, [fixture.mantriStarts] + fixture.delegates("c1", to: "senapati", "Build it"))
+        gate.shut()
+        await core.send(.issueOrder(text: "Build it"))
+        try await gate.holdsACommand()
+
+        let closing = Task { await core.shutdown() }
+        let mantri = try #require(backend.sessions(of: .mantri).first)
+        try await TestSupport.eventually { mantri.hasEnded }
+        #expect(gate.isHoldingACommand)
+
+        gate.open()
+        #expect(await closing.value)
+        #expect(backend.sessions(of: .senapati).isEmpty)
+        #expect(await log.tasksGivenOut.isEmpty)
+        #expect(try nothingIsLeftOfAnyTaskFolder())
+        // The order is still the court's to finish, and will be heard again.
+        let store = try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite"))
+        #expect(try store.loadRecords().first?.order.status == .running)
+        #expect(try store.waitingInbox().map(\.text) == ["Build it"])
+    }
+
+    @Test func aFolderThatCannotBeMadeIsToldToMantriAndNoTaskStarts() async throws {
+        let (core, log) = try await fixture.readyCore(git: Git(searchPath: "/nowhere"))
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "My King, it cannot be built."))
+        await core.send(.issueOrder(text: "Build it"))
+
+        _ = try await log.order(.reported)
+        let answer = try #require(backend.sessions(of: .mantri).first?.answer(to: "c1"))
+        #expect(answer.isError)
+        #expect(answer.text.contains("could not be given a folder to work in"))
+        #expect(backend.sessions(of: .senapati).isEmpty)
+    }
+
     // MARK: Bringing work in
 
     @Test func aTaskWhoseWorkIsSlowToBringInDoesNotHoldUpAnotherTaskOrSarathi() async throws {

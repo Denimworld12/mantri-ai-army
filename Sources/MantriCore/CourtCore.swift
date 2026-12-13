@@ -100,8 +100,9 @@ public actor CourtCore: CourtClient {
     var turn: MantriTurn?
     /// The tasks that have a session running now, by task id.
     var tasks: [String: TaskSession] = [:]
-    /// Ids given to tasks whose folder is still being made. Such a task is not yet in the records.
-    var preparing: Set<String> = []
+    /// Tasks whose folder git is still making, by the id they will have.
+    /// Such a task is not yet in the records.
+    var preparing: [String: Preparation] = [:]
     /// Tasks whose session has ended and whose work is being brought into
     /// the King's folder, by task id. Still the order's work until that is done.
     var landing: Set<String> = []
@@ -146,6 +147,14 @@ public actor CourtCore: CourtClient {
         /// What the court member handed back with the `report` tool.
         var reported: String?
         var lastResult: (text: String, isError: Bool)?
+    }
+
+    /// A task that MANTRI has given out and that waits for its folder.
+    struct Preparation {
+        /// The turn of MANTRI's that gave the task out. It is not over until `work` is.
+        var turn: UUID
+        /// Ends when the task has been started, or given up and its folder taken away.
+        var work: Task<Void, Never>
     }
 
     /// How an order that is being wound up will be recorded.
