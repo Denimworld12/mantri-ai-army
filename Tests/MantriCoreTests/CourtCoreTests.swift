@@ -565,6 +565,12 @@ struct CourtFixture {
         // The working folder is locked while anything is running.
         #expect(await log.notices == ["The working folder cannot change while an order is running."])
         #expect(snapshot.workspacePath == workspace.path)
+        // Choosing the folder it already has changes nothing, so it is accepted.
+        await core.send(.chooseWorkspace(path: workspace.path))
+        try await TestSupport.eventually {
+            await log.events.filter { $0 == .workspaceChanged(path: workspace.path) }.count == 2
+        }
+        #expect(await log.notices.count == 1)
 
         backend.sessions[0].push([.turnResult(text: "My King, first answer.", isError: false), fixture.ends])
         try await TestSupport.eventually { try await log.snapshot(from: core).runningOrderIDs.isEmpty }

@@ -134,6 +134,7 @@ case "order":
     var names: [PersonaID: String] = [:]
     var orderID: String?
     var sent = false
+    var accepted: String?
 
     for await event in events {
         switch event {
@@ -141,8 +142,9 @@ case "order":
             names = Dictionary(uniqueKeysWithValues: snapshot.court.map { ($0.id, $0.name) })
             guard !sent else { break }
             guard snapshot.claude.isReady else { fail(describe(snapshot.claude)) }
-            guard snapshot.workspacePath != nil else {
-                // Work left by an earlier launch may already have been taken up again.
+            guard let accepted, snapshot.workspacePath == accepted else {
+                // Work left by an earlier launch may already have been taken up
+                // again in another folder, which keeps the folder as it was.
                 await core.shutdown()
                 fail("The working folder was not accepted.")
             }
@@ -182,7 +184,9 @@ case "order":
             print(report.text)
         case .notice(let text):
             line("NOTICE", text)
-        case .claudeChanged, .workspaceChanged:
+        case .workspaceChanged(let path):
+            accepted = path
+        case .claudeChanged:
             break
         }
         // DOOT's delivery note is the last thing that happens for an order.

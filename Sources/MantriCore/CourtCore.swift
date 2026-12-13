@@ -288,12 +288,12 @@ public actor CourtCore: CourtClient {
     }
 
     private func chooseWorkspace(path: String) {
-        guard orders.isEmpty else {
-            emit(.notice("The working folder cannot change while an order is running."))
-            return
-        }
         do {
             let chosen = try Workspace.validated(path: path)
+            guard orders.isEmpty || chosen == workspace else {
+                emit(.notice("The working folder cannot change while an order is running."))
+                return
+            }
             workspace = chosen
             persist { try store.setWorkspacePath(chosen.path) }
             emit(.workspaceChanged(path: chosen.path))
