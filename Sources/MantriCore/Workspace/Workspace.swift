@@ -136,10 +136,26 @@ extension Workspace {
             try git.run(identity(git, in: url) + ["merge", "--no-edit", worktree.branch], in: url)
         } catch let failure as Git.Failure {
             _ = try? git.run(["merge", "--abort"], in: url)
-            return .kept(commit: commit, reason: ClaudeStreamParser.shorten(failure.output, to: 300))
+            return .kept(commit: commit, reason: Self.mergeFailure(from: failure.output))
         }
         remove(worktree, git: git)
         return .landed(commit: commit)
+    }
+
+    /// Why a merge did not go through, in one line, from what git printed.
+    ///
+    /// Git's first line is rarely the reason: for a clash it is
+    /// `Auto-merging <file>`, and the lines that name the clash follow. So
+    /// the `CONFLICT` lines are the reason when there are any. Otherwise it
+    /// is everything git said, which for changes that are in the way is the
+    /// error and the files it lists.
+    static func mergeFailure(from output: String) -> String {
+        let lines = output.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let conflicts = lines.filter { $0.hasPrefix("CONFLICT") }
+        let reason = (conflicts.isEmpty ? lines : conflicts).joined(separator: " ")
+        return ClaudeStreamParser.shorten(reason, to: 300)
     }
 
     /// Files in a task's folder that the King's ignore rules leave out of

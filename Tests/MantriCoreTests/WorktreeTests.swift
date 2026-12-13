@@ -110,7 +110,9 @@ import Testing
             Issue.record("expected the work to be kept, got \(landing)")
             return
         }
-        #expect(!reason.isEmpty)
+        // The reason names the clash, not git's first line ("Auto-merging a.txt").
+        #expect(reason.hasPrefix("CONFLICT"))
+        #expect(reason.contains("a.txt"))
         #expect(read("a.txt", in: folder) == "the King's version")
         // No half-finished merge is left in the King's folder.
         #expect(try git.run(["status", "--porcelain"], in: folder).isEmpty)
@@ -118,6 +120,33 @@ import Testing
         // The work is still there to be looked at.
         #expect(read("a.txt", in: worktree.url) == "the task's version")
         #expect(try git.run(["rev-parse", "--short", worktree.branch], in: folder) == commit)
+    }
+
+    @Test func workHeldBackByTheKingsUncommittedChangesNamesTheFilesInTheWay() throws {
+        try write("original", to: "a.txt", in: folder)
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("the task's version", to: "a.txt", in: worktree.url)
+        // The King edits the same file and does not commit it.
+        try write("the King's unsaved version", to: "a.txt", in: folder)
+
+        guard case .kept(_, let reason) = try workspace.land(worktree, message: "Edit a.txt", git: git) else {
+            Issue.record("expected the work to be kept")
+            return
+        }
+        #expect(reason.contains("would be overwritten by merge"))
+        #expect(reason.contains("a.txt"))
+        #expect(read("a.txt", in: folder) == "the King's unsaved version")
+        #expect(read("a.txt", in: worktree.url) == "the task's version")
+    }
+
+    @Test func theReasonForAFailedMergeIsTheClashNotGitsFirstLine() {
+        let clash = "Auto-merging a.txt\nCONFLICT (content): Merge conflict in a.txt\nAuto-merging b.txt\n"
+            + "CONFLICT (add/add): Merge conflict in b.txt\nAutomatic merge failed; fix conflicts and then commit the result."
+        #expect(
+            Workspace.mergeFailure(from: clash)
+                == "CONFLICT (content): Merge conflict in a.txt CONFLICT (add/add): Merge conflict in b.txt")
+        #expect(Workspace.mergeFailure(from: "fatal: refusing to merge unrelated histories\n") == "fatal: refusing to merge unrelated histories")
+        #expect(Workspace.mergeFailure(from: String(repeating: "CONFLICT in a file\n", count: 40)).count == 300)
     }
 
     @Test func aTaskStartsFromTheLastCommitAndSaysSoWhenTheFolderHasMore() throws {
