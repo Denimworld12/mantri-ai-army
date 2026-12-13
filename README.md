@@ -4,7 +4,9 @@
 ![Platform: macOS 15+](https://img.shields.io/badge/platform-macOS%2015%2B-lightgrey)
 ![Swift 6](https://img.shields.io/badge/Swift-6-orange)
 
-<!-- Banner image: add one here once a working image is supplied. -->
+<p align="center">
+  <img width="620" alt="शिवकवी कविराज भूषण" src="https://github.com/user-attachments/assets/4f485c9b-cc6f-4889-b4b0-6254ec29eaa5" />
+</p>
 
 A native multi-agent AI orchestration app, built our own way (studying [infinitary-apps](https://github.com/infinitary-labs/infinitary-apps) for ideas, not forking it). Royal-court themed agent personas led by MANTRI (मंत्री), the chief advisor, commanding a crew of specialized agents.
 
