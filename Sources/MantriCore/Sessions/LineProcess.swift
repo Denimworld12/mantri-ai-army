@@ -21,6 +21,7 @@ final class LineProcess: @unchecked Sendable {
     private var buffer = Data()
     private var errorOutput = Data()
     private var outputClosed = false
+    private var errorClosed = false
     private var exitCode: Int32?
     private var finished = false
     private let continuation: AsyncStream<Output>.Continuation
@@ -138,8 +139,11 @@ final class LineProcess: @unchecked Sendable {
     private func receiveError(_ data: Data, from handle: FileHandle) {
         lock.lock()
         defer { lock.unlock() }
+        guard !finished else { return }
         if data.isEmpty {
+            errorClosed = true
             handle.readabilityHandler = nil
+            finishIfDone()
             return
         }
         errorOutput.append(data)
@@ -160,14 +164,16 @@ final class LineProcess: @unchecked Sendable {
             guard let self else { return }
             self.lock.lock()
             self.outputClosed = true
+            self.errorClosed = true
             self.finishIfDone()
             self.lock.unlock()
         }
     }
 
-    /// Call with the lock held.
+    /// Call with the lock held. Waits for both pipes to close as well as
+    /// for the exit, so what the program wrote last, to either, is not lost.
     private func finishIfDone() {
-        guard !finished, outputClosed, let exitCode else { return }
+        guard !finished, outputClosed, errorClosed, let exitCode else { return }
         finished = true
         stdout.fileHandleForReading.readabilityHandler = nil
         stderr.fileHandleForReading.readabilityHandler = nil
