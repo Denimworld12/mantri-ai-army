@@ -314,6 +314,33 @@ import Testing
     }
 }
 
+@Suite struct SQLiteDatabaseTests {
+    /// Lets a test hand a connection to another thread. Each use is one at a time.
+    private final class Connection: @unchecked Sendable {
+        let database: SQLiteDatabase
+        init(_ url: URL) throws { database = try SQLiteDatabase(url: url) }
+    }
+
+    @Test func aWriteThatMeetsAnotherConnectionsLockWaitsForIt() async throws {
+        let url = try TestSupport.temporaryFolder().appendingPathComponent("court.sqlite")
+        let first = try Connection(url)
+        let second = try Connection(url)
+        try first.database.execute("CREATE TABLE notes (text TEXT NOT NULL)")
+
+        // As when the app and `mantri-court` write at the same moment.
+        try first.database.execute("BEGIN IMMEDIATE")
+        try first.database.execute("INSERT INTO notes (text) VALUES ('first')")
+        let released = Task {
+            try await Task.sleep(for: .milliseconds(300))
+            try first.database.execute("COMMIT")
+        }
+
+        try second.database.execute("INSERT INTO notes (text) VALUES ('second')")
+        try await released.value
+        #expect(try second.database.query("SELECT text FROM notes ORDER BY rowid").map { $0.first?.string } == ["first", "second"])
+    }
+}
+
 @Suite struct DispatchTests {
     @Test func theNotificationBodyIsOnePlainShortParagraph() {
         #expect(Dispatch.body(for: "My King,\n\n**Done.** See `todo.py`.") == "My King, Done. See todo.py.")
