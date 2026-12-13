@@ -136,11 +136,25 @@ extension CourtDefinition {
         let bundleName = "MantriAIArmy_MantriCore.bundle"
         if let inApp = Bundle.main.resourceURL?.appendingPathComponent(bundleName),
             let bundle = Bundle(url: inApp),
-            let url = bundle.resourceURL?.appendingPathComponent("Resources"),
-            FileManager.default.fileExists(atPath: url.path)
+            let url = courtDirectory(in: bundle)
         {
             return url
         }
-        return Bundle.module.resourceURL!.appendingPathComponent("Resources")
+        return courtDirectory(in: .module)
+            ?? Bundle.module.resourceURL!.appendingPathComponent("Resources")
+    }
+
+    /// The copied `Resources` folder inside a resource bundle, if the court
+    /// file is there.
+    ///
+    /// The bundle's shape depends on the build system. One builds
+    /// `Contents/Resources`, so the copied folder sits one level below
+    /// `resourceURL`. The other builds a flat bundle, where Foundation takes
+    /// the copied folder itself for the bundle's resource directory.
+    private static func courtDirectory(in bundle: Bundle) -> URL? {
+        guard let base = bundle.resourceURL else { return nil }
+        return [base.appendingPathComponent("Resources"), base].first {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent("court.json").path)
+        }
     }
 }
