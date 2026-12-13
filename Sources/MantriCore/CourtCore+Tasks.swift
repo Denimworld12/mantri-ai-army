@@ -127,7 +127,7 @@ extension CourtCore {
 
         case .ended(let exitCode, let errorOutput):
             tasks[id] = session
-            finishTask(id, exitCode: exitCode, errorOutput: errorOutput)
+            await finishTask(id, exitCode: exitCode, errorOutput: errorOutput)
             return
 
         case .said(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat, .inputAcknowledged:
@@ -137,7 +137,7 @@ extension CourtCore {
     }
 
     /// The task's session is gone: decide what became of the task.
-    private func finishTask(_ id: String, exitCode: Int32, errorOutput: String) {
+    private func finishTask(_ id: String, exitCode: Int32, errorOutput: String) async {
         guard let session = tasks.removeValue(forKey: id) else { return }
         stopWatching(key: id)
         latestLine[id] = nil
@@ -187,20 +187,38 @@ extension CourtCore {
             closeDelegation(delegation, as: .failed, result: reason, tellMantri: true)
             return
         }
-        closeDelegation(
-            delegation, as: .completed, result: result, outcome: bringIn(delegation, for: order), tellMantri: true)
+
+        // Git does this off the actor, so the court carries on meanwhile.
+        // Until it is done the task is neither at work nor ended: `landing`
+        // keeps its order from being closed underneath it.
+        landing.insert(id)
+        let outcome = await bringIn(delegation, for: order)
+        landing.remove(id)
+        // The King may have stopped the order while git was at work. The
+        // work is where git left it all the same, so the task is recorded
+        // as it ended; only MANTRI is no longer told.
+        let orderEnding = endings[order.id] != nil
+        closeDelegation(delegation, as: .completed, result: result, outcome: outcome, tellMantri: !orderEnding)
+        if orderEnding { settleEnding(of: order.id) }
     }
 
     /// Records a finished task's files and brings them into the King's
     /// working folder. Returns what happened, in words; `nil` for a task
     /// that works in the folder itself and has nothing to bring in.
-    private func bringIn(_ delegation: Delegation, for order: Order) -> String? {
+    ///
+    /// The git work runs off the actor. Nothing here reads the court's
+    /// state after the wait; the caller does.
+    private func bringIn(_ delegation: Delegation, for order: Order) async -> String? {
         guard let worktree = worktree(of: delegation) else { return nil }
         let message =
             "\(delegation.summary)\n\nTask \(delegation.id), carried out by \(name(delegation.persona)) for the order:\n\(order.text)"
         let workspace = Workspace(url: URL(fileURLWithPath: order.workspacePath))
-        // Asked first: bringing the work in removes the copy these are in.
-        let leftOut = workspace.filesLeftOut(of: worktree, git: git)
+        let git = git
+        let (leftOut, landed) = await offActor {
+            // Asked first: bringing the work in removes the copy these are in.
+            let leftOut = workspace.filesLeftOut(of: worktree, git: git)
+            return (leftOut, Result { try workspace.land(worktree, message: message, git: git) })
+        }
         var lost = ""
         if !leftOut.isEmpty {
             let examples = leftOut.prefix(3).joined(separator: ", ") + (leftOut.count > 3 ? ", and others" : "")
@@ -209,7 +227,7 @@ extension CourtCore {
                 + "They went with the task's copy; if they matter, they must be made again in a place that is not ignored."
         }
         do {
-            switch try workspace.land(worktree, message: message, git: git) {
+            switch try landed.get() {
             case .unchanged:
                 return "No files were changed." + lost
             case .landed(let commit):

@@ -1,0 +1,211 @@
+import CourtContract
+import Foundation
+import Testing
+
+@testable import MantriCore
+
+/// The court's git work runs off its actor. These hold a git command up
+/// and check that everything else in the court carries on meanwhile.
+@Suite struct GitOffActorTests {
+    private let fixture: CourtFixture
+    private let gate: GitGate
+    private var backend: FakeBackend { fixture.backend }
+    private var workspace: URL { fixture.workspace }
+
+    init() throws {
+        fixture = try CourtFixture()
+        gate = try GitGate()
+    }
+
+    /// Gives SENAPATI two tasks under one order and ends MANTRI's turn.
+    /// Returns the two tasks and their sessions, oldest first.
+    private func twoAtWork(_ core: CourtCore, _ log: EventLog) async throws -> [(task: Delegation, session: FakeSession)] {
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "senapati", "One") + fixture.delegates("c2", to: "senapati", "Two"),
+                saying: "My King, two are at work."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-2")])
+        await core.send(.issueOrder(text: "Build two things"))
+        try await TestSupport.eventually {
+            await log.tasksGivenOut.count == 2 && backend.sessions(of: .senapati).count == 2
+        }
+        let tasks = await log.tasksGivenOut
+        return Array(zip(tasks, backend.sessions(of: .senapati))).map { (task: $0, session: $1) }
+    }
+
+    private func folder(of task: Delegation) throws -> URL {
+        URL(fileURLWithPath: try #require(task.folder))
+    }
+
+    private func isCompleted(_ id: String, _ log: EventLog) async -> Bool {
+        await log.events.contains {
+            if case .delegationChanged(let delegation) = $0 { return delegation.id == id && delegation.status == .completed }
+            return false
+        }
+    }
+
+    // MARK: Bringing work in
+
+    @Test func aTaskWhoseWorkIsSlowToBringInDoesNotHoldUpAnotherTaskOrSarathi() async throws {
+        let (core, log) = try await fixture.readyCore(stallAfter: 0.3, git: gate.git)
+        let atWork = try await twoAtWork(core, log)
+        let (first, second) = (atWork[0], atWork[1])
+        try fixture.write("one", to: "one.txt", in: try folder(of: first.task))
+
+        // The first task hands its work back, and git is held up bringing it in.
+        gate.shut()
+        first.session.push(fixture.reports("Built one."))
+        try await gate.holdsACommand()
+
+        // The second task's session is heard all the while.
+        second.session.push([.toolUsed(.orchestrator, tool: "Write", detail: "two.txt")])
+        _ = try await log.first { event -> Bool? in
+            if case .activity(let activity) = event, activity.delegationID == second.task.id, activity.kind == .tool {
+                return true
+            }
+            return nil
+        }
+        // The court answers a client.
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.runningOrderIDs.count == 1)
+        // SARATHI's check runs: the second task goes quiet and is flagged.
+        let flag = try await log.first { event -> StallFlag? in
+            if case .stallsChanged(let flags) = event { return flags.first { $0.delegationID == second.task.id } }
+            return nil
+        }
+        #expect(flag.persona == .senapati)
+        // And a sign of life from it clears the flag.
+        let seen = await log.events.count
+        second.session.push([.heartbeat])
+        try await TestSupport.eventually {
+            await log.events.dropFirst(seen).contains {
+                if case .stallsChanged(let flags) = $0 { return flags.isEmpty }
+                return false
+            }
+        }
+
+        // None of that was the first task finishing: git is still held up.
+        #expect(gate.isHoldingACommand)
+        #expect(!(await isCompleted(first.task.id, log)))
+        #expect(fixture.read("one.txt", in: workspace) == nil)
+
+        gate.open()
+        let done = try await log.delegation(.completed)
+        #expect(done.id == first.task.id)
+        #expect(done.outcome?.contains("is now in the King's working folder") == true)
+        #expect(fixture.read("one.txt", in: workspace) == "one")
+        await core.shutdown()
+    }
+
+    @Test func aTasksResultIsNotReportedBeforeItsWorkIsBroughtIn() async throws {
+        let (core, log) = try await fixture.readyCore(git: gate.git)
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "My King, building."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        backend.script(.mantri, fixture.turn(saying: "My King, it is built."))
+        await core.send(.issueOrder(text: "Build it"))
+        let task = try await log.delegation(.running, persona: .senapati)
+        try fixture.write("built", to: "app.txt", in: try folder(of: task))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+
+        gate.shut()
+        try #require(backend.sessions(of: .senapati).first).push(fixture.reports("Built it."))
+        try await gate.holdsACommand()
+        // The session is gone and its work handed back, but MANTRI hears
+        // nothing until git has finished: no second turn, no result on record.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(backend.sessions(of: .mantri).count == 1)
+        let held = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
+        #expect(held.status == .running)
+        #expect(held.result == nil)
+
+        gate.open()
+        _ = try await log.order(.reported)
+        let heard = try #require(backend.sessions(of: .mantri).last?.request.message)
+        #expect(heard.contains("Built it."))
+        #expect(heard.contains("is now in the King's working folder"))
+        #expect(fixture.read("app.txt", in: workspace) == "built")
+    }
+
+    @Test func anOrderStoppedWhileWorkIsBroughtInEndsOnlyOnceGitIsDoneAndTheWorkIsKept() async throws {
+        let (core, log) = try await fixture.readyCore(git: gate.git)
+        let atWork = try await twoAtWork(core, log)
+        let (first, second) = (atWork[0], atWork[1])
+        try fixture.write("one", to: "one.txt", in: try folder(of: first.task))
+
+        gate.shut()
+        first.session.push(fixture.reports("Built one."))
+        try await gate.holdsACommand()
+        let order = try await log.order(.running)
+        await core.send(.stopOrder(orderID: order.id))
+
+        // The other task is stopped at once; the order waits for git.
+        try await TestSupport.eventually { second.session.hasEnded }
+        _ = try await log.delegation(.stopped)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await log.snapshot(from: core).runningOrderIDs == [order.id])
+
+        gate.open()
+        let stopped = try await log.order(.stopped)
+        #expect(stopped.id == order.id)
+        // What git did is recorded as it happened, and nothing was torn.
+        let record = try #require(try await log.snapshot(from: core).orders.first)
+        let landed = try #require(record.delegations.first { $0.id == first.task.id })
+        #expect(landed.status == .completed)
+        #expect(landed.outcome?.contains("is now in the King's working folder") == true)
+        #expect(fixture.read("one.txt", in: workspace) == "one")
+        #expect(try Git().run(["status", "--porcelain"], in: workspace).isEmpty)
+        // MANTRI is not woken for a stopped order.
+        #expect(backend.sessions(of: .mantri).count == 1)
+    }
+
+    // MARK: Shutdown
+
+    @Test func shutdownStopsTheSessionsAtOnceAndThenWaitsForGit() async throws {
+        let (core, log) = try await fixture.readyCore(git: gate.git)
+        let atWork = try await twoAtWork(core, log)
+        let (first, second) = (atWork[0], atWork[1])
+        try fixture.write("one", to: "one.txt", in: try folder(of: first.task))
+
+        gate.shut()
+        first.session.push(fixture.reports("Built one."))
+        try await gate.holdsACommand()
+
+        let closing = Task { await core.shutdown() }
+        // The session still at work is stopped while git is held up.
+        try await TestSupport.eventually { second.session.hasEnded }
+        #expect(gate.isHoldingACommand)
+        #expect(!(await isCompleted(first.task.id, log)))
+
+        gate.open()
+        #expect(await closing.value)
+        // The work that was being brought in is whole, and on record.
+        #expect(fixture.read("one.txt", in: workspace) == "one")
+        let store = try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite"))
+        let record = try #require(try store.loadRecords().first)
+        #expect(record.order.status == .running)
+        #expect(record.delegations.first { $0.id == first.task.id }?.status == .completed)
+        #expect(record.delegations.first { $0.id == second.task.id }?.status == .running)
+        #expect(try store.waitingInbox().count == 1)
+    }
+
+    @Test func shutdownGivesUpOnGitThatNeverFinishes() async throws {
+        let (core, log) = try await fixture.readyCore(shutdownTimeout: 0.3, git: gate.git)
+        let atWork = try await twoAtWork(core, log)
+        try fixture.write("one", to: "one.txt", in: try folder(of: atWork[0].task))
+
+        gate.shut()
+        atWork[0].session.push(fixture.reports("Built one."))
+        try await gate.holdsACommand()
+
+        let started = Date()
+        #expect(!(await core.shutdown()))
+        #expect(Date().timeIntervalSince(started) >= 0.3)
+        #expect(Date().timeIntervalSince(started) < 5)
+        #expect(atWork[1].session.hasEnded)
+        // Let the held command go, so nothing is left running after the test.
+        gate.open()
+        try await TestSupport.eventually { await isCompleted(atWork[0].task.id, log) }
+    }
+}

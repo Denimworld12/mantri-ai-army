@@ -303,6 +303,9 @@ extension CourtCore {
         guard !instruction.isEmpty else {
             return ("The instruction is empty.", true)
         }
+        guard !landing.contains(taskID) else {
+            return ("Task \(taskID) has already finished its work. Its result is on its way to you.", true)
+        }
         guard let session = tasks[taskID], let delegation = delegations[taskID], endings[delegation.orderID] == nil else {
             return ("No running task has the id \"\(taskID)\". \(courtStatus())", true)
         }

@@ -182,12 +182,12 @@ enum TestSupport {
     /// A core over a fake backend, with its records and its tasks' folders in `folder`.
     static func core(
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
-        shutdownTimeout: TimeInterval = 10, takesUpWork: Bool = true
+        shutdownTimeout: TimeInterval = 10, takesUpWork: Bool = true, git: Git = Git()
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
             backend: backend, notifier: notifier, stallAfter: stallAfter,
-            worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork,
+            worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, git: git,
             shutdownTimeout: shutdownTimeout)
     }
 
@@ -323,5 +323,66 @@ final class ProcessBackend: SessionBackend, @unchecked Sendable {
             continuation.finish()
         }
         return SessionRun(events: events, stop: { process.stop() }, send: { _ in false }, answer: { _, _, _ in })
+    }
+}
+
+/// A `git` that can be held up: while the gate is shut, every git command
+/// the court runs waits at its start, as a command on a slow disk would.
+/// Opening the gate lets the commands that are waiting, and later ones, run.
+///
+/// It is the real git behind a small script found first on the search path.
+final class GitGate: Sendable {
+    /// Give this to the core under test.
+    let git: Git
+    private let gate: URL
+    private let waiting: URL
+
+    init() throws {
+        let folder = try TestSupport.temporaryFolder()
+        gate = folder.appendingPathComponent("shut")
+        waiting = folder.appendingPathComponent("waiting")
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
+        let real = try #require(
+            path.split(separator: ":").map { "\($0)/git" }.first { FileManager.default.isExecutableFile(atPath: $0) })
+        let bin = folder.appendingPathComponent("bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let script = bin.appendingPathComponent("git")
+        try """
+            #!/bin/sh
+            while [ -e '\(gate.path)' ]; do
+                : > '\(waiting.path)'
+                sleep 0.02
+            done
+            exec '\(real)' "$@"
+
+            """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        git = Git(searchPath: "\(bin.path):\(path)")
+    }
+
+    /// A shut gate opens by itself after this long. A test opens it well
+    /// before; this is for a test that fails first, or a court that waits
+    /// for git on its own actor and so can never be told to open it. Such
+    /// a run then fails instead of hanging.
+    static let longestHold: TimeInterval = 20
+
+    func shut() {
+        try? FileManager.default.removeItem(at: waiting)
+        FileManager.default.createFile(atPath: gate.path, contents: nil)
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.longestHold) { self.open() }
+    }
+
+    func open() {
+        try? FileManager.default.removeItem(at: gate)
+    }
+
+    /// A git command has reached the shut gate and is waiting there.
+    var isHoldingACommand: Bool {
+        FileManager.default.fileExists(atPath: gate.path) && FileManager.default.fileExists(atPath: waiting.path)
+    }
+
+    /// Waits until a git command is held at the gate.
+    func holdsACommand() async throws {
+        try await TestSupport.eventually { self.isHoldingACommand }
     }
 }
