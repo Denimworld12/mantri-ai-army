@@ -11,9 +11,9 @@ final class LineProcess: @unchecked Sendable {
     }
 
     /// How long a stopped program gets to exit on its own before it is killed.
-    private static let killGrace: TimeInterval = 3
+    static let killGrace: TimeInterval = 3
     /// How long to keep reading after exit, in case a child still holds the pipe.
-    private static let drainGrace: TimeInterval = 2
+    static let drainGrace: TimeInterval = 2
     private static let errorOutputLimit = 16_000
 
     private let process = Process()
@@ -71,7 +71,11 @@ final class LineProcess: @unchecked Sendable {
         }
     }
 
-    /// Asks the program to stop, and kills it if it does not.
+    var processIdentifier: Int32 { process.processIdentifier }
+
+    /// Asks the program to stop, and kills it if it does not. The kill is
+    /// done by this process, so the caller must stay alive until `.exit`
+    /// arrives for it to take effect.
     func stop() {
         guard process.isRunning else { return }
         process.terminate()
