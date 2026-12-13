@@ -43,6 +43,7 @@ Not in M2: other model providers, an API-key backend, phone apps, voice, schedul
 
 - macOS 15 or later, Xcode 16 or later (Swift 6).
 - [Claude Code](https://code.claude.com/docs) installed and signed in. The app drives your own `claude` program and never sees or stores your sign-in. On first run it checks for this and tells you what to do if it is missing.
+- Optional: [Context Mode](https://github.com/mksglu/context-mode) 2.2 or later, with Node 24.15 or later. If it is installed, ACHARYA's and SENAPATI's sessions use it to spend less of their context on long tool output. See [Context Mode](#context-mode).
 
 ## Build and run
 
@@ -127,15 +128,48 @@ Every session is one headless `claude` process (`ClaudeCLIBackend.arguments` has
 - Commands run in Claude Code's sandbox, with the way out of it switched off. A command that writes outside the session's folder fails.
 - The sandbox refuses writes to `.git`, and the court leaves that as it is. All git work (making the worktree, committing, merging) is done by the app's own code, outside any model session, with repository hooks and commit signing switched off for those commands.
 - When a session starts, the core checks what it was actually given. If a persona was offered any tool beyond its own list, or the sandbox is off, the session is stopped. The same happens if a persona uses a tool it was not given.
-- Your own Claude Code settings, MCP servers and skills are not loaded into the court.
+- Your own Claude Code settings, MCP servers and skills are not loaded into the court. The one exception is Context Mode, if you have installed it, and only the part of it described below.
 
 Known limits of that confinement: commands can still write to the system's temporary folder, and they can read most of the disk (credential folders such as `~/.ssh` are blocked).
 
 Claude Code creates `.claude/.cc-writes`, an empty folder, in the folder a session runs in. The app removes it when the last session in that folder ends, along with `.claude` itself if the sessions created that too. It only ever removes empty folders the sessions added: a `.claude` folder you already had, or anything with content, is left alone.
 
+### Context Mode
+
+[Context Mode](https://github.com/mksglu/context-mode) is a separate program (Elastic License 2.0, free, runs on your Mac, no telemetry). The app does not include or install it. Install it yourself, either way:
+
+```sh
+claude plugin marketplace add mksglu/context-mode && claude plugin install context-mode@context-mode
+# or
+npm i -g context-mode
+```
+
+At launch the app looks for it (the Claude Code plugin folder first, then a global npm install) and for a `node` that is new enough. `swift run mantri-court check` says what it found. If there is none, sessions run as they did before.
+
+What changes in a session of ACHARYA's or SENAPATI's when it is found:
+
+- Every tool call still runs exactly as before, inside the same sandbox. When `Bash`, `Grep` or `WebFetch` returns more than about 4 KB, Context Mode stores the full output in its database and the session sees the part that best matches its task, with a note saying where the rest is.
+- The session is offered one more tool, `ctx_search`, which searches that stored output. It only reads Context Mode's own database.
+- `Read` is not shortened: a persona that asks for a file gets the file.
+- MANTRI's sessions are unchanged. MANTRI has none of the runtime's tools, so it has no output to shorten.
+
+Measured through the court itself with Context Mode 2.2.18 (one order, two tasks, each producing about 20 KB of output): SENAPATI's session peaked at 12,278 tokens of context instead of 21,098, and ACHARYA's at 6,252 instead of 14,527.
+
+Context Mode saves context. It is not part of how a persona is confined, and the court does not rely on it for that. For the same reason the court uses only part of it:
+
+- Context Mode's other tools (`ctx_execute`, `ctx_batch`, `ctx_index` and the rest) are not offered. They run code and fetch pages as you, outside the sandbox. A session that is offered one, or tries to use one, is stopped like any other session outside its limits.
+- Its hook that refuses a tool call and points the session at those tools is not loaded. No tool call is refused or redirected because of Context Mode.
+- Its session-resume notes are not loaded.
+
+Things to know:
+
+- Context Mode's own programs (the hook that shortens output, and the server behind `ctx_search`) are started by Claude Code and run as you, outside the sandbox, as Claude Code itself does. They are Context Mode's code, not something a persona writes.
+- It keeps what it stores in `~/.context-mode`, one database per project: the long outputs, and the messages each task was given. Tasks in the same folder can search each other's stored output.
+- The wiring was checked against Context Mode 2.2.18. Versions before 2.2 and from 3.0 on are not used.
+
 ### Developer settings
 
-Environment variables read at launch, all optional: `MANTRI_DATA_DIR` (where the records and the task worktrees are kept; default `~/Library/Application Support/MANTRI AI Army`), `MANTRI_STALL_SECONDS` (how long a session may be silent before SARATHI flags it; default 120), `MANTRI_CLAUDE_PATH` (use this exact `claude`), `MANTRI_MODEL` (run every persona on one model).
+Environment variables read at launch, all optional: `MANTRI_DATA_DIR` (where the records and the task worktrees are kept; default `~/Library/Application Support/MANTRI AI Army`), `MANTRI_STALL_SECONDS` (how long a session may be silent before SARATHI flags it; default 120), `MANTRI_CLAUDE_PATH` (use this exact `claude`), `MANTRI_MODEL` (run every persona on one model), `MANTRI_CONTEXT_MODE` (`off` to run without Context Mode, or the folder of the copy to use instead of looking for one).
 
 ## Not decided yet
 
