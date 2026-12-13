@@ -62,6 +62,7 @@ struct ClaudeCLIBackend: SessionBackend {
                 continuation.finish()
                 return
             }
+            let leftovers = ClaudeLeftovers(before: request.workspace)
             let process: LineProcess
             do {
                 process = try LineProcess(
@@ -80,6 +81,8 @@ struct ClaudeCLIBackend: SessionBackend {
                 case .line(let line):
                     for event in parser.parse(line: line) { continuation.yield(event) }
                 case .exit(let code, let errorOutput):
+                    // Before `ended`, so the folder is already tidy when the order is settled.
+                    leftovers.removeAfterSession()
                     if request.resumeSessionID != nil, errorOutput.contains(Self.lostConversationMarker) {
                         continuation.yield(.conversationLost)
                     }

@@ -40,13 +40,13 @@ Choose a working folder, type an order, press Return.
 swift test
 ```
 
-This runs the unit tests and skips the live acceptance test. To run the M1 acceptance test for real, against your own Claude Code (it uses real model allowance and takes several minutes):
+This runs the unit tests and skips the live acceptance test. To run the live acceptance tests for real, against your own Claude Code (it uses real model allowance and takes several minutes):
 
 ```sh
 MANTRI_LIVE_ACCEPTANCE=1 swift test --filter LiveAcceptanceTests
 ```
 
-It gives the order "Have Acharya plan a small command-line to-do app, then have Senapati build it" in a fresh folder through the app's own window and view model, checks the plan is ACHARYA's, the files are SENAPATI's and the report is MANTRI's, then reopens the court on the same records and checks a follow-up order continues the same conversation. Set `MANTRI_ACCEPTANCE_DIR` to keep the working folder, records, window pictures and transcript somewhere you choose.
+It gives the order "Have Acharya plan a small command-line to-do app, then have Senapati build it" in a fresh folder through the app's own window and view model, checks the plan is ACHARYA's, the files are SENAPATI's and the report is MANTRI's, then reopens the court on the same records and checks a follow-up order continues the same conversation. Two more live tests cover SARATHI flagging a quiet order that is then stopped, and quitting in the middle of an order (nothing is left running). Set `MANTRI_ACCEPTANCE_DIR` to keep the working folder, records, window pictures and transcript somewhere you choose.
 
 `mantri-court` is the same core with no window, useful for a quick check from a terminal:
 
@@ -90,7 +90,9 @@ MANTRI's turn is one headless `claude` process per order (`ClaudeCLIBackend.argu
 - When a session starts, the core checks what it was actually given. If MANTRI was offered anything beyond delegation, or the sandbox is off, the session is stopped and the order fails.
 - Your own Claude Code settings, MCP servers and skills are not loaded into the court.
 
-Known limits of that confinement in M1: commands can still write to the system's temporary folder, and they can read most of the disk (credential folders such as `~/.ssh` are blocked). The sandbox also refuses writes to `.git`, so SENAPATI cannot run `git init` or commit. Claude Code leaves an empty `.claude` folder in the working folder.
+Known limits of that confinement in M1: commands can still write to the system's temporary folder, and they can read most of the disk (credential folders such as `~/.ssh` are blocked). The sandbox also refuses writes to `.git`, so SENAPATI cannot run `git init` or commit.
+
+Claude Code creates `.claude/.cc-writes`, an empty folder, in the working folder during each session. The app removes it when the session ends, along with `.claude` itself if the session created that too. It only ever removes empty folders the session added: a `.claude` folder you already had, or anything with content, is left alone.
 
 ### Developer settings
 

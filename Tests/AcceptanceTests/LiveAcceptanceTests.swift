@@ -20,7 +20,7 @@ import Testing
 ///
 /// The window is drawn offscreen and saved as PNGs, so the run needs no
 /// screen-recording permission and never takes over the desktop.
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["MANTRI_LIVE_ACCEPTANCE"] == "1"))
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["MANTRI_LIVE_ACCEPTANCE"] == "1"), .serialized)
 @MainActor
 struct LiveAcceptanceTests {
     static let order = "Have Acharya plan a small command-line to-do app, then have Senapati build it"
@@ -118,6 +118,9 @@ struct LiveAcceptanceTests {
         #expect(!files.isEmpty)
         transcript.add("SENAPATI'S RESULT:\n\(build.result ?? "")")
         transcript.add("FILES IN THE WORKING FOLDER: \(files.sorted().joined(separator: ", "))")
+        // The CLI's own housekeeping folder is not left behind in the King's folder.
+        #expect(!FileManager.default.fileExists(atPath: workspace.appendingPathComponent(".claude").path))
+        transcript.add("No .claude folder is left in the working folder.")
 
         // A report from MANTRI addressed to the King.
         #expect(report.text.contains("My King"))
@@ -163,6 +166,7 @@ struct LiveAcceptanceTests {
         #expect(lowered.contains("to-do") || lowered.contains("todo"))
         #expect(lowered.contains("acharya") && lowered.contains("senapati"))
 
+        #expect(!FileManager.default.fileExists(atPath: workspace.appendingPathComponent(".claude").path))
         await core.shutdown()
         transcript.add("ACCEPTANCE RUN FINISHED. Everything is under \(root.path)")
     }
@@ -223,6 +227,7 @@ struct LiveAcceptanceTests {
         #expect(model.state.records.first?.delegations.allSatisfy { $0.status == .stopped } == true)
         #expect(model.state.records.first?.report == nil)
         #expect(model.state.orderBlocker == nil, "the court should be free for the next order")
+        #expect(!FileManager.default.fileExists(atPath: workspace.appendingPathComponent(".claude").path))
         try window.savePicture(to: pictures.appendingPathComponent("02-stopped.png"))
 
         // Nothing is left running behind the King's back.
@@ -234,17 +239,92 @@ struct LiveAcceptanceTests {
         await core.shutdown()
     }
 
+    /// Quitting in the middle of an order, for real: by the time the core's
+    /// shutdown returns, the session and the command it was running are
+    /// gone, the order is on record as stopped, and the folder is tidy.
+    @Test(.timeLimit(.minutes(10)))
+    func quittingMidOrderLeavesNothingRunning() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let root = environment["MANTRI_ACCEPTANCE_DIR"].map { URL(fileURLWithPath: $0).appendingPathComponent("quit") }
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("mantri-quit-\(UUID().uuidString)")
+        let workspace = root.appendingPathComponent("work")
+        let database = root.appendingPathComponent("data/court.sqlite")
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try #require(!FileManager.default.fileExists(atPath: database.path), "the records must start empty")
+
+        let transcript = Transcript(url: root.appendingPathComponent("transcript.txt"))
+        let seconds = 181
+        let marker = #"time\.sleep\(\#(seconds)\)"#
+        let configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
+        var core = try CourtCore(configuration: configuration, notifier: nil)
+        var model = CourtViewModel(client: core)
+        model.start()
+        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.claude.isReady }
+        model.chooseWorkspace(path: workspace.path)
+        try await wait(minutes: 1, "the working folder to be accepted") { model.state.workspacePath != nil }
+
+        #expect(Self.sessions(in: workspace) == 0)
+        model.draftOrder =
+            "Have Senapati run exactly this one command in the foreground and nothing else, then report: python3 -c 'import time; time.sleep(\(seconds))'"
+        model.issueOrder()
+        try await wait(minutes: 5, "the long command to be running") { Self.processes(matching: marker) > 0 }
+        #expect(Self.sessions(in: workspace) == 1, "this order's claude session should be running in the working folder")
+        transcript.add("An order is running: its claude session and the command it started are both alive.")
+
+        // What the app does when the King quits.
+        let started = Date()
+        let ended = await core.shutdown()
+        transcript.add("shutdown returned \(ended) after \(String(format: "%.1f", Date().timeIntervalSince(started))) seconds.")
+        #expect(ended)
+        // No waiting here: they must already be gone when shutdown returns.
+        #expect(Self.sessions(in: workspace) == 0)
+        #expect(Self.processes(matching: marker) == 0)
+        #expect(!FileManager.default.fileExists(atPath: workspace.appendingPathComponent(".claude").path))
+        transcript.add("No claude session, no leftover command, no .claude folder.")
+
+        core = try CourtCore(configuration: configuration, notifier: nil)
+        model = CourtViewModel(client: core)
+        model.start()
+        try await wait(minutes: 1, "the reopened court to load") { model.state.isLoaded }
+        let record = try #require(model.state.records.first)
+        #expect(record.order.status == .stopped)
+        #expect(record.order.failure == "The app closed while this order was running.")
+        transcript.add("After reopening the order reads: \(record.order.status.rawValue), \(record.order.failure ?? "")")
+        await core.shutdown()
+    }
+
     /// How many running processes have `text` in their command line.
     private static func processes(matching text: String) -> Int {
-        let pgrep = Process()
-        pgrep.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        pgrep.arguments = ["-f", text]
-        let output = Pipe()
-        pgrep.standardOutput = output
-        guard (try? pgrep.run()) != nil else { return 0 }
-        pgrep.waitUntilExit()
-        let found = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        return found.split(whereSeparator: \.isNewline).count
+        output(of: "/usr/bin/pgrep", ["-f", text]).split(whereSeparator: \.isNewline).count
+    }
+
+    /// How many court sessions (`claude` run as MANTRI) are running in
+    /// `workspace`. Other claude sessions on this Mac are not counted: a
+    /// session is told apart by the folder it runs in.
+    private static func sessions(in workspace: URL) -> Int {
+        let canonical = workspace.resolvingSymlinksInPath().path
+        return output(of: "/usr/bin/pgrep", ["-f", "claude -p --agent mantri"])
+            .split(whereSeparator: \.isNewline)
+            .filter { pid in
+                // lsof -Fn prints the folder as a line starting with "n".
+                output(of: "/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"])
+                    .split(whereSeparator: \.isNewline)
+                    .contains { $0.hasPrefix("n") && URL(fileURLWithPath: String($0.dropFirst())).resolvingSymlinksInPath().path == canonical }
+            }
+            .count
+    }
+
+    private static func output(of program: String, _ arguments: [String]) -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: program)
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return "" }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// Polls `condition` on the main actor, which also lets the window redraw.
