@@ -1,0 +1,319 @@
+import CourtContract
+import Foundation
+
+/// MANTRI's side of the court: hearing the inbox one turn at a time, and
+/// carrying out the court's tools when a turn calls them.
+extension CourtCore {
+    /// Starts MANTRI's next turn, if there is something to tell and MANTRI is free.
+    ///
+    /// Called whenever that may have changed. Everything waiting for one
+    /// order is told in one turn; orders are heard oldest first.
+    func pump() {
+        guard turn == nil, !shuttingDown, recovered, claude.isReady else { return }
+        var waiting: [CourtStore.InboxItem] = []
+        persist { waiting = try store.waitingInbox() }
+        guard
+            let first = waiting.first(where: { orders[$0.orderID] != nil && endings[$0.orderID] == nil }),
+            let order = orders[first.orderID]
+        else { return }
+
+        var sessionID: String?
+        persist { sessionID = try store.sessionID(forWorkspace: order.workspacePath) }
+        startTurn(for: order, items: waiting.filter { $0.orderID == order.id }, resuming: sessionID)
+    }
+
+    private func startTurn(for order: Order, items: [CourtStore.InboxItem], resuming sessionID: String?) {
+        var message = items.map(\.text).joined(separator: "\n\n")
+        // An order is told once. If it is being told again, the turn that
+        // first heard it was cut short by a quit after it had given out work.
+        if items.contains(where: { $0.delegationID == nil }), delegations.values.contains(where: { $0.orderID == order.id }) {
+            message =
+                "[Court note] The court was closed while you were handling this order. The work you had already "
+                + "given out for it still stands, and its results will be brought to you. Do not give it out again.\n\n"
+                + message
+        }
+        let request = SessionRequest(
+            persona: court.orchestrator, message: message, folder: URL(fileURLWithPath: order.workspacePath),
+            resumeSessionID: sessionID)
+        let run: SessionRun
+        do {
+            run = try backend.run(request)
+        } catch {
+            end(order.id, as: .failed, reason: "The order could not be sent: \(error)")
+            return
+        }
+
+        let started = MantriTurn(orderID: order.id, items: items, run: run, resumed: sessionID != nil)
+        turn = started
+        supervisor.begin(
+            key: Supervisor.orchestratorKey, orderID: order.id, delegationID: nil, persona: .mantri, at: now())
+        let hearsResults = items.contains { $0.delegationID != nil }
+        set(.mantri, .working, hearsResults ? "Reading what the court handed back" : "Considering the order")
+        refreshCourt()
+
+        let token = started.token
+        Task {
+            for await event in run.events {
+                await self.handleTurn(event, token: token)
+            }
+        }
+    }
+
+    private func handleTurn(_ event: SessionEvent, token: UUID) async {
+        guard var current = turn, current.token == token else { return }
+        let orderID = current.orderID
+        noteSignOfLife(key: Supervisor.orchestratorKey, persona: .mantri, orderID: orderID, delegationID: nil)
+
+        switch event {
+        case .started(let sessionID, let tools, let sandboxed):
+            if let failure = confinementFailure(of: court.orchestrator, tools: tools, sandboxed: sandboxed) {
+                current.guardFailure = failure
+                turn = current
+                current.run.stop()
+                return
+            }
+            if let order = orders[orderID] {
+                persist { try store.saveSessionID(sessionID, forWorkspace: order.workspacePath, at: now()) }
+            }
+
+        case .said(.orchestrator, let text):
+            current.lastWords = text
+            record(.mantri, .said, text, orderID: orderID)
+
+        case .toolCalled(let callID, let tool, let arguments):
+            let (answer, isError) = carryOut(tool, arguments, orderID: orderID)
+            current.run.answer(callID, answer, isError)
+
+        case .toolUsed(.orchestrator, let tool, _):
+            // The court's own tools arrive as `toolCalled`. Anything else
+            // means MANTRI has a tool it was never given. Do not carry on.
+            guard !court.orchestrator.offeredToolNames.contains(tool) else { break }
+            current.guardFailure = "Stopped for safety: \(name(.mantri)) tried to use \(tool) directly."
+            turn = current
+            current.run.stop()
+            return
+
+        case .delegated, .toolUsed(.delegate, _, _):
+            current.guardFailure = "Stopped for safety: \(name(.mantri)) started a helper the court does not know."
+            turn = current
+            current.run.stop()
+            return
+
+        case .toolRefused(_, let reason):
+            record(.mantri, .refused, reason, orderID: orderID)
+
+        case .conversationLost:
+            current.conversationLost = true
+
+        case .turnResult(let text, let isError):
+            current.lastResult = (text, isError)
+
+        case .ended(let exitCode, let errorOutput):
+            turn = current
+            await finishTurn(exitCode: exitCode, errorOutput: errorOutput)
+            return
+
+        case .said(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat, .inputAcknowledged:
+            break
+        }
+        turn = current
+    }
+
+    /// MANTRI's session is gone: decide what that means for the order.
+    private func finishTurn(exitCode: Int32, errorOutput: String) async {
+        guard let ended = turn else { return }
+        turn = nil
+        stopWatching(key: Supervisor.orchestratorKey)
+        let orderID = ended.orderID
+
+        // Quitting: what the turn was telling MANTRI stays in the inbox for the next launch.
+        guard !shuttingDown, let order = orders[orderID] else {
+            refreshCourt()
+            return
+        }
+        guard endings[orderID] == nil else {
+            settleEnding(of: orderID)
+            refreshCourt()
+            pump()
+            return
+        }
+
+        // A conversation that can no longer be continued (its transcript was
+        // removed, say) must not block the King: start a fresh one, once.
+        if ended.resumed, ended.conversationLost {
+            persist { try store.forgetSession(forWorkspace: order.workspacePath) }
+            note(.mantri, "The earlier conversation could not be continued, so this order starts a new one.", orderID: orderID)
+            startTurn(for: order, items: ended.items, resuming: nil)
+            return
+        }
+        if let guardFailure = ended.guardFailure {
+            end(orderID, as: .failed, reason: guardFailure)
+            return
+        }
+        guard let result = ended.lastResult, !result.isError,
+            let text = [result.text, ended.lastWords ?? ""].first(where: { !$0.isEmpty })
+        else {
+            let reason: String
+            if let result = ended.lastResult, result.isError, !result.text.isEmpty {
+                reason = result.text
+            } else if !errorOutput.isEmpty {
+                reason = errorOutput
+            } else {
+                reason = "Claude Code ended without a report (exit code \(exitCode))."
+            }
+            end(orderID, as: .failed, reason: reason)
+            return
+        }
+
+        // MANTRI has heard these. If that cannot be written down they would
+        // be told again without end, so the order stops here instead.
+        var stillOwed = false
+        let written = persist {
+            try store.markDelivered(ended.items, at: now())
+            stillOwed = try store.waitingInbox().contains { $0.orderID == orderID }
+        }
+        guard written else {
+            end(orderID, as: .failed, reason: "The court's records could not be written, so the order cannot go on.")
+            return
+        }
+        // The order goes on while any of its tasks is at work, or has a result MANTRI has not heard.
+        guard tasksAtWork(on: orderID).isEmpty, !stillOwed else {
+            refreshCourt()
+            pump()
+            return
+        }
+
+        let report = Report(id: UUID().uuidString, orderID: orderID, text: text, createdAt: now())
+        persist { try store.save(report) }
+        close(order, as: .reported, failure: nil)
+        emit(.reportArrived(report))
+        pump()
+        await deliver(report, for: order)
+    }
+
+    // MARK: - The court's tools
+
+    /// Carries out a tool MANTRI called and returns what MANTRI is told.
+    private func carryOut(_ tool: CourtTool, _ arguments: [String: String], orderID: String) -> (String, isError: Bool) {
+        func argument(_ name: String) -> String {
+            (arguments[name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        switch tool {
+        case .delegate:
+            return delegate(to: argument("to"), summary: argument("summary"), brief: argument("brief"), orderID: orderID)
+        case .courtStatus:
+            return (courtStatus(), false)
+        case .steer:
+            return steer(taskID: argument("task"), instruction: argument("instruction"))
+        case .report:
+            return ("That tool is for the members of the court, not for \(name(.mantri)).", true)
+        }
+    }
+
+    private func delegate(to: String, summary: String, brief: String, orderID: String) -> (String, isError: Bool) {
+        guard let order = orders[orderID], endings[orderID] == nil else {
+            return ("This order has been stopped. No more work can be given out for it.", true)
+        }
+        guard let personaID = court.agent(named: to), let persona = court.persona(personaID) else {
+            let members = court.agents.map(\.info.id.rawValue).joined(separator: ", ")
+            return ("There is no court member \"\(to)\" to give work to. Give it to one of: \(members).", true)
+        }
+        guard !brief.isEmpty else {
+            return ("The brief is empty. \(persona.info.name) sees only the brief, so it must say what is wanted.", true)
+        }
+
+        let id = newTaskID()
+        var delegation = Delegation(
+            id: id, orderID: orderID, persona: personaID,
+            summary: summary.isEmpty ? ClaudeStreamParser.shorten(brief, to: 80) : summary, brief: brief,
+            status: .running, folder: order.workspacePath, startedAt: now())
+
+        var worktree: TaskWorktree?
+        if persona.worksInOwnCopy {
+            do {
+                let made = try Workspace(url: URL(fileURLWithPath: order.workspacePath))
+                    .prepareWorktree(taskID: id, under: worktreesFolder, git: git)
+                worktree = made
+                delegation.folder = made.url.path
+                delegation.branch = made.branch
+            } catch {
+                note(.mantri, "\(persona.info.name) could not be given a folder to work in: \(error)", orderID: orderID)
+                return ("\(persona.info.name) could not be given a folder to work in: \(error)", true)
+            }
+        }
+
+        guard persist({ try store.save(delegation, worktreeRoot: worktree?.root.path) }) else {
+            return ("The task could not be written to the court's records, so it was not started.", true)
+        }
+        delegations[id] = delegation
+        worktreeRoots[id] = worktree?.root.path
+        emit(.delegationChanged(delegation))
+        record(personaID, .assigned, delegation.summary, orderID: orderID, delegationID: id)
+
+        if let failure = startTask(delegation, resuming: nil) {
+            closeDelegation(delegation, as: .failed, result: failure, tellMantri: false)
+            return ("\(persona.info.name) could not be started on the task: \(failure)", true)
+        }
+
+        var answer =
+            "Task \(id) is with \(persona.info.name), who works on it alone from here. "
+            + "The result will be brought to you as a message when it is ready; there is no need to wait or to check."
+        if worktree?.leftUncommittedChangesBehind == true {
+            let warning =
+                "The working folder has changes that are not committed. This task starts from the last commit and does not see them."
+            note(personaID, warning, orderID: orderID, delegationID: id)
+            answer += " Tell the King: \(warning)"
+        }
+        return (answer, false)
+    }
+
+    private func courtStatus() -> String {
+        let atWork = tasks.values
+            .compactMap { delegations[$0.delegationID] }
+            .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        guard !atWork.isEmpty else { return "No task is running." }
+
+        let flagged = Dictionary(
+            supervisor.flags.compactMap { flag in flag.delegationID.map { ($0, flag) } }, uniquingKeysWith: { first, _ in first })
+        var lines = ["Running now:"]
+        for delegation in atWork {
+            var line =
+                "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", "
+                + "at work for \(Int(now().timeIntervalSince(delegation.startedAt))) seconds"
+            if let order = orders[delegation.orderID] {
+                line += ", for the order \"\(ClaudeStreamParser.shorten(order.text, to: 80))\""
+            }
+            if let flag = flagged[delegation.id] {
+                line += ". \(name(.sarathi)) has flagged it: no word for \(flag.quietSeconds) seconds"
+            } else if let latest = latestLine[delegation.id], latest != delegation.summary {
+                line += ". Latest: \(latest)"
+            }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func steer(taskID: String, instruction: String) -> (String, isError: Bool) {
+        guard !instruction.isEmpty else {
+            return ("The instruction is empty.", true)
+        }
+        guard let session = tasks[taskID], let delegation = delegations[taskID], endings[delegation.orderID] == nil else {
+            return ("No running task has the id \"\(taskID)\". \(courtStatus())", true)
+        }
+        guard session.run.send("A new instruction from \(name(.mantri)), while you work:\n\n\(instruction)") else {
+            return ("Task \(taskID) has already finished its work. Its result is on its way to you.", true)
+        }
+        record(delegation.persona, .steered, instruction, orderID: delegation.orderID, delegationID: taskID)
+        return ("\(name(delegation.persona)) has been sent the instruction and will take it in at the next step of the work.", false)
+    }
+
+    /// A short id that no task has had.
+    private func newTaskID() -> String {
+        while true {
+            let id = String(UUID().uuidString.prefix(8)).lowercased()
+            var taken = delegations[id] != nil
+            persist { taken = try taken || store.delegationExists(id) }
+            if !taken { return id }
+        }
+    }
+}

@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "personas": [
     {
       "id": "mantri",
@@ -9,7 +9,8 @@
       "model": "claude-opus-5-5",
       "promptFile": "mantri.md",
       "summary": "MANTRI, chief minister. Hears every order from the King and delegates to the court.",
-      "tools": ["Agent(acharya, senapati)"]
+      "tools": [],
+      "courtTools": ["delegate", "court_status", "steer"]
     },
     {
       "id": "acharya",
@@ -19,7 +20,8 @@
       "model": "claude-opus-5-5",
       "promptFile": "acharya.md",
       "summary": "ACHARYA, teacher and strategist. Research, analysis, plans, and review of finished work. Read-only: cannot change files or run commands.",
-      "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"]
+      "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"],
+      "courtTools": ["report"]
     },
     {
       "id": "senapati",
@@ -29,7 +31,9 @@
       "model": "claude-sonnet-5-5",
       "promptFile": "senapati.md",
       "summary": "SENAPATI, commander. Carries out the work: edits files, runs commands, builds. Works only inside the King's working folder.",
-      "tools": ["Read", "Glob", "Grep", "Edit", "Write", "Bash"]
+      "tools": ["Read", "Glob", "Grep", "Edit", "Write", "Bash"],
+      "courtTools": ["report"],
+      "worksInOwnCopy": true
     },
     {
       "id": "sarathi",

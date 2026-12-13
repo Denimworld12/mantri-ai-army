@@ -15,9 +15,29 @@ import Testing
         #expect(court.persona(.doot)?.info.kind == .service)
     }
 
-    @Test func mantriCanOnlyDelegateAndOnlyToTheCourt() throws {
+    @Test func mantriHasOnlyTheCourtsToolsAndNoneOfTheRuntimesOwn() throws {
+        let mantri = try TestSupport.court().orchestrator
+        #expect(mantri.tools.isEmpty)
+        #expect(mantri.courtTools == [.delegate, .courtStatus, .steer])
+        #expect(mantri.offeredToolNames == ["mcp__court__delegate", "mcp__court__court_status", "mcp__court__steer"])
+        #expect(!mantri.worksInOwnCopy)
+    }
+
+    @Test func courtMembersHandBackWithReportAndCannotGiveOutWork() throws {
         let court = try TestSupport.court()
-        #expect(court.orchestrator.tools == ["Agent(acharya, senapati)"])
+        for member in court.agents {
+            #expect(member.courtTools == [.report])
+            // No session may start a helper of the runtime's own.
+            #expect(!member.tools.contains { $0.hasPrefix("Agent") || $0.hasPrefix("Task") })
+        }
+        #expect(court.persona(.sarathi)?.courtTools.isEmpty == true)
+    }
+
+    @Test func onlyThePersonaThatChangesFilesWorksInItsOwnCopy() throws {
+        let court = try TestSupport.court()
+        #expect(court.persona(.senapati)?.worksInOwnCopy == true)
+        #expect(court.persona(.acharya)?.worksInOwnCopy == false)
+        #expect(court.persona(.senapati)?.offeredToolNames.contains("Bash") == true)
     }
 
     @Test func acharyaCannotChangeAnything() throws {
@@ -49,55 +69,217 @@ import Testing
         try FileManager.default.copyItem(at: source, to: folder.appendingPathComponent("court.json"))
         #expect(throws: CourtDefinitionError.self) { try CourtDefinition.load(from: folder) }
     }
+
+    /// The bundled court with one edit made to `court.json`.
+    private func court(replacing old: String, with new: String) throws -> CourtDefinition {
+        let folder = try TestSupport.temporaryFolder()
+        let bundled = CourtDefinition.bundledDirectory()
+        for name in try FileManager.default.contentsOfDirectory(atPath: bundled.path) {
+            try FileManager.default.copyItem(
+                at: bundled.appendingPathComponent(name), to: folder.appendingPathComponent(name))
+        }
+        let url = folder.appendingPathComponent("court.json")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        #expect(text.contains(old))
+        try text.replacingOccurrences(of: old, with: new).write(to: url, atomically: true, encoding: .utf8)
+        return try CourtDefinition.load(from: folder)
+    }
+
+    @Test func aCourtWhereWorkCannotBeGivenOutOrHandedBackIsRejected() throws {
+        #expect(throws: CourtDefinitionError.self) {
+            try court(replacing: #""courtTools": ["delegate", "court_status", "steer"]"#, with: #""courtTools": ["court_status"]"#)
+        }
+        // SENAPATI with no way to hand work back.
+        #expect(throws: CourtDefinitionError.self) {
+            try court(
+                replacing: "\"courtTools\": [\"report\"],\n      \"worksInOwnCopy\": true", with: "\"worksInOwnCopy\": true")
+        }
+        #expect(throws: CourtDefinitionError.self) {
+            try court(replacing: #""courtTools": ["report"]"#, with: #""courtTools": ["no_such_tool"]"#)
+        }
+    }
+}
+
+@Suite struct CourtToolBridgeTests {
+    private func object(_ line: Data) throws -> [String: Any] {
+        #expect(line.last == 0x0A)
+        #expect(line.dropLast().firstIndex(of: 0x0A) == nil)
+        return try #require(JSONSerialization.jsonObject(with: line) as? [String: Any])
+    }
+
+    /// The reply's tool message: `response.response.mcp_response`.
+    private func reply(to event: [String: Any], offering tools: [CourtTool] = [.delegate, .courtStatus, .steer]) throws -> [String: Any] {
+        guard case .reply(let line) = CourtToolBridge.read(event, offering: tools) else {
+            Issue.record("expected a reply")
+            return [:]
+        }
+        let response = try #require(try object(line)["response"] as? [String: Any])
+        #expect(response["request_id"] as? String == event["request_id"] as? String)
+        guard response["subtype"] as? String == "success" else { return response }
+        return try #require((response["response"] as? [String: Any])?["mcp_response"] as? [String: Any])
+    }
+
+    private func request(_ id: String, _ message: [String: Any]) -> [String: Any] {
+        [
+            "type": "control_request", "request_id": id,
+            "request": ["subtype": "mcp_message", "server_name": "court", "message": message],
+        ]
+    }
+
+    @Test func theSessionIsToldTheAppAnswersForTheCourtsTools() throws {
+        let opening = try object(CourtToolBridge.openingLine())
+        #expect(opening["type"] as? String == "control_request")
+        let request = try #require(opening["request"] as? [String: Any])
+        #expect(request["subtype"] as? String == "initialize")
+        #expect(request["sdkMcpServers"] as? [String] == ["court"])
+
+        let configuration = try #require(
+            JSONSerialization.jsonObject(with: Data(CourtToolBridge.configuration.utf8)) as? [String: [String: [String: String]]])
+        #expect(configuration["mcpServers"]?["court"] == ["type": "sdk", "name": "court"])
+    }
+
+    @Test func aMessageIsOneLineWithItsTextIntact() throws {
+        let message = try #require(try object(CourtToolBridge.messageLine("Line one\nLine \"two\""))["message"] as? [String: Any])
+        let content = try #require(message["content"] as? [[String: String]])
+        #expect(content.first?["text"] == "Line one\nLine \"two\"")
+    }
+
+    @Test func setUpIsAnsweredWithoutTroublingTheCore() throws {
+        let hello = try reply(
+            to: request("r1", ["jsonrpc": "2.0", "id": 0, "method": "initialize", "params": ["protocolVersion": "2025-11-25"]]))
+        #expect(hello["id"] as? Int == 0)
+        #expect((hello["result"] as? [String: Any])?["protocolVersion"] as? String == "2025-11-25")
+
+        let ready = try reply(to: request("r2", ["jsonrpc": "2.0", "method": "notifications/initialized"]))
+        #expect(ready["result"] != nil)
+    }
+
+    @Test func onlyThePersonasOwnToolsAreListed() throws {
+        let listing = try reply(to: request("r1", ["jsonrpc": "2.0", "id": 1, "method": "tools/list"]), offering: [.report])
+        let tools = try #require((listing["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        #expect(tools.map { $0["name"] as? String } == ["report"])
+        let schema = try #require(tools.first?["inputSchema"] as? [String: Any])
+        #expect(schema["required"] as? [String] == ["result"])
+        #expect((schema["properties"] as? [String: Any])?.keys.sorted() == ["result"])
+    }
+
+    @Test func aToolCallGoesToTheCoreAndItsAnswerGoesBackUnderTheSameIds() throws {
+        let call = request(
+            "r7",
+            [
+                "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": ["name": "delegate", "arguments": ["to": "acharya", "summary": "Plan", "brief": "Plan it", "count": 3]],
+            ])
+        guard case .call(let read) = CourtToolBridge.read(call, offering: [.delegate]) else {
+            Issue.record("expected a call")
+            return
+        }
+        #expect(read.requestID == "r7")
+        #expect(read.tool == .delegate)
+        // Every argument reaches the core as text.
+        #expect(read.arguments == ["to": "acharya", "summary": "Plan", "brief": "Plan it", "count": "3"])
+
+        let line = CourtToolBridge.answer(requestID: read.requestID, messageID: read.messageID, text: "Task t1 is with ACHARYA.", isError: false)
+        let response = try #require(try object(line)["response"] as? [String: Any])
+        #expect(response["request_id"] as? String == "r7")
+        let message = try #require((response["response"] as? [String: Any])?["mcp_response"] as? [String: Any])
+        #expect(message["id"] as? Int == 4)
+        let result = try #require(message["result"] as? [String: Any])
+        #expect(result["isError"] as? Bool == false)
+        #expect((result["content"] as? [[String: String]])?.first?["text"] == "Task t1 is with ACHARYA.")
+    }
+
+    @Test func aToolThePersonaWasNotGivenIsRefusedWithoutReachingTheCore() throws {
+        let call = request(
+            "r1", ["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": "delegate", "arguments": [:] as [String: Any]]])
+        let refused = try reply(to: call, offering: [.report])
+        #expect((refused["result"] as? [String: Any])?["isError"] as? Bool == true)
+
+        let unknown = request("r2", ["jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": "rm_rf"]])
+        #expect(((try reply(to: unknown))["result"] as? [String: Any])?["isError"] as? Bool == true)
+    }
+
+    @Test func requestsThatAreNotTheCourtsAreTurnedDown() throws {
+        let permission: [String: Any] = ["type": "control_request", "request_id": "p1", "request": ["subtype": "can_use_tool"]]
+        #expect(try reply(to: permission)["subtype"] as? String == "error")
+        let otherServer: [String: Any] = [
+            "type": "control_request", "request_id": "p2",
+            "request": ["subtype": "mcp_message", "server_name": "elsewhere", "message": ["method": "tools/list"]],
+        ]
+        #expect(try reply(to: otherServer)["subtype"] as? String == "error")
+        #expect(CourtToolBridge.read(["type": "assistant"], offering: []) == nil)
+    }
 }
 
 @Suite struct ClaudeCommandLineTests {
-    private func request(resume: String? = nil) throws -> SessionRequest {
+    private func request(_ persona: PersonaID = .mantri, resume: String? = nil) throws -> SessionRequest {
         SessionRequest(
-            orderText: "Build it", workspace: URL(fileURLWithPath: "/work"), resumeSessionID: resume,
-            court: try TestSupport.court())
+            persona: try #require(TestSupport.court().persona(persona)), message: "Build it",
+            folder: URL(fileURLWithPath: "/work"), resumeSessionID: resume)
     }
 
     private func value(after flag: String, in arguments: [String]) -> String? {
         arguments.firstIndex(of: flag).map { arguments[$0 + 1] }
     }
 
-    @Test func theSessionRunsAsMantriWithTheCourtAsItsAgents() throws {
-        let arguments = try ClaudeCLIBackend.arguments(for: request())
+    private func agents(in arguments: [String]) throws -> [String: [String: Any]] {
+        let json = try #require(value(after: "--agents", in: arguments))
+        return try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: [String: Any]])
+    }
+
+    @Test func aSessionRunsAsOnePersonaAndKnowsOfNoOther() throws {
+        let arguments = try ClaudeCLIBackend.arguments(for: request(.senapati))
         #expect(arguments.first == "-p")
-        #expect(value(after: "--agent", in: arguments) == "mantri")
+        #expect(value(after: "--agent", in: arguments) == "senapati")
         #expect(value(after: "--output-format", in: arguments) == "stream-json")
         #expect(value(after: "--input-format", in: arguments) == "stream-json")
         #expect(arguments.contains("--verbose"))
-        #expect(arguments.contains("--forward-subagent-text"))
+        // How the app learns a steered task has taken its new instruction in.
+        #expect(arguments.contains("--replay-user-messages"))
 
-        let json = try #require(value(after: "--agents", in: arguments))
-        let agents = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: [String: Any]])
-        #expect(Set(agents.keys) == ["mantri", "acharya", "senapati"])
-        #expect(agents["mantri"]?["tools"] as? [String] == ["Agent(acharya, senapati)"])
-        #expect(agents["mantri"]?["model"] as? String == "claude-opus-5-5")
+        let agents = try agents(in: arguments)
+        #expect(Array(agents.keys) == ["senapati"])
+        #expect(agents["senapati"]?["tools"] as? [String] == ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "mcp__court__report"])
         #expect(agents["senapati"]?["model"] as? String == "claude-sonnet-5-5")
-        #expect((agents["mantri"]?["prompt"] as? String)?.contains("My King") == true)
+        #expect((agents["senapati"]?["prompt"] as? String)?.contains("SENAPATI") == true)
+    }
+
+    @Test func mantriIsGivenNoneOfTheRuntimesToolsOnlyTheCourts() throws {
+        let arguments = try ClaudeCLIBackend.arguments(for: request(.mantri))
+        #expect(value(after: "--tools", in: arguments) == "")
+        #expect(value(after: "--allowedTools", in: arguments) == "mcp__court__delegate,mcp__court__court_status,mcp__court__steer")
+        #expect(value(after: "--mcp-config", in: arguments) == CourtToolBridge.configuration)
+        let mantri = try #require(try agents(in: arguments)["mantri"])
+        #expect(mantri["tools"] as? [String] == ["mcp__court__delegate", "mcp__court__court_status", "mcp__court__steer"])
+        #expect(mantri["model"] as? String == "claude-opus-5-5")
+        #expect((mantri["prompt"] as? String)?.contains("My King") == true)
     }
 
     @Test func theToolListIsExplicitAndTheUsersOwnSetupIsKeptOut() throws {
-        let arguments = try ClaudeCLIBackend.arguments(for: request())
-        #expect(value(after: "--tools", in: arguments) == "Agent,Read,Glob,Grep,WebSearch,WebFetch,Edit,Write,Bash")
-        #expect(value(after: "--allowedTools", in: arguments) == "Read,Glob,Grep,WebSearch,WebFetch,Bash")
-        #expect(value(after: "--setting-sources", in: arguments) == "")
-        #expect(arguments.contains("--strict-mcp-config"))
-        #expect(arguments.contains("--disable-slash-commands"))
+        let senapati = try ClaudeCLIBackend.arguments(for: request(.senapati))
+        #expect(value(after: "--tools", in: senapati) == "Read,Glob,Grep,Edit,Write,Bash")
+        // Edit and Write are not approved outright: the permission mode confines them to the folder.
+        #expect(value(after: "--allowedTools", in: senapati) == "Read,Glob,Grep,Bash,mcp__court__report")
+        let acharya = try ClaudeCLIBackend.arguments(for: request(.acharya))
+        #expect(value(after: "--tools", in: acharya) == "Read,Glob,Grep,WebSearch,WebFetch")
+        for arguments in [senapati, acharya] {
+            #expect(value(after: "--setting-sources", in: arguments) == "")
+            #expect(arguments.contains("--strict-mcp-config"))
+            #expect(arguments.contains("--disable-slash-commands"))
+        }
     }
 
     @Test func nothingMayWaitForApprovalOrLeaveTheSandbox() throws {
-        let arguments = try ClaudeCLIBackend.arguments(for: request())
-        #expect(value(after: "--permission-mode", in: arguments) == "acceptEdits")
-        #expect(value(after: "--permission-prompts", in: arguments) == "none")
-        #expect(!arguments.contains("--dangerously-skip-permissions"))
+        for persona in [PersonaID.mantri, .acharya, .senapati] {
+            let arguments = try ClaudeCLIBackend.arguments(for: request(persona))
+            #expect(value(after: "--permission-mode", in: arguments) == "acceptEdits")
+            #expect(value(after: "--permission-prompts", in: arguments) == "none")
+            #expect(!arguments.contains("--dangerously-skip-permissions"))
 
-        let settings = try #require(value(after: "--settings", in: arguments))
-        let object = try #require(JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: [String: Bool]])
-        #expect(object["sandbox"] == ["enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false])
+            let settings = try #require(value(after: "--settings", in: arguments))
+            let object = try #require(JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: [String: Bool]])
+            #expect(object["sandbox"] == ["enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false])
+        }
     }
 
     @Test func aSavedConversationIsResumed() throws {
@@ -106,19 +288,10 @@ import Testing
         #expect(value(after: "--resume", in: arguments) == "abc-123")
     }
 
-    @Test func aModelOverrideAppliesToEveryPersona() throws {
-        let json = try ClaudeCLIBackend.agentsJSON(for: TestSupport.court(), modelOverride: "haiku")
-        let agents = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: [String: Any]])
-        #expect(agents.values.allSatisfy { $0["model"] as? String == "haiku" })
-    }
-
-    @Test func theOrderIsSentAsOneStreamJSONLine() throws {
-        let data = try ClaudeCLIBackend.input(for: "Line one\nLine \"two\"")
-        #expect(data.last == 0x0A)
-        #expect(data.dropLast().firstIndex(of: 0x0A) == nil)
-        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let message = try #require(object["message"] as? [String: Any])
-        let content = try #require(message["content"] as? [[String: String]])
-        #expect(content.first?["text"] == "Line one\nLine \"two\"")
+    @Test func aModelOverrideAppliesToWhicheverPersonaRuns() throws {
+        for persona in [PersonaID.mantri, .acharya, .senapati] {
+            let arguments = try ClaudeCLIBackend.arguments(for: request(persona), modelOverride: "haiku")
+            #expect(try agents(in: arguments).values.allSatisfy { $0["model"] as? String == "haiku" })
+        }
     }
 }

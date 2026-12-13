@@ -38,7 +38,7 @@ public struct CourtWindow: View {
                     ReportList(state: model.state, selection: $model.selectedOrderID)
                         .frame(width: 300)
                     Divider()
-                    OrderDetail(state: model.state) { model.stopRunningOrder() }
+                    OrderDetail(state: model.state) { model.stopOrder($0) }
                 }
                 Divider()
                 OrderBox(model: model)
@@ -161,7 +161,7 @@ struct WorkspaceBar: View {
             }
             Spacer()
             Button(state.workspacePath == nil ? "Choose Folder…" : "Change…") { isChoosing = true }
-                .disabled(state.runningOrderID != nil)
+                .disabled(!state.runningOrderIDs.isEmpty)
                 .accessibilityIdentifier("chooseFolder")
         }
         .padding(.horizontal, 16)

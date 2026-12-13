@@ -1,31 +1,39 @@
 import CourtContract
 import Foundation
 
-/// One turn of the orchestrator: an order in, a stream of events out.
+/// One session of one persona: a message in, a stream of events out.
+///
+/// MANTRI's turn and a court member's task are the same thing here, run as
+/// different personas.
 struct SessionRequest: Sendable {
-    var orderText: String
-    /// The King's working folder. The session runs inside it.
-    var workspace: URL
-    /// Conversation to continue, if there is one for this folder.
+    /// Who the session runs as. Its tools are the persona's and nothing more.
+    var persona: CourtDefinition.Persona
+    /// The first message: the King's order, or the brief for a task.
+    var message: String
+    /// The folder the session runs in and may not write outside.
+    var folder: URL
+    /// Conversation to continue, if there is one.
     var resumeSessionID: String?
-    var court: CourtDefinition
 }
 
 /// Who an event in the stream belongs to.
 enum SessionActor: Sendable, Equatable {
+    /// The persona the session runs as.
     case orchestrator
-    /// A court member working on the delegation with this id.
+    /// A sub-agent of the model runtime's own. The court offers no such
+    /// tool, so this is only ever seen if the runtime changed underneath it.
     case delegate(id: String)
 }
 
 /// What a model session reports while it runs. Backend-neutral: the Claude
 /// CLI produces these today, another backend can produce them later.
 enum SessionEvent: Sendable, Equatable {
-    /// The session is up. `tools` is what the orchestrator itself was offered;
+    /// The session is up. `tools` is what the persona was offered;
     /// `sandboxed` says whether commands are confined to the working folder.
     case started(sessionID: String, tools: [String], sandboxed: Bool)
     case said(SessionActor, text: String)
-    /// The orchestrator handed work to `agentType`.
+    /// The session used the model runtime's own delegation, which the court
+    /// does not offer. See `SessionActor.delegate`.
     case delegated(id: String, agentType: String, summary: String, brief: String)
     case delegateStarted(id: String)
     /// The delegation never ran (unknown court member, ...).
@@ -33,10 +41,15 @@ enum SessionEvent: Sendable, Equatable {
     case delegateFinished(id: String, succeeded: Bool, summary: String)
     case toolUsed(SessionActor, tool: String, detail: String)
     case toolRefused(SessionActor, reason: String)
+    /// The session asks the app to carry out one of the court's tools. It
+    /// waits until `SessionRun.answer` is called with the same `callID`.
+    case toolCalled(callID: String, tool: CourtTool, arguments: [String: String])
+    /// The session took in a message that was sent to it.
+    case inputAcknowledged
     /// The session is alive but has nothing to show.
     case heartbeat
-    /// The orchestrator finished a stretch of its turn. A turn that delegates
-    /// in the background has several; only `ended` closes the turn.
+    /// The persona finished a stretch of work. A session that is sent
+    /// another message afterwards has several; only `ended` closes it.
     case turnResult(text: String, isError: Bool)
     /// The conversation the request asked to continue no longer exists.
     case conversationLost
@@ -44,14 +57,19 @@ enum SessionEvent: Sendable, Equatable {
     case ended(exitCode: Int32, errorOutput: String)
 }
 
-/// A running turn.
+/// A running session.
 struct SessionRun: Sendable {
     var events: AsyncStream<SessionEvent>
-    /// Ends the turn early. Safe to call more than once.
+    /// Ends the session early. Safe to call more than once.
     var stop: @Sendable () -> Void
+    /// Sends the session another message while it runs, without stopping
+    /// it. Returns `false` if the session has already finished its work.
+    var send: @Sendable (_ message: String) -> Bool
+    /// Answers a `toolCalled` event.
+    var answer: @Sendable (_ callID: String, _ text: String, _ isError: Bool) -> Void
 }
 
-/// A way of reaching a model. M1 has one: the user's own `claude` CLI.
+/// A way of reaching a model. There is one: the user's own `claude` CLI.
 protocol SessionBackend: Sendable {
     /// Is the backend installed and signed in?
     func checkReadiness() async -> ClaudeReadiness

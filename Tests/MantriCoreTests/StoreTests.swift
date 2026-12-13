@@ -69,24 +69,96 @@ import Testing
         #expect(try store.loadRecords().map(\.id) == ["early", "middle", "late"])
     }
 
-    @Test func ordersLeftRunningAreClosedAsStopped() throws {
+    @Test func aTaskKeepsWhereItWorksAndTheConversationItCanBeTakenUpIn() throws {
+        let store = try CourtStore(url: databaseURL)
+        try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
+        let task = Delegation(
+            id: "t1", orderID: "o", persona: .senapati, summary: "s", brief: "b", status: .running,
+            folder: "/trees/t1/app", branch: "mantri/task-t1", startedAt: date(2))
+        try store.save(task, worktreeRoot: "/trees/t1")
+        #expect(try store.tasksOfRunningOrders() == [.init(delegation: task, sessionID: nil, worktreeRoot: "/trees/t1")])
+
+        try store.saveSessionID("session-9", forDelegation: "t1")
+        var finished = task
+        finished.status = .completed
+        finished.result = "Built"
+        finished.outcome = "Brought in."
+        finished.endedAt = date(5)
+        // Saving the end of a task does not lose where it worked.
+        try store.save(finished)
+
+        let reopened = try CourtStore(url: databaseURL)
+        #expect(try reopened.tasksOfRunningOrders() == [.init(delegation: finished, sessionID: "session-9", worktreeRoot: "/trees/t1")])
+        #expect(try reopened.loadRecords().first?.delegations == [finished])
+        #expect(try reopened.delegationExists("t1"))
+        #expect(try !reopened.delegationExists("t2"))
+    }
+
+    @Test func onlyRunningOrdersAndTheirTasksCountAsWorkInProgress() throws {
         let store = try CourtStore(url: databaseURL)
         try store.save(Order(id: "done", text: "a", workspacePath: "/work", status: .reported, createdAt: date(1)))
-        try store.save(Order(id: "cut", text: "b", workspacePath: "/work", status: .running, createdAt: date(2)))
-        try store.save(
-            Delegation(
-                id: "d", orderID: "cut", persona: .senapati, summary: "s", brief: "b", status: .running,
-                startedAt: date(3)))
+        try store.save(Order(id: "open", text: "b", workspacePath: "/work", status: .running, createdAt: date(2)))
+        for (id, order) in [("t-done", "done"), ("t-open", "open")] {
+            try store.save(
+                Delegation(id: id, orderID: order, persona: .acharya, summary: "s", brief: "b", status: .completed, startedAt: date(3)))
+        }
+        #expect(try store.runningOrders().map(\.id) == ["open"])
+        #expect(try store.tasksOfRunningOrders().map(\.delegation.id) == ["t-open"])
+    }
 
-        #expect(try store.closeInterruptedOrders(at: date(9), reason: "The app closed.") == 1)
-        #expect(try store.closeInterruptedOrders(at: date(9), reason: "The app closed.") == 0)
+    @Test func theInboxHoldsWhatMantriHasNotHeardOldestFirstAcrossReopening() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o1", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
+            try store.save(Order(id: "o2", text: "b", workspacePath: "/work", status: .running, createdAt: date(2)))
+            try store.enqueue(.init(id: "late", orderID: "o1", delegationID: "t1", text: "result", createdAt: date(30)))
+            try store.enqueue(.init(id: "early", orderID: "o1", delegationID: nil, text: "order a", createdAt: date(10)))
+            try store.enqueue(.init(id: "other", orderID: "o2", delegationID: nil, text: "order b", createdAt: date(20)))
+        }
+        let store = try CourtStore(url: databaseURL)
+        var waiting = try store.waitingInbox()
+        #expect(waiting.map(\.id) == ["early", "other", "late"])
+        #expect(waiting[2] == .init(id: "late", orderID: "o1", delegationID: "t1", text: "result", createdAt: date(30)))
 
+        try store.markDelivered([waiting[0]], at: date(40))
+        waiting = try store.waitingInbox()
+        #expect(waiting.map(\.id) == ["other", "late"])
+
+        // What was waiting for an order that has ended is no longer owed to anyone.
+        try store.save(Order(id: "o1", text: "a", workspacePath: "/work", status: .stopped, createdAt: date(1), endedAt: date(50)))
+        #expect(try store.waitingInbox().map(\.id) == ["other"])
+    }
+
+    @Test func recordsFromTheFirstVersionAreBroughtForwardAndItsUnfinishedOrdersClosed() throws {
+        do {
+            // The schema version 1 of the app wrote, with an order it left running.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in [
+                "CREATE TABLE orders (id TEXT PRIMARY KEY, text TEXT NOT NULL, workspace_path TEXT NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL, ended_at REAL, failure TEXT)",
+                "CREATE TABLE delegations (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), persona TEXT NOT NULL, summary TEXT NOT NULL, brief TEXT NOT NULL, status TEXT NOT NULL, result TEXT, started_at REAL NOT NULL, ended_at REAL)",
+                "CREATE TABLE reports (id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE REFERENCES orders(id), text TEXT NOT NULL, created_at REAL NOT NULL)",
+                "CREATE TABLE activity (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), persona TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL)",
+                "CREATE TABLE conversations (workspace_path TEXT PRIMARY KEY, session_id TEXT NOT NULL, updated_at REAL NOT NULL)",
+                "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                "INSERT INTO orders VALUES ('done', 'a', '/work', 'reported', 1, 2, NULL)",
+                "INSERT INTO orders VALUES ('cut', 'b', '/work', 'running', 3, NULL, NULL)",
+                "INSERT INTO delegations VALUES ('d', 'cut', 'senapati', 's', 'b', 'running', NULL, 4, NULL)",
+                "INSERT INTO activity VALUES ('x', 'cut', 'senapati', 'tool', 'Write: a', 5)",
+                "INSERT INTO settings VALUES ('workspace_path', '/work')",
+                "PRAGMA user_version = 1",
+            ] { try old.execute(sql) }
+        }
+        let store = try CourtStore(url: databaseURL)
         let records = try store.loadRecords()
-        #expect(records[0].order.status == .reported)
-        #expect(records[1].order.status == .stopped)
-        #expect(records[1].order.failure == "The app closed.")
-        #expect(records[1].order.endedAt == date(9))
+        #expect(records.map(\.order.status) == [.reported, .stopped])
+        #expect(records[1].order.failure == "The app closed while this order was running.")
         #expect(records[1].delegations.first?.status == .stopped)
+        #expect(records[1].activity.map(\.text) == ["Write: a"])
+        #expect(records[1].activity.first?.delegationID == nil)
+        #expect(try store.runningOrders().isEmpty)
+        #expect(try store.workspacePath == "/work")
+        // The new shapes work on the old records.
+        try store.enqueue(.init(id: "i", orderID: "done", delegationID: nil, text: "t", createdAt: date(9)))
     }
 
     @Test func eachWorkingFolderKeepsItsOwnConversation() throws {
@@ -124,56 +196,88 @@ import Testing
     private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
 
     /// `#expect` cannot call a mutating method, so each step is taken first and checked after.
-    private func check(_ supervisor: inout Supervisor, at seconds: TimeInterval) -> StallFlag? {
+    private func check(_ supervisor: inout Supervisor, at seconds: TimeInterval) -> [StallFlag] {
         supervisor.check(at: date(seconds))
     }
 
-    private func noteEvent(_ supervisor: inout Supervisor, at seconds: TimeInterval) -> Bool {
-        supervisor.noteEvent(at: date(seconds))
+    private func noteEvent(_ supervisor: inout Supervisor, _ key: String, at seconds: TimeInterval) -> Bool {
+        supervisor.noteEvent(key: key, at: date(seconds))
     }
 
-    @Test func aQuietTaskIsFlaggedOnceAfterTheLimit() {
-        var supervisor = Supervisor(stallAfter: 60)
-        supervisor.begin(orderID: "o1", at: date(0))
-        let early = check(&supervisor, at: 59)
-        #expect(early == nil)
+    private func watch(_ supervisor: inout Supervisor, task: String, at seconds: TimeInterval) {
+        supervisor.begin(key: task, orderID: "o1", delegationID: task, persona: .senapati, at: date(seconds))
+    }
 
-        let flag = check(&supervisor, at: 61)
-        #expect(flag == StallFlag(orderID: "o1", quietSeconds: 61, flaggedAt: date(61)))
-        #expect(supervisor.running?.flag == flag)
+    @Test func aQuietSessionIsFlaggedOnceAfterTheLimit() {
+        var supervisor = Supervisor(stallAfter: 60)
+        watch(&supervisor, task: "t1", at: 0)
+        let early = check(&supervisor, at: 59)
+        #expect(early.isEmpty)
+
+        let flags = check(&supervisor, at: 61)
+        #expect(flags == [StallFlag(orderID: "o1", delegationID: "t1", persona: .senapati, quietSeconds: 61, flaggedAt: date(61))])
+        #expect(supervisor.flags == flags)
         let again = check(&supervisor, at: 120)
-        #expect(again == nil)
+        #expect(again.isEmpty)
     }
 
     @Test func aSignOfLifeResetsTheClockAndClearsTheFlag() {
         var supervisor = Supervisor(stallAfter: 60)
-        supervisor.begin(orderID: "o1", at: date(0))
-        let clearedNothing = noteEvent(&supervisor, at: 50)
+        watch(&supervisor, task: "t1", at: 0)
+        let clearedNothing = noteEvent(&supervisor, "t1", at: 50)
         #expect(!clearedNothing)
         let notYet = check(&supervisor, at: 100)
-        #expect(notYet == nil)
+        #expect(notYet.isEmpty)
 
         let flagged = check(&supervisor, at: 111)
-        #expect(flagged != nil)
-        let cleared = noteEvent(&supervisor, at: 112)
+        #expect(flagged.count == 1)
+        let cleared = noteEvent(&supervisor, "t1", at: 112)
         #expect(cleared)
-        #expect(supervisor.running?.flag == nil)
+        #expect(supervisor.flags.isEmpty)
         let quietAgainTooSoon = check(&supervisor, at: 113)
-        #expect(quietAgainTooSoon == nil)
+        #expect(quietAgainTooSoon.isEmpty)
         let flaggedAgain = check(&supervisor, at: 172)
-        #expect(flaggedAgain != nil)
+        #expect(flaggedAgain.count == 1)
+    }
+
+    @Test func everySessionIsWatchedOnItsOwnClock() {
+        var supervisor = Supervisor(stallAfter: 60)
+        supervisor.begin(key: Supervisor.orchestratorKey, orderID: "o1", delegationID: nil, persona: .mantri, at: date(0))
+        watch(&supervisor, task: "t1", at: 10)
+        watch(&supervisor, task: "t2", at: 20)
+        #expect(supervisor.sessions.map(\.delegationID) == [nil, "t1", "t2"])
+
+        // Only t2 keeps moving. The other two go quiet, each when its own time is up.
+        _ = noteEvent(&supervisor, "t2", at: 55)
+        let first = check(&supervisor, at: 61)
+        #expect(first.map(\.persona) == [.mantri])
+        _ = noteEvent(&supervisor, "t2", at: 70)
+        let second = check(&supervisor, at: 71)
+        #expect(second.map(\.delegationID) == ["t1"])
+        #expect(supervisor.flags.map(\.delegationID) == [nil, "t1"])
+
+        // A sign of life from one clears only its own flag.
+        let cleared = noteEvent(&supervisor, "t1", at: 72)
+        #expect(cleared)
+        #expect(supervisor.flags.map(\.persona) == [.mantri])
+        // Ending a flagged session says it was flagged; ending a healthy one does not.
+        let wasFlagged = supervisor.end(key: Supervisor.orchestratorKey)
+        #expect(wasFlagged)
+        let wasHealthy = !supervisor.end(key: "t2")
+        #expect(wasHealthy)
+        #expect(supervisor.flags.isEmpty)
     }
 
     @Test func nothingIsFlaggedWhenNothingRuns() {
         var supervisor = Supervisor(stallAfter: 1)
         let idle = check(&supervisor, at: 100)
-        #expect(idle == nil)
-        let cleared = noteEvent(&supervisor, at: 100)
+        #expect(idle.isEmpty)
+        let cleared = noteEvent(&supervisor, "t1", at: 100)
         #expect(!cleared)
-        supervisor.begin(orderID: "o1", at: date(0))
-        supervisor.end()
+        watch(&supervisor, task: "t1", at: 0)
+        supervisor.end(key: "t1")
         let afterEnd = check(&supervisor, at: 100)
-        #expect(afterEnd == nil)
+        #expect(afterEnd.isEmpty)
     }
 }
 
@@ -222,8 +326,13 @@ import Testing
             .orderChanged(Order(id: "o", text: "t", workspacePath: "/w", status: .running, createdAt: at)),
             .activity(Activity(id: "a", orderID: "o", persona: .acharya, kind: .said, text: "x", at: at)),
             .reportArrived(Report(id: "r", orderID: "o", text: "My King", createdAt: at)),
-            .stallChanged(StallFlag(orderID: "o", quietSeconds: 120, flaggedAt: at)),
-            .stallChanged(nil),
+            .delegationChanged(
+                Delegation(
+                    id: "t1", orderID: "o", persona: .senapati, summary: "s", brief: "b", status: .completed, result: "r",
+                    folder: "/trees/t1", branch: "mantri/task-t1", outcome: "Brought in.", startedAt: at, endedAt: at)),
+            .activity(Activity(id: "b", orderID: "o", persona: .senapati, delegationID: "t1", kind: .steered, text: "x", at: at)),
+            .stallsChanged([StallFlag(orderID: "o", delegationID: "t1", persona: .senapati, quietSeconds: 120, flaggedAt: at)]),
+            .stallsChanged([]),
             .notice("n"),
         ]
         let decodedEvents = try JSONDecoder().decode([CourtEvent].self, from: JSONEncoder().encode(events))

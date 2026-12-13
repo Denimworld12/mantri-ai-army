@@ -12,8 +12,10 @@ public struct CourtState: Equatable, Sendable {
     public var workspacePath: String?
     /// Oldest first.
     public var records: [OrderRecord] = []
-    public var runningOrderID: String?
-    public var stall: StallFlag?
+    /// The orders the court is working on, oldest first.
+    public var runningOrderIDs: [String] = []
+    /// Every session SARATHI has flagged as gone quiet.
+    public var stalls: [StallFlag] = []
     public var notices: [String] = []
     /// The order shown in the detail pane.
     public var selectedOrderID: String?
@@ -26,15 +28,20 @@ public struct CourtState: Equatable, Sendable {
         records.first { $0.id == selectedOrderID }
     }
 
-    public var runningRecord: OrderRecord? {
-        records.first { $0.id == runningOrderID }
+    public func isRunning(_ orderID: String) -> Bool {
+        runningOrderIDs.contains(orderID)
     }
 
-    /// Why an order cannot be given right now, or `nil` if it can.
+    /// The sessions SARATHI has flagged under one order.
+    public func stalls(under orderID: String) -> [StallFlag] {
+        stalls.filter { $0.orderID == orderID }
+    }
+
+    /// Why an order cannot be given right now, or `nil` if it can. Work
+    /// already under way does not stand in the way: MANTRI hears orders in turn.
     public var orderBlocker: String? {
         if !claude.isReady { return "Claude Code is not ready." }
         if workspacePath == nil { return "Choose a working folder first." }
-        if runningOrderID != nil { return "\(name(.mantri)) is working on the current order." }
         return nil
     }
 
@@ -50,10 +57,10 @@ public struct CourtState: Equatable, Sendable {
             claude = snapshot.claude
             workspacePath = snapshot.workspacePath
             records = snapshot.orders
-            runningOrderID = snapshot.runningOrderID
-            stall = snapshot.stall
+            runningOrderIDs = snapshot.runningOrderIDs
+            stalls = snapshot.stalls
             if selectedRecord == nil {
-                selectedOrderID = snapshot.runningOrderID ?? snapshot.orders.last?.id
+                selectedOrderID = snapshot.runningOrderIDs.last ?? snapshot.orders.last?.id
             }
             isLoaded = true
 
@@ -74,10 +81,10 @@ public struct CourtState: Equatable, Sendable {
                 selectedOrderID = order.id
             }
             if order.status == .running {
-                runningOrderID = order.id
-            } else if runningOrderID == order.id {
-                runningOrderID = nil
-                stall = nil
+                if !isRunning(order.id) { runningOrderIDs.append(order.id) }
+            } else {
+                runningOrderIDs.removeAll { $0 == order.id }
+                stalls.removeAll { $0.orderID == order.id }
             }
 
         case .delegationChanged(let delegation):
@@ -96,8 +103,8 @@ public struct CourtState: Equatable, Sendable {
             guard let index = records.firstIndex(where: { $0.id == report.orderID }) else { return }
             records[index].report = report
 
-        case .stallChanged(let flag):
-            stall = flag
+        case .stallsChanged(let flags):
+            stalls = flags
 
         case .notice(let text):
             notices.append(text)

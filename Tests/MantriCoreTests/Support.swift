@@ -4,72 +4,139 @@ import Testing
 
 @testable import MantriCore
 
+/// One session a `FakeBackend` was asked to run: what it was started with,
+/// what was sent to it afterwards, and a way to play events into it.
+final class FakeSession: @unchecked Sendable {
+    let request: SessionRequest
+    private let lock = NSLock()
+    private let continuation: AsyncStream<SessionEvent>.Continuation
+    private var _sent: [String] = []
+    private var _answers: [String: (text: String, isError: Bool)] = [:]
+    private var _stopCount = 0
+    private var _ended = false
+    private var _takesMessages = true
+
+    init(request: SessionRequest, continuation: AsyncStream<SessionEvent>.Continuation) {
+        self.request = request
+        self.continuation = continuation
+    }
+
+    var persona: PersonaID { request.persona.info.id }
+    /// Messages sent to the session after it started.
+    var sent: [String] { lock.withLock { _sent } }
+    var stopCount: Int { lock.withLock { _stopCount } }
+    var hasEnded: Bool { lock.withLock { _ended } }
+
+    /// Set to `false` to behave like a session that has already finished its work.
+    var takesMessages: Bool {
+        get { lock.withLock { _takesMessages } }
+        set { lock.withLock { _takesMessages = newValue } }
+    }
+
+    /// What the core answered to the tool call with this id.
+    func answer(to callID: String) -> (text: String, isError: Bool)? {
+        lock.withLock { _answers[callID] }
+    }
+
+    /// Plays events into the session. `.ended` closes it.
+    func push(_ events: [SessionEvent]) {
+        for event in events {
+            guard !hasEnded else { return }
+            if case .ended = event { lock.withLock { _ended = true } }
+            continuation.yield(event)
+            if case .ended = event { continuation.finish() }
+        }
+    }
+
+    fileprivate func receive(_ message: String) -> Bool {
+        lock.withLock {
+            guard _takesMessages, !_ended else { return false }
+            _sent.append(message)
+            return true
+        }
+    }
+
+    fileprivate func noteAnswer(_ callID: String, _ text: String, _ isError: Bool) {
+        lock.withLock { _answers[callID] = (text, isError) }
+    }
+
+    fileprivate func noteStop() {
+        lock.withLock { _stopCount += 1 }
+    }
+}
+
 /// A model backend that plays back scripted events instead of starting `claude`.
+///
+/// Each persona has its own queue of scripts: a session started as that
+/// persona plays the next one. A script that does not finish with `.ended`
+/// leaves its session open until it is stopped or more is pushed into it.
 final class FakeBackend: SessionBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var _readiness: ClaudeReadiness = .ready(version: "test", path: "/fake/claude")
-    private var _requests: [SessionRequest] = []
-    private var _scripts: [[SessionEvent]] = []
-    private var _stopCount = 0
+    private var _sessions: [FakeSession] = []
+    private var _scripts: [PersonaID: [[SessionEvent]]] = [:]
     private var _stopDelay: TimeInterval? = 0
-    private var open: [AsyncStream<SessionEvent>.Continuation] = []
+    private var _refuses: Set<PersonaID> = []
 
     var readiness: ClaudeReadiness {
         get { lock.withLock { _readiness } }
         set { lock.withLock { _readiness = newValue } }
     }
-    var requests: [SessionRequest] { lock.withLock { _requests } }
-    var stopCount: Int { lock.withLock { _stopCount } }
 
-    /// How long a stopped run takes to end. `nil` means it never ends.
+    /// Every session started so far, in order.
+    var sessions: [FakeSession] { lock.withLock { _sessions } }
+
+    func sessions(of persona: PersonaID) -> [FakeSession] {
+        sessions.filter { $0.persona == persona }
+    }
+
+    /// How long a stopped session takes to end. `nil` means it never ends.
     var stopDelay: TimeInterval? {
         get { lock.withLock { _stopDelay } }
         set { lock.withLock { _stopDelay = newValue } }
     }
 
-    /// Queues the events for the next run. A script that does not finish with
-    /// `.ended` leaves its run open until it is stopped or `push` ends it.
-    func script(_ events: [SessionEvent]) {
-        lock.withLock { _scripts.append(events) }
+    /// Personas whose sessions cannot be started at all.
+    var refuses: Set<PersonaID> {
+        get { lock.withLock { _refuses } }
+        set { lock.withLock { _refuses = newValue } }
     }
 
-    /// Sends more events into the most recent run.
-    func push(_ events: [SessionEvent]) {
-        let continuation = lock.withLock { open.last }
-        for event in events {
-            continuation?.yield(event)
-            if case .ended = event { continuation?.finish() }
-        }
+    /// Queues the events for the next session started as `persona`.
+    func script(_ persona: PersonaID, _ events: [SessionEvent]) {
+        lock.withLock { _scripts[persona, default: []].append(events) }
     }
 
     func checkReadiness() async -> ClaudeReadiness { readiness }
 
+    struct Refused: Error, CustomStringConvertible {
+        var description: String { "the fake backend refuses this persona" }
+    }
+
     func run(_ request: SessionRequest) throws -> SessionRun {
+        let persona = request.persona.info.id
+        if refuses.contains(persona) { throw Refused() }
         let (stream, continuation) = AsyncStream<SessionEvent>.makeStream(bufferingPolicy: .unbounded)
-        let events = lock.withLock {
-            _requests.append(request)
-            open.append(continuation)
-            return _scripts.isEmpty ? [] : _scripts.removeFirst()
+        let session = FakeSession(request: request, continuation: continuation)
+        let events = lock.withLock { () -> [SessionEvent] in
+            _sessions.append(session)
+            guard var queue = _scripts[persona], !queue.isEmpty else { return [] }
+            let next = queue.removeFirst()
+            _scripts[persona] = queue
+            return next
         }
-        var ended = false
-        for event in events {
-            continuation.yield(event)
-            if case .ended = event { ended = true }
-        }
-        if ended { continuation.finish() }
+        session.push(events)
         return SessionRun(
             events: stream,
             stop: { [weak self] in
-                let delay = self?.lock.withLock { () -> TimeInterval? in
-                    self?._stopCount += 1
-                    return self?._stopDelay
-                }
-                guard let delay else { return }
+                session.noteStop()
+                guard let delay = self?.stopDelay else { return }
                 DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
-                    continuation.yield(.ended(exitCode: 15, errorOutput: ""))
-                    continuation.finish()
+                    session.push([.ended(exitCode: 15, errorOutput: "")])
                 }
-            })
+            },
+            send: { session.receive($0) },
+            answer: { session.noteAnswer($0, $1, $2) })
     }
 }
 
@@ -112,14 +179,25 @@ enum TestSupport {
             .split(separator: "\n").map { Data($0.utf8) }
     }
 
-    /// A core over a fake backend, with its records in `folder`.
+    /// A core over a fake backend, with its records and its tasks' folders in `folder`.
     static func core(
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
         shutdownTimeout: TimeInterval = 10
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
-            backend: backend, notifier: notifier, stallAfter: stallAfter, shutdownTimeout: shutdownTimeout)
+            backend: backend, notifier: notifier, stallAfter: stallAfter,
+            worktreesFolder: folder.appendingPathComponent("worktrees"), shutdownTimeout: shutdownTimeout)
+    }
+
+    /// Waits until `condition` holds.
+    static func eventually(within seconds: Double = 5, _ condition: @Sendable () async throws -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if try await condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw TimedOut()
     }
 }
 
@@ -170,6 +248,35 @@ actor EventLog {
         }
     }
 
+    /// Waits for a task to reach `status` and returns it as it was then.
+    func delegation(
+        _ status: DelegationStatus, persona: PersonaID? = nil, after seen: Int = 0, within seconds: Double = 5
+    ) async throws -> Delegation {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            for event in events.dropFirst(seen) {
+                if case .delegationChanged(let delegation) = event, delegation.status == status,
+                    persona == nil || delegation.persona == persona
+                {
+                    return delegation
+                }
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw TimedOut()
+    }
+
+    /// Every task that has been seen to start, in order.
+    var tasksGivenOut: [Delegation] {
+        var seen: [String] = []
+        var tasks: [Delegation] = []
+        for case .delegationChanged(let delegation) in events where !seen.contains(delegation.id) {
+            seen.append(delegation.id)
+            tasks.append(delegation)
+        }
+        return tasks
+    }
+
     func snapshot(from core: CourtCore) async throws -> CourtSnapshot {
         let seen = events.count
         await core.send(.refresh)
@@ -202,18 +309,18 @@ final class ProcessBackend: SessionBackend, @unchecked Sendable {
     func run(_ request: SessionRequest) throws -> SessionRun {
         let process = try LineProcess(
             executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], environment: [:],
-            workingDirectory: request.workspace, input: nil)
+            workingDirectory: request.folder, input: nil)
         lock.withLock { _pid = process.processIdentifier }
         let (events, continuation) = AsyncStream<SessionEvent>.makeStream(bufferingPolicy: .unbounded)
         Task {
             for await item in process.output {
                 switch item {
-                case .line: continuation.yield(.started(sessionID: "process", tools: ["Task"], sandboxed: true))
+                case .line: continuation.yield(.started(sessionID: "process", tools: [], sandboxed: true))
                 case .exit(let code, let errorOutput): continuation.yield(.ended(exitCode: code, errorOutput: errorOutput))
                 }
             }
             continuation.finish()
         }
-        return SessionRun(events: events, stop: { process.stop() })
+        return SessionRun(events: events, stop: { process.stop() }, send: { _ in false }, answer: { _, _, _ in })
     }
 }

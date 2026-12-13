@@ -221,6 +221,40 @@ import Testing
         #expect(exists(alsoKept))
     }
 
+    @Test func sessionsThatOverlapInAFolderAreTidiedWhenTheLastOneEnds() throws {
+        let workspace = try TestSupport.temporaryFolder()
+        let shared = ClaudeLeftovers.Shared()
+        // MANTRI's turn starts, leaves its litter, and ACHARYA starts in the same folder.
+        shared.sessionStarts(in: workspace)
+        try leaveLitter(in: workspace)
+        shared.sessionStarts(in: workspace)
+        shared.sessionEnded(in: workspace)
+        // One session is still running there, so its housekeeping folder is left alone.
+        #expect(exists(workspace.appendingPathComponent(".claude/.cc-writes")))
+        shared.sessionEnded(in: workspace)
+        #expect(!exists(workspace.appendingPathComponent(".claude")))
+
+        // The next session in that folder starts from a clean count.
+        shared.sessionStarts(in: workspace)
+        try leaveLitter(in: workspace)
+        shared.sessionEnded(in: workspace)
+        #expect(!exists(workspace.appendingPathComponent(".claude")))
+    }
+
+    @Test func aSettingsFolderOfTheKingsOwnSurvivesOverlappingSessions() throws {
+        let workspace = try TestSupport.temporaryFolder()
+        let settings = workspace.appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        let shared = ClaudeLeftovers.Shared()
+        shared.sessionStarts(in: workspace)
+        try leaveLitter(in: workspace)
+        shared.sessionStarts(in: workspace)
+        shared.sessionEnded(in: workspace)
+        shared.sessionEnded(in: workspace)
+        #expect(exists(settings))
+        #expect(!exists(settings.appendingPathComponent(".cc-writes")))
+    }
+
     @Test func aSessionThatLeftNothingIsFine() throws {
         let workspace = try TestSupport.temporaryFolder()
         ClaudeLeftovers(before: workspace).removeAfterSession()

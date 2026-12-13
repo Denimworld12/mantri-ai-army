@@ -66,8 +66,9 @@ public final class CourtViewModel {
         send(.issueOrder(text: text))
     }
 
-    public func stopRunningOrder() {
-        guard let orderID = state.runningOrderID else { return }
+    /// Stops one order and every session working on it.
+    public func stopOrder(_ orderID: String) {
+        guard state.isRunning(orderID) else { return }
         send(.stopOrder(orderID: orderID))
     }
 

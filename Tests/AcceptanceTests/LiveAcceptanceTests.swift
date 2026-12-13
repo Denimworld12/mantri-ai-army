@@ -6,7 +6,7 @@ import MantriCore
 import SwiftUI
 import Testing
 
-/// The M1 acceptance test, run for real: the app's own window and view model
+/// The acceptance tests, run for real: the app's own window and view model
 /// over the real core and the `claude` CLI installed on this Mac.
 ///
 /// It spends real model usage and takes several minutes, so it only runs when
@@ -99,9 +99,17 @@ struct LiveAcceptanceTests {
         #expect((plan.result ?? "").count > 100)
         transcript.add("ACHARYA'S PLAN:\n\(plan.result ?? "")")
 
-        // Files written by SENAPATI, inside the working folder.
+        // Files written by SENAPATI in its own copy, then committed and
+        // brought into the working folder by the app.
         let build = try #require(first.delegations.last { $0.persona == .senapati })
         #expect(build.status == .completed)
+        #expect(build.branch == "mantri/task-\(build.id)")
+        #expect(build.folder != workspace.path)
+        #expect(build.outcome?.contains("is now in the King's working folder") == true, "the work was not brought in: \(build.outcome ?? "")")
+        transcript.add("WHAT BECAME OF SENAPATI'S FILES: \(build.outcome ?? "")")
+        // The commit is the app's doing: SENAPATI's sandbox cannot write to .git.
+        #expect(Self.output(of: "/usr/bin/git", ["-C", workspace.path, "log", "-1", "--format=%s"]).contains(build.summary))
+        #expect(Self.output(of: "/usr/bin/git", ["-C", workspace.path, "status", "--porcelain"]).isEmpty)
         #expect(try #require(plan.endedAt) <= build.startedAt, "the plan must come before the build")
         let senapatiTools = first.activity.filter { $0.persona == .senapati && $0.kind == .tool }.map(\.text)
         // SENAPATI may write with the Write tool or from a command (a heredoc, say).
@@ -209,20 +217,22 @@ struct LiveAcceptanceTests {
         model.issueOrder()
         transcript.add("ORDER: \(order)")
 
-        try await wait(minutes: 6, "SARATHI to flag the quiet order") { model.state.stall != nil }
-        let flag = try #require(model.state.stall)
-        transcript.add("SARATHI flagged the order after \(flag.quietSeconds) quiet seconds: \(model.state.personas[.sarathi]?.detail ?? "")")
+        // MANTRI's own turn is short; the session that goes quiet is SENAPATI's.
+        try await wait(minutes: 6, "SARATHI to flag the quiet task") { model.state.stalls.contains { $0.persona == .senapati } }
+        let flag = try #require(model.state.stalls.first { $0.persona == .senapati })
+        transcript.add("SARATHI flagged SENAPATI's task after \(flag.quietSeconds) quiet seconds: \(model.state.personas[.sarathi]?.detail ?? "")")
         #expect(flag.quietSeconds >= 20)
+        #expect(flag.delegationID == model.state.records.first?.delegations.first?.id)
         #expect(model.state.personas[.sarathi]?.status == .flagged)
-        #expect(model.state.runningOrderID == flag.orderID)
+        #expect(model.state.runningOrderIDs == [flag.orderID])
         #expect(Self.processes(matching: marker) > 0, "the long command should be running")
         try window.savePicture(to: pictures.appendingPathComponent("01-flagged.png"))
 
-        model.stopRunningOrder()
+        model.stopOrder(flag.orderID)
         try await wait(minutes: 1, "the order to stop") { model.state.records.first?.order.status == .stopped }
         transcript.add("The order was stopped: \(model.state.records.first?.order.failure ?? "")")
-        #expect(model.state.stall == nil)
-        #expect(model.state.runningOrderID == nil)
+        #expect(model.state.stalls.isEmpty)
+        #expect(model.state.runningOrderIDs.isEmpty)
         #expect(model.state.personas.values.allSatisfy { $0.status == .idle })
         #expect(model.state.records.first?.delegations.allSatisfy { $0.status == .stopped } == true)
         #expect(model.state.records.first?.report == nil)
@@ -239,11 +249,12 @@ struct LiveAcceptanceTests {
         await core.shutdown()
     }
 
-    /// Quitting in the middle of an order, for real: by the time the core's
+    /// Quitting in the middle of an order, for real. By the time the core's
     /// shutdown returns, the session and the command it was running are
-    /// gone, the order is on record as stopped, and the folder is tidy.
-    @Test(.timeLimit(.minutes(10)))
-    func quittingMidOrderLeavesNothingRunning() async throws {
+    /// gone. After reopening, the task is taken up again in the same
+    /// conversation and its result reaches the King.
+    @Test(.timeLimit(.minutes(20)))
+    func aTaskCutShortByQuittingIsFinishedAfterReopening() async throws {
         let environment = ProcessInfo.processInfo.environment
         let root = environment["MANTRI_ACCEPTANCE_DIR"].map { URL(fileURLWithPath: $0).appendingPathComponent("quit") }
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("mantri-quit-\(UUID().uuidString)")
@@ -253,23 +264,28 @@ struct LiveAcceptanceTests {
         try #require(!FileManager.default.fileExists(atPath: database.path), "the records must start empty")
 
         let transcript = Transcript(url: root.appendingPathComponent("transcript.txt"))
-        let seconds = 181
+        let seconds = 61
         let marker = #"time\.sleep\(\#(seconds)\)"#
         let configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
-        var core = try CourtCore(configuration: configuration, notifier: nil)
+        let notifier = RecordingNotifier()
+        var core = try CourtCore(configuration: configuration, notifier: notifier)
         var model = CourtViewModel(client: core)
         model.start()
         try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.claude.isReady }
         model.chooseWorkspace(path: workspace.path)
         try await wait(minutes: 1, "the working folder to be accepted") { model.state.workspacePath != nil }
 
-        #expect(Self.sessions(in: workspace) == 0)
-        model.draftOrder =
-            "Have Senapati run exactly this one command in the foreground and nothing else, then report: python3 -c 'import time; time.sleep(\(seconds))'"
+        let order =
+            "Have Senapati do this, in this order, and then report: first run exactly this one command in the foreground: "
+            + "python3 -c 'import time; time.sleep(\(seconds))' and only after it has finished, create a file named done.txt containing the word finished."
+        model.draftOrder = order
         model.issueOrder()
+        transcript.add("ORDER: \(order)")
         try await wait(minutes: 5, "the long command to be running") { Self.processes(matching: marker) > 0 }
-        #expect(Self.sessions(in: workspace) == 1, "this order's claude session should be running in the working folder")
-        transcript.add("An order is running: its claude session and the command it started are both alive.")
+        let task = try #require(model.state.records.first?.delegations.first)
+        let taskFolder = URL(fileURLWithPath: try #require(task.folder))
+        #expect(Self.sessions(in: taskFolder) == 1, "the task's own claude session should be running in its folder")
+        transcript.add("A task is at work: its claude session and the command it started are both alive.")
 
         // What the app does when the King quits.
         let started = Date()
@@ -277,19 +293,181 @@ struct LiveAcceptanceTests {
         transcript.add("shutdown returned \(ended) after \(String(format: "%.1f", Date().timeIntervalSince(started))) seconds.")
         #expect(ended)
         // No waiting here: they must already be gone when shutdown returns.
+        #expect(Self.sessions(in: taskFolder) == 0)
         #expect(Self.sessions(in: workspace) == 0)
         #expect(Self.processes(matching: marker) == 0)
-        #expect(!FileManager.default.fileExists(atPath: workspace.appendingPathComponent(".claude").path))
-        transcript.add("No claude session, no leftover command, no .claude folder.")
+        #expect(notifier.posted.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: workspace.appendingPathComponent("done.txt").path))
+        transcript.add("No claude session and no leftover command. Nothing has been reported yet.")
 
-        core = try CourtCore(configuration: configuration, notifier: nil)
+        core = try CourtCore(configuration: configuration, notifier: notifier)
         model = CourtViewModel(client: core)
         model.start()
         try await wait(minutes: 1, "the reopened court to load") { model.state.isLoaded }
+        #expect(model.state.records.first?.order.status == .running)
+        transcript.add("After reopening the order reads: \(model.state.records.first?.order.status.rawValue ?? "")")
+
+        try await wait(minutes: 12, "the order to be reported after reopening") {
+            model.state.records.first.map { $0.order.status != .running } == true
+        }
+        try await wait(minutes: 1, "DOOT to deliver the report") {
+            model.state.records.first?.activity.contains { $0.persona == .doot } == true
+        }
         let record = try #require(model.state.records.first)
-        #expect(record.order.status == .stopped)
-        #expect(record.order.failure == "The app closed while this order was running.")
-        transcript.add("After reopening the order reads: \(record.order.status.rawValue), \(record.order.failure ?? "")")
+        for line in record.activity {
+            transcript.add("[\(model.state.name(line.persona)) \(line.kind.rawValue)] \(line.text)")
+        }
+        #expect(record.order.status == .reported, "the order ended as \(record.order.status): \(record.order.failure ?? "")")
+        // The same task, carried on; not a second one.
+        #expect(record.delegations.map(\.id) == [task.id])
+        #expect(record.delegations.first?.status == .completed)
+        #expect(record.activity.contains { $0.text == "Taking the task up again after the app was closed." })
+        #expect(!record.activity.contains { $0.text.contains("could not be continued") }, "the task's conversation was not resumed")
+        let done = try? String(contentsOf: workspace.appendingPathComponent("done.txt"), encoding: .utf8)
+        #expect(done?.contains("finished") == true)
+        #expect(notifier.posted.count == 1)
+        transcript.add("REPORT FROM MANTRI:\n\(record.report?.text ?? "")")
+        await core.shutdown()
+    }
+
+    /// Two tasks at once, for real: SENAPATI works on both at the same time,
+    /// each in its own git worktree, and both are brought into the folder.
+    @Test(.timeLimit(.minutes(20)))
+    func twoTasksRunAtTheSameTimeInTheirOwnWorktrees() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let root = environment["MANTRI_ACCEPTANCE_DIR"].map { URL(fileURLWithPath: $0).appendingPathComponent("parallel") }
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("mantri-parallel-\(UUID().uuidString)")
+        let workspace = root.appendingPathComponent("work")
+        let pictures = root.appendingPathComponent("pictures")
+        let database = root.appendingPathComponent("data/court.sqlite")
+        for folder in [workspace, pictures] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try #require(!FileManager.default.fileExists(atPath: database.path), "the records must start empty")
+
+        let transcript = Transcript(url: root.appendingPathComponent("transcript.txt"))
+        let configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
+        let core = try CourtCore(configuration: configuration, notifier: nil)
+        let model = CourtViewModel(client: core)
+        let window = OffscreenWindow(CourtWindow(model: model))
+        model.start()
+        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.claude.isReady }
+        model.chooseWorkspace(path: workspace.path)
+        try await wait(minutes: 1, "the working folder to be accepted") { model.state.workspacePath != nil }
+
+        let wait = "python3 -c 'import time; time.sleep(45)'"
+        let order =
+            "Give Senapati two separate pieces of work at the same time, as two separate tasks, without waiting for one before giving the other. "
+            + "Task one: run \(wait) in the foreground, then create alpha.txt containing the word alpha. "
+            + "Task two: run \(wait) in the foreground, then create beta.txt containing the word beta."
+        model.draftOrder = order
+        model.issueOrder()
+        transcript.add("ORDER: \(order)")
+
+        var folders: [String] = []
+        try await self.wait(minutes: 5, "two SENAPATI tasks to be at work together") {
+            let running = model.state.records.first?.delegations.filter { $0.persona == .senapati && $0.status == .running } ?? []
+            folders = running.compactMap(\.folder)
+            return running.count == 2
+        }
+        // Two sessions alive at once, each in a different worktree.
+        #expect(Set(folders).count == 2)
+        #expect(folders.allSatisfy { Self.sessions(in: URL(fileURLWithPath: $0)) == 1 })
+        #expect(folders.allSatisfy { Self.output(of: "/usr/bin/git", ["-C", $0, "rev-parse", "--abbrev-ref", "HEAD"]).hasPrefix("mantri/task-") })
+        transcript.add("Two tasks at work together in: \(folders.joined(separator: " and "))")
+        transcript.add("SARATHI: \(model.state.personas[.sarathi]?.detail ?? "")")
+        #expect(model.state.personas[.sarathi]?.detail.contains("×2") == true)
+        try window.savePicture(to: pictures.appendingPathComponent("01-two-at-work.png"))
+
+        try await self.wait(minutes: 12, "MANTRI to report") {
+            model.state.records.first.map { $0.order.status != .running } == true
+        }
+        let record = try #require(model.state.records.first)
+        for line in record.activity {
+            transcript.add("[\(model.state.name(line.persona)) \(line.kind.rawValue)] \(line.text)")
+        }
+        #expect(record.order.status == .reported, "the order ended as \(record.order.status): \(record.order.failure ?? "")")
+        let tasks = record.delegations.filter { $0.persona == .senapati }
+        #expect(tasks.count == 2)
+        #expect(tasks.allSatisfy { $0.status == .completed })
+        #expect(tasks.allSatisfy { $0.outcome?.contains("is now in the King's working folder") == true })
+        for (name, word) in [("alpha.txt", "alpha"), ("beta.txt", "beta")] {
+            let text = try? String(contentsOf: workspace.appendingPathComponent(name), encoding: .utf8)
+            #expect(text?.contains(word) == true, "\(name) is missing from the working folder")
+        }
+        transcript.add("REPORT FROM MANTRI:\n\(record.report?.text ?? "")")
+        try window.savePicture(to: pictures.appendingPathComponent("02-reported.png"))
+        await core.shutdown()
+    }
+
+    /// Steering, for real: while SENAPATI is at work, the King changes the
+    /// order. MANTRI passes it on to the running session, which is neither
+    /// stopped nor started again, and the result follows the new instruction.
+    @Test(.timeLimit(.minutes(20)))
+    func aRunningTaskTakesANewInstructionWithoutBeingRestarted() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let root = environment["MANTRI_ACCEPTANCE_DIR"].map { URL(fileURLWithPath: $0).appendingPathComponent("steer") }
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("mantri-steer-\(UUID().uuidString)")
+        let workspace = root.appendingPathComponent("work")
+        let database = root.appendingPathComponent("data/court.sqlite")
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try #require(!FileManager.default.fileExists(atPath: database.path), "the records must start empty")
+
+        let transcript = Transcript(url: root.appendingPathComponent("transcript.txt"))
+        let seconds = 47
+        let marker = #"time\.sleep\(\#(seconds)\)"#
+        let configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
+        let core = try CourtCore(configuration: configuration, notifier: nil)
+        let model = CourtViewModel(client: core)
+        model.start()
+        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.claude.isReady }
+        model.chooseWorkspace(path: workspace.path)
+        try await wait(minutes: 1, "the working folder to be accepted") { model.state.workspacePath != nil }
+
+        let order =
+            "Have Senapati do this, in this order, and then report: first run exactly this one command in the foreground: "
+            + "python3 -c 'import time; time.sleep(\(seconds))' and only after it has finished, create a file named colour.txt containing the single word red."
+        model.draftOrder = order
+        model.issueOrder()
+        transcript.add("ORDER: \(order)")
+        try await wait(minutes: 5, "the long command to be running") { Self.processes(matching: marker) > 0 }
+        let task = try #require(model.state.records.first?.delegations.first)
+
+        // The order box is open while the court works.
+        #expect(model.state.orderBlocker == nil)
+        let change = "Change of plan for the work Senapati is doing right now: colour.txt must contain the single word blue, not red. Pass that on to the running task; do not start a new one."
+        model.draftOrder = change
+        model.issueOrder()
+        transcript.add("SECOND ORDER, WHILE THE FIRST RUNS: \(change)")
+
+        try await wait(minutes: 5, "MANTRI to steer the running task") {
+            model.state.records.first?.activity.contains { $0.kind == .steered } == true
+        }
+        let steered = try #require(model.state.records.first?.activity.first { $0.kind == .steered })
+        transcript.add("STEERED \(model.state.name(steered.persona)), task \(steered.delegationID ?? "?"): \(steered.text)")
+        #expect(steered.delegationID == task.id)
+        // The instruction arrived while the original session was still in its long command.
+        #expect(model.state.records.first?.delegations.first?.status == .running)
+
+        try await wait(minutes: 12, "both orders to be reported") {
+            model.state.records.count == 2 && model.state.records.allSatisfy { $0.order.status != .running }
+        }
+        for record in model.state.records {
+            for line in record.activity {
+                transcript.add("[\(model.state.name(line.persona)) \(line.kind.rawValue)] \(line.text)")
+            }
+            transcript.add("REPORT FROM MANTRI:\n\(record.report?.text ?? record.order.failure ?? "")")
+        }
+        let first = try #require(model.state.records.first)
+        #expect(first.order.status == .reported, "the order ended as \(first.order.status): \(first.order.failure ?? "")")
+        #expect(model.state.records.last?.order.status == .reported)
+        // One task did all of it: nothing was stopped and nothing was started in its place.
+        #expect(model.state.records.flatMap(\.delegations).map(\.id) == [task.id])
+        #expect(first.delegations.first?.status == .completed)
+        let colour = try? String(contentsOf: workspace.appendingPathComponent("colour.txt"), encoding: .utf8)
+        transcript.add("colour.txt contains: \(colour ?? "(missing)")")
+        #expect(colour?.lowercased().contains("blue") == true)
+        #expect(colour?.lowercased().contains("red") != true)
         await core.shutdown()
     }
 
@@ -298,12 +476,13 @@ struct LiveAcceptanceTests {
         output(of: "/usr/bin/pgrep", ["-f", text]).split(whereSeparator: \.isNewline).count
     }
 
-    /// How many court sessions (`claude` run as MANTRI) are running in
-    /// `workspace`. Other claude sessions on this Mac are not counted: a
-    /// session is told apart by the folder it runs in.
-    private static func sessions(in workspace: URL) -> Int {
-        let canonical = workspace.resolvingSymlinksInPath().path
-        return output(of: "/usr/bin/pgrep", ["-f", "claude -p --agent mantri"])
+    /// How many court sessions (`claude` run as a court persona) are running
+    /// in `folder`. Other claude sessions on this Mac are not counted: a
+    /// session is told apart by the folder it runs in. This only looks;
+    /// nothing here ever signals a process.
+    private static func sessions(in folder: URL) -> Int {
+        let canonical = folder.resolvingSymlinksInPath().path
+        return output(of: "/usr/bin/pgrep", ["-f", "claude -p --agent (mantri|acharya|senapati)"])
             .split(whereSeparator: \.isNewline)
             .filter { pid in
                 // lsof -Fn prints the folder as a line starting with "n".
