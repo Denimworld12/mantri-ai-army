@@ -72,7 +72,8 @@ struct ClaudeCLIBackend: SessionBackend {
                 continuation.finish()
                 return
             }
-            leftovers.sessionStarts(in: request.folder)
+            let tidied = [request.folder] + (request.kingsFolder.map { [$0] } ?? [])
+            tidied.forEach(leftovers.sessionStarts(in:))
             let process: LineProcess
             do {
                 process = try LineProcess(
@@ -80,7 +81,7 @@ struct ClaudeCLIBackend: SessionBackend {
                     workingDirectory: request.folder, input: nil, keepInputOpen: true)
             } catch {
                 io.finished()
-                leftovers.sessionEnded(in: request.folder)
+                tidied.forEach(leftovers.sessionEnded(in:))
                 continuation.yield(.ended(exitCode: -1, errorOutput: "Claude Code could not be started: \(error.localizedDescription)"))
                 continuation.finish()
                 return
@@ -113,7 +114,7 @@ struct ClaudeCLIBackend: SessionBackend {
                 case .exit(let code, let errorOutput):
                     io.finished()
                     // Before `ended`, so the folder is already tidy when the session is settled.
-                    leftovers.sessionEnded(in: request.folder)
+                    tidied.forEach(leftovers.sessionEnded(in:))
                     if request.resumeSessionID != nil, errorOutput.contains(Self.lostConversationMarker) {
                         continuation.yield(.conversationLost)
                     }

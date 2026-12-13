@@ -14,6 +14,10 @@ struct SessionRequest: Sendable {
     var folder: URL
     /// Conversation to continue, if there is one.
     var resumeSessionID: String?
+    /// The King's working folder, when `folder` is a copy of it made for a
+    /// task. The runtime treats the two as one project and may leave its
+    /// housekeeping in either, so both are tidied when the session ends.
+    var kingsFolder: URL? = nil
 }
 
 /// Who an event in the stream belongs to.

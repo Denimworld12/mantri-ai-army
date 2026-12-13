@@ -208,10 +208,8 @@ struct LiveAcceptanceTests {
         model.chooseWorkspace(path: workspace.path)
         try await wait(minutes: 1, "the working folder to be accepted") { model.state.workspacePath != nil }
 
-        // The CLI refuses a bare `sleep`, so the quiet command is a Python wait.
-        let command = "python3 -c 'import time; time.sleep(\(seconds))'"
-        // pgrep takes a regular expression, so the brackets are escaped.
-        let marker = #"time\.sleep\(\#(seconds)\)"#
+        let command = Self.quietCommand(seconds)
+        let marker = Self.quietMarker(seconds)
         let order = "Have Senapati run exactly this one command in the foreground and nothing else, then report: \(command)"
         model.draftOrder = order
         model.issueOrder()
@@ -265,7 +263,7 @@ struct LiveAcceptanceTests {
 
         let transcript = Transcript(url: root.appendingPathComponent("transcript.txt"))
         let seconds = 61
-        let marker = #"time\.sleep\(\#(seconds)\)"#
+        let marker = Self.quietMarker(seconds)
         let configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
         let notifier = RecordingNotifier()
         var core = try CourtCore(configuration: configuration, notifier: notifier)
@@ -277,7 +275,7 @@ struct LiveAcceptanceTests {
 
         let order =
             "Have Senapati do this, in this order, and then report: first run exactly this one command in the foreground: "
-            + "python3 -c 'import time; time.sleep(\(seconds))' and only after it has finished, create a file named done.txt containing the word finished."
+            + "\(Self.quietCommand(seconds)) and only after it has finished, create a file named done.txt containing the word finished."
         model.draftOrder = order
         model.issueOrder()
         transcript.add("ORDER: \(order)")
@@ -355,7 +353,7 @@ struct LiveAcceptanceTests {
         model.chooseWorkspace(path: workspace.path)
         try await wait(minutes: 1, "the working folder to be accepted") { model.state.workspacePath != nil }
 
-        let wait = "python3 -c 'import time; time.sleep(45)'"
+        let wait = Self.quietCommand(45)
         let order =
             "Give Senapati two separate pieces of work at the same time, as two separate tasks, without waiting for one before giving the other. "
             + "Task one: run \(wait) in the foreground, then create alpha.txt containing the word alpha. "
@@ -415,7 +413,7 @@ struct LiveAcceptanceTests {
 
         let transcript = Transcript(url: root.appendingPathComponent("transcript.txt"))
         let seconds = 47
-        let marker = #"time\.sleep\(\#(seconds)\)"#
+        let marker = Self.quietMarker(seconds)
         let configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
         let core = try CourtCore(configuration: configuration, notifier: nil)
         let model = CourtViewModel(client: core)
@@ -426,7 +424,7 @@ struct LiveAcceptanceTests {
 
         let order =
             "Have Senapati do this, in this order, and then report: first run exactly this one command in the foreground: "
-            + "python3 -c 'import time; time.sleep(\(seconds))' and only after it has finished, create a file named colour.txt containing the single word red."
+            + "\(Self.quietCommand(seconds)) and only after it has finished, create a file named colour.txt containing the single word red."
         model.draftOrder = order
         model.issueOrder()
         transcript.add("ORDER: \(order)")
@@ -469,6 +467,19 @@ struct LiveAcceptanceTests {
         #expect(colour?.lowercased().contains("blue") == true)
         #expect(colour?.lowercased().contains("red") != true)
         await core.shutdown()
+    }
+
+    /// A command that does nothing for `seconds`. The CLI refuses a bare
+    /// `sleep`, and `python3` on a Mac is a shim that can fail inside the
+    /// sandbox, so the wait is done by perl, which is a plain program.
+    private static func quietCommand(_ seconds: Int) -> String {
+        "/usr/bin/perl -e 'select(undef,undef,undef,\(seconds))'"
+    }
+
+    /// What to look for in the process list to find `quietCommand(seconds)`.
+    /// pgrep takes a regular expression, so the brackets are left out.
+    private static func quietMarker(_ seconds: Int) -> String {
+        "undef,undef,undef,\(seconds)"
     }
 
     /// How many running processes have `text` in their command line.

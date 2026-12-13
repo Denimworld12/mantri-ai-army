@@ -15,8 +15,11 @@ extension CourtCore {
             return "The task has no court member or no folder."
         }
         let message = sessionID == nil ? openingMessage(for: delegation) : Self.resumeMessage
-        let request = SessionRequest(
+        var request = SessionRequest(
             persona: persona, message: message, folder: URL(fileURLWithPath: folder), resumeSessionID: sessionID)
+        if let kingsFolder = orders[delegation.orderID]?.workspacePath, kingsFolder != folder {
+            request.kingsFolder = URL(fileURLWithPath: kingsFolder)
+        }
         let run: SessionRun
         do {
             run = try backend.run(request)
