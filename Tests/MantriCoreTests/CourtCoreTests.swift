@@ -754,7 +754,7 @@ struct CourtFixture {
 
         // Both go quiet. Each is flagged in its own right.
         let ids = Set(tasks.map(\.id))
-        let flags = try await log.first(within: 5) { event -> [StallFlag]? in
+        let flags = try await log.first { event -> [StallFlag]? in
             if case .stallsChanged(let flags) = event, Set(flags.compactMap(\.delegationID)) == ids, flags.count == 2 { return flags }
             return nil
         }
