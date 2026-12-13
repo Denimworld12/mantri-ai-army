@@ -262,8 +262,11 @@ public actor CourtCore: CourtClient {
 
         if supervisor.noteEvent(at: now()) {
             emit(.stallChanged(nil))
-            note(.sarathi, "The court is moving again.", orderID: orderID)
-            updateSarathi()
+            // The session's last gasp after Stop is not the court moving again.
+            if !run.stopRequested {
+                note(.sarathi, "The court is moving again.", orderID: orderID)
+                updateSarathi()
+            }
         }
 
         switch event {
@@ -331,7 +334,9 @@ public actor CourtCore: CourtClient {
                 return
             case .delegate(let id):
                 guard let delegation = run.delegations[id] else { break }
-                let text = detail.isEmpty ? tool : "\(tool): \(detail)"
+                // Paths inside the working folder read better without it in front.
+                let shown = detail.replacingOccurrences(of: run.order.workspacePath + "/", with: "")
+                let text = shown.isEmpty ? tool : "\(tool): \(shown)"
                 record(delegation.persona, .tool, text, orderID: orderID)
                 set(delegation.persona, .working, text)
             }

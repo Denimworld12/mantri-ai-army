@@ -143,8 +143,9 @@ extension ClaudeCLIBackend {
     /// - `--permission-mode acceptEdits` with `--permission-prompts none` lets
     ///   file edits through inside the working folder and refuses anything
     ///   that would need a person to approve it, such as a write outside it.
-    /// - The sandbox setting confines commands to the working folder too, and
-    ///   `allowUnsandboxedCommands: false` removes the way out of it.
+    /// - The sandbox setting confines commands to the working folder (and the
+    ///   system's temporary folder), and `allowUnsandboxedCommands: false`
+    ///   removes the way out of it.
     /// - `--setting-sources ''`, `--strict-mcp-config` and
     ///   `--disable-slash-commands` keep the user's own Claude Code settings,
     ///   servers and skills out of the court.
@@ -203,11 +204,18 @@ extension ClaudeCLIBackend {
         return tools
     }
 
-    /// Read-only tools that would otherwise wait for a person's approval,
-    /// which a headless session can never get.
+    /// Tools that would otherwise wait for a person's approval, which a
+    /// headless session can never get.
+    ///
+    /// The read-only tools are safe to approve outright. `Bash` is approved
+    /// because the sandbox, not the approval prompt, is what confines it:
+    /// every command runs sandboxed with no way out, so a write outside the
+    /// working folder still fails. Without this, the CLI holds back ordinary
+    /// commands such as `python3 -m unittest; echo "exit=$?"` for approval and
+    /// SENAPATI cannot check its own work.
     static func preapprovedTools(for court: CourtDefinition) -> [String] {
-        let readOnly: Set<String> = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"]
-        return sessionTools(for: court).filter(readOnly.contains)
+        let approved: Set<String> = ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash"]
+        return sessionTools(for: court).filter(approved.contains)
     }
 
     /// The order as one stream-json user message.

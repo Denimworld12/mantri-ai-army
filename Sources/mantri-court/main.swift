@@ -8,6 +8,7 @@ import MantriCore
 //
 //   mantri-court check
 //   mantri-court show
+//   mantri-court folder <folder>
 //   mantri-court order --workspace <folder> "<order>"
 //
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set.
@@ -21,6 +22,7 @@ let usage = """
     usage:
       mantri-court check
       mantri-court show
+      mantri-court folder <folder>
       mantri-court order --workspace <folder> "<order>"
     """
 
@@ -83,6 +85,21 @@ case "show":
         line("FOLDER", snapshot.workspacePath ?? "none chosen")
         for record in snapshot.orders { printRecord(record, names: names) }
         exit(0)
+    }
+
+case "folder":
+    guard arguments.count == 1 else { fail(usage) }
+    await core.send(.chooseWorkspace(path: arguments[0]))
+    for await event in events {
+        switch event {
+        case .workspaceChanged(let path):
+            print(path ?? "none chosen")
+            exit(0)
+        case .notice(let text):
+            fail(text)
+        default:
+            break
+        }
     }
 
 case "order":

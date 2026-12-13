@@ -37,6 +37,7 @@ import Testing
             .turnResult(text: "My King, ACHARYA is drawing up the plan.", isError: false),
             .delegated(id: "d2", agentType: "senapati", summary: "Build the app", brief: "Build todo.py."),
             .toolUsed(.delegate(id: "d2"), tool: "Write", detail: "/work/todo.py"),
+            .toolUsed(.delegate(id: "d2"), tool: "Bash", detail: "python3 \(workspace.path)/todo.py list"),
             .toolRefused(.delegate(id: "d2"), reason: "Permission denied"),
             .said(.delegate(id: "d2"), text: "Built todo.py and ran it."),
             .delegateFinished(id: "d2", succeeded: true, summary: "Built"),
@@ -74,7 +75,8 @@ import Testing
         }
         #expect(lines(.acharya, .tool) == ["Glob: *"])
         #expect(lines(.acharya, .said) == ["The plan: one file, todo.py."])
-        #expect(lines(.senapati, .tool) == ["Write: /work/todo.py"])
+        // A path inside the working folder is shown relative to it; any other path in full.
+        #expect(lines(.senapati, .tool) == ["Write: /work/todo.py", "Bash: python3 todo.py list"])
         #expect(lines(.senapati, .refused) == ["Permission denied"])
         #expect(lines(.mantri, .said).last == "My King, the to-do app is built.")
 

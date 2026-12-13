@@ -83,7 +83,7 @@ import Testing
     @Test func theToolListIsExplicitAndTheUsersOwnSetupIsKeptOut() throws {
         let arguments = try ClaudeCLIBackend.arguments(for: request())
         #expect(value(after: "--tools", in: arguments) == "Agent,Read,Glob,Grep,WebSearch,WebFetch,Edit,Write,Bash")
-        #expect(value(after: "--allowedTools", in: arguments) == "Read,Glob,Grep,WebSearch,WebFetch")
+        #expect(value(after: "--allowedTools", in: arguments) == "Read,Glob,Grep,WebSearch,WebFetch,Bash")
         #expect(value(after: "--setting-sources", in: arguments) == "")
         #expect(arguments.contains("--strict-mcp-config"))
         #expect(arguments.contains("--disable-slash-commands"))

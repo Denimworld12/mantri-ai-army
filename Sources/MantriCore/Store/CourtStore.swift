@@ -4,6 +4,10 @@ import Foundation
 /// The court's records. This database, not a model's memory, is the source
 /// of truth for what work exists: every order, delegation, line of activity
 /// and report is written here as it happens.
+///
+/// Times are stored as seconds since the reference date (1 January 2001),
+/// which is how `Date` holds them, so a time read back equals the time
+/// written. Converting through the Unix epoch loses the last bits.
 final class CourtStore {
     private let database: SQLiteDatabase
 
@@ -111,7 +115,7 @@ final class CourtStore {
             INSERT INTO conversations (workspace_path, session_id, updated_at) VALUES (?, ?, ?)
             ON CONFLICT(workspace_path) DO UPDATE SET session_id = excluded.session_id, updated_at = excluded.updated_at
             """,
-            [.text(path), .text(sessionID), .real(date.timeIntervalSince1970)])
+            [.text(path), .text(sessionID), .real(date.timeIntervalSinceReferenceDate)])
     }
 
     func forgetSession(forWorkspace path: String) throws {
@@ -130,7 +134,7 @@ final class CourtStore {
             """,
             [
                 .text(order.id), .text(order.text), .text(order.workspacePath), .text(order.status.rawValue),
-                .real(order.createdAt.timeIntervalSince1970), Self.value(order.endedAt), Self.value(order.failure),
+                .real(order.createdAt.timeIntervalSinceReferenceDate), Self.value(order.endedAt), Self.value(order.failure),
             ])
     }
 
@@ -145,7 +149,7 @@ final class CourtStore {
             [
                 .text(delegation.id), .text(delegation.orderID), .text(delegation.persona.rawValue),
                 .text(delegation.summary), .text(delegation.brief), .text(delegation.status.rawValue),
-                Self.value(delegation.result), .real(delegation.startedAt.timeIntervalSince1970),
+                Self.value(delegation.result), .real(delegation.startedAt.timeIntervalSinceReferenceDate),
                 Self.value(delegation.endedAt),
             ])
     }
@@ -153,7 +157,7 @@ final class CourtStore {
     func save(_ report: Report) throws {
         try database.execute(
             "INSERT INTO reports (id, order_id, text, created_at) VALUES (?, ?, ?, ?)",
-            [.text(report.id), .text(report.orderID), .text(report.text), .real(report.createdAt.timeIntervalSince1970)])
+            [.text(report.id), .text(report.orderID), .text(report.text), .real(report.createdAt.timeIntervalSinceReferenceDate)])
     }
 
     func save(_ activity: Activity) throws {
@@ -161,7 +165,7 @@ final class CourtStore {
             "INSERT INTO activity (id, order_id, persona, kind, text, at) VALUES (?, ?, ?, ?, ?, ?)",
             [
                 .text(activity.id), .text(activity.orderID), .text(activity.persona.rawValue),
-                .text(activity.kind.rawValue), .text(activity.text), .real(activity.at.timeIntervalSince1970),
+                .text(activity.kind.rawValue), .text(activity.text), .real(activity.at.timeIntervalSinceReferenceDate),
             ])
     }
 
@@ -174,10 +178,10 @@ final class CourtStore {
         try database.transaction {
             try database.execute(
                 "UPDATE delegations SET status = 'stopped', ended_at = ? WHERE status = 'running'",
-                [.real(date.timeIntervalSince1970)])
+                [.real(date.timeIntervalSinceReferenceDate)])
             try database.execute(
                 "UPDATE orders SET status = 'stopped', ended_at = ?, failure = ? WHERE status = 'running'",
-                [.real(date.timeIntervalSince1970), .text(reason)])
+                [.real(date.timeIntervalSinceReferenceDate), .text(reason)])
         }
         return running.count
     }
@@ -201,8 +205,8 @@ final class CourtStore {
                 OrderRecord(
                     order: Order(
                         id: id, text: text, workspacePath: workspace, status: status,
-                        createdAt: Date(timeIntervalSince1970: createdAt),
-                        endedAt: row[5].double.map(Date.init(timeIntervalSince1970:)), failure: row[6].string)))
+                        createdAt: Date(timeIntervalSinceReferenceDate: createdAt),
+                        endedAt: row[5].double.map(Date.init(timeIntervalSinceReferenceDate:)), failure: row[6].string)))
         }
 
         for row in try database.query(
@@ -220,8 +224,8 @@ final class CourtStore {
             records[index].delegations.append(
                 Delegation(
                     id: id, orderID: orderID, persona: persona, summary: summary, brief: brief, status: status,
-                    result: row[6].string, startedAt: Date(timeIntervalSince1970: startedAt),
-                    endedAt: row[8].double.map(Date.init(timeIntervalSince1970:))))
+                    result: row[6].string, startedAt: Date(timeIntervalSinceReferenceDate: startedAt),
+                    endedAt: row[8].double.map(Date.init(timeIntervalSinceReferenceDate:))))
         }
 
         for row in try database.query("SELECT id, order_id, persona, kind, text, at FROM activity ORDER BY at, rowid") {
@@ -234,7 +238,7 @@ final class CourtStore {
             records[index].activity.append(
                 Activity(
                     id: id, orderID: orderID, persona: persona, kind: kind, text: text,
-                    at: Date(timeIntervalSince1970: at)))
+                    at: Date(timeIntervalSinceReferenceDate: at)))
         }
 
         for row in try database.query("SELECT id, order_id, text, created_at FROM reports") {
@@ -243,13 +247,13 @@ final class CourtStore {
                 let text = row[2].string, let createdAt = row[3].double
             else { continue }
             records[index].report = Report(
-                id: id, orderID: orderID, text: text, createdAt: Date(timeIntervalSince1970: createdAt))
+                id: id, orderID: orderID, text: text, createdAt: Date(timeIntervalSinceReferenceDate: createdAt))
         }
         return records
     }
 
     private static func value(_ date: Date?) -> SQLiteValue {
-        date.map { .real($0.timeIntervalSince1970) } ?? .null
+        date.map { .real($0.timeIntervalSinceReferenceDate) } ?? .null
     }
 
     private static func value(_ text: String?) -> SQLiteValue {

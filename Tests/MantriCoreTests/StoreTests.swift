@@ -36,6 +36,18 @@ import Testing
         #expect(records == [OrderRecord(order: order, delegations: [delegation], activity: [activity], report: report)])
     }
 
+    @Test func aTimeReadBackEqualsTheTimeWritten() throws {
+        // A real clock reading, with all its fractional bits.
+        let now = Date()
+        let store = try CourtStore(url: databaseURL)
+        try store.save(Order(id: "o1", text: "Go", workspacePath: "/work", status: .reported, createdAt: now, endedAt: now))
+        try store.save(Activity(id: "a1", orderID: "o1", persona: .mantri, kind: .said, text: "x", at: now))
+        let record = try #require(try store.loadRecords().first)
+        #expect(record.order.createdAt == now)
+        #expect(record.order.endedAt == now)
+        #expect(record.activity.first?.at == now)
+    }
+
     @Test func savingAgainUpdatesStatusInPlace() throws {
         let store = try CourtStore(url: databaseURL)
         var order = Order(id: "o1", text: "Go", workspacePath: "/work", status: .running, createdAt: date(1))
