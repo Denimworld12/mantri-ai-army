@@ -1,0 +1,87 @@
+import AppKit
+import CourtContract
+import MantriAppUI
+import MantriCore
+import SwiftUI
+
+/// The composition root, and the only place the app touches MantriCore: it
+/// builds the core, hands it to the window as a `CourtClient`, and stops it
+/// on quit. Everything the window draws comes through the contract.
+@main
+struct MantriApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        Window("MANTRI AI Army", id: "court") {
+            switch delegate.launch {
+            case .ready(let model):
+                CourtWindow(model: model)
+            case .failed(let reason):
+                LaunchFailureView(reason: reason)
+            }
+        }
+        .defaultSize(width: 1180, height: 760)
+        // One window, always there at launch: without these, quitting with the
+        // window closed makes the next launch come up with no window at all.
+        .defaultLaunchBehavior(.presented)
+        .restorationBehavior(.disabled)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    enum Launch {
+        case ready(CourtViewModel)
+        case failed(String)
+    }
+
+    let launch: Launch
+    private let core: CourtCore?
+    private let notifier = MacNotifier()
+
+    override init() {
+        do {
+            let core = try CourtCore(configuration: .standard(), notifier: notifier)
+            self.core = core
+            launch = .ready(CourtViewModel(client: core))
+        } catch {
+            core = nil
+            launch = .failed("\(error)")
+        }
+        super.init()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        notifier.prepare()
+        NSApp.activate()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
+    /// Waits for the core to stop its `claude` process, so none is left behind.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let core else { return .terminateNow }
+        Task {
+            await core.shutdown()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
+struct LaunchFailureView: View {
+    var reason: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("The court could not open")
+                .font(.title2.weight(.semibold))
+            Text(reason)
+                .textSelection(.enabled)
+        }
+        .padding(32)
+        .frame(minWidth: 520, minHeight: 240)
+    }
+}
