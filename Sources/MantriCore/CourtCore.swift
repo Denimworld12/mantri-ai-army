@@ -29,6 +29,11 @@ public actor CourtCore: CourtClient {
         public var claudePath: String?
         /// Run every persona on this model instead of its own. For cheap test runs.
         public var modelOverride: String?
+        /// Whether this court carries work out. `false` for a client that
+        /// only looks at the records or checks on Claude Code: it takes up
+        /// nothing the last launch left unfinished, tells MANTRI nothing,
+        /// and refuses orders, so looking never changes what it looks at.
+        public var takesUpWork = true
 
         public init(
             databaseURL: URL, stallAfter: TimeInterval = 120, claudePath: String? = nil, modelOverride: String? = nil
@@ -67,6 +72,8 @@ public actor CourtCore: CourtClient {
     let git: Git
     let worktreesFolder: URL
     let now: @Sendable () -> Date
+    /// See `Configuration.takesUpWork`.
+    private let takesUpWork: Bool
 
     /// How long `shutdown` waits for sessions to end. Longer than the time
     /// a stopped process is given before it is killed and its output drained.
@@ -149,17 +156,20 @@ public actor CourtCore: CourtClient {
             notifier: notifier,
             stallAfter: configuration.stallAfter,
             worktreesFolder: configuration.worktreesURL,
+            takesUpWork: configuration.takesUpWork,
             // An app started from the Dock has a bare PATH; look where the locator looks.
             git: Git(searchPath: locator.searchPath(for: URL(fileURLWithPath: "/usr/bin/git"))))
     }
 
     init(
         court: CourtDefinition, store: sending CourtStore, backend: any SessionBackend,
-        notifier: (any NotificationPosting)?, stallAfter: TimeInterval, worktreesFolder: URL, git: Git = Git(),
+        notifier: (any NotificationPosting)?, stallAfter: TimeInterval, worktreesFolder: URL, takesUpWork: Bool = true,
+        git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         now: @escaping @Sendable () -> Date = { Date() }
     ) throws {
         self.shutdownTimeout = shutdownTimeout
+        self.takesUpWork = takesUpWork
         self.court = court
         self.store = store
         self.backend = backend
@@ -271,7 +281,7 @@ public actor CourtCore: CourtClient {
         emit(.claudeChanged(claude))
         claude = await backend.checkReadiness()
         emit(.claudeChanged(claude))
-        if claude.isReady {
+        if claude.isReady, takesUpWork {
             recover()
             pump()
         }
@@ -295,6 +305,10 @@ public actor CourtCore: CourtClient {
     private func issueOrder(text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !shuttingDown else { return }
+        guard takesUpWork else {
+            emit(.notice("This court is only looking at the records, so it cannot take an order."))
+            return
+        }
         guard claude.isReady else {
             emit(.notice("Claude Code is not ready yet, so \(name(.mantri)) cannot take an order."))
             return
@@ -320,7 +334,8 @@ public actor CourtCore: CourtClient {
     }
 
     private func stopOrder(orderID: String) {
-        guard orders[orderID] != nil, endings[orderID] == nil else { return }
+        // A court that only looks is not the one running the order.
+        guard takesUpWork, orders[orderID] != nil, endings[orderID] == nil else { return }
         note(.sarathi, "Stopping the order.", orderID: orderID)
         end(orderID, as: .stopped, reason: "Stopped before it finished.")
     }

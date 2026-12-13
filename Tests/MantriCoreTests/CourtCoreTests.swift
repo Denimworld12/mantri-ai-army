@@ -1152,6 +1152,48 @@ struct CourtFixture {
         #expect(backend.sessions.isEmpty)
     }
 
+    @Test func aCourtThatOnlyLooksLeavesUnfinishedWorkAsItFoundIt() async throws {
+        do {
+            let (core, log) = try await fixture.readyCore()
+            backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "My King, planning."))
+            backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+            await core.send(.issueOrder(text: "Plan it"))
+            _ = try await log.delegation(.running, persona: .acharya)
+            try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+            #expect(await core.shutdown())
+            // And an order with nothing left to wait for, which a court at work would close.
+            let store = try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite"))
+            try store.save(Order(id: "stranded", text: "Lost", workspacePath: fixture.workspace.path, status: .running, createdAt: Date()))
+        }
+        let started = backend.sessions.count
+
+        // As `mantri-court check` and `mantri-court show` open the court.
+        let looking = try TestSupport.core(in: fixture.records, backend: backend, takesUpWork: false)
+        let log = await EventLog(looking)
+        await looking.send(.checkClaude)
+        _ = try await log.first { event -> Bool? in
+            if case .claudeChanged(let readiness) = event, readiness.isReady { return true }
+            return nil
+        }
+        await looking.send(.issueOrder(text: "Another"))
+        await looking.send(.stopOrder(orderID: "stranded"))
+        try await Task.sleep(for: .milliseconds(100))
+
+        // No session was started, and every order is as it was.
+        #expect(backend.sessions.count == started)
+        let snapshot = try await log.snapshot(from: looking)
+        #expect(snapshot.orders.map(\.order.status) == [.running, .running])
+        #expect(snapshot.orders.first?.delegations.map(\.status) == [.running])
+        #expect(await log.notices == ["This court is only looking at the records, so it cannot take an order."])
+
+        // The app, opening afterwards, still finds the task to take up.
+        let (core, appLog) = try await fixture.readyCore()
+        try await TestSupport.eventually { backend.sessions(of: .acharya).count == 2 }
+        #expect(backend.sessions(of: .acharya).last?.request.resumeSessionID == "a-1")
+        #expect(try await appLog.order(.failed).id == "stranded")
+        _ = core
+    }
+
     @Test func workLeftUnfinishedWaitsUntilClaudeIsReady() async throws {
         do {
             let (core, log) = try await fixture.readyCore()

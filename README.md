@@ -75,7 +75,7 @@ There are five, all through the app's own window and view model:
 
 Set `MANTRI_ACCEPTANCE_DIR` to keep the working folders, records, window pictures and transcripts somewhere you choose.
 
-`mantri-court` is the same core with no window, useful for a quick check from a terminal:
+`mantri-court` is the same core with no window, useful for a quick check from a terminal. Only `order` carries work out, and it also takes up anything the app left unfinished. `check`, `show` and `folder` only look: they start no session and leave every order as it is.
 
 ```sh
 swift run mantri-court check

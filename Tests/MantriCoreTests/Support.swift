@@ -182,12 +182,13 @@ enum TestSupport {
     /// A core over a fake backend, with its records and its tasks' folders in `folder`.
     static func core(
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
-        shutdownTimeout: TimeInterval = 10
+        shutdownTimeout: TimeInterval = 10, takesUpWork: Bool = true
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
             backend: backend, notifier: notifier, stallAfter: stallAfter,
-            worktreesFolder: folder.appendingPathComponent("worktrees"), shutdownTimeout: shutdownTimeout)
+            worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork,
+            shutdownTimeout: shutdownTimeout)
     }
 
     /// Waits until `condition` holds.
