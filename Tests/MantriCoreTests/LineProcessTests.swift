@@ -135,3 +135,60 @@ import Testing
         #expect(await readiness(folder.appendingPathComponent("missing")) == .notInstalled)
     }
 }
+
+@Suite struct ClaudeLeftoversTests {
+    private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    /// Stands in for what a session does: creates `.claude/.cc-writes`.
+    private func leaveLitter(in workspace: URL) throws {
+        try FileManager.default.createDirectory(
+            at: workspace.appendingPathComponent(".claude/.cc-writes"), withIntermediateDirectories: true)
+    }
+
+    @Test func whatTheSessionAddedIsRemoved() throws {
+        let workspace = try TestSupport.temporaryFolder()
+        let leftovers = ClaudeLeftovers(before: workspace)
+        try leaveLitter(in: workspace)
+        leftovers.removeAfterSession()
+        #expect(!exists(workspace.appendingPathComponent(".claude")))
+    }
+
+    @Test func aSettingsFolderThatWasAlreadyThereIsKept() throws {
+        let workspace = try TestSupport.temporaryFolder()
+        let settings = workspace.appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
+        let leftovers = ClaudeLeftovers(before: workspace)
+        try leaveLitter(in: workspace)
+        leftovers.removeAfterSession()
+        #expect(exists(settings))
+        #expect(!exists(settings.appendingPathComponent(".cc-writes")))
+    }
+
+    @Test func aWritesFolderThatWasAlreadyThereIsKept() throws {
+        let workspace = try TestSupport.temporaryFolder()
+        try leaveLitter(in: workspace)
+        let leftovers = ClaudeLeftovers(before: workspace)
+        leftovers.removeAfterSession()
+        #expect(exists(workspace.appendingPathComponent(".claude/.cc-writes")))
+    }
+
+    @Test func nothingWithContentIsEverRemoved() throws {
+        let workspace = try TestSupport.temporaryFolder()
+        let leftovers = ClaudeLeftovers(before: workspace)
+        try leaveLitter(in: workspace)
+        // The session, or SENAPATI, put real files in both folders.
+        let kept = workspace.appendingPathComponent(".claude/settings.json")
+        let alsoKept = workspace.appendingPathComponent(".claude/.cc-writes/entry")
+        try "{}".write(to: kept, atomically: true, encoding: .utf8)
+        try "x".write(to: alsoKept, atomically: true, encoding: .utf8)
+        leftovers.removeAfterSession()
+        #expect(exists(kept))
+        #expect(exists(alsoKept))
+    }
+
+    @Test func aSessionThatLeftNothingIsFine() throws {
+        let workspace = try TestSupport.temporaryFolder()
+        ClaudeLeftovers(before: workspace).removeAfterSession()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: workspace.path).isEmpty)
+    }
+}

@@ -45,6 +45,20 @@ public final class CourtViewModel {
         send(.chooseWorkspace(path: path))
     }
 
+    /// Takes the folder dialog's outcome. A folder goes to the court, which
+    /// answers with the new folder or a notice saying why it was refused. A
+    /// failure of the dialog itself is told to the King here, since the court
+    /// never hears of it. (Cancelling the dialog is not a failure and does
+    /// not come through here.)
+    public func folderChoiceEnded(_ result: Result<URL, any Error>) {
+        switch result {
+        case .success(let url):
+            chooseWorkspace(path: url.path)
+        case .failure(let error):
+            state.notices.append("The folder could not be chosen: \(error.localizedDescription)")
+        }
+    }
+
     public func issueOrder() {
         let text = draftOrder.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, state.orderBlocker == nil else { return }

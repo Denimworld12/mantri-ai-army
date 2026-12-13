@@ -11,6 +11,7 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     private var _requests: [SessionRequest] = []
     private var _scripts: [[SessionEvent]] = []
     private var _stopCount = 0
+    private var _stopDelay: TimeInterval? = 0
     private var open: [AsyncStream<SessionEvent>.Continuation] = []
 
     var readiness: ClaudeReadiness {
@@ -19,6 +20,12 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     }
     var requests: [SessionRequest] { lock.withLock { _requests } }
     var stopCount: Int { lock.withLock { _stopCount } }
+
+    /// How long a stopped run takes to end. `nil` means it never ends.
+    var stopDelay: TimeInterval? {
+        get { lock.withLock { _stopDelay } }
+        set { lock.withLock { _stopDelay = newValue } }
+    }
 
     /// Queues the events for the next run. A script that does not finish with
     /// `.ended` leaves its run open until it is stopped or `push` ends it.
@@ -53,9 +60,15 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
         return SessionRun(
             events: stream,
             stop: { [weak self] in
-                self?.lock.withLock { self?._stopCount += 1 }
-                continuation.yield(.ended(exitCode: 15, errorOutput: ""))
-                continuation.finish()
+                let delay = self?.lock.withLock { () -> TimeInterval? in
+                    self?._stopCount += 1
+                    return self?._stopDelay
+                }
+                guard let delay else { return }
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+                    continuation.yield(.ended(exitCode: 15, errorOutput: ""))
+                    continuation.finish()
+                }
             })
     }
 }
@@ -101,11 +114,12 @@ enum TestSupport {
 
     /// A core over a fake backend, with its records in `folder`.
     static func core(
-        in folder: URL, backend: FakeBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60
+        in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
+        shutdownTimeout: TimeInterval = 10
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
-            backend: backend, notifier: notifier, stallAfter: stallAfter)
+            backend: backend, notifier: notifier, stallAfter: stallAfter, shutdownTimeout: shutdownTimeout)
     }
 }
 
@@ -167,5 +181,39 @@ actor EventLog {
             try await Task.sleep(for: .milliseconds(10))
         }
         throw TimedOut()
+    }
+}
+
+/// A backend that runs a real program in place of `claude`, for checking
+/// what happens to an actual process when the court stops or shuts down.
+final class ProcessBackend: SessionBackend, @unchecked Sendable {
+    private let script: String
+    private let lock = NSLock()
+    private var _pid: Int32?
+    var pid: Int32? { lock.withLock { _pid } }
+
+    /// `script` is run by /bin/sh. Its first line of output marks the session as started.
+    init(script: String) {
+        self.script = script
+    }
+
+    func checkReadiness() async -> ClaudeReadiness { .ready(version: "test", path: "/bin/sh") }
+
+    func run(_ request: SessionRequest) throws -> SessionRun {
+        let process = try LineProcess(
+            executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], environment: [:],
+            workingDirectory: request.workspace, input: nil)
+        lock.withLock { _pid = process.processIdentifier }
+        let (events, continuation) = AsyncStream<SessionEvent>.makeStream(bufferingPolicy: .unbounded)
+        Task {
+            for await item in process.output {
+                switch item {
+                case .line: continuation.yield(.started(sessionID: "process", tools: ["Task"], sandboxed: true))
+                case .exit(let code, let errorOutput): continuation.yield(.ended(exitCode: code, errorOutput: errorOutput))
+                }
+            }
+            continuation.finish()
+        }
+        return SessionRun(events: events, stop: { process.stop() })
     }
 }

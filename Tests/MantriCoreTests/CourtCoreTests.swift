@@ -206,6 +206,78 @@ import Testing
         _ = try await log.order(.reported)
     }
 
+    @Test func shutdownWaitsUntilTheSessionHasEndedAndTheOrderIsSettled() async throws {
+        let (core, log) = try await readyCore()
+        backend.stopDelay = 0.4
+        backend.script(Array(planThenBuild.prefix(3)))
+        await core.send(.issueOrder(text: "Cut short by quitting"))
+        _ = try await log.order(.running)
+
+        let started = Date()
+        let ended = await core.shutdown()
+        #expect(ended)
+        #expect(Date().timeIntervalSince(started) >= 0.4)
+        #expect(backend.stopCount == 1)
+
+        // By the time shutdown returns the order is already settled on disk:
+        // a second core over the same records finds nothing left running.
+        let store = try CourtStore(url: records.appendingPathComponent("court.sqlite"))
+        let record = try #require(try store.loadRecords().first)
+        #expect(record.order.status == .stopped)
+        #expect(record.order.failure == "The app closed while this order was running.")
+        #expect(record.delegations.first?.status == .stopped)
+    }
+
+    @Test func shutdownGivesUpOnASessionThatNeverEnds() async throws {
+        let core = try TestSupport.core(in: records, backend: backend, shutdownTimeout: 0.3)
+        let log = await EventLog(core)
+        await core.send(.checkClaude)
+        await core.send(.chooseWorkspace(path: workspace.path))
+        backend.stopDelay = nil
+        backend.script(Array(planThenBuild.prefix(3)))
+        await core.send(.issueOrder(text: "Never ends"))
+        _ = try await log.order(.running)
+
+        let started = Date()
+        let ended = await core.shutdown()
+        #expect(!ended)
+        #expect(Date().timeIntervalSince(started) >= 0.3)
+        #expect(Date().timeIntervalSince(started) < 5)
+    }
+
+    @Test func shutdownWithNothingRunningReturnsAtOnce() async throws {
+        let (core, _) = try await readyCore()
+        let ended = await core.shutdown()
+        #expect(ended)
+        #expect(backend.stopCount == 0)
+    }
+
+    /// The case the wait exists for: a session that ignores the polite stop
+    /// is killed by this process a few seconds later. Shutdown must still be
+    /// waiting then, and must not return while the process is alive.
+    @Test func shutdownOutlastsAProcessThatIgnoresThePoliteStop() async throws {
+        let stubborn = ProcessBackend(script: "trap '' TERM; echo started; while :; do sleep 1; done")
+        let core = try TestSupport.core(in: records, backend: stubborn)
+        let log = await EventLog(core)
+        await core.send(.checkClaude)
+        await core.send(.chooseWorkspace(path: workspace.path))
+        await core.send(.issueOrder(text: "Runs a process that will not stop when asked"))
+        _ = try await log.order(.running)
+        // Wait for the script's first line, which means the TERM trap is in place.
+        try await Task.sleep(for: .milliseconds(500))
+        let pid = try #require(stubborn.pid)
+        #expect(kill(pid, 0) == 0, "the process should be running before shutdown")
+
+        let started = Date()
+        let ended = await core.shutdown()
+        let took = Date().timeIntervalSince(started)
+
+        #expect(ended)
+        #expect(took >= LineProcess.killGrace, "the polite stop was ignored, so only the forced kill can have ended it")
+        #expect(kill(pid, 0) == -1, "the process must be gone when shutdown returns")
+        _ = try await log.order(.stopped)
+    }
+
     @Test func stoppingAnOrderThatIsNotRunningDoesNothing() async throws {
         let (core, log) = try await readyCore()
         await core.send(.stopOrder(orderID: "nothing"))

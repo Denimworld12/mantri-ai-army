@@ -51,6 +51,10 @@ public actor CourtCore: CourtClient {
     private let dispatch: Dispatch
     private let now: @Sendable () -> Date
 
+    /// How long `shutdown` waits for a session to end. Longer than the time
+    /// a stopped process is given before it is killed and its output drained.
+    private let shutdownTimeout: TimeInterval
+
     private var supervisor: Supervisor
     private var personas: [PersonaID: PersonaState] = [:]
     private var claude: ClaudeReadiness = .unknown
@@ -70,6 +74,8 @@ public actor CourtCore: CourtClient {
         /// The conversation it tried to continue no longer exists.
         var conversationLost = false
         var stopRequested = false
+        /// What the order's record says about why it stopped.
+        var stopReason = "Stopped before it finished."
         /// Set when a safety check on the session failed; the order fails with it.
         var guardFailure: String?
         var lastResult: (text: String, isError: Bool)?
@@ -95,8 +101,10 @@ public actor CourtCore: CourtClient {
     init(
         court: CourtDefinition, store: sending CourtStore, backend: any SessionBackend,
         notifier: (any NotificationPosting)?, stallAfter: TimeInterval,
+        shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         now: @escaping @Sendable () -> Date = { Date() }
     ) throws {
+        self.shutdownTimeout = shutdownTimeout
         self.court = court
         self.store = store
         self.backend = backend
@@ -142,11 +150,29 @@ public actor CourtCore: CourtClient {
         }
     }
 
-    /// Stops any running session. Call before the process exits so no
-    /// `claude` process is left behind.
-    public func shutdown() {
-        ticker?.cancel()
-        active?.run.stop()
+    /// Stops any running session and waits until its `claude` process is
+    /// really gone and the order is settled. Call before the app exits.
+    ///
+    /// The wait matters: a session that ignores the polite stop is only
+    /// killed a few seconds later, by code in this process. An app that quit
+    /// straight after asking would exit before that could happen and leave
+    /// the session running with nobody watching it.
+    ///
+    /// Returns `false` if the session was still there when the wait ran out.
+    @discardableResult
+    public func shutdown() async -> Bool {
+        guard var run = active else { return true }
+        if !run.stopRequested {
+            run.stopRequested = true
+            run.stopReason = "The app closed while this order was running."
+            active = run
+            run.run.stop()
+        }
+        let deadline = Date().addingTimeInterval(shutdownTimeout)
+        while active != nil, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return active == nil
     }
 
     private func removeListener(_ id: UUID) {
@@ -423,7 +449,7 @@ public actor CourtCore: CourtClient {
         if wasFlagged { emit(.stallChanged(nil)) }
 
         if run.stopRequested {
-            close(order, as: .stopped, failure: "Stopped before it finished.")
+            close(order, as: .stopped, failure: run.stopReason)
         } else if let guardFailure = run.guardFailure {
             close(order, as: .failed, failure: guardFailure)
         } else if let result = run.lastResult, !result.isError,
