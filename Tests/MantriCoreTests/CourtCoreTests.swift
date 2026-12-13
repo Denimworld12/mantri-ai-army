@@ -890,6 +890,43 @@ struct CourtFixture {
         }
     }
 
+    @Test func aTurnThatGivesOutWorkAndSaysNothingLeavesTheWorkRunning() async throws {
+        let (core, log) = try await fixture.readyCore()
+        // MANTRI delegates and ends the turn cleanly, without a word.
+        backend.script(
+            .mantri,
+            [fixture.mantriStarts] + fixture.delegates("c1", to: "acharya", "Plan it")
+                + [.turnResult(text: "", isError: false), fixture.ends])
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+        backend.script(.mantri, fixture.turn(saying: "My King, the plan is ready."))
+        await core.send(.issueOrder(text: "Plan it"))
+
+        let task = try await log.delegation(.running, persona: .acharya)
+        try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+        try await Task.sleep(for: .milliseconds(100))
+        // The order goes on, and the task it gave out is not stopped.
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.runningOrderIDs.count == 1)
+        #expect(snapshot.orders.first?.order.status == .running)
+        let member = try #require(backend.sessions(of: .acharya).first)
+        #expect(member.stopCount == 0)
+
+        member.push(fixture.reports("The plan."))
+        #expect(try await log.order(.reported).failure == nil)
+        let record = try #require(try await log.snapshot(from: core).orders.first)
+        #expect(record.report?.text == "My King, the plan is ready.")
+        #expect(record.delegations.map(\.status) == [.completed])
+        #expect(record.delegations.first?.id == task.id)
+    }
+
+    @Test func aTurnThatSaysNothingWithNothingLeftToWaitForStillFails() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [fixture.mantriStarts, .turnResult(text: "", isError: false), fixture.ends])
+        await core.send(.issueOrder(text: "Say something"))
+        #expect(try await log.order(.failed).failure == "Claude Code ended without a report (exit code 0).")
+        #expect(try await log.snapshot(from: core).runningOrderIDs.isEmpty)
+    }
+
     @Test func anOrderThatCannotBeSentFailsAndTheNextStillRuns() async throws {
         let (core, log) = try await fixture.readyCore()
         backend.refuses = [.mantri]
