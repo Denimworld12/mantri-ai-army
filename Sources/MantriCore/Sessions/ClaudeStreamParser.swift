@@ -33,9 +33,30 @@ struct ClaudeStreamParser {
             let text = event["result"] as? String ?? ""
             let isError = event["is_error"] as? Bool ?? false
             return [.turnResult(text: text, isError: isError)]
+        case "rate_limit_event":
+            return [Self.room(from: event).map(SessionEvent.roomObserved) ?? .heartbeat]
         default:
             return [.heartbeat]
         }
+    }
+
+    /// The account's allowance, from a `rate_limit_event` line: the CLI
+    /// reports how much of each window is used and whether work is refused.
+    static func room(from event: [String: Any]) -> AccountRoom? {
+        guard let info = event["rate_limit_info"] as? [String: Any] else { return nil }
+        let refused = (info["status"] as? String) == "rejected"
+        var used: Double?
+        var resetsAt = (info["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0) }
+        for case let window as [String: Any] in (info["unifiedWindows"] as? [String: Any] ?? [:]).values {
+            guard let utilization = window["utilization"] as? Double else { continue }
+            if used == nil || utilization > used! {
+                used = utilization
+                resetsAt = (window["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0) } ?? resetsAt
+            }
+        }
+        guard used != nil || refused else { return nil }
+        let remaining = refused ? 0 : max(0, min(1, 1 - (used ?? 0)))
+        return AccountRoom(remaining: remaining, resetsAt: resetsAt, limitReached: refused)
     }
 
     private mutating func parseSystem(_ event: [String: Any]) -> [SessionEvent] {

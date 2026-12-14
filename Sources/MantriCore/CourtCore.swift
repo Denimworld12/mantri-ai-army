@@ -33,6 +33,12 @@ public actor CourtCore: CourtClient {
         public var claudePath: String?
         /// Run every persona on this model instead of its own. For cheap test runs.
         public var modelOverride: String?
+        /// Use this exact `codex` program instead of searching for one.
+        public var codexPath: String?
+        /// Run every persona on Codex on this model. For cheap test runs.
+        public var codexModelOverride: String?
+        /// Run every persona on this tool, whatever the King chose. For development.
+        public var backendOverride: String?
         /// Whether this court carries work out. `false` for a client that
         /// only looks at the records or checks on Claude Code: it takes up
         /// nothing the last launch left unfinished, tells MANTRI nothing,
@@ -54,7 +60,8 @@ public actor CourtCore: CourtClient {
 
         /// The configuration the app runs with. Developer overrides, all optional:
         /// `MANTRI_DATA_DIR`, `MANTRI_STALL_SECONDS`, `MANTRI_TOOL_STALL_SECONDS`,
-        /// `MANTRI_CLAUDE_PATH`, `MANTRI_MODEL`, `MANTRI_CONTEXT_MODE`.
+        /// `MANTRI_CLAUDE_PATH`, `MANTRI_MODEL`, `MANTRI_CONTEXT_MODE`, `MANTRI_CODEX_PATH`,
+        /// `MANTRI_CODEX_MODEL`, `MANTRI_BACKEND`.
         public static func standard(environment: [String: String] = ProcessInfo.processInfo.environment) -> Configuration {
             let folder: URL
             if let override = environment["MANTRI_DATA_DIR"], !override.isEmpty {
@@ -73,13 +80,17 @@ public actor CourtCore: CourtClient {
             configuration.claudePath = environment["MANTRI_CLAUDE_PATH"].flatMap { $0.isEmpty ? nil : $0 }
             configuration.modelOverride = environment["MANTRI_MODEL"].flatMap { $0.isEmpty ? nil : $0 }
             configuration.contextMode = environment["MANTRI_CONTEXT_MODE"].flatMap { $0.isEmpty ? nil : $0 }
+            configuration.codexPath = environment["MANTRI_CODEX_PATH"].flatMap { $0.isEmpty ? nil : $0 }
+            configuration.codexModelOverride = environment["MANTRI_CODEX_MODEL"].flatMap { $0.isEmpty ? nil : $0 }
+            configuration.backendOverride = environment["MANTRI_BACKEND"].flatMap { $0.isEmpty ? nil : $0 }
             return configuration
         }
     }
 
     let court: CourtDefinition
     let store: CourtStore
-    let backend: any SessionBackend
+    /// Every CLI tool the court can run a session on.
+    let registry: BackendRegistry
     let dispatch: Dispatch
     let git: Git
     /// Where git runs, so that a slow command never holds this actor.
@@ -106,7 +117,20 @@ public actor CourtCore: CourtClient {
 
     var supervisor: Supervisor
     private var personas: [PersonaID: PersonaState] = [:]
-    var claude: ClaudeReadiness = .unknown
+    /// Whether the tool MANTRI runs on is ready. Orders wait for it.
+    var readiness: BackendReadiness = .unknown
+    /// Which tool each persona runs on, as the King chose.
+    var choice = BackendChoice()
+    /// Every persona on this tool whatever the King chose (`MANTRI_BACKEND`).
+    let backendOverride: BackendID?
+    /// Each account's readiness, by account id, as last checked.
+    var accountReadiness: [String: BackendReadiness] = [:]
+    /// The models each tool offers, as last asked.
+    var backendModels: [BackendID: [ModelChoice]] = [:]
+    /// Accounts the King added. Every tool also has its ordinary account.
+    var addedAccounts: [CourtStore.AccountRecord] = []
+    /// What is known of each account's allowance, by account id.
+    var accountUsage: [String: CourtStore.AccountUsage] = [:]
     private var workspace: Workspace?
     private var ticker: Task<Void, Never>?
     private var listeners: [UUID: AsyncStream<CourtEvent>.Continuation] = [:]
@@ -117,8 +141,8 @@ public actor CourtCore: CourtClient {
     var delegations: [String: Delegation] = [:]
     /// The top of a task's own copy of the working folder, by task id.
     var worktreeRoots: [String: String] = [:]
-    /// The model conversation a task from the last launch can be taken up in, by task id.
-    var resumable: [String: String] = [:]
+    /// Where a task from the last launch can be taken up again, by task id.
+    var resumable: [String: ResumePoint] = [:]
     /// MANTRI's turn, while there is one. There is never more than one.
     var turn: MantriTurn?
     /// The tasks that have a session running now, by task id.
@@ -157,6 +181,13 @@ public actor CourtCore: CourtClient {
     /// The pauses before a failed turn of MANTRI's is tried again.
     public static let standardTurnRetryDelays: [TimeInterval] = [3, 8, 20]
 
+    /// Where a task's last session ran: its conversation, tool and account.
+    struct ResumePoint {
+        var sessionID: String?
+        var backend: BackendID?
+        var accountID: String?
+    }
+
     /// One of MANTRI's turns: a session that hears what the inbox holds for one order.
     struct MantriTurn {
         /// Tells this turn's events apart from a turn that was replaced.
@@ -165,6 +196,11 @@ public actor CourtCore: CourtClient {
         /// What the turn was started to tell MANTRI. Marked delivered only if the turn ends well.
         var items: [CourtStore.InboxItem]
         var run: SessionRun
+        /// The tool and account the turn runs on.
+        var backend: BackendID
+        var accountID: String
+        /// The brief the turn was opened with, when it replaced a conversation.
+        var handoffID: String?
         /// The turn continued an earlier conversation.
         var resumed: Bool
         /// The conversation it tried to continue no longer exists.
@@ -180,6 +216,11 @@ public actor CourtCore: CourtClient {
         var token = UUID()
         var delegationID: String
         var run: SessionRun
+        /// The tool and account the session runs on.
+        var backend: BackendID
+        var accountID: String
+        /// The brief the session was opened with, when it replaced another.
+        var handoffID: String?
         var resumed: Bool
         var conversationLost = false
         var guardFailure: String?
@@ -214,12 +255,20 @@ public actor CourtCore: CourtClient {
         // unfinished is not also being carried out by another.
         let lock = configuration.takesUpWork ? try CourtLock(beside: configuration.databaseURL) : nil
         let locator = ClaudeLocator(explicitPath: configuration.claudePath)
+        let dataFolder = configuration.databaseURL.deletingLastPathComponent()
         try self.init(
             court: CourtDefinition.load(from: CourtDefinition.bundledDirectory()),
             store: CourtStore(url: configuration.databaseURL),
-            backend: ClaudeCLIBackend(
-                locator: locator, modelOverride: configuration.modelOverride,
-                contextMode: ContextModeLocator(choice: .init(setting: configuration.contextMode))),
+            registry: BackendRegistry([
+                ClaudeCLIBackend(
+                    locator: locator, modelOverride: configuration.modelOverride,
+                    contextMode: ContextModeLocator(choice: .init(setting: configuration.contextMode))),
+                CodexAppServerBackend(
+                    locator: ProgramLocator(program: "codex", explicitPath: configuration.codexPath),
+                    homesFolder: dataFolder.appendingPathComponent("codex-homes"),
+                    modelOverride: configuration.codexModelOverride),
+            ]),
+            backendOverride: configuration.backendOverride.map(BackendID.init(rawValue:)),
             notifier: notifier,
             stallAfter: configuration.stallAfter,
             toolStallAfter: configuration.toolStallAfter,
@@ -230,8 +279,27 @@ public actor CourtCore: CourtClient {
             git: Git(searchPath: locator.searchPath(for: URL(fileURLWithPath: "/usr/bin/git"))))
     }
 
+    /// A court over one backend, as the tests run it.
     init(
         court: CourtDefinition, store: sending CourtStore, backend: any SessionBackend,
+        notifier: (any NotificationPosting)?, stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
+        worktreesFolder: URL, takesUpWork: Bool = true,
+        lock: CourtLock? = nil, git: Git = Git(),
+        shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
+        gitShutdownTimeout: TimeInterval = 120,
+        turnRetryDelays: [TimeInterval] = CourtCore.standardTurnRetryDelays,
+        now: @escaping @Sendable () -> Date = { Date() },
+        awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
+    ) throws {
+        try self.init(
+            court: court, store: store, registry: BackendRegistry([backend]), notifier: notifier, stallAfter: stallAfter,
+            toolStallAfter: toolStallAfter, worktreesFolder: worktreesFolder, takesUpWork: takesUpWork, lock: lock, git: git,
+            shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays,
+            now: now, awake: awake)
+    }
+
+    init(
+        court: CourtDefinition, store: sending CourtStore, registry: BackendRegistry, backendOverride: BackendID? = nil,
         notifier: (any NotificationPosting)?, stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
         worktreesFolder: URL, takesUpWork: Bool = true,
         lock: CourtLock? = nil, git: Git = Git(),
@@ -248,7 +316,8 @@ public actor CourtCore: CourtClient {
         self.lock = lock
         self.court = court
         self.store = store
-        self.backend = backend
+        self.registry = registry
+        self.backendOverride = backendOverride.flatMap { registry.backend($0) == nil ? nil : $0 }
         self.dispatch = Dispatch(poster: notifier)
         self.git = git
         self.worktreesFolder = worktreesFolder
@@ -268,8 +337,12 @@ public actor CourtCore: CourtClient {
         for record in try store.tasksOfRunningOrders() {
             delegations[record.delegation.id] = record.delegation
             worktreeRoots[record.delegation.id] = record.worktreeRoot
-            resumable[record.delegation.id] = record.sessionID
+            resumable[record.delegation.id] = ResumePoint(
+                sessionID: record.sessionID, backend: record.backend, accountID: record.accountID)
         }
+        choice = try store.backendChoice(fallback: registry.fallback)
+        addedAccounts = try store.addedAccounts()
+        accountUsage = try store.accountUsage()
         // Read before any session of this launch is recorded beside them.
         leftoverProcesses = try store.sessionProcesses()
         if let saved = try store.workspacePath {
@@ -293,8 +366,14 @@ public actor CourtCore: CourtClient {
         switch command {
         case .refresh:
             emit(.snapshot(snapshot()))
-        case .checkClaude:
-            await checkClaude()
+        case .checkBackends:
+            await checkBackends()
+        case .chooseBackend(let persona, let backend):
+            chooseBackend(backend, for: persona)
+        case .addAccount(let backend, let label, let configPath):
+            await addAccount(backend: backend, label: label, configPath: configPath)
+        case .removeAccount(let accountID):
+            removeAccount(accountID)
         case .chooseWorkspace(let path):
             chooseWorkspace(path: path)
         case .issueOrder(let text):
@@ -373,13 +452,15 @@ public actor CourtCore: CourtClient {
 
     /// Every order with its tasks and report, but not its activity: a
     /// client asks for that one order at a time (`loadOrder`).
-    private func snapshot() -> CourtSnapshot {
+    func snapshot() -> CourtSnapshot {
         var records: [OrderRecord] = []
         persist { records = try store.loadRecords(activity: false) }
         return CourtSnapshot(
             court: court.infos,
             personas: court.infos.compactMap { personas[$0.id] },
-            claude: claude,
+            readiness: readiness,
+            backends: backendStatuses(),
+            backendChoice: effectiveChoice,
             workspacePath: workspace?.path,
             orders: records,
             runningOrderIDs: records.map(\.id).filter { orders[$0] != nil },
@@ -388,21 +469,6 @@ public actor CourtCore: CourtClient {
     }
 
     // MARK: - Commands
-
-    private func checkClaude() async {
-        claude = .checking
-        emit(.claudeChanged(claude))
-        let readiness = await backend.checkReadiness()
-        // Before the court counts as ready, so no order starts a session
-        // beside one that is still running from the last launch.
-        if readiness.isReady, takesUpWork { await endLeftoverSessions() }
-        claude = readiness
-        emit(.claudeChanged(claude))
-        if claude.isReady, takesUpWork {
-            recover()
-            pump()
-        }
-    }
 
     private func chooseWorkspace(path: String) {
         do {
@@ -426,8 +492,9 @@ public actor CourtCore: CourtClient {
             emit(.notice("This court is only looking at the records, so it cannot take an order."))
             return
         }
-        guard claude.isReady else {
-            emit(.notice("Claude Code is not ready yet, so \(name(.mantri)) cannot take an order."))
+        guard readiness.isReady else {
+            let tool = registry.backend(for: .mantri, choice: effectiveChoice).displayName
+            emit(.notice("\(tool) is not ready yet, so \(name(.mantri)) cannot take an order."))
             return
         }
         guard let workspace else {
@@ -607,7 +674,7 @@ public actor CourtCore: CourtClient {
     /// session the app was killed in the middle of is still running, with
     /// nobody watching it, until this ends it. Runs once; a second caller
     /// waits for the first.
-    private func endLeftoverSessions() async {
+    func endLeftoverSessions() async {
         if endingLeftovers == nil, !leftoverProcesses.isEmpty {
             let leftovers = leftoverProcesses
             leftoverProcesses = []
@@ -636,15 +703,18 @@ public actor CourtCore: CourtClient {
 
     /// Whether court members' sessions run with Context Mode, in one line.
     public func contextModeStatus() async -> String {
-        guard let inUse = await backend.contextModeInUse() else {
+        guard let inUse = await (registry.backend(.claude) ?? registry.backends[0]).contextModeInUse() else {
             return "Context Mode: not in use"
         }
         return "Context Mode: \(inUse)"
     }
 
     /// Why a session that has just started must not carry on, if it must not.
-    func confinementFailure(of persona: CourtDefinition.Persona, tools: [String], sandboxed: Bool) -> String? {
-        let extra = tools.filter { !persona.offeredToolNames.contains($0) }.sorted()
+    func confinementFailure(
+        of persona: CourtDefinition.Persona, on backend: BackendID, tools: [String], sandboxed: Bool
+    ) -> String? {
+        let offered = registry.backend(backend)?.offeredToolNames(for: persona) ?? []
+        let extra = tools.filter { !offered.contains($0) }.sorted()
         if !extra.isEmpty {
             return "Stopped for safety: \(persona.info.name) was offered tools it should not have (\(extra.joined(separator: ", ")))."
         }

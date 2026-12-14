@@ -12,8 +12,12 @@ struct SessionRequest: Sendable {
     var message: String
     /// The folder the session runs in and may not write outside.
     var folder: URL
-    /// Conversation to continue, if there is one.
+    /// Conversation to continue, if there is one. It always belongs to
+    /// this backend and this account: the core never asks one tool to
+    /// continue another's conversation.
     var resumeSessionID: String?
+    /// The sign-in the session runs under. The ordinary one when not set.
+    var account: BackendAccount = .ordinary(.claude)
     /// The King's working folder, when `folder` is a copy of it made for a
     /// task. The runtime treats the two as one project and may leave its
     /// housekeeping in either, so both are tidied when the session ends.
@@ -32,8 +36,11 @@ enum SessionActor: Sendable, Equatable {
 /// What a model session reports while it runs. Backend-neutral: the Claude
 /// CLI produces these today, another backend can produce them later.
 enum SessionEvent: Sendable, Equatable {
-    /// The session is up. `tools` is what the persona was offered;
+    /// The session is up. `tools` is what the persona was offered, in the
+    /// backend's own names (see `SessionBackend.offeredToolNames`);
     /// `sandboxed` says whether commands are confined to the working folder.
+    /// A backend whose tool does not list what it offers reports what it
+    /// asked for, and says so in `BackendAbilities`.
     case started(sessionID: String, tools: [String], sandboxed: Bool)
     case said(SessionActor, text: String)
     /// The session used the model runtime's own delegation, which the court
@@ -66,6 +73,8 @@ enum SessionEvent: Sendable, Equatable {
     case turnResult(text: String, isError: Bool)
     /// The conversation the request asked to continue no longer exists.
     case conversationLost
+    /// The tool said how much of the account's allowance is left.
+    case roomObserved(AccountRoom)
     /// The session process is gone. Always the last event.
     case ended(exitCode: Int32, errorOutput: String)
 }
@@ -82,15 +91,67 @@ struct SessionRun: Sendable {
     var answer: @Sendable (_ callID: String, _ text: String, _ isError: Bool) -> Void
 }
 
-/// A way of reaching a model. There is one: the user's own `claude` CLI.
+/// A way of reaching a model: one CLI tool the user installed and signed in to.
+///
+/// The core reads `abilities` and never asks which tool it is talking to.
 protocol SessionBackend: Sendable {
-    /// Is the backend installed and signed in?
-    func checkReadiness() async -> ClaudeReadiness
+    var id: BackendID { get }
+    /// "Claude Code", "Codex".
+    var displayName: String { get }
+    var abilities: BackendAbilities { get }
+    /// Is the tool installed, and is the account signed in?
+    func checkReadiness(account: BackendAccount) async -> BackendReadiness
+    /// The models the account may use. Empty if the tool cannot say.
+    func models(account: BackendAccount) async -> [ModelChoice]
+    /// How much of the account's allowance is left, if the tool can say
+    /// without spending any of it. `nil` when it cannot.
+    func measureRoom(account: BackendAccount) async -> AccountRoom?
     func run(_ request: SessionRequest) throws -> SessionRun
+    /// Every tool name a session running as `persona` may report, in this
+    /// backend's own names. Anything beyond these, in `started` or
+    /// `toolUsed`, means the session is not confined as intended.
+    func offeredToolNames(for persona: CourtDefinition.Persona) -> Set<String>
+    /// The names under which the court's own tools appear in `toolUsed`.
+    /// They are carried out through `toolCalled`, never directly.
+    func courtToolNames(for persona: CourtDefinition.Persona) -> Set<String>
+    /// One line on how to sign in to another account on this tool, with its
+    /// configuration kept in `folder`.
+    func signInHint(folder: String) -> String
     /// The Context Mode its sessions run with, in a few words, or `nil` if none.
     func contextModeInUse() async -> String?
 }
 
 extension SessionBackend {
     func contextModeInUse() async -> String? { nil }
+    func checkReadiness() async -> BackendReadiness { await checkReadiness(account: .ordinary(id)) }
+    func models(account: BackendAccount) async -> [ModelChoice] { [] }
+    func measureRoom(account: BackendAccount) async -> AccountRoom? { nil }
+    func signInHint(folder: String) -> String { "" }
+}
+
+/// One sign-in on one tool, as a session is run under it.
+struct BackendAccount: Sendable, Hashable {
+    /// Stable id: "<backend>:ordinary" for the ordinary account.
+    var id: String
+    var backend: BackendID
+    var label: String
+    /// The tool's configuration folder for this sign-in. `nil` for the
+    /// ordinary account, which uses the tool's own default.
+    var configDirectory: URL?
+
+    static func ordinary(_ backend: BackendID) -> BackendAccount {
+        BackendAccount(id: "\(backend.rawValue):ordinary", backend: backend, label: "Ordinary sign-in", configDirectory: nil)
+    }
+
+    var isOrdinary: Bool { configDirectory == nil }
+}
+
+/// How much of an account's allowance is left, as a tool reported it.
+struct AccountRoom: Sendable, Equatable {
+    /// From 0 (used up) to 1 (untouched): the tightest of the tool's windows.
+    var remaining: Double
+    /// When the tightest window starts over, if the tool said.
+    var resetsAt: Date?
+    /// The tool refuses work on this account until `resetsAt`.
+    var limitReached: Bool
 }

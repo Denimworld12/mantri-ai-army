@@ -54,7 +54,7 @@ struct ContextMode: Sendable, Equatable {
     /// Only a persona with tools of the runtime's own has output to shorten.
     /// MANTRI has none, so MANTRI's sessions are left exactly as they were.
     static func applies(to persona: CourtDefinition.Persona) -> Bool {
-        !persona.tools.isEmpty
+        !persona.abilities.isEmpty
     }
 
     /// Told to a session that runs with Context Mode, so that it knows a

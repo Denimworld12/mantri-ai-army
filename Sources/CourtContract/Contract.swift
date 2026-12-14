@@ -6,7 +6,7 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
-    public static let version = 3
+    public static let version = 4
 }
 
 // MARK: - The court
@@ -239,15 +239,16 @@ public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-// MARK: - Claude Code readiness
+// MARK: - Backends
 
-/// Result of the first-run check on the user's own Claude Code install.
-public enum ClaudeReadiness: Codable, Sendable, Hashable {
+/// Result of checking one CLI tool, or one account on it: is it installed,
+/// and is somebody signed in?
+public enum BackendReadiness: Codable, Sendable, Hashable {
     case unknown
     case checking
     /// Installed and signed in.
     case ready(version: String, path: String)
-    /// No `claude` program was found.
+    /// The tool's program was not found.
     case notInstalled
     /// Found, but nobody is signed in.
     case notSignedIn(version: String, path: String)
@@ -260,6 +261,167 @@ public enum ClaudeReadiness: Codable, Sendable, Hashable {
     }
 }
 
+/// The name this result had when Claude Code was the only tool.
+public typealias ClaudeReadiness = BackendReadiness
+
+/// Stable name of one CLI tool: "claude", "codex", "copilot".
+public struct BackendID: RawRepresentable, Hashable, Codable, Sendable, Comparable, CustomStringConvertible {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(_ rawValue: String) { self.rawValue = rawValue }
+
+    public static let claude = BackendID("claude")
+    public static let codex = BackendID("codex")
+    public static let copilot = BackendID("copilot")
+
+    public var description: String { rawValue }
+    public static func < (lhs: BackendID, rhs: BackendID) -> Bool { lhs.rawValue < rhs.rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+/// What a tool can do. The core reads these and never asks "is this Claude?".
+public struct BackendAbilities: Sendable, Codable, Hashable {
+    public enum Steering: String, Codable, Sendable {
+        /// A message reaches a session in the middle of its work.
+        case whileWorking
+        /// A message waits until the current stretch of work ends.
+        case betweenStretches
+        case none
+    }
+
+    public enum Confinement: String, Codable, Sendable {
+        /// The session's first event shows it.
+        case proven
+        /// The flags were passed; the tool does not confirm them.
+        case declared
+        /// The tool has no confinement of its own.
+        case none
+    }
+
+    public var steering: Steering
+    public var commandConfinement: Confinement
+    public var editConfinement: Confinement
+    /// MANTRI needs this: it may run nothing.
+    public var canRemoveBuiltInTools: Bool
+    public var resumes: Bool
+    public var listsModels: Bool
+
+    public init(
+        steering: Steering, commandConfinement: Confinement, editConfinement: Confinement,
+        canRemoveBuiltInTools: Bool, resumes: Bool, listsModels: Bool
+    ) {
+        self.steering = steering
+        self.commandConfinement = commandConfinement
+        self.editConfinement = editConfinement
+        self.canRemoveBuiltInTools = canRemoveBuiltInTools
+        self.resumes = resumes
+        self.listsModels = listsModels
+    }
+}
+
+/// One model a tool offers.
+public struct ModelChoice: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var displayName: String
+    public var isDefault: Bool
+
+    public init(id: String, displayName: String, isDefault: Bool = false) {
+        self.id = id
+        self.displayName = displayName
+        self.isDefault = isDefault
+    }
+}
+
+/// One sign-in on one tool. Every tool has its ordinary account, the one
+/// its own program uses when run in the Terminal; the King may add more,
+/// each kept in a configuration folder of its own.
+public struct AccountStatus: Codable, Sendable, Hashable, Identifiable {
+    /// Stable id, for example "claude:ordinary".
+    public var id: String
+    public var backend: BackendID
+    /// The King's name for it.
+    public var label: String
+    /// The tool's configuration folder for this sign-in. `nil` for the ordinary account.
+    public var configPath: String?
+    public var readiness: BackendReadiness
+    /// The share of its allowance left, from 0 to 1, when it was last measured.
+    public var room: Double?
+    public var roomMeasuredAt: Date?
+    /// The account reported its limit reached; it is not picked until then.
+    public var coolingUntil: Date?
+    /// When a session was last started on it.
+    public var lastUsedAt: Date?
+
+    public var isOrdinary: Bool { configPath == nil }
+
+    public init(
+        id: String, backend: BackendID, label: String, configPath: String?, readiness: BackendReadiness,
+        room: Double? = nil, roomMeasuredAt: Date? = nil, coolingUntil: Date? = nil, lastUsedAt: Date? = nil
+    ) {
+        self.id = id
+        self.backend = backend
+        self.label = label
+        self.configPath = configPath
+        self.readiness = readiness
+        self.room = room
+        self.roomMeasuredAt = roomMeasuredAt
+        self.coolingUntil = coolingUntil
+        self.lastUsedAt = lastUsedAt
+    }
+}
+
+/// One tool the app knows, as the settings screen shows it.
+public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
+    public var id: BackendID
+    /// "Claude Code", "Codex".
+    public var displayName: String
+    /// Ready when at least one of its accounts is.
+    public var readiness: BackendReadiness
+    public var abilities: BackendAbilities
+    public var models: [ModelChoice]
+    public var accounts: [AccountStatus]
+    /// How to sign in to another account on it, in one line.
+    public var signInHint: String
+
+    public init(
+        id: BackendID, displayName: String, readiness: BackendReadiness, abilities: BackendAbilities,
+        models: [ModelChoice] = [], accounts: [AccountStatus] = [], signInHint: String = ""
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.readiness = readiness
+        self.abilities = abilities
+        self.models = models
+        self.accounts = accounts
+        self.signInHint = signInHint
+    }
+}
+
+/// Which tool each persona runs on: one court-wide default, and an
+/// optional override for each persona.
+public struct BackendChoice: Codable, Sendable, Hashable {
+    public var courtDefault: BackendID
+    public var overrides: [PersonaID: BackendID]
+
+    public init(courtDefault: BackendID = .claude, overrides: [PersonaID: BackendID] = [:]) {
+        self.courtDefault = courtDefault
+        self.overrides = overrides
+    }
+
+    /// The tool a persona's sessions run on.
+    public func backend(for persona: PersonaID) -> BackendID {
+        overrides[persona] ?? courtDefault
+    }
+}
+
 // MARK: - Snapshot
 
 /// Everything a client needs to draw the court from nothing.
@@ -267,7 +429,12 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var contractVersion: Int
     public var court: [PersonaInfo]
     public var personas: [PersonaState]
-    public var claude: ClaudeReadiness
+    /// Whether the tool MANTRI runs on is ready. Orders wait for it.
+    public var readiness: BackendReadiness
+    /// Every tool the app knows, with its accounts.
+    public var backends: [BackendStatus]
+    /// Which tool each persona runs on.
+    public var backendChoice: BackendChoice
     /// The King's chosen working folder, if any.
     public var workspacePath: String?
     /// Oldest first.
@@ -281,13 +448,16 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
-        claude: ClaudeReadiness, workspacePath: String?, orders: [OrderRecord],
+        readiness: BackendReadiness, backends: [BackendStatus] = [], backendChoice: BackendChoice = BackendChoice(),
+        workspacePath: String?, orders: [OrderRecord],
         runningOrderIDs: [String], stalls: [StallFlag], keptWorktrees: [KeptWorktree] = []
     ) {
         self.contractVersion = contractVersion
         self.court = court
         self.personas = personas
-        self.claude = claude
+        self.readiness = readiness
+        self.backends = backends
+        self.backendChoice = backendChoice
         self.workspacePath = workspacePath
         self.orders = orders
         self.runningOrderIDs = runningOrderIDs
@@ -355,8 +525,18 @@ public struct StallFlag: Codable, Sendable, Hashable {
 public enum CourtCommand: Codable, Sendable, Hashable {
     /// Send a full `snapshot` event.
     case refresh
-    /// Look for Claude Code again and report `claudeChanged`.
-    case checkClaude
+    /// Check every tool and account again, and report `backendsChanged`
+    /// and `readinessChanged`.
+    case checkBackends
+    /// Run `persona`'s sessions on `backend`. With no persona, sets the
+    /// court-wide default; with a persona and no backend, removes that
+    /// persona's override so it follows the default again.
+    case chooseBackend(persona: PersonaID?, backend: BackendID?)
+    /// Register another sign-in on a tool, kept in `configPath`, a folder
+    /// of the tool's own configuration. The app makes the folder if needed.
+    case addAccount(backend: BackendID, label: String, configPath: String)
+    /// Forget an added account. The ordinary account cannot be removed.
+    case removeAccount(accountID: String)
     /// Set the King's working folder.
     case chooseWorkspace(path: String)
     /// Give MANTRI an order. Orders may be given while earlier ones are
@@ -380,7 +560,10 @@ public enum CourtCommand: Codable, Sendable, Hashable {
 /// Everything the core tells its clients.
 public enum CourtEvent: Codable, Sendable, Hashable {
     case snapshot(CourtSnapshot)
-    case claudeChanged(ClaudeReadiness)
+    /// Whether the tool MANTRI runs on is ready.
+    case readinessChanged(BackendReadiness)
+    /// Every tool, its accounts, and which persona runs on which.
+    case backendsChanged([BackendStatus], BackendChoice)
     case workspaceChanged(path: String?)
     case personaChanged(PersonaState)
     /// A new order, or a change to an existing one's status.

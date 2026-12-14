@@ -9,7 +9,7 @@ extension CourtCore {
     /// Called whenever that may have changed. Everything waiting for one
     /// order is told in one turn; orders are heard oldest first.
     func pump() {
-        guard turn == nil, !shuttingDown, recovered, claude.isReady else { return }
+        guard turn == nil, !shuttingDown, recovered, readiness.isReady else { return }
         var waiting: [CourtStore.InboxItem] = []
         persist { waiting = try store.waitingInbox() }
         guard
@@ -19,12 +19,57 @@ extension CourtCore {
             let order = orders[first.orderID]
         else { return }
 
-        var sessionID: String?
-        persist { sessionID = try store.sessionID(forWorkspace: order.workspacePath) }
-        startTurn(for: order, items: waiting.filter { $0.orderID == order.id }, resuming: sessionID)
+        var conversation: CourtStore.Conversation?
+        persist { conversation = try store.conversation(forWorkspace: order.workspacePath) }
+        let previous = conversation.map {
+            ResumePoint(sessionID: $0.sessionID, backend: $0.backend, accountID: $0.accountID)
+        }
+        startTurn(for: order, items: waiting.filter { $0.orderID == order.id }, after: previous)
     }
 
-    private func startTurn(for order: Order, items: [CourtStore.InboxItem], resuming sessionID: String?) {
+    /// Starts MANTRI's turn on the order. `previous` is where MANTRI's last
+    /// conversation in the folder was held; `lost` is set when that
+    /// conversation turned out not to exist any more, and is replaced on the
+    /// same account, with a handoff brief.
+    private func startTurn(
+        for order: Order, items: [CourtStore.InboxItem], after previous: ResumePoint?, lost: ResumePoint? = nil
+    ) {
+        let resolution: Resolution
+        if let lost, let backendID = lost.backend, let backend = registry.backend(backendID),
+            let account = account(id: lost.accountID ?? BackendAccount.ordinary(backendID).id)
+        {
+            resolution = .fresh(
+                SessionPlace(backend: backend, account: account),
+                handoff: Handoff(
+                    fromBackend: backendID, fromAccount: account.id, reason: "the earlier conversation could not be found"))
+        } else if let resolved = resolvePlace(for: court.orchestrator, after: previous) {
+            resolution = resolved
+        } else {
+            let tool = backend(for: .mantri).displayName
+            end(order.id, as: .failed, reason: "No \(tool) account is signed in, so the order could not be sent.")
+            return
+        }
+        let place = resolution.place
+        if let refusal = policyRefusal(for: court.orchestrator, on: place.backend) {
+            end(order.id, as: .failed, reason: "Stopped for safety: \(refusal)")
+            return
+        }
+        var sessionID: String?
+        var handoff: CourtStore.HandoffRecord?
+        switch resolution {
+        case .resume(_, let id):
+            sessionID = id
+        case .fresh(_, let wanted?):
+            handoff = writeMantriHandoff(for: order, handoff: wanted, to: place)
+            note(
+                .mantri,
+                "Starting a new conversation on \(place.backend.displayName) (\(place.account.label)): \(wanted.reason). "
+                    + "\(name(.mantri)) is given a summary of the work so far from the court's records.",
+                orderID: order.id)
+        case .fresh(_, nil):
+            break
+        }
+
         var message = items.map(\.text).joined(separator: "\n\n")
         if turnRetries[order.id, default: 0] > 0 {
             // The last turn on this ended with an error, perhaps after it
@@ -44,18 +89,22 @@ extension CourtCore {
                 + "given out for it still stands, and its results will be brought to you. Do not give it out again.\n\n"
                 + message
         }
+        if let handoff { message = handoff.text + "\n\n" + message }
         let request = SessionRequest(
             persona: court.orchestrator, message: message, folder: URL(fileURLWithPath: order.workspacePath),
-            resumeSessionID: sessionID)
+            resumeSessionID: sessionID, account: place.account)
         let run: SessionRun
         do {
-            run = try backend.run(request)
+            run = try place.backend.run(request)
         } catch {
             end(order.id, as: .failed, reason: "The order could not be sent: \(error)")
             return
         }
+        noteUse(of: place.account)
 
-        let started = MantriTurn(orderID: order.id, items: items, run: run, resumed: sessionID != nil)
+        let started = MantriTurn(
+            orderID: order.id, items: items, run: run, backend: place.backend.id, accountID: place.account.id,
+            handoffID: handoff?.id, resumed: sessionID != nil)
         turn = started
         supervisor.begin(
             key: Supervisor.orchestratorKey, orderID: order.id, delegationID: nil, persona: .mantri, at: moment())
@@ -78,14 +127,21 @@ extension CourtCore {
 
         switch event {
         case .started(let sessionID, let tools, let sandboxed):
-            if let failure = confinementFailure(of: court.orchestrator, tools: tools, sandboxed: sandboxed) {
+            if let failure = confinementFailure(of: court.orchestrator, on: current.backend, tools: tools, sandboxed: sandboxed) {
                 current.guardFailure = failure
                 turn = current
                 current.run.stop()
                 return
             }
             if let order = orders[orderID] {
-                persist { try store.saveSessionID(sessionID, forWorkspace: order.workspacePath, at: now()) }
+                persist {
+                    try store.saveSessionID(
+                        sessionID, forWorkspace: order.workspacePath, at: now(), backend: current.backend,
+                        accountID: current.accountID)
+                }
+            }
+            if let handoffID = current.handoffID {
+                persist { try store.markHandoffConsumed(id: handoffID, at: now()) }
             }
 
         case .said(.orchestrator, let text):
@@ -101,7 +157,8 @@ extension CourtCore {
         case .toolUsed(.orchestrator, let tool, _):
             // The court's own tools arrive as `toolCalled`. Anything else
             // means MANTRI has a tool it was never given. Do not carry on.
-            guard !court.orchestrator.offeredToolNames.contains(tool) else { break }
+            let offered = registry.backend(current.backend)?.offeredToolNames(for: court.orchestrator) ?? []
+            guard !offered.contains(tool) else { break }
             current.guardFailure = "Stopped for safety: \(name(.mantri)) tried to use \(tool) directly."
             turn = current
             current.run.stop()
@@ -118,6 +175,9 @@ extension CourtCore {
 
         case .conversationLost:
             current.conversationLost = true
+
+        case .roomObserved(let room):
+            observeRoom(room, accountID: current.accountID)
 
         case .turnResult(let text, let isError):
             current.lastResult = (text, isError)
@@ -164,7 +224,9 @@ extension CourtCore {
         if ended.resumed, ended.conversationLost {
             persist { try store.forgetSession(forWorkspace: order.workspacePath) }
             note(.mantri, "The earlier conversation could not be continued, so this order starts a new one.", orderID: orderID)
-            startTurn(for: order, items: ended.items, resuming: nil)
+            startTurn(
+                for: order, items: ended.items, after: nil,
+                lost: ResumePoint(sessionID: nil, backend: ended.backend, accountID: ended.accountID))
             return
         }
         if let guardFailure = ended.guardFailure {
@@ -175,7 +237,8 @@ extension CourtCore {
         func failure() -> String {
             if let result = ended.lastResult, result.isError, !result.text.isEmpty { return result.text }
             if !errorOutput.isEmpty { return errorOutput }
-            return "Claude Code ended without a report (exit code \(exitCode))."
+            let tool = registry.backend(ended.backend)?.displayName ?? ended.backend.rawValue
+            return "\(tool) ended without a report (exit code \(exitCode))."
         }
         // A turn can fail for reasons that pass in seconds: the service is
         // busy, a limit is reached, the connection drops. It is tried again
@@ -372,7 +435,7 @@ extension CourtCore {
         emit(.delegationChanged(delegation))
         record(personaID, .assigned, delegation.summary, orderID: orderID, delegationID: id)
 
-        if let failure = startTask(delegation, resuming: nil) {
+        if let failure = startTask(delegation, after: nil) {
             closeDelegation(delegation, as: .failed, result: failure, tellMantri: false)
             return ("\(persona.info.name) could not be started on the task: \(failure)", true)
         }

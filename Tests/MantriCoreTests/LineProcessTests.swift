@@ -215,7 +215,7 @@ import Testing
             script: "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '9.9.9 (Claude Code)'; else echo '{\"loggedIn\": false}'; exit 1; fi\n")
         let broken = try makeProgram(named: "claude-broken", in: folder, script: "#!/bin/sh\nexit 7\n")
 
-        func readiness(_ program: URL) async -> ClaudeReadiness {
+        func readiness(_ program: URL) async -> BackendReadiness {
             await ClaudeCLIBackend(locator: ClaudeLocator(explicitPath: program.path, environment: [:], homeDirectory: folder))
                 .checkReadiness()
         }

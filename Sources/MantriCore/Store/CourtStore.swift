@@ -17,7 +17,7 @@ final class CourtStore {
     private let database: SQLiteDatabase
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
-    private static let schemaVersion: Int64 = 3
+    private static let schemaVersion: Int64 = 4
 
     init(url: URL) throws {
         database = try SQLiteDatabase(url: url)
@@ -32,6 +32,7 @@ final class CourtStore {
         if current < 1 { try createFirstSchema() }
         if current < 2 { try addSessionsAndInbox() }
         if current < 3 { try addSessionProcesses() }
+        if current < 4 { try addBackendsAndAccounts() }
     }
 
     private func createFirstSchema() throws {
@@ -148,6 +149,65 @@ final class CourtStore {
         }
     }
 
+    /// Version 4: more than one CLI tool, and more than one account on each.
+    /// Every saved conversation and task records the tool and the account
+    /// it belongs to, since one tool cannot continue another's. Everything
+    /// saved before this version was Claude Code's, on its ordinary account.
+    private func addBackendsAndAccounts() throws {
+        try database.transaction {
+            try database.execute("ALTER TABLE conversations ADD COLUMN backend TEXT NOT NULL DEFAULT 'claude'")
+            try database.execute("ALTER TABLE conversations ADD COLUMN account_id TEXT")
+            try database.execute("UPDATE conversations SET account_id = 'claude:ordinary'")
+            try database.execute("ALTER TABLE delegations ADD COLUMN backend TEXT")
+            try database.execute("ALTER TABLE delegations ADD COLUMN account_id TEXT")
+            try database.execute(
+                "UPDATE delegations SET backend = 'claude', account_id = 'claude:ordinary' WHERE session_id IS NOT NULL")
+            try database.execute(
+                """
+                CREATE TABLE accounts (
+                    id TEXT PRIMARY KEY,
+                    backend TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    config_path TEXT NOT NULL,
+                    created_at REAL NOT NULL
+                )
+                """)
+            // What is known of each account's allowance, the ordinary ones included.
+            try database.execute(
+                """
+                CREATE TABLE account_usage (
+                    account_id TEXT PRIMARY KEY,
+                    room REAL,
+                    resets_at REAL,
+                    measured_at REAL,
+                    cooling_until REAL,
+                    last_used_at REAL
+                )
+                """)
+            // What a session that starts fresh in place of another is told of
+            // the work so far, kept beside the work it describes.
+            try database.execute(
+                """
+                CREATE TABLE handoff_briefs (
+                    id TEXT PRIMARY KEY,
+                    order_id TEXT NOT NULL,
+                    delegation_id TEXT,
+                    workspace_path TEXT NOT NULL,
+                    from_backend TEXT,
+                    from_account TEXT,
+                    to_backend TEXT NOT NULL,
+                    to_account TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    consumed_at REAL
+                )
+                """)
+            try database.execute("CREATE INDEX handoff_by_order ON handoff_briefs(order_id, created_at)")
+            try database.execute("PRAGMA user_version = 4")
+        }
+    }
+
     // MARK: Settings
 
     var workspacePath: String? {
@@ -162,20 +222,84 @@ final class CourtStore {
             [.text(path)])
     }
 
-    // MARK: Conversations
-
-    func sessionID(forWorkspace path: String) throws -> String? {
-        try database.query("SELECT session_id FROM conversations WHERE workspace_path = ?", [.text(path)])
-            .first?.first?.string
+    func setting(_ key: String) throws -> String? {
+        try database.query("SELECT value FROM settings WHERE key = ?", [.text(key)]).first?.first?.string
     }
 
-    func saveSessionID(_ sessionID: String, forWorkspace path: String, at date: Date) throws {
+    /// Sets a setting, or removes it when `value` is `nil`.
+    func setSetting(_ key: String, _ value: String?) throws {
+        guard let value else {
+            try database.execute("DELETE FROM settings WHERE key = ?", [.text(key)])
+            return
+        }
+        try database.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [.text(key), .text(value)])
+    }
+
+    /// Which tool each persona runs on. `fallback` is the court-wide default
+    /// when the King has not chosen one.
+    func backendChoice(fallback: BackendID) throws -> BackendChoice {
+        var choice = BackendChoice(courtDefault: fallback)
+        for row in try database.query("SELECT key, value FROM settings WHERE key LIKE 'backend.%'") {
+            guard let key = row[0].string, let value = row[1].string else { continue }
+            if key == "backend.default" {
+                choice.courtDefault = BackendID(value)
+            } else if key.hasPrefix("backend.persona."),
+                let persona = PersonaID(rawValue: String(key.dropFirst("backend.persona.".count)))
+            {
+                choice.overrides[persona] = BackendID(value)
+            }
+        }
+        return choice
+    }
+
+    func setCourtBackend(_ backend: BackendID) throws {
+        try setSetting("backend.default", backend.rawValue)
+    }
+
+    func setBackend(_ backend: BackendID?, for persona: PersonaID) throws {
+        try setSetting("backend.persona.\(persona.rawValue)", backend?.rawValue)
+    }
+
+    // MARK: Conversations
+
+    /// MANTRI's conversation in one working folder, and where it was held.
+    struct Conversation: Equatable {
+        var sessionID: String
+        var backend: BackendID
+        /// `nil` only for a conversation saved before accounts existed.
+        var accountID: String?
+    }
+
+    func conversation(forWorkspace path: String) throws -> Conversation? {
+        guard
+            let row = try database.query(
+                "SELECT session_id, backend, account_id FROM conversations WHERE workspace_path = ?", [.text(path)]
+            ).first,
+            let sessionID = row[0].string
+        else { return nil }
+        return Conversation(sessionID: sessionID, backend: BackendID(row[1].string ?? "claude"), accountID: row[2].string)
+    }
+
+    func sessionID(forWorkspace path: String) throws -> String? {
+        try conversation(forWorkspace: path)?.sessionID
+    }
+
+    func saveSessionID(
+        _ sessionID: String, forWorkspace path: String, at date: Date, backend: BackendID = .claude,
+        accountID: String? = nil
+    ) throws {
         try database.execute(
             """
-            INSERT INTO conversations (workspace_path, session_id, updated_at) VALUES (?, ?, ?)
-            ON CONFLICT(workspace_path) DO UPDATE SET session_id = excluded.session_id, updated_at = excluded.updated_at
+            INSERT INTO conversations (workspace_path, session_id, updated_at, backend, account_id) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(workspace_path) DO UPDATE SET session_id = excluded.session_id, updated_at = excluded.updated_at,
+                backend = excluded.backend, account_id = excluded.account_id
             """,
-            [.text(path), .text(sessionID), .real(date.timeIntervalSinceReferenceDate)])
+            [
+                .text(path), .text(sessionID), .real(date.timeIntervalSinceReferenceDate), .text(backend.rawValue),
+                .text(accountID ?? BackendAccount.ordinary(backend).id),
+            ])
     }
 
     func forgetSession(forWorkspace path: String) throws {
@@ -233,6 +357,14 @@ final class CourtStore {
     /// taken up again after a quit.
     func saveSessionID(_ sessionID: String?, forDelegation id: String) throws {
         try database.execute("UPDATE delegations SET session_id = ? WHERE id = ?", [Self.value(sessionID), .text(id)])
+    }
+
+    /// Records the tool and account a task's session runs on, written when
+    /// the session starts so that a task taken up again returns to them.
+    func savePlace(backend: BackendID, accountID: String, forDelegation id: String) throws {
+        try database.execute(
+            "UPDATE delegations SET backend = ?, account_id = ? WHERE id = ?",
+            [.text(backend.rawValue), .text(accountID), .text(id)])
     }
 
     func delegationExists(_ id: String) throws -> Bool {
@@ -314,6 +446,9 @@ final class CourtStore {
         var sessionID: String?
         /// The top of its own copy of the working folder, if it has one.
         var worktreeRoot: String?
+        /// The tool and account its session ran on, once one started.
+        var backend: BackendID? = nil
+        var accountID: String? = nil
     }
 
     /// One order, without what happened under it.
@@ -330,14 +465,17 @@ final class CourtStore {
     func tasksOfRunningOrders() throws -> [TaskRecord] {
         try database.query(
             """
-            SELECT \(Self.delegationColumns), delegations.session_id, delegations.worktree_root
+            SELECT \(Self.delegationColumns), delegations.session_id, delegations.worktree_root,
+                delegations.backend, delegations.account_id
             FROM delegations JOIN orders ON orders.id = delegations.order_id
             WHERE orders.status = 'running'
             ORDER BY delegations.started_at, delegations.rowid
             """
         ).compactMap { row in
             Self.delegation(from: row).map {
-                TaskRecord(delegation: $0, sessionID: row[12].string, worktreeRoot: row[13].string)
+                TaskRecord(
+                    delegation: $0, sessionID: row[12].string, worktreeRoot: row[13].string,
+                    backend: row[14].string.map(BackendID.init(rawValue:)), accountID: row[15].string)
             }
         }
     }
@@ -479,10 +617,156 @@ final class CourtStore {
     /// Removes an order and everything recorded under it.
     func deleteOrder(id: String) throws {
         try database.transaction {
-            for table in ["activity", "delegations", "reports", "inbox", "session_processes"] {
+            for table in ["activity", "delegations", "reports", "inbox", "session_processes", "handoff_briefs"] {
                 try database.execute("DELETE FROM \(table) WHERE order_id = ?", [.text(id)])
             }
             try database.execute("DELETE FROM orders WHERE id = ?", [.text(id)])
+        }
+    }
+
+    /// The orders given in one working folder, oldest first.
+    func orders(inWorkspace path: String) throws -> [Order] {
+        try loadOrders(where: "WHERE workspace_path = ?", [.text(path)])
+    }
+
+    // MARK: Accounts
+
+    /// An account the King added. The ordinary ones are never stored.
+    struct AccountRecord: Equatable, Sendable {
+        var id: String
+        var backend: BackendID
+        var label: String
+        var configPath: String
+        var createdAt: Date
+    }
+
+    func addedAccounts() throws -> [AccountRecord] {
+        try database.query("SELECT id, backend, label, config_path, created_at FROM accounts ORDER BY created_at, rowid")
+            .compactMap { row in
+                guard let id = row[0].string, let backend = row[1].string, let label = row[2].string,
+                    let path = row[3].string, let created = row[4].double
+                else { return nil }
+                return AccountRecord(
+                    id: id, backend: BackendID(backend), label: label, configPath: path,
+                    createdAt: Date(timeIntervalSinceReferenceDate: created))
+            }
+    }
+
+    func save(_ account: AccountRecord) throws {
+        try database.execute(
+            "INSERT INTO accounts (id, backend, label, config_path, created_at) VALUES (?, ?, ?, ?, ?)",
+            [
+                .text(account.id), .text(account.backend.rawValue), .text(account.label), .text(account.configPath),
+                .real(account.createdAt.timeIntervalSinceReferenceDate),
+            ])
+    }
+
+    func removeAccount(id: String) throws {
+        try database.transaction {
+            try database.execute("DELETE FROM accounts WHERE id = ?", [.text(id)])
+            try database.execute("DELETE FROM account_usage WHERE account_id = ?", [.text(id)])
+        }
+    }
+
+    /// What is known of one account's allowance.
+    struct AccountUsage: Equatable, Sendable {
+        var room: Double?
+        var resetsAt: Date?
+        var measuredAt: Date?
+        var coolingUntil: Date?
+        var lastUsedAt: Date?
+    }
+
+    func accountUsage() throws -> [String: AccountUsage] {
+        var usage: [String: AccountUsage] = [:]
+        for row in try database.query(
+            "SELECT account_id, room, resets_at, measured_at, cooling_until, last_used_at FROM account_usage")
+        {
+            guard let id = row[0].string else { continue }
+            func date(_ value: SQLiteValue) -> Date? { value.double.map(Date.init(timeIntervalSinceReferenceDate:)) }
+            usage[id] = AccountUsage(
+                room: row[1].double, resetsAt: date(row[2]), measuredAt: date(row[3]), coolingUntil: date(row[4]),
+                lastUsedAt: date(row[5]))
+        }
+        return usage
+    }
+
+    func save(_ usage: AccountUsage, forAccount id: String) throws {
+        try database.execute(
+            """
+            INSERT INTO account_usage (account_id, room, resets_at, measured_at, cooling_until, last_used_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(account_id) DO UPDATE SET room = excluded.room, resets_at = excluded.resets_at,
+                measured_at = excluded.measured_at, cooling_until = excluded.cooling_until,
+                last_used_at = excluded.last_used_at
+            """,
+            [
+                .text(id), usage.room.map { .real($0) } ?? .null, Self.value(usage.resetsAt), Self.value(usage.measuredAt),
+                Self.value(usage.coolingUntil), Self.value(usage.lastUsedAt),
+            ])
+    }
+
+    // MARK: Handoff briefs
+
+    /// What a session that starts fresh in place of another is told of the
+    /// work so far. See `HandoffBrief`.
+    struct HandoffRecord: Equatable, Sendable {
+        var id: String
+        var orderID: String
+        /// The task it is for. `nil` for MANTRI's conversation in a folder.
+        var delegationID: String?
+        var workspacePath: String
+        var fromBackend: BackendID?
+        var fromAccount: String?
+        var toBackend: BackendID
+        var toAccount: String
+        /// Why the session could not be continued, in a few words.
+        var reason: String
+        var text: String
+        var createdAt: Date
+        /// When a session started with it. `nil` until then.
+        var consumedAt: Date?
+    }
+
+    func save(_ brief: HandoffRecord) throws {
+        try database.execute(
+            """
+            INSERT INTO handoff_briefs (id, order_id, delegation_id, workspace_path, from_backend, from_account, to_backend,
+                to_account, reason, text, created_at, consumed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                .text(brief.id), .text(brief.orderID), Self.value(brief.delegationID), .text(brief.workspacePath),
+                Self.value(brief.fromBackend?.rawValue), Self.value(brief.fromAccount), .text(brief.toBackend.rawValue),
+                .text(brief.toAccount), .text(brief.reason), .text(brief.text),
+                .real(brief.createdAt.timeIntervalSinceReferenceDate), Self.value(brief.consumedAt),
+            ])
+    }
+
+    func markHandoffConsumed(id: String, at date: Date) throws {
+        try database.execute(
+            "UPDATE handoff_briefs SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL",
+            [.real(date.timeIntervalSinceReferenceDate), .text(id)])
+    }
+
+    /// Every brief written under one order, oldest first.
+    func handoffBriefs(orderID: String) throws -> [HandoffRecord] {
+        try database.query(
+            """
+            SELECT id, order_id, delegation_id, workspace_path, from_backend, from_account, to_backend, to_account, reason,
+                text, created_at, consumed_at
+            FROM handoff_briefs WHERE order_id = ? ORDER BY created_at, rowid
+            """, [.text(orderID)]
+        ).compactMap { row in
+            guard let id = row[0].string, let orderID = row[1].string, let workspace = row[3].string,
+                let to = row[6].string, let toAccount = row[7].string, let reason = row[8].string, let text = row[9].string,
+                let created = row[10].double
+            else { return nil }
+            return HandoffRecord(
+                id: id, orderID: orderID, delegationID: row[2].string, workspacePath: workspace,
+                fromBackend: row[4].string.map(BackendID.init(rawValue:)), fromAccount: row[5].string, toBackend: BackendID(to),
+                toAccount: toAccount, reason: reason, text: text, createdAt: Date(timeIntervalSinceReferenceDate: created),
+                consumedAt: row[11].double.map(Date.init(timeIntervalSinceReferenceDate:)))
         }
     }
 

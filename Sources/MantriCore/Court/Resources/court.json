@@ -1,15 +1,15 @@
 {
-  "version": 2,
+  "version": 3,
   "personas": [
     {
       "id": "mantri",
       "name": "MANTRI",
       "title": "Chief minister",
       "kind": "orchestrator",
-      "model": "claude-opus-5-5",
+      "tier": "strong",
       "promptFile": "mantri.md",
       "summary": "MANTRI, chief minister. Hears every order from the King and delegates to the court.",
-      "tools": [],
+      "abilities": [],
       "courtTools": ["delegate", "court_status", "steer"]
     },
     {
@@ -17,10 +17,10 @@
       "name": "ACHARYA",
       "title": "Teacher and strategist",
       "kind": "agent",
-      "model": "claude-opus-5-5",
+      "tier": "strong",
       "promptFile": "acharya.md",
       "summary": "ACHARYA, teacher and strategist. Research, analysis, plans, and review of finished work. Read-only: cannot change files or run commands.",
-      "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"],
+      "abilities": ["read", "search", "web"],
       "courtTools": ["report"]
     },
     {
@@ -28,10 +28,10 @@
       "name": "SENAPATI",
       "title": "Commander",
       "kind": "agent",
-      "model": "claude-sonnet-5-5",
+      "tier": "fast",
       "promptFile": "senapati.md",
       "summary": "SENAPATI, commander. Carries out the work: edits files, runs commands, builds. Works only inside the King's working folder.",
-      "tools": ["Read", "Glob", "Grep", "Edit", "Write", "Bash"],
+      "abilities": ["read", "search", "edit", "shell"],
       "courtTools": ["report"],
       "worksInOwnCopy": true
     },

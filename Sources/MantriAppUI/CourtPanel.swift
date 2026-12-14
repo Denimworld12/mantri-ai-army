@@ -15,13 +15,15 @@ struct CourtPanel: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(state.court) { persona in
-                        PersonaRow(info: persona, state: state.personas[persona.id])
+                        PersonaRow(
+                            info: persona, state: state.personas[persona.id],
+                            tool: persona.kind == .service ? nil : state.toolName(for: persona.id))
                         Divider().padding(.leading, 16)
                     }
                 }
             }
             Divider()
-            ClaudeFooter(readiness: state.claude)
+            ClaudeFooter(readiness: state.readiness)
         }
         .background(.background.secondary)
         .accessibilityIdentifier("courtPanel")
@@ -31,6 +33,8 @@ struct CourtPanel: View {
 struct PersonaRow: View {
     var info: PersonaInfo
     var state: PersonaState?
+    /// The tool the persona's sessions run on. `nil` for services.
+    var tool: String? = nil
 
     private var status: PersonaStatus { state?.status ?? .idle }
 
@@ -42,7 +46,7 @@ struct PersonaRow: View {
                 Spacer()
                 StatusBadge(text: status.label, tint: status.tint, isActive: status != .idle)
             }
-            Text(info.title)
+            Text(tool.map { "\(info.title) · on \($0)" } ?? info.title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if let state, !state.detail.isEmpty {
@@ -69,7 +73,7 @@ struct PersonaRow: View {
 }
 
 struct ClaudeFooter: View {
-    var readiness: ClaudeReadiness
+    var readiness: BackendReadiness
 
     var body: some View {
         if case .ready(let version, _) = readiness {

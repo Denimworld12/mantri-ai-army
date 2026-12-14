@@ -15,7 +15,7 @@ import Testing
         CourtSnapshot(
             court: [PersonaInfo(id: .mantri, name: "MANTRI", title: "Chief minister", kind: .orchestrator)],
             personas: [PersonaState(persona: .mantri, status: .idle, detail: "", since: at)],
-            claude: .ready(version: "1", path: "/c"), workspacePath: "/work", orders: orders,
+            readiness: .ready(version: "1", path: "/c"), workspacePath: "/work", orders: orders,
             runningOrderIDs: running, stalls: [])
     }
 
@@ -113,7 +113,7 @@ import Testing
 
         state.apply(.workspaceChanged(path: nil))
         #expect(state.orderBlocker == "Choose a working folder first.")
-        state.apply(.claudeChanged(.notInstalled))
+        state.apply(.readinessChanged(.notInstalled))
         #expect(state.orderBlocker == "Claude Code is not ready.")
     }
 

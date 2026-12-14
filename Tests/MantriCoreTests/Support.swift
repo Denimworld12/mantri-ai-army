@@ -71,15 +71,28 @@ final class FakeSession: @unchecked Sendable {
 /// persona plays the next one. A script that does not finish with `.ended`
 /// leaves its session open until it is stopped or more is pushed into it.
 final class FakeBackend: SessionBackend, @unchecked Sendable {
+    let id: BackendID
+    let displayName: String
+    let abilities: BackendAbilities
+
+    /// A stand-in for Claude Code unless told otherwise.
+    init(id: BackendID = .claude, displayName: String? = nil, abilities: BackendAbilities = ClaudeCLIBackend.claudeAbilities) {
+        self.id = id
+        self.displayName = displayName ?? (id == .claude ? "Claude Code" : "Fake \(id.rawValue)")
+        self.abilities = abilities
+    }
+
     private let lock = NSLock()
-    private var _readiness: ClaudeReadiness = .ready(version: "test", path: "/fake/claude")
+    private var _readiness: BackendReadiness = .ready(version: "test", path: "/fake/claude")
+    private var _accountReadiness: [String: BackendReadiness] = [:]
+    private var _rooms: [String: AccountRoom] = [:]
     private var _sessions: [FakeSession] = []
     private var _scripts: [PersonaID: [[SessionEvent]]] = [:]
     private var _stopDelay: TimeInterval? = 0
     private var _refuses: Set<PersonaID> = []
     private var _onRun: (@Sendable (SessionRequest) -> Void)?
 
-    var readiness: ClaudeReadiness {
+    var readiness: BackendReadiness {
         get { lock.withLock { _readiness } }
         set { lock.withLock { _readiness = newValue } }
     }
@@ -114,7 +127,31 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
         lock.withLock { _scripts[persona, default: []].append(events) }
     }
 
-    func checkReadiness() async -> ClaudeReadiness { readiness }
+    /// The readiness of one account; others are as `readiness` says.
+    func setReadiness(_ readiness: BackendReadiness?, of accountID: String) {
+        lock.withLock { _accountReadiness[accountID] = readiness }
+    }
+
+    /// The room `measureRoom` reports for one account.
+    func setRoom(_ room: AccountRoom?, of accountID: String) {
+        lock.withLock { _rooms[accountID] = room }
+    }
+
+    func checkReadiness(account: BackendAccount) async -> BackendReadiness {
+        lock.withLock { _accountReadiness[account.id] ?? _readiness }
+    }
+
+    func measureRoom(account: BackendAccount) async -> AccountRoom? {
+        lock.withLock { _rooms[account.id] }
+    }
+
+    func offeredToolNames(for persona: CourtDefinition.Persona) -> Set<String> {
+        ClaudeCLIBackend.offeredToolNames(for: persona)
+    }
+
+    func courtToolNames(for persona: CourtDefinition.Persona) -> Set<String> {
+        Set(persona.courtTools.map(\.sessionName))
+    }
 
     struct Refused: Error, CustomStringConvertible {
         var description: String { "the fake backend refuses this persona" }
@@ -213,6 +250,17 @@ enum TestSupport {
             backend: backend, notifier: notifier, stallAfter: stallAfter,
             worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, git: git,
             shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays)
+    }
+
+    /// A core over several backends, with its records and its tasks' folders in `folder`.
+    static func core(
+        in folder: URL, registry: BackendRegistry, backendOverride: BackendID? = nil, shutdownTimeout: TimeInterval = 10,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) throws -> CourtCore {
+        try CourtCore(
+            court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")), registry: registry,
+            backendOverride: backendOverride, notifier: nil, stallAfter: 60, worktreesFolder: folder.appendingPathComponent("worktrees"),
+            shutdownTimeout: shutdownTimeout, turnRetryDelays: [], now: now)
     }
 
     /// Waits until `condition` holds.
@@ -351,7 +399,19 @@ final class ProcessBackend: SessionBackend, @unchecked Sendable {
         self.script = script
     }
 
-    func checkReadiness() async -> ClaudeReadiness { .ready(version: "test", path: "/bin/sh") }
+    let id = BackendID.claude
+    let displayName = "Claude Code"
+    let abilities = ClaudeCLIBackend.claudeAbilities
+
+    func checkReadiness(account: BackendAccount) async -> BackendReadiness { .ready(version: "test", path: "/bin/sh") }
+
+    func offeredToolNames(for persona: CourtDefinition.Persona) -> Set<String> {
+        ClaudeCLIBackend.offeredToolNames(for: persona)
+    }
+
+    func courtToolNames(for persona: CourtDefinition.Persona) -> Set<String> {
+        Set(persona.courtTools.map(\.sessionName))
+    }
 
     func run(_ request: SessionRequest) throws -> SessionRun {
         let process = try LineProcess(

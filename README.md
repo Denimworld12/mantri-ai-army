@@ -60,12 +60,13 @@ Every order, task, line of activity and report is saved to SQLite as it happens 
 
 ### Not in M2
 
-Other model providers, an API-key backend, phone apps, voice, schedules, outside integrations, model routing, auto-update, App Store distribution.
+Tools other than Claude Code and Codex (GitHub Copilot is planned next), an API-key backend, phone apps, voice, schedules, outside integrations, model routing, auto-update, App Store distribution.
 
 ## Requirements
 
 - macOS 15 or later, Xcode 16 or later (Swift 6).
 - [Claude Code](https://code.claude.com/docs) installed and signed in. The app drives your own `claude` program and never sees or stores your sign-in. On first run it checks for this and tells you what to do if it is missing.
+- Optional: [Codex](https://developers.openai.com/codex) 0.166 or later, installed and signed in, to run some or all personas on Codex instead. See [Choosing a tool per persona](#choosing-a-tool-per-persona).
 - Optional: [Context Mode](https://github.com/mksglu/context-mode) 2.2 or later, with Node 24.15 or later. If it is installed, ACHARYA's and SENAPATI's sessions use it to spend less of their context on long tool output. See [Context Mode](#context-mode).
 
 ## Build and run
@@ -107,12 +108,15 @@ Set `MANTRI_ACCEPTANCE_DIR` to keep the working folders, records, window picture
 
 ### From a terminal
 
-`mantri-court` is the same core with no window, useful for a quick check from a terminal. Only `order` carries work out, and it also takes up anything the app left unfinished. If that unfinished work belongs to a different working folder, the folder cannot change and the new order is refused. `check`, `show` and `folder` only look: they start no session and leave every order as it is. Only one process at a time may carry out work on the same records: while the app is open, `order` refuses to start with a plain message (and a second copy of the app will not open its court), so close the other one first. `show` works alongside it.
+`mantri-court` is the same core with no window, useful for a quick check from a terminal. Only `order` carries work out, and it also takes up anything the app left unfinished. If that unfinished work belongs to a different working folder, the folder cannot change and the new order is refused. `check`, `backends`, `show` and `folder` only look: they start no session and leave every order as it is. `use` and `account` change which tool each persona runs on and which accounts there are; make those changes while the app is closed, since it reads them when it opens. Only one process at a time may carry out work on the same records: while the app is open, `order` refuses to start with a plain message (and a second copy of the app will not open its court), so close the other one first. `show` works alongside it.
 
 ```sh
 swift run mantri-court check
 swift run mantri-court order --workspace /path/to/folder "Have Acharya explain what is in this folder"
 swift run mantri-court show
+swift run mantri-court backends
+swift run mantri-court use senapati codex
+swift run mantri-court account add codex Work ~/.codex-work
 ```
 
 ## How it is put together
@@ -125,18 +129,19 @@ CourtContract  the Codable shapes that cross the seam (versioned)
    |
 MantriCore     Foundation + SQLite only, no UI imports
    |- Court        the personas, as text files (Court/Resources), and the court's tools
-   |- Sessions     one protocol; the claude CLI backend; the bridge that carries the court's tools
+   |- Sessions     one protocol; the claude CLI and codex app-server backends; the bridge that carries the court's tools
+   |- Backends     which tool and account each session runs on; handoff briefs
    |- Supervisor   every running session, stall detection (SARATHI)
    |- Dispatch     reports to notifications (DOOT)
    |- Store        SQLite: orders, tasks, activity, reports, conversations, the inbox
    `- Workspace    the working folder, and the git worktree of each task
    |
-claude CLI (your own install and sign-in)
+claude CLI / codex app-server (your own installs and sign-ins)
 ```
 
 The window cannot reach a model, a session or the database: the `MantriAppUI` target does not depend on `MantriCore`, so the compiler enforces it. A phone or Windows client later is another client of the same seam.
 
-Personas are words, not code. To change what a persona is told or which tools it has, edit `Sources/MantriCore/Court/Resources/court.json` and the prompt file beside it.
+Personas are words, not code. To change what a persona is told or what it may do, edit `Sources/MantriCore/Court/Resources/court.json` and the prompt file beside it. A persona's `abilities` come from a fixed list (`read`, `search`, `edit`, `shell`, `web`), and each tool turns them into its own tools; its `tier` (`strong` or `fast`) picks the model, with an exact model per tool in `models` if wanted.
 
 ### How an order runs
 
@@ -200,6 +205,16 @@ Things to know:
 - It keeps what it stores in `~/.context-mode`, one database per project: the long outputs, and the messages each task was given. Tasks in the same folder can search each other's stored output.
 - The wiring was checked against Context Mode 2.2.18. Versions before 2.2 and from 3.0 on are not used.
 
+### Choosing a tool per persona
+
+Each persona can run on Claude Code or on Codex. **Tools and Accounts…** in the window, or `mantri-court backends` and `mantri-court use`, set a court-wide default and an override for any persona. A Codex session is one `codex app-server` process, given the persona's prompt and the court's tools when its conversation opens, steered with `turn/steer`, stopped with `turn/interrupt`, and continued later with `thread/resume`.
+
+- Codex runs with an app-owned `CODEX_HOME` (in the records folder) whose `auth.json` links to your own Codex sign-in, so a refreshed sign-in is shared. Your Codex settings, project instructions, plugins, memories and skills are not loaded.
+- A persona that only reads runs in Codex's `read-only` sandbox; SENAPATI runs in `workspace-write` with no network and no extra writable folders. Nothing is ever approved. The sandbox Codex reports when the conversation opens is checked, and a session outside its limits is stopped.
+- A persona that changes files is never put on a tool with no sandbox. A tool that only declares one is allowed with a warning shown once.
+- You can add more accounts per tool, each its own configuration folder that you sign in to once (`CLAUDE_CONFIG_DIR` for Claude Code, `CODEX_HOME` for Codex). A new session goes to the signed-in account with the most room left, as the tool last reported it; with no report, to the one used least recently. An account at its limit is rested until its window resets. A task stays on its account while that account can be used, so taking it up again continues its conversation.
+- When a session cannot continue its conversation (the persona moved to another tool, its account can no longer be used, or the conversation is gone), it starts afresh with a handoff brief built from the court's records: the goal, the decisions made, where things stand, and what is left. Briefs are kept in the records.
+
 ### Developer settings
 
 Environment variables read at launch, all optional:
@@ -212,6 +227,9 @@ Environment variables read at launch, all optional:
 | `MANTRI_CLAUDE_PATH` | Use this exact `claude`. | |
 | `MANTRI_MODEL` | Run every persona on one model. | |
 | `MANTRI_CONTEXT_MODE` | `off` to run without Context Mode. | |
+| `MANTRI_CODEX_PATH` | Use this exact `codex`. | |
+| `MANTRI_CODEX_MODEL` | Run every persona that is on Codex on one model. | |
+| `MANTRI_BACKEND` | Run every persona on one tool (`claude` or `codex`), whatever was chosen in the window. | |
 
 ## Not decided yet
 

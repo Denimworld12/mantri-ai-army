@@ -209,12 +209,12 @@ private enum ContextModeFixture {
     @Test func onlyTheSearchToolCountsAsOneAPersonaMayBeOffered() throws {
         let court = try TestSupport.court()
         for member in court.agents {
-            #expect(member.offeredToolNames.contains(ContextMode.searchTool))
+            #expect(ClaudeCLIBackend.offeredToolNames(for: member).contains(ContextMode.searchTool))
             for other in ["ctx_execute", "ctx_batch", "ctx_index", "ctx_resume", "ctx_purge", "ctx_upgrade"] {
-                #expect(!member.offeredToolNames.contains("mcp__\(ContextMode.server)__\(other)"))
+                #expect(!ClaudeCLIBackend.offeredToolNames(for: member).contains("mcp__\(ContextMode.server)__\(other)"))
             }
         }
-        #expect(!court.orchestrator.offeredToolNames.contains(ContextMode.searchTool))
+        #expect(!ClaudeCLIBackend.offeredToolNames(for: court.orchestrator).contains(ContextMode.searchTool))
         #expect(!ContextMode.applies(to: court.orchestrator))
     }
 
