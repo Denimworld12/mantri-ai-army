@@ -55,7 +55,7 @@ Every order, task, line of activity and report is saved to SQLite as it happens 
 - Only what git would commit is brought in. Files your `.gitignore` leaves out (build output, say) stay in the task's worktree and go when it is removed; the report names them.
 - If your working folder sits inside a larger repository that ignores it, the folder becomes a repository of its own.
 - The worktree of a stopped, failed or unmerged task is kept (under the app's data folder, in `worktrees/`) and is not cleaned up for you.
-- Taking work up again after a quit covers a normal quit. If the app is killed or crashes, sessions it had started may be left running.
+- If the app is killed or crashes, the sessions it had started keep running, with the commands they started, until the app is opened again. At the next launch it ends them before taking their work up again.
 - MANTRI hears one thing at a time. A second order waits for MANTRI's current turn to end, though the tasks already given out keep working meanwhile.
 
 ### Not in M2
@@ -206,6 +206,7 @@ Environment variables read at launch, all optional:
 |---|---|---|
 | `MANTRI_DATA_DIR` | Where the records and the task worktrees are kept. | `~/Library/Application Support/MANTRI AI Army` |
 | `MANTRI_STALL_SECONDS` | How long a session may be silent before SARATHI flags it. | 120 |
+| `MANTRI_TOOL_STALL_SECONDS` | How long a session may be silent while a command it started, such as a build or a test run, is still running. | 1800 |
 | `MANTRI_CLAUDE_PATH` | Use this exact `claude`. | |
 | `MANTRI_MODEL` | Run every persona on one model. | |
 | `MANTRI_CONTEXT_MODE` | `off` to run without Context Mode. | |

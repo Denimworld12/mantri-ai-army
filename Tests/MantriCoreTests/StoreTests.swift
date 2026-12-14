@@ -208,18 +208,20 @@ import Testing
 
 @Suite struct SupervisorTests {
     private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
+    /// A moment `seconds` in, on a Mac that has not slept: both clocks agree.
+    private func at(_ seconds: TimeInterval) -> Supervisor.Moment { Supervisor.Moment(date: date(seconds), awake: seconds) }
 
     /// `#expect` cannot call a mutating method, so each step is taken first and checked after.
     private func check(_ supervisor: inout Supervisor, at seconds: TimeInterval) -> [StallFlag] {
-        supervisor.check(at: date(seconds))
+        supervisor.check(at: at(seconds))
     }
 
     private func noteEvent(_ supervisor: inout Supervisor, _ key: String, at seconds: TimeInterval) -> Bool {
-        supervisor.noteEvent(key: key, at: date(seconds))
+        supervisor.noteEvent(key: key, at: at(seconds))
     }
 
     private func watch(_ supervisor: inout Supervisor, task: String, at seconds: TimeInterval) {
-        supervisor.begin(key: task, orderID: "o1", delegationID: task, persona: .senapati, at: date(seconds))
+        supervisor.begin(key: task, orderID: "o1", delegationID: task, persona: .senapati, at: at(seconds))
     }
 
     @Test func aQuietSessionIsFlaggedOnceAfterTheLimit() {
@@ -256,7 +258,7 @@ import Testing
 
     @Test func everySessionIsWatchedOnItsOwnClock() {
         var supervisor = Supervisor(stallAfter: 60)
-        supervisor.begin(key: Supervisor.orchestratorKey, orderID: "o1", delegationID: nil, persona: .mantri, at: date(0))
+        supervisor.begin(key: Supervisor.orchestratorKey, orderID: "o1", delegationID: nil, persona: .mantri, at: at(0))
         watch(&supervisor, task: "t1", at: 10)
         watch(&supervisor, task: "t2", at: 20)
         #expect(supervisor.sessions.map(\.delegationID) == [nil, "t1", "t2"])
@@ -280,6 +282,73 @@ import Testing
         let wasHealthy = !supervisor.end(key: "t2")
         #expect(wasHealthy)
         #expect(supervisor.flags.isEmpty)
+    }
+
+    @Test func aSessionRunningALongCommandIsHeldToTheLongerLimit() {
+        var supervisor = Supervisor(stallAfter: 60, toolStallAfter: 600)
+        watch(&supervisor, task: "t1", at: 0)
+        // SENAPATI starts `swift build`. The stream says nothing more until it returns.
+        _ = noteEvent(&supervisor, "t1", at: 10)
+        supervisor.toolStarted(key: "t1", callID: "build")
+        #expect(supervisor.session("t1")?.isRunningATool == true)
+        let wellPastTheShortLimit = check(&supervisor, at: 300)
+        #expect(wellPastTheShortLimit.isEmpty)
+        let justInsideTheLongLimit = check(&supervisor, at: 609)
+        #expect(justInsideTheLongLimit.isEmpty)
+
+        // The build returns: the ordinary limit applies again, from the return.
+        _ = noteEvent(&supervisor, "t1", at: 609)
+        supervisor.toolReturned(key: "t1", callID: "build")
+        #expect(supervisor.session("t1")?.isRunningATool == false)
+        let soonAfter = check(&supervisor, at: 660)
+        #expect(soonAfter.isEmpty)
+        let quietAfterwards = check(&supervisor, at: 670)
+        #expect(quietAfterwards.map(\.quietSeconds) == [61])
+    }
+
+    @Test func aCommandThatNeverReturnsIsStillFlaggedOnceItsOwnLimitIsUp() {
+        var supervisor = Supervisor(stallAfter: 60, toolStallAfter: 600)
+        watch(&supervisor, task: "t1", at: 0)
+        supervisor.toolStarted(key: "t1", callID: "a")
+        supervisor.toolStarted(key: "t1", callID: "b")
+        // One of two calls running at once returns; the other still holds the longer limit.
+        supervisor.toolReturned(key: "t1", callID: "a")
+        let held = check(&supervisor, at: 599)
+        #expect(held.isEmpty)
+        let flagged = check(&supervisor, at: 601)
+        #expect(flagged == [StallFlag(orderID: "o1", delegationID: "t1", persona: .senapati, quietSeconds: 601, flaggedAt: date(601))])
+    }
+
+    @Test func aSessionWithNoCommandRunningIsFlaggedAtTheOrdinaryLimit() {
+        var supervisor = Supervisor(stallAfter: 60, toolStallAfter: 600)
+        watch(&supervisor, task: "t1", at: 0)
+        supervisor.toolStarted(key: "t1", callID: "read")
+        supervisor.toolReturned(key: "t1", callID: "read")
+        // A call that returned no longer counts, and one for another session never did.
+        supervisor.toolStarted(key: "other", callID: "build")
+        let flagged = check(&supervisor, at: 61)
+        #expect(flagged.map(\.delegationID) == ["t1"])
+    }
+
+    @Test func timeTheMacSpentAsleepIsNotCountedAsSilence() {
+        var supervisor = Supervisor(stallAfter: 60)
+        watch(&supervisor, task: "t1", at: 0)
+        supervisor.begin(key: "t2", orderID: "o1", delegationID: "t2", persona: .acharya, at: at(0))
+        // The lid closes 30 seconds in and opens eight hours later: the
+        // wall clock has moved on, the awake clock has not.
+        let awoken = Supervisor.Moment(date: date(30 + 8 * 3600), awake: 31)
+        let afterWaking = supervisor.check(at: awoken)
+        #expect(afterWaking.isEmpty)
+        // Silence after waking still counts.
+        let later = supervisor.check(at: Supervisor.Moment(date: date(30 + 8 * 3600 + 40), awake: 71))
+        #expect(later.count == 2)
+        #expect(later.allSatisfy { $0.quietSeconds == 71 && $0.flaggedAt == date(30 + 8 * 3600 + 40) })
+    }
+
+    @Test func theToolLimitIsNeverShorterThanTheOrdinaryOne() {
+        #expect(Supervisor(stallAfter: 120).toolStallAfter == 1800)
+        #expect(Supervisor(stallAfter: 2).toolStallAfter == 30)
+        #expect(Supervisor(stallAfter: 60, toolStallAfter: 10).toolStallAfter == 60)
     }
 
     @Test func nothingIsFlaggedWhenNothingRuns() {

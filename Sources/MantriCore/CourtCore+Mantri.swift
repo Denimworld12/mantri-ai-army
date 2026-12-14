@@ -46,7 +46,7 @@ extension CourtCore {
         let started = MantriTurn(orderID: order.id, items: items, run: run, resumed: sessionID != nil)
         turn = started
         supervisor.begin(
-            key: Supervisor.orchestratorKey, orderID: order.id, delegationID: nil, persona: .mantri, at: now())
+            key: Supervisor.orchestratorKey, orderID: order.id, delegationID: nil, persona: .mantri, at: moment())
         let hearsResults = items.contains { $0.delegationID != nil }
         set(.mantri, .working, hearsResults ? "Reading what the court handed back" : "Considering the order")
         refreshCourt()
@@ -62,7 +62,7 @@ extension CourtCore {
     private func handleTurn(_ event: SessionEvent, token: UUID) async {
         guard var current = turn, current.token == token else { return }
         let orderID = current.orderID
-        noteSignOfLife(key: Supervisor.orchestratorKey, persona: .mantri, orderID: orderID, delegationID: nil)
+        observe(event, key: Supervisor.orchestratorKey, session: token, persona: .mantri, orderID: orderID, delegationID: nil)
 
         switch event {
         case .started(let sessionID, let tools, let sandboxed):
@@ -121,7 +121,8 @@ extension CourtCore {
             await finishTurn(exitCode: exitCode, errorOutput: errorOutput)
             return
 
-        case .said(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat, .inputAcknowledged:
+        case .said(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat, .inputAcknowledged,
+            .toolStarted, .toolReturned, .launched:
             break
         }
         turn = current

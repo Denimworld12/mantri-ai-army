@@ -122,6 +122,7 @@ struct ClaudeCLIBackend: SessionBackend {
                 return
             }
             io.attach(process)
+            continuation.yield(.launched(processID: process.processIdentifier, startTime: process.startTime))
 
             var parser = ClaudeStreamParser()
             for await item in process.output {

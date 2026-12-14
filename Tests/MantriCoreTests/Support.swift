@@ -77,6 +77,7 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     private var _scripts: [PersonaID: [[SessionEvent]]] = [:]
     private var _stopDelay: TimeInterval? = 0
     private var _refuses: Set<PersonaID> = []
+    private var _onRun: (@Sendable (SessionRequest) -> Void)?
 
     var readiness: ClaudeReadiness {
         get { lock.withLock { _readiness } }
@@ -102,6 +103,12 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
         set { lock.withLock { _refuses = newValue } }
     }
 
+    /// Called with each request, before its session starts.
+    var onRun: (@Sendable (SessionRequest) -> Void)? {
+        get { lock.withLock { _onRun } }
+        set { lock.withLock { _onRun = newValue } }
+    }
+
     /// Queues the events for the next session started as `persona`.
     func script(_ persona: PersonaID, _ events: [SessionEvent]) {
         lock.withLock { _scripts[persona, default: []].append(events) }
@@ -116,6 +123,7 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     func run(_ request: SessionRequest) throws -> SessionRun {
         let persona = request.persona.info.id
         if refuses.contains(persona) { throw Refused() }
+        onRun?(request)
         let (stream, continuation) = AsyncStream<SessionEvent>.makeStream(bufferingPolicy: .unbounded)
         let session = FakeSession(request: request, continuation: continuation)
         let events = lock.withLock { () -> [SessionEvent] in
@@ -157,6 +165,14 @@ final class FakeNotifier: NotificationPosting, @unchecked Sendable {
 }
 
 struct TimedOut: Error {}
+
+/// A value set from any thread and read in a test.
+final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: Bool?
+    var value: Bool? { lock.withLock { _value } }
+    func set(_ value: Bool) { lock.withLock { _value = value } }
+}
 
 enum TestSupport {
     /// How long a test waits for an event or condition before it gives up
@@ -305,7 +321,15 @@ final class ProcessBackend: SessionBackend, @unchecked Sendable {
     private let script: String
     private let lock = NSLock()
     private var _pid: Int32?
+    private var _abandoned = false
     var pid: Int32? { lock.withLock { _pid } }
+    private var abandoned: Bool { lock.withLock { _abandoned } }
+
+    /// Stands in for the app being killed: the process runs on, and nothing
+    /// it does reaches the court any more.
+    func abandon() {
+        lock.withLock { _abandoned = true }
+    }
 
     /// `script` is run by /bin/sh. Its first line of output marks the session as started.
     init(script: String) {
@@ -320,8 +344,10 @@ final class ProcessBackend: SessionBackend, @unchecked Sendable {
             workingDirectory: request.folder, input: nil)
         lock.withLock { _pid = process.processIdentifier }
         let (events, continuation) = AsyncStream<SessionEvent>.makeStream(bufferingPolicy: .unbounded)
+        continuation.yield(.launched(processID: process.processIdentifier, startTime: process.startTime))
         Task {
             for await item in process.output {
+                guard !abandoned else { continue }
                 switch item {
                 case .line: continuation.yield(.started(sessionID: "process", tools: [], sandboxed: true))
                 case .exit(let code, let errorOutput): continuation.yield(.ended(exitCode: code, errorOutput: errorOutput))
@@ -329,7 +355,9 @@ final class ProcessBackend: SessionBackend, @unchecked Sendable {
             }
             continuation.finish()
         }
-        return SessionRun(events: events, stop: { process.stop() }, send: { _ in false }, answer: { _, _, _ in })
+        return SessionRun(
+            events: events, stop: { [weak self] in if self?.abandoned != true { process.stop() } }, send: { _ in false },
+            answer: { _, _, _ in })
     }
 }
 

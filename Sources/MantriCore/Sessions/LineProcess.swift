@@ -2,6 +2,9 @@ import Foundation
 
 /// Runs a program and hands back its standard output one line at a time.
 ///
+/// The program is started in a process group of its own, so that stopping
+/// it also stops every command it started: a build, a test run, a server.
+///
 /// The stream always ends with exactly one `.exit`, whether the program
 /// finished, failed, or was stopped.
 final class LineProcess: @unchecked Sendable {
@@ -16,7 +19,12 @@ final class LineProcess: @unchecked Sendable {
     static let drainGrace: TimeInterval = 2
     private static let errorOutputLimit = 16_000
 
-    private let process = Process()
+    /// The program's process id. It also names the program's process group.
+    let processIdentifier: pid_t
+    /// When the program started, as the system records it. With the
+    /// process id, this tells the program apart from a later process that
+    /// is given the same id.
+    let startTime: TimeInterval
     private let lock = NSLock()
     private var buffer = Data()
     private var errorOutput = Data()
@@ -24,6 +32,7 @@ final class LineProcess: @unchecked Sendable {
     private var errorClosed = false
     private var exitCode: Int32?
     private var finished = false
+    private var stopRequested = false
     private let continuation: AsyncStream<Output>.Continuation
     let output: AsyncStream<Output>
 
@@ -43,16 +52,28 @@ final class LineProcess: @unchecked Sendable {
     ) throws {
         (output, continuation) = AsyncStream<Output>.makeStream(bufferingPolicy: .unbounded)
 
-        process.executableURL = executable
-        process.arguments = arguments
-        process.environment = environment
-        if let workingDirectory { process.currentDirectoryURL = workingDirectory }
-        process.standardOutput = stdout
-        process.standardError = stderr
-        process.standardInput = stdin
         // A program that has gone away must fail the write, not kill this
         // process with SIGPIPE.
         _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+
+        do {
+            processIdentifier = try Self.spawn(
+                executable: executable, arguments: arguments, environment: environment,
+                workingDirectory: workingDirectory,
+                standardIO: (
+                    stdin.fileHandleForReading.fileDescriptor, stdout.fileHandleForWriting.fileDescriptor,
+                    stderr.fileHandleForWriting.fileDescriptor
+                ))
+        } catch {
+            continuation.finish()
+            throw error
+        }
+        startTime = ProcessTree.startTime(of: processIdentifier) ?? Date().timeIntervalSince1970
+        // The program has its own copies now. Holding these would keep
+        // its output open after it exits.
+        try? stdin.fileHandleForReading.close()
+        try? stdout.fileHandleForWriting.close()
+        try? stderr.fileHandleForWriting.close()
 
         stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
             self?.receive(handle.availableData)
@@ -60,21 +81,70 @@ final class LineProcess: @unchecked Sendable {
         stderr.fileHandleForReading.readabilityHandler = { [weak self] handle in
             self?.receiveError(handle.availableData, from: handle)
         }
-        process.terminationHandler = { [weak self] process in
-            self?.exited(code: process.terminationStatus)
+        // Waits for the exit on a thread of its own, holding on to the
+        // process so that the exit is always collected.
+        let pid = processIdentifier
+        let waiter = Thread { [self] in
+            var status: Int32 = 0
+            while waitpid(pid, &status, 0) == -1, errno == EINTR {}
+            self.exited(code: Self.exitCode(fromWaitStatus: status))
         }
-
-        do {
-            try process.run()
-        } catch {
-            stdout.fileHandleForReading.readabilityHandler = nil
-            stderr.fileHandleForReading.readabilityHandler = nil
-            continuation.finish()
-            throw error
-        }
+        waiter.name = "mantri.line-process.wait"
+        waiter.start()
 
         if let input { write(input) }
         if !keepInputOpen { closeInput() }
+    }
+
+    /// Starts the program as the leader of a new process group, with only
+    /// the three standard streams open.
+    private static func spawn(
+        executable: URL, arguments: [String], environment: [String: String], workingDirectory: URL?,
+        standardIO: (Int32, Int32, Int32)
+    ) throws -> pid_t {
+        var attributes = posix_spawnattr_t(bitPattern: 0)
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        var noSignals = sigset_t()
+        var allSignals = sigset_t()
+        sigemptyset(&noSignals)
+        sigfillset(&allSignals)
+        posix_spawnattr_setsigmask(&attributes, &noSignals)
+        posix_spawnattr_setsigdefault(&attributes, &allSignals)
+        posix_spawnattr_setpgroup(&attributes, 0)
+        posix_spawnattr_setflags(
+            &attributes,
+            Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT))
+
+        var actions = posix_spawn_file_actions_t(bitPattern: 0)
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_adddup2(&actions, standardIO.0, STDIN_FILENO)
+        posix_spawn_file_actions_adddup2(&actions, standardIO.1, STDOUT_FILENO)
+        posix_spawn_file_actions_adddup2(&actions, standardIO.2, STDERR_FILENO)
+        if let workingDirectory {
+            posix_spawn_file_actions_addchdir_np(&actions, workingDirectory.path)
+        }
+
+        let argv = ([executable.path] + arguments).map { strdup($0) } + [nil]
+        let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer {
+            argv.forEach { free($0) }
+            envp.forEach { free($0) }
+        }
+        var pid: pid_t = 0
+        let result = posix_spawn(&pid, executable.path, &actions, &attributes, argv, envp)
+        guard result == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: result) ?? .EINVAL)
+        }
+        return pid
+    }
+
+    /// The exit code, or the number of the signal that ended the program,
+    /// as `Process.terminationStatus` gives them.
+    private static func exitCode(fromWaitStatus status: Int32) -> Int32 {
+        let signal = status & 0x7f
+        return signal == 0 ? (status >> 8) & 0xff : signal
     }
 
     /// Queues `data` for the program's standard input. Returns `false` if
@@ -104,17 +174,30 @@ final class LineProcess: @unchecked Sendable {
         }
     }
 
-    var processIdentifier: Int32 { process.processIdentifier }
-
-    /// Asks the program to stop, and kills it if it does not. The kill is
-    /// done by this process, so the caller must stay alive until `.exit`
-    /// arrives for it to take effect.
+    /// Asks the program, and every command it started, to stop, and kills
+    /// what is left of them after `killGrace`. The kill is done by this
+    /// process, so the caller must stay alive until `.exit` arrives for it
+    /// to take effect.
+    ///
+    /// The program's process group is signalled, and so is each process it
+    /// started that has put itself in a group of its own. Safe to call more
+    /// than once; does nothing once the program has exited and its output
+    /// has been read to the end.
     func stop() {
-        guard process.isRunning else { return }
-        process.terminate()
-        let pid = process.processIdentifier
-        DispatchQueue.global().asyncAfter(deadline: .now() + Self.killGrace) { [process] in
-            if process.isRunning { kill(pid, SIGKILL) }
+        lock.lock()
+        let alreadyAsked = stopRequested
+        stopRequested = true
+        let over = finished
+        lock.unlock()
+        guard !alreadyAsked, !over else { return }
+
+        let pid = processIdentifier
+        let leader = ProcessTree.Entry(pid: pid, parent: 0, group: pid, startTime: startTime)
+        let started = ProcessTree.descendants(of: pid) + [leader]
+        ProcessTree.signal(SIGTERM, group: pid, others: started)
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.killGrace) {
+            // Taken again: commands started since the first look are ended too.
+            ProcessTree.signal(SIGKILL, group: pid, others: started + ProcessTree.descendants(of: pid))
         }
     }
 
@@ -154,6 +237,10 @@ final class LineProcess: @unchecked Sendable {
 
     private func exited(code: Int32) {
         lock.lock()
+        guard exitCode == nil else {
+            lock.unlock()
+            return
+        }
         exitCode = code
         finishIfDone()
         let stillDraining = !finished
