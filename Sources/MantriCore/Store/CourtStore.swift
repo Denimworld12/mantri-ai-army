@@ -316,6 +316,11 @@ final class CourtStore {
         var worktreeRoot: String?
     }
 
+    /// One order, without what happened under it.
+    func order(id: String) throws -> Order? {
+        try loadOrders(where: "WHERE id = ?", [.text(id)]).first
+    }
+
     /// Orders the court had not finished, oldest first.
     func runningOrders() throws -> [Order] {
         try loadOrders(where: "WHERE status = 'running'")
@@ -383,39 +388,55 @@ final class CourtStore {
 
     // MARK: Reading
 
-    /// Every order with what happened under it, oldest first.
-    func loadRecords() throws -> [OrderRecord] {
+    /// Every order with what happened under it, oldest first. Without
+    /// `activity`, each record's activity is left empty: it is by far the
+    /// largest part, and is read for one order at a time with `loadRecord`.
+    func loadRecords(activity includeActivity: Bool = true) throws -> [OrderRecord] {
+        try loadRecords(orderID: nil, activity: includeActivity)
+    }
+
+    /// One order with everything that happened under it, its activity included.
+    func loadRecord(orderID: String) throws -> OrderRecord? {
+        try loadRecords(orderID: orderID, activity: true).first
+    }
+
+    private func loadRecords(orderID: String?, activity includeActivity: Bool) throws -> [OrderRecord] {
         var records: [OrderRecord] = []
         var indexByOrder: [String: Int] = [:]
+        let condition = orderID == nil ? "" : "WHERE order_id = ?"
+        let arguments: [SQLiteValue] = orderID.map { [.text($0)] } ?? []
 
-        for order in try loadOrders(where: "") {
+        for order in try loadOrders(where: orderID == nil ? "" : "WHERE id = ?", arguments) {
             indexByOrder[order.id] = records.count
             records.append(OrderRecord(order: order))
         }
 
         for row in try database.query(
-            "SELECT \(Self.delegationColumns) FROM delegations ORDER BY started_at, rowid")
+            "SELECT \(Self.delegationColumns) FROM delegations \(condition) ORDER BY started_at, rowid", arguments)
         {
             guard let delegation = Self.delegation(from: row), let index = indexByOrder[delegation.orderID] else { continue }
             records[index].delegations.append(delegation)
         }
 
-        for row in try database.query(
-            "SELECT id, order_id, persona, kind, text, at, delegation_id FROM activity ORDER BY at, rowid")
-        {
-            guard
-                let id = row[0].string, let orderID = row[1].string, let index = indexByOrder[orderID],
-                let persona = row[2].string.flatMap(PersonaID.init(rawValue:)),
-                let kind = row[3].string.flatMap(ActivityKind.init(rawValue:)),
-                let text = row[4].string, let at = row[5].double
-            else { continue }
-            records[index].activity.append(
-                Activity(
-                    id: id, orderID: orderID, persona: persona, delegationID: row[6].string, kind: kind, text: text,
-                    at: Date(timeIntervalSinceReferenceDate: at)))
+        if includeActivity {
+            for row in try database.query(
+                "SELECT id, order_id, persona, kind, text, at, delegation_id FROM activity \(condition) ORDER BY at, rowid",
+                arguments)
+            {
+                guard
+                    let id = row[0].string, let orderID = row[1].string, let index = indexByOrder[orderID],
+                    let persona = row[2].string.flatMap(PersonaID.init(rawValue:)),
+                    let kind = row[3].string.flatMap(ActivityKind.init(rawValue:)),
+                    let text = row[4].string, let at = row[5].double
+                else { continue }
+                records[index].activity.append(
+                    Activity(
+                        id: id, orderID: orderID, persona: persona, delegationID: row[6].string, kind: kind, text: text,
+                        at: Date(timeIntervalSinceReferenceDate: at)))
+            }
         }
 
-        for row in try database.query("SELECT id, order_id, text, created_at FROM reports") {
+        for row in try database.query("SELECT id, order_id, text, created_at FROM reports \(condition)", arguments) {
             guard
                 let id = row[0].string, let orderID = row[1].string, let index = indexByOrder[orderID],
                 let text = row[2].string, let createdAt = row[3].double
@@ -426,9 +447,49 @@ final class CourtStore {
         return records
     }
 
-    private func loadOrders(where condition: String) throws -> [Order] {
+    /// A task that has ended and was given a folder of its own.
+    struct EndedTaskFolder: Equatable {
+        var delegation: Delegation
+        /// The top of its own copy of the working folder.
+        var worktreeRoot: String
+        /// The King's working folder the copy was made from.
+        var workspacePath: String
+    }
+
+    /// Every task that has ended and was given a folder of its own, oldest
+    /// first. Whether the folder is still there is for the caller to look.
+    func endedTasksWithOwnFolder() throws -> [EndedTaskFolder] {
         try database.query(
-            "SELECT id, text, workspace_path, status, created_at, ended_at, failure FROM orders \(condition) ORDER BY created_at, rowid"
+            """
+            SELECT \(Self.delegationColumns), delegations.worktree_root, orders.workspace_path
+            FROM delegations JOIN orders ON orders.id = delegations.order_id
+            WHERE delegations.status != 'running' AND delegations.worktree_root IS NOT NULL
+                AND delegations.branch IS NOT NULL
+            ORDER BY delegations.ended_at, delegations.rowid
+            """
+        ).compactMap { row in
+            guard let delegation = Self.delegation(from: row), let root = row[12].string, let workspace = row[13].string
+            else { return nil }
+            return EndedTaskFolder(delegation: delegation, worktreeRoot: root, workspacePath: workspace)
+        }
+    }
+
+    // MARK: Removing
+
+    /// Removes an order and everything recorded under it.
+    func deleteOrder(id: String) throws {
+        try database.transaction {
+            for table in ["activity", "delegations", "reports", "inbox", "session_processes"] {
+                try database.execute("DELETE FROM \(table) WHERE order_id = ?", [.text(id)])
+            }
+            try database.execute("DELETE FROM orders WHERE id = ?", [.text(id)])
+        }
+    }
+
+    private func loadOrders(where condition: String, _ arguments: [SQLiteValue] = []) throws -> [Order] {
+        try database.query(
+            "SELECT id, text, workspace_path, status, created_at, ended_at, failure FROM orders \(condition) ORDER BY created_at, rowid",
+            arguments
         ).compactMap { row in
             guard
                 let id = row[0].string, let text = row[1].string, let workspace = row[2].string,

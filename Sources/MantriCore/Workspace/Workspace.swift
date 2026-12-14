@@ -185,6 +185,34 @@ extension Workspace {
         _ = try? git.run(["branch", "-d", worktree.branch], in: url)
     }
 
+    /// Takes a kept task's folder and branch away for good, at the King's
+    /// word. Unlike `remove`, the branch goes even when its work was never
+    /// brought in: that work is gone afterwards. Returns why something is
+    /// still there, if anything is.
+    ///
+    /// The folder goes even when the King's folder can no longer be asked
+    /// (it was moved, say); git forgets it the next time it tidies up.
+    func discard(_ worktree: TaskWorktree, git: Git) -> String? {
+        let fileManager = FileManager.default
+        _ = try? git.run(["worktree", "remove", "--force", "--force", worktree.root.path], in: url)
+        if fileManager.fileExists(atPath: worktree.root.path) {
+            do {
+                try fileManager.removeItem(at: worktree.root)
+            } catch {
+                return "The folder \(worktree.root.path) could not be removed: \(error.localizedDescription)"
+            }
+            _ = try? git.run(["worktree", "prune"], in: url)
+        }
+        if git.succeeds(["rev-parse", "--verify", "--quiet", "refs/heads/\(worktree.branch)"], in: url) {
+            do {
+                try git.run(["branch", "-D", worktree.branch], in: url)
+            } catch {
+                return "The branch \(worktree.branch) could not be removed: \(error)"
+            }
+        }
+        return nil
+    }
+
     /// A commit needs an author. The King's own git identity is used when
     /// there is one; otherwise the court signs for itself.
     private func identity(_ git: Git, in folder: URL) -> [String] {

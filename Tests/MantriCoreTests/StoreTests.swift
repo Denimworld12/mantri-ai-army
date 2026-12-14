@@ -175,6 +175,62 @@ import Testing
         try store.enqueue(.init(id: "i", orderID: "done", delegationID: nil, text: "t", createdAt: date(9)))
     }
 
+    /// Two orders, each with a task, a line of activity, a report and an inbox item.
+    private func twoOrders(in store: CourtStore) throws -> [OrderRecord] {
+        var records: [OrderRecord] = []
+        for (index, id) in ["o1", "o2"].enumerated() {
+            let start = Double(index * 100)
+            let order = Order(
+                id: id, text: "Order \(id)", workspacePath: "/work", status: .reported, createdAt: date(start + 1),
+                endedAt: date(start + 9))
+            let delegation = Delegation(
+                id: "d-\(id)", orderID: id, persona: .senapati, summary: "Build", brief: "Build it", status: .failed,
+                result: "boom", folder: "/trees/d-\(id)", branch: "mantri/task-d-\(id)", startedAt: date(start + 2),
+                endedAt: date(start + 3))
+            let activity = Activity(id: "a-\(id)", orderID: id, persona: .senapati, kind: .tool, text: "Write", at: date(start + 2))
+            let report = Report(id: "r-\(id)", orderID: id, text: "Done \(id)", createdAt: date(start + 9))
+            try store.save(order)
+            try store.save(delegation, worktreeRoot: "/trees/d-\(id)")
+            try store.save(activity)
+            try store.save(report)
+            try store.enqueue(.init(id: "i-\(id)", orderID: id, delegationID: nil, text: "t", createdAt: date(start + 1)))
+            records.append(OrderRecord(order: order, delegations: [delegation], activity: [activity], report: report))
+        }
+        return records
+    }
+
+    @Test func recordsCanBeReadWithoutActivityAndOneOrderInFull() throws {
+        let store = try CourtStore(url: databaseURL)
+        let full = try twoOrders(in: store)
+
+        let headers = try store.loadRecords(activity: false)
+        #expect(headers.map(\.id) == ["o1", "o2"])
+        #expect(headers.allSatisfy { $0.activity.isEmpty })
+        #expect(headers.map(\.delegations) == full.map(\.delegations))
+        #expect(headers.map(\.report) == full.map(\.report))
+
+        #expect(try store.loadRecord(orderID: "o2") == full[1])
+        #expect(try store.loadRecord(orderID: "nothing") == nil)
+        #expect(try store.loadRecords() == full)
+    }
+
+    @Test func deletingAnOrderRemovesEverythingUnderItAndNothingElse() throws {
+        let store = try CourtStore(url: databaseURL)
+        let full = try twoOrders(in: store)
+        #expect(try store.endedTasksWithOwnFolder().map(\.delegation.id) == ["d-o1", "d-o2"])
+
+        try store.deleteOrder(id: "o1")
+        #expect(try store.loadRecords() == [full[1]])
+        #expect(try store.order(id: "o1") == nil)
+        #expect(try !store.delegationExists("d-o1"))
+        let kept = try store.endedTasksWithOwnFolder()
+        #expect(kept.map(\.delegation.id) == ["d-o2"])
+        #expect(kept.first?.worktreeRoot == "/trees/d-o2")
+        #expect(kept.first?.workspacePath == "/work")
+        // The records reopen as they were left.
+        #expect(try CourtStore(url: databaseURL).loadRecords() == [full[1]])
+    }
+
     @Test func eachWorkingFolderKeepsItsOwnConversation() throws {
         let store = try CourtStore(url: databaseURL)
         #expect(try store.sessionID(forWorkspace: "/a") == nil)
@@ -423,6 +479,8 @@ import Testing
     @Test func commandsAndEventsSurviveBeingSentAsJSON() throws {
         let commands: [CourtCommand] = [
             .refresh, .checkClaude, .chooseWorkspace(path: "/work"), .issueOrder(text: "Go"), .stopOrder(orderID: "o1"),
+            .stopTask(delegationID: "t1"), .loadOrder(orderID: "o1"), .deleteOrder(orderID: "o1"),
+            .removeKeptWorktree(delegationID: "t1"),
         ]
         let decodedCommands = try JSONDecoder().decode([CourtCommand].self, from: JSONEncoder().encode(commands))
         #expect(decodedCommands == commands)
@@ -444,6 +502,16 @@ import Testing
             .stallsChanged([StallFlag(orderID: "o", delegationID: "t1", persona: .senapati, quietSeconds: 120, flaggedAt: at)]),
             .stallsChanged([]),
             .notice("n"),
+            .orderLoaded(
+                OrderRecord(
+                    order: Order(id: "o", text: "t", workspacePath: "/w", status: .reported, createdAt: at),
+                    activity: [Activity(id: "a", orderID: "o", persona: .acharya, kind: .said, text: "x", at: at)])),
+            .orderDeleted(orderID: "o"),
+            .keptWorktreesChanged([
+                KeptWorktree(
+                    delegationID: "t1", orderID: "o", persona: .senapati, summary: "s", status: .failed, path: "/trees/t1",
+                    branch: "mantri/task-t1", endedAt: at)
+            ]),
         ]
         let decodedEvents = try JSONDecoder().decode([CourtEvent].self, from: JSONEncoder().encode(events))
         #expect(decodedEvents == events)

@@ -6,7 +6,7 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
-    public static let version = 2
+    public static let version = 3
 }
 
 // MARK: - The court
@@ -219,6 +219,10 @@ public struct Activity: Codable, Sendable, Hashable, Identifiable {
 }
 
 /// An order together with everything that happened under it.
+///
+/// In a snapshot `activity` is left empty: an order's activity can run to
+/// thousands of lines, so a client asks for it with `loadOrder` when the
+/// order is to be shown, and gets the whole record back in `orderLoaded`.
 public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
     public var order: Order
     public var delegations: [Delegation]
@@ -272,11 +276,13 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var runningOrderIDs: [String]
     /// Every session SARATHI has flagged as gone quiet, oldest flag first.
     public var stalls: [StallFlag]
+    /// Task folders kept aside because their work was not brought in, oldest first.
+    public var keptWorktrees: [KeptWorktree]
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
         claude: ClaudeReadiness, workspacePath: String?, orders: [OrderRecord],
-        runningOrderIDs: [String], stalls: [StallFlag]
+        runningOrderIDs: [String], stalls: [StallFlag], keptWorktrees: [KeptWorktree] = []
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -286,6 +292,40 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.orders = orders
         self.runningOrderIDs = runningOrderIDs
         self.stalls = stalls
+        self.keptWorktrees = keptWorktrees
+    }
+}
+
+/// The folder and branch of a task whose work was not brought into the
+/// King's folder: it was stopped, it failed, or its work clashed. They stay
+/// until the King removes them.
+public struct KeptWorktree: Codable, Sendable, Hashable, Identifiable {
+    /// The task the folder was made for.
+    public var delegationID: String
+    public var orderID: String
+    public var persona: PersonaID
+    /// The task's short label.
+    public var summary: String
+    public var status: DelegationStatus
+    /// The top of the task's own copy of the working folder.
+    public var path: String
+    public var branch: String
+    public var endedAt: Date?
+
+    public var id: String { delegationID }
+
+    public init(
+        delegationID: String, orderID: String, persona: PersonaID, summary: String, status: DelegationStatus,
+        path: String, branch: String, endedAt: Date?
+    ) {
+        self.delegationID = delegationID
+        self.orderID = orderID
+        self.persona = persona
+        self.summary = summary
+        self.status = status
+        self.path = path
+        self.branch = branch
+        self.endedAt = endedAt
     }
 }
 
@@ -324,6 +364,17 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case issueOrder(text: String)
     /// Stop a running order and every session working on it.
     case stopOrder(orderID: String)
+    /// Stop one running task and leave the rest of its order at work.
+    /// MANTRI is told the task did not finish.
+    case stopTask(delegationID: String)
+    /// Send the whole record of one order, its activity included, as `orderLoaded`.
+    case loadOrder(orderID: String)
+    /// Remove an order that has ended from the records, along with the
+    /// folders and branches its tasks left kept aside.
+    case deleteOrder(orderID: String)
+    /// Remove the folder and the branch a task's work was kept aside in.
+    /// The work on them is gone afterwards.
+    case removeKeptWorktree(delegationID: String)
 }
 
 /// Everything the core tells its clients.
@@ -339,6 +390,12 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case reportArrived(Report)
     /// The full list of flagged sessions, whenever it changes. Empty when none are.
     case stallsChanged([StallFlag])
+    /// One order's whole record, activity included, as `loadOrder` asked.
+    case orderLoaded(OrderRecord)
+    /// An order was removed from the records.
+    case orderDeleted(orderID: String)
+    /// The full list of kept task folders, whenever it changes.
+    case keptWorktreesChanged([KeptWorktree])
     /// Something the King should be told that belongs to no order.
     case notice(String)
 }

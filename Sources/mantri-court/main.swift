@@ -113,6 +113,9 @@ case "show":
         let names = Dictionary(uniqueKeysWithValues: snapshot.court.map { ($0.id, $0.name) })
         line("FOLDER", snapshot.workspacePath ?? "none chosen")
         for record in snapshot.orders { printRecord(record, names: names) }
+        for kept in snapshot.keptWorktrees {
+            line("KEPT", "\(names[kept.persona] ?? "?") \(kept.status.rawValue): \(kept.summary) at \(kept.path) on \(kept.branch)")
+        }
         exit(0)
     }
 
@@ -191,7 +194,9 @@ case "order":
             line("NOTICE", text)
         case .workspaceChanged(let path):
             accepted = path
-        case .claudeChanged:
+        case .keptWorktreesChanged(let kept):
+            if !kept.isEmpty { line("KEPT", "\(kept.count) task folder(s) kept aside") }
+        case .claudeChanged, .orderLoaded, .orderDeleted:
             break
         }
         // DOOT's delivery note is the last thing that happens for an order.

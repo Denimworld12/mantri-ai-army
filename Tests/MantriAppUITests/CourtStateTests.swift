@@ -140,4 +140,68 @@ import Testing
         state.apply(.notice("The court's records could not be used: disk full"))
         #expect(state.notices == ["Something else", "The court's records could not be used: disk full"])
     }
+    private func line(_ id: String, _ orderID: String) -> Activity {
+        Activity(id: id, orderID: orderID, persona: .senapati, kind: .tool, text: "Line \(id)", at: at)
+    }
+
+    @Test func activityIsHeldOnlyForTheOrderOnShowOnceItIsLoaded() {
+        var state = CourtState()
+        state.apply(.snapshot(snapshot(orders: [OrderRecord(order: order("a", .reported)), OrderRecord(order: order("b", .running))], running: ["b"])))
+        #expect(state.selectedOrderID == "b")
+        // The snapshot has no activity: the order on show needs its own.
+        #expect(state.selectedOrderNeedingActivity == "b")
+        #expect(!state.isLoaded("b"))
+        // A line that comes before the order is loaded is in what is loaded.
+        state.apply(.activity(line("1", "b")))
+        #expect(state.selectedRecord?.activity.isEmpty == true)
+
+        var full = OrderRecord(order: order("b", .running), activity: [line("1", "b")])
+        state.apply(.orderLoaded(full))
+        #expect(state.isLoaded("b"))
+        #expect(state.selectedOrderNeedingActivity == nil)
+        state.apply(.activity(line("2", "b")))
+        #expect(state.selectedRecord?.activity.map(\.id) == ["1", "2"])
+
+        // Choosing another order lets go of the first one's activity.
+        state.selectedOrderID = "a"
+        #expect(!state.isLoaded("b"))
+        #expect(state.records.last?.activity.isEmpty == true)
+        #expect(state.selectedOrderNeedingActivity == "a")
+        // A load that arrives after the King has moved on is not kept.
+        full.activity.append(line("2", "b"))
+        state.apply(.orderLoaded(full))
+        #expect(!state.isLoaded("b"))
+        #expect(state.records.last?.activity.isEmpty == true)
+        state.apply(.activity(line("3", "b")))
+        #expect(state.records.last?.activity.isEmpty == true)
+
+        // A new order needs nothing loaded: it has no activity yet.
+        state.apply(.orderChanged(order("c", .running)))
+        #expect(state.selectedOrderID == "c")
+        #expect(state.isLoaded("c"))
+        state.apply(.activity(line("4", "c")))
+        #expect(state.selectedRecord?.activity.map(\.id) == ["4"])
+    }
+
+    @Test func aDeletedOrderGoesAndTheNewestIsShown() {
+        var state = CourtState()
+        let kept = KeptWorktree(
+            delegationID: "t1", orderID: "b", persona: .senapati, summary: "Build", status: .failed, path: "/trees/t1",
+            branch: "mantri/task-t1", endedAt: at)
+        let other = KeptWorktree(
+            delegationID: "t2", orderID: "a", persona: .senapati, summary: "Build", status: .stopped, path: "/trees/t2",
+            branch: "mantri/task-t2", endedAt: at)
+        var first = snapshot(orders: [OrderRecord(order: order("a", .reported)), OrderRecord(order: order("b", .failed))])
+        first.keptWorktrees = [other, kept]
+        state.apply(.snapshot(first))
+        #expect(state.keptWorktrees(under: "b") == [kept])
+
+        state.apply(.orderDeleted(orderID: "b"))
+        #expect(state.records.map(\.id) == ["a"])
+        #expect(state.selectedOrderID == "a")
+        #expect(state.keptWorktrees == [other])
+
+        state.apply(.keptWorktreesChanged([]))
+        #expect(state.keptWorktrees.isEmpty)
+    }
 }

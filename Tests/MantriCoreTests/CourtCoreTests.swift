@@ -21,19 +21,23 @@ struct CourtFixture {
 
     /// A core over the fixture's records. A second call stands in for quitting and reopening the app.
     func core(
-        stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, git: Git = Git()
+        stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
+        turnRetryDelays: [TimeInterval] = []
     ) async throws -> (CourtCore, EventLog) {
         let core = try TestSupport.core(
             in: records, backend: backend, notifier: notifier, stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout,
-            git: git)
+            git: git, turnRetryDelays: turnRetryDelays)
         return (core, await EventLog(core))
     }
 
     /// A core that has passed the first-run check and has a working folder.
     func readyCore(
-        stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, git: Git = Git()
+        stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
+        turnRetryDelays: [TimeInterval] = []
     ) async throws -> (CourtCore, EventLog) {
-        let (core, log) = try await core(stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, git: git)
+        let (core, log) = try await core(
+            stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, git: git,
+            turnRetryDelays: turnRetryDelays)
         await core.send(.checkClaude)
         await core.send(.chooseWorkspace(path: workspace.path))
         return (core, log)
@@ -152,7 +156,7 @@ struct CourtFixture {
         #expect(order.workspacePath == workspace.path)
         try await fixture.delivered(log)
 
-        let record = try #require(try await log.snapshot(from: core).orders.first)
+        let record = try await log.record(of: order.id, from: core)
         #expect(record.report?.text == "My King, the to-do app is built.")
         #expect(record.delegations.map(\.persona) == [.acharya, .senapati])
         #expect(record.delegations.map(\.status) == [.completed, .completed])
@@ -1062,7 +1066,7 @@ struct CourtFixture {
         #expect(backend.sessions(of: .senapati).count == 2)
 
         snapshot = try await log.snapshot(from: core)
-        let record = try #require(snapshot.orders.first)
+        let record = try await log.record(of: try #require(snapshot.orders.first).id, from: core)
         #expect(record.report?.text == "My King, app.py is built.")
         #expect(record.delegations.map(\.status) == [.completed])
         #expect(record.delegations.first?.result == "Built app.py after the pause.")

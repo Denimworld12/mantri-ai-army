@@ -35,7 +35,7 @@ One window. You type an order to MANTRI. MANTRI answers, or gives the work to th
 | MANTRI | Chief minister | The model session you talk to. It can give out work, ask what is running, and send a running task a new instruction. Nothing else: no file access, no commands. |
 | ACHARYA | Teacher and strategist | Its own model session for each task. Reads and searches; cannot change anything. |
 | SENAPATI | Commander | Its own model session for each task. Edits files and runs commands, only inside a copy of your working folder made for that task. |
-| SARATHI | Charioteer | App code. Watches every running session and flags each one that goes quiet; you can stop the order. |
+| SARATHI | Charioteer | App code. Watches every running session and flags each one that goes quiet; you can stop that one task, or the whole order. |
 | DOOT | Messenger | App code. Posts a macOS notification when MANTRI's report arrives. |
 
 ### What M2 added to M1
@@ -54,7 +54,7 @@ Every order, task, line of activity and report is saved to SQLite as it happens 
 - If a task's work clashes with what is in your folder by the time it is handed back, it is not merged. It stays on its branch and in its worktree, and the report says where.
 - Only what git would commit is brought in. Files your `.gitignore` leaves out (build output, say) stay in the task's worktree and go when it is removed; the report names them.
 - If your working folder sits inside a larger repository that ignores it, the folder becomes a repository of its own.
-- The worktree of a stopped, failed or unmerged task is kept (under the app's data folder, in `worktrees/`) and is not cleaned up for you.
+- The worktree of a stopped, failed or unmerged task is kept (under the app's data folder, in `worktrees/`) until you remove it. **Kept Folders** in the window lists them, shows each in Finder, and removes one with its branch. Deleting an order that has ended removes its kept folders too. Kept work cannot be brought in from the window.
 - If the app is killed or crashes, the sessions it had started keep running, with the commands they started, until the app is opened again. At the next launch it ends them before taking their work up again.
 - MANTRI hears one thing at a time. A second order waits for MANTRI's current turn to end, though the tasks already given out keep working meanwhile.
 
@@ -146,6 +146,8 @@ Personas are words, not code. To change what a persona is told or which tools it
 4. When a task calls `report`, its result is saved to the inbox. For SENAPATI, the app first commits the work and merges it into your folder. A task whose session ends without calling `report` has failed: MANTRI is told so, and nothing it wrote is committed or merged. SENAPATI's files stay in the task's worktree, on its branch.
 5. MANTRI hears the result in a new turn, and may give out more work.
 6. When a turn of MANTRI's ends with no task at work for the order and nothing left in the inbox for it, what MANTRI said in that turn is the report.
+
+A turn of MANTRI's that ends with an error (the service busy, a limit reached, a dropped connection) is tried again up to three times, after a pause of a few seconds that grows each time, and MANTRI is shown as retrying. What the turn was hearing stays in the inbox until a try ends well, and the tasks at work go on meanwhile. Only when every try has failed does the order fail and its tasks stop.
 
 The court's tools are not a separate server program. They travel on the same input and output the app already has with each `claude` process (`CourtToolBridge`), so a tool call is answered by the core's own code and can never reach anything the core does not hand it.
 

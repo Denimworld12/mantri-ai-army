@@ -149,6 +149,8 @@ struct LiveAcceptanceTests {
         #expect(model.state.records.count == 1)
         #expect(model.state.records.first?.report == report)
         #expect(model.state.records.first?.delegations == first.delegations)
+        // The activity is not in the snapshot; the window asks for the order on show.
+        try await wait(minutes: 1, "the order's activity to load") { model.state.isLoaded(first.id) }
         #expect(model.state.records.first?.activity == first.activity)
         transcript.add("AFTER REOPENING: \(model.state.records.count) order on record, report intact.")
 

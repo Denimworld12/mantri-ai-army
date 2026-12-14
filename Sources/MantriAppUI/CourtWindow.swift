@@ -31,14 +31,18 @@ public struct CourtWindow: View {
                 .frame(width: 270)
             Divider()
             VStack(spacing: 0) {
-                WorkspaceBar(state: model.state) { model.folderChoiceEnded($0) }
+                WorkspaceBar(
+                    state: model.state, chose: { model.folderChoiceEnded($0) },
+                    removeKept: { model.removeKeptWorktree($0) })
                 Divider()
                 NoticeList(notices: model.state.notices) { model.dismissNotice(at: $0) }
                 HStack(spacing: 0) {
                     ReportList(state: model.state, selection: $model.selectedOrderID)
                         .frame(width: 300)
                     Divider()
-                    OrderDetail(state: model.state) { model.stopOrder($0) }
+                    OrderDetail(
+                        state: model.state, stop: { model.stopOrder($0) }, stopTask: { model.stopTask($0) },
+                        delete: { model.deleteOrder($0) })
                 }
                 Divider()
                 OrderBox(model: model)
@@ -143,7 +147,10 @@ struct WorkspaceBar: View {
     var state: CourtState
     /// Gets the folder dialog's outcome, a failure included, so it can be shown.
     var chose: (Result<URL, any Error>) -> Void
+    /// Removes the kept task folder of the task with this id.
+    var removeKept: (String) -> Void = { _ in }
     @State private var isChoosing = false
+    @State private var showsKept = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -160,6 +167,10 @@ struct WorkspaceBar: View {
                     .accessibilityIdentifier("workspacePath")
             }
             Spacer()
+            if !state.keptWorktrees.isEmpty {
+                Button("Kept Folders (\(state.keptWorktrees.count))") { showsKept = true }
+                    .accessibilityIdentifier("keptFolders")
+            }
             Button(state.workspacePath == nil ? "Choose Folder…" : "Change…") { isChoosing = true }
                 .disabled(!state.runningOrderIDs.isEmpty)
                 .accessibilityIdentifier("chooseFolder")
@@ -167,6 +178,9 @@ struct WorkspaceBar: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder], onCompletion: chose)
+        .sheet(isPresented: $showsKept) {
+            KeptWorktreeList(state: state, remove: removeKept) { showsKept = false }
+        }
     }
 }
 
