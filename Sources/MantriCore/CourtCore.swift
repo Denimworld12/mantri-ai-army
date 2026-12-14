@@ -125,6 +125,7 @@ public actor CourtCore: CourtClient {
     let backendOverride: BackendID?
     /// Each account's readiness, by account id, as last checked.
     var accountReadiness: [String: BackendReadiness] = [:]
+    var accountsBeingChecked: Set<String> = []
     /// The models each tool offers, as last asked.
     var backendModels: [BackendID: [ModelChoice]] = [:]
     /// Accounts the King added. Every tool also has its ordinary account.

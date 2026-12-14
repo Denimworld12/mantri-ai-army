@@ -241,7 +241,8 @@ extension CourtCore {
         readiness = .checking
         emit(.readinessChanged(readiness))
         let targets = registry.backends.flatMap { backend in accounts(of: backend.id).map { (backend, $0) } }
-        for (_, account) in targets { accountReadiness[account.id] = .checking }
+        accountsBeingChecked = Set(targets.map { $0.1.id })
+        defer { accountsBeingChecked = [] }
         let results = await withTaskGroup(of: (String, BackendReadiness, AccountRoom?).self) { group in
             for (backend, account) in targets {
                 group.addTask {
@@ -300,7 +301,7 @@ extension CourtCore {
                 let usage = accountUsage[account.id]
                 return AccountStatus(
                     id: account.id, backend: backend.id, label: account.label, configPath: account.configDirectory?.path,
-                    readiness: accountReadiness[account.id] ?? .unknown,
+                    readiness: accountsBeingChecked.contains(account.id) ? .checking : accountReadiness[account.id] ?? .unknown,
                     room: AccountPicker.knownRoom(usage, now: now()), roomMeasuredAt: usage?.measuredAt,
                     coolingUntil: AccountPicker.isCooling(usage, now: now()) ? usage?.coolingUntil : nil,
                     lastUsedAt: usage?.lastUsedAt)
