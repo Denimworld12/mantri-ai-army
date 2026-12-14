@@ -207,6 +207,14 @@ struct ClaudeCLIBackend: SessionBackend {
         "In the Terminal, run: CLAUDE_CONFIG_DIR=\(ContextMode.quoted(folder)) claude auth login"
     }
 
+    /// `CLAUDE_CONFIG_DIR` as the app was started with it, or `~/.claude`.
+    func ordinarySignInFolder() -> URL? {
+        if let configured = locator.environment["CLAUDE_CONFIG_DIR"], !configured.isEmpty {
+            return URL(fileURLWithPath: (configured as NSString).expandingTildeInPath)
+        }
+        return locator.homeDirectory.appendingPathComponent(".claude")
+    }
+
     /// The session's standard input: what is written to it, and when it is closed.
     ///
     /// A session ends when its input is closed and its work is done, so the

@@ -117,6 +117,9 @@ protocol SessionBackend: Sendable {
     /// One line on how to sign in to another account on this tool, with its
     /// configuration kept in `folder`.
     func signInHint(folder: String) -> String
+    /// The configuration folder the ordinary account signs in from, or
+    /// `nil` if the tool keeps no such folder.
+    func ordinarySignInFolder() -> URL?
     /// The Context Mode its sessions run with, in a few words, or `nil` if none.
     func contextModeInUse() async -> String?
 }
@@ -127,6 +130,7 @@ extension SessionBackend {
     func models(account: BackendAccount) async -> [ModelChoice] { [] }
     func measureRoom(account: BackendAccount) async -> AccountRoom? { nil }
     func signInHint(folder: String) -> String { "" }
+    func ordinarySignInFolder() -> URL? { nil }
 }
 
 /// One sign-in on one tool, as a session is run under it.

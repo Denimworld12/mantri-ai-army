@@ -58,11 +58,17 @@ struct ReportRow: View {
     }
 
     /// The report's opening, or why there is none.
-    private var summary: String? {
-        if let report = record.report {
-            return report.text.split(whereSeparator: \.isNewline).first.map(String.init)
-        }
-        return record.order.failure
+    private var summary: AttributedString? {
+        if let report = record.report { return Self.opening(of: report.text) }
+        return record.order.failure.map { AttributedString($0) }
+    }
+
+    /// The first line of a report, with its inline formatting drawn as the
+    /// report itself draws it, and a heading's marks left off.
+    static func opening(of report: String) -> AttributedString? {
+        guard let line = report.split(whereSeparator: \.isNewline).first.map(String.init) else { return nil }
+        if case .heading(_, let text) = MarkdownBlock.parse(line).first { return MarkdownText.inline(text) }
+        return MarkdownText.inline(line)
     }
 }
 
@@ -372,8 +378,14 @@ struct ActivityLine: View {
     }
 
     private var text: Text {
-        Text(entry.text)
+        Text(Self.displayed(entry))
             .font(entry.kind == .tool ? .callout.monospaced() : .callout)
+    }
+
+    /// A line's text as drawn: what a persona wrote keeps its inline
+    /// formatting; a command is shown exactly as it ran.
+    static func displayed(_ entry: Activity) -> AttributedString {
+        entry.kind == .tool ? AttributedString(entry.text) : MarkdownText.inline(entry.text)
     }
 }
 
