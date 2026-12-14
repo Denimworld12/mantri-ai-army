@@ -1,0 +1,418 @@
+import CourtContract
+import Foundation
+
+/// Which tool and which account each session runs on: the readiness of
+/// every tool, the King's choice, the accounts and their room, where a
+/// session goes, and the handoff brief a fresh session is given in place of
+/// one it cannot continue.
+extension CourtCore {
+    /// Where one session runs.
+    struct SessionPlace {
+        var backend: any SessionBackend
+        var account: BackendAccount
+    }
+
+    /// What a session that cannot continue its predecessor's conversation
+    /// is told about it, and why.
+    struct Handoff {
+        var fromBackend: BackendID?
+        var fromAccount: String?
+        var reason: String
+    }
+
+    /// How a session for a persona is to start.
+    enum Resolution {
+        /// Continue the conversation `sessionID` where it was held.
+        case resume(SessionPlace, sessionID: String)
+        /// Start a new conversation. With a handoff, it takes the place of
+        /// one that cannot be continued, and is told the work so far.
+        case fresh(SessionPlace, handoff: Handoff?)
+
+        var place: SessionPlace {
+            switch self {
+            case .resume(let place, _), .fresh(let place, _): place
+            }
+        }
+    }
+
+    // MARK: - The King's choice
+
+    /// The choice in force: the King's, unless `MANTRI_BACKEND` overrides it.
+    var effectiveChoice: BackendChoice {
+        guard let backendOverride else { return choice }
+        return BackendChoice(courtDefault: backendOverride)
+    }
+
+    /// The tool `persona`'s sessions run on.
+    func backend(for persona: PersonaID) -> any SessionBackend {
+        registry.backend(for: persona, choice: effectiveChoice)
+    }
+
+    /// Why `persona` may not run on `backend` at all, if it may not.
+    ///
+    /// The safety floor: a persona that changes files never runs on a tool
+    /// with no sandbox for its commands, and MANTRI, which may run nothing,
+    /// never runs on a tool whose own tools cannot be taken away.
+    func policyRefusal(for persona: CourtDefinition.Persona, on backend: any SessionBackend) -> String? {
+        if persona.changesFiles, backend.abilities.commandConfinement == .none {
+            return "\(backend.displayName) has no sandbox for commands, so \(persona.info.name), who changes files, "
+                + "cannot run on it."
+        }
+        if persona.abilities.isEmpty, !persona.courtTools.isEmpty, !backend.abilities.canRemoveBuiltInTools {
+            return "\(backend.displayName) cannot run a session with none of its own tools, so \(persona.info.name) "
+                + "cannot run on it."
+        }
+        return nil
+    }
+
+    /// A tool that confines file changes less than the court promises is
+    /// allowed for a persona that changes files, with a warning shown once
+    /// per tool.
+    func warning(for persona: CourtDefinition.Persona, on backend: any SessionBackend) -> String? {
+        guard persona.changesFiles,
+            backend.abilities.commandConfinement == .declared || backend.abilities.editConfinement == .none
+        else { return nil }
+        return "\(backend.displayName) confines \(persona.info.name)'s file changes to the working folder only on a "
+            + "best-effort basis. A change outside the folder may not be stopped."
+    }
+
+    /// Shows the tool's warning for `persona` once, the first time it applies.
+    func warnOnce(for persona: CourtDefinition.Persona, on backend: any SessionBackend, orderID: String? = nil) {
+        guard let warning = warning(for: persona, on: backend) else { return }
+        var warned = false
+        persist { warned = try store.setting("backend.warned.\(backend.id.rawValue)") != nil }
+        guard !warned else { return }
+        persist { try store.setSetting("backend.warned.\(backend.id.rawValue)", "1") }
+        emit(.notice(warning))
+        if let orderID { note(.sarathi, warning, orderID: orderID) }
+    }
+
+    func chooseBackend(_ backendID: BackendID?, for persona: PersonaID?) {
+        if let backendID, registry.backend(backendID) == nil {
+            emit(.notice("There is no tool named \(backendID.rawValue) in this app."))
+            return
+        }
+        guard let persona else {
+            guard let backendID, let backend = registry.backend(backendID) else { return }
+            // Every persona without an override follows the default.
+            for member in court.personas where member.info.kind != .service && choice.overrides[member.info.id] == nil {
+                if let refusal = policyRefusal(for: member, on: backend) {
+                    emit(.notice(refusal))
+                    return
+                }
+            }
+            persist { try store.setCourtBackend(backendID) }
+            choice.courtDefault = backendID
+            for member in court.personas where choice.overrides[member.info.id] == nil {
+                warnOnce(for: member, on: backend)
+            }
+            backendChoiceChanged()
+            return
+        }
+        guard let member = court.persona(persona), member.info.kind != .service else { return }
+        if let backendID, let backend = registry.backend(backendID) {
+            if let refusal = policyRefusal(for: member, on: backend) {
+                emit(.notice(refusal))
+                return
+            }
+            warnOnce(for: member, on: backend)
+        } else if let refusal = policyRefusal(for: member, on: registry.backend(for: persona, choice: BackendChoice(courtDefault: choice.courtDefault))) {
+            emit(.notice(refusal))
+            return
+        }
+        persist { try store.setBackend(backendID, for: persona) }
+        choice.overrides[persona] = backendID
+        backendChoiceChanged()
+    }
+
+    private func backendChoiceChanged() {
+        if backendOverride != nil {
+            emit(.notice("MANTRI_BACKEND is set, so every persona runs on \(backendOverride!.rawValue) until it is removed."))
+        }
+        announceBackends()
+        settleReadiness()
+    }
+
+    // MARK: - Accounts
+
+    /// Every account on a tool: the ordinary one first, then those the King added.
+    func accounts(of backend: BackendID) -> [BackendAccount] {
+        [.ordinary(backend)]
+            + addedAccounts.filter { $0.backend == backend }.map {
+                BackendAccount(
+                    id: $0.id, backend: backend, label: $0.label, configDirectory: URL(fileURLWithPath: $0.configPath))
+            }
+    }
+
+    func account(id: String) -> BackendAccount? {
+        registry.ids.lazy.flatMap { self.accounts(of: $0) }.first { $0.id == id }
+    }
+
+    /// A tool is ready when any of its accounts is; otherwise it is as its
+    /// ordinary account is.
+    func readiness(of backend: BackendID) -> BackendReadiness {
+        let all = accounts(of: backend).map { accountReadiness[$0.id] ?? .unknown }
+        return all.first { $0.isReady } ?? all.first ?? .unknown
+    }
+
+    func addAccount(backend backendID: BackendID, label: String, configPath: String) async {
+        guard let backend = registry.backend(backendID) else {
+            emit(.notice("There is no tool named \(backendID.rawValue) in this app."))
+            return
+        }
+        let trimmed = configPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = (trimmed as NSString).expandingTildeInPath
+        guard path.hasPrefix("/") else {
+            emit(.notice("The folder for a \(backend.displayName) account must be a full path, such as ~/.codex-work."))
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        } catch {
+            emit(.notice("The folder \(path) could not be made: \(error.localizedDescription)"))
+            return
+        }
+        // One folder written two ways (through a link, say) is one account.
+        func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path }
+        let folder = resolved(path)
+        guard !addedAccounts.contains(where: { $0.backend == backendID && resolved($0.configPath) == folder }) else {
+            emit(.notice("That folder is already one of \(backend.displayName)'s accounts."))
+            return
+        }
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let record = CourtStore.AccountRecord(
+            id: "\(backendID.rawValue):\(UUID().uuidString.prefix(8).lowercased())", backend: backendID,
+            label: name.isEmpty ? URL(fileURLWithPath: folder).lastPathComponent : name, configPath: folder, createdAt: now())
+        guard persist({ try store.save(record) }) else { return }
+        addedAccounts.append(record)
+        let account = accounts(of: backendID).first { $0.id == record.id }!
+        accountReadiness[record.id] = .checking
+        announceBackends()
+        let checked = await backend.checkReadiness(account: account)
+        let room = checked.isReady ? await backend.measureRoom(account: account) : nil
+        // The account may have been removed while it was checked.
+        guard addedAccounts.contains(where: { $0.id == record.id }) else { return }
+        accountReadiness[record.id] = checked
+        if let room { observeRoom(room, accountID: record.id, announce: false) }
+        if !checked.isReady {
+            emit(.notice("\(record.label) is added but nobody is signed in to it yet. \(backend.signInHint(folder: folder))"))
+        }
+        announceBackends()
+        settleReadiness()
+    }
+
+    func removeAccount(_ id: String) {
+        guard addedAccounts.contains(where: { $0.id == id }) else {
+            emit(.notice("The ordinary account of a tool cannot be removed."))
+            return
+        }
+        guard persist({ try store.removeAccount(id: id) }) else { return }
+        addedAccounts.removeAll { $0.id == id }
+        accountReadiness[id] = nil
+        accountUsage[id] = nil
+        announceBackends()
+        settleReadiness()
+    }
+
+    /// Records what a tool said of an account's allowance.
+    func observeRoom(_ room: AccountRoom, accountID: String, announce: Bool = true) {
+        let before = accountUsage[accountID]
+        let after = AccountPicker.usage(after: room, was: before, at: now())
+        accountUsage[accountID] = after
+        persist { try store.save(after, forAccount: accountID) }
+        let moved = abs((before?.room ?? -1) - (after.room ?? -1)) >= 0.01 || (before?.coolingUntil == nil) != (after.coolingUntil == nil)
+        if announce, moved { announceBackends() }
+    }
+
+    /// Notes that a session is starting on `account`, which the picker uses to spread work.
+    func noteUse(of account: BackendAccount) {
+        var usage = accountUsage[account.id] ?? CourtStore.AccountUsage()
+        usage.lastUsedAt = now()
+        accountUsage[account.id] = usage
+        persist { try store.save(usage, forAccount: account.id) }
+    }
+
+    // MARK: - Readiness
+
+    /// Checks every tool and every account, measures each signed-in
+    /// account's room where the tool can say without spending any of it,
+    /// and asks each ready tool for its models.
+    func checkBackends() async {
+        readiness = .checking
+        emit(.readinessChanged(readiness))
+        let targets = registry.backends.flatMap { backend in accounts(of: backend.id).map { (backend, $0) } }
+        accountsBeingChecked = Set(targets.map { $0.1.id })
+        defer { accountsBeingChecked = [] }
+        let results = await withTaskGroup(of: (String, BackendReadiness, AccountRoom?).self) { group in
+            for (backend, account) in targets {
+                group.addTask {
+                    let checked = await backend.checkReadiness(account: account)
+                    let room = checked.isReady ? await backend.measureRoom(account: account) : nil
+                    return (account.id, checked, room)
+                }
+            }
+            var all: [(String, BackendReadiness, AccountRoom?)] = []
+            for await result in group { all.append(result) }
+            return all
+        }
+        for (id, checked, room) in results {
+            // An account removed while it was checked stays removed.
+            guard account(id: id) != nil else { continue }
+            accountReadiness[id] = checked
+            if let room { observeRoom(room, accountID: id, announce: false) }
+        }
+        for backend in registry.backends where backend.abilities.listsModels {
+            guard let ready = accounts(of: backend.id).first(where: { accountReadiness[$0.id]?.isReady == true }) else { continue }
+            backendModels[backend.id] = await backend.models(account: ready)
+        }
+        let mantri = readiness(of: backend(for: .mantri).id)
+        // Before the court counts as ready, so no order starts a session
+        // beside one that is still running from the last launch.
+        if mantri.isReady, takesUpWork { await endLeftoverSessions() }
+        announceBackends()
+        readiness = mantri
+        emit(.readinessChanged(readiness))
+        if readiness.isReady, takesUpWork {
+            recover()
+            pump()
+        }
+    }
+
+    /// Works out again whether MANTRI's tool is ready, after the choice or
+    /// the accounts changed, and starts work if it now is.
+    func settleReadiness() {
+        guard readiness != .checking, readiness != .unknown || !accountReadiness.isEmpty else { return }
+        let current = readiness(of: backend(for: .mantri).id)
+        guard current != readiness else { return }
+        readiness = current
+        emit(.readinessChanged(readiness))
+        guard readiness.isReady, takesUpWork else { return }
+        Task {
+            await endLeftoverSessions()
+            recover()
+            pump()
+        }
+    }
+
+    /// Every tool with its accounts, as the settings screen shows them.
+    func backendStatuses() -> [BackendStatus] {
+        registry.backends.map { backend in
+            let accounts = accounts(of: backend.id).map { account -> AccountStatus in
+                let usage = accountUsage[account.id]
+                return AccountStatus(
+                    id: account.id, backend: backend.id, label: account.label, configPath: account.configDirectory?.path,
+                    readiness: accountsBeingChecked.contains(account.id) ? .checking : accountReadiness[account.id] ?? .unknown,
+                    room: AccountPicker.knownRoom(usage, now: now()), roomMeasuredAt: usage?.measuredAt,
+                    coolingUntil: AccountPicker.isCooling(usage, now: now()) ? usage?.coolingUntil : nil,
+                    lastUsedAt: usage?.lastUsedAt)
+            }
+            let folder = (FileManager.default.homeDirectoryForCurrentUser.path as NSString)
+                .appendingPathComponent(".\(backend.id.rawValue)-second")
+            return BackendStatus(
+                id: backend.id, displayName: backend.displayName, readiness: readiness(of: backend.id),
+                abilities: backend.abilities, models: backendModels[backend.id] ?? [], accounts: accounts,
+                signInHint: backend.signInHint(folder: folder))
+        }
+    }
+
+    func announceBackends() {
+        emit(.backendsChanged(backendStatuses(), effectiveChoice))
+    }
+
+    // MARK: - Where a session runs
+
+    /// Whether an account can take a session now.
+    private func isUsable(_ account: BackendAccount) -> Bool {
+        AccountPicker.isHealthy(
+            AccountPicker.Candidate(account: account, readiness: accountReadiness[account.id] ?? .unknown, usage: accountUsage[account.id]),
+            now: now())
+    }
+
+    /// The account a fresh session on `backend` runs on, or `nil` if none is signed in.
+    func pickAccount(on backend: BackendID) -> BackendAccount? {
+        AccountPicker.pick(
+            accounts(of: backend).map {
+                AccountPicker.Candidate(account: $0, readiness: accountReadiness[$0.id] ?? .unknown, usage: accountUsage[$0.id])
+            }, now: now())
+    }
+
+    /// Where a session for `persona` runs, given where its last one ran.
+    ///
+    /// The last session's account is kept while it can be used, so a task
+    /// taken up again, or a turn tried again, stays where it was. Only
+    /// when the King moved the persona to another tool, or the account can
+    /// no longer be used (signed out, removed, at its limit), does the
+    /// session move, with a handoff brief in place of the conversation.
+    /// Returns `nil` when no account of the persona's tool is signed in.
+    func resolvePlace(for persona: CourtDefinition.Persona, after previous: ResumePoint?) -> Resolution? {
+        let backend = backend(for: persona.info.id)
+        let lastAccount = previous?.backend.map { previous?.accountID ?? BackendAccount.ordinary($0).id }
+        // The last session's account, if it is on the persona's tool and can be used.
+        if let previous, previous.backend == backend.id, let lastAccount, let account = account(id: lastAccount),
+            isUsable(account)
+        {
+            let place = SessionPlace(backend: backend, account: account)
+            if let sessionID = previous.sessionID { return .resume(place, sessionID: sessionID) }
+            return .fresh(place, handoff: nil)
+        }
+        guard let account = pickAccount(on: backend.id) else { return nil }
+        let place = SessionPlace(backend: backend, account: account)
+        guard let previous, let sessionID = previous.sessionID, let previousBackend = previous.backend else {
+            return .fresh(place, handoff: nil)
+        }
+        // Nowhere better to go: continue where it was.
+        if previousBackend == backend.id, account.id == lastAccount {
+            return .resume(place, sessionID: sessionID)
+        }
+        let reason: String
+        if previousBackend != backend.id {
+            let before = registry.backend(previousBackend)?.displayName ?? previousBackend.rawValue
+            reason = "\(persona.info.name) now runs on \(backend.displayName) instead of \(before)"
+        } else if let lastAccount, let old = self.account(id: lastAccount) {
+            let why =
+                accountReadiness[old.id]?.isReady != true
+                ? "is not signed in" : AccountPicker.isCooling(accountUsage[old.id], now: now()) ? "has reached its limit" : "is nearly used up"
+            reason = "the \(backend.displayName) account it ran on, \(old.label), \(why), so it moved to \(account.label)"
+        } else {
+            reason = "the \(backend.displayName) account it ran on was removed, so it moved to \(account.label)"
+        }
+        return .fresh(place, handoff: Handoff(fromBackend: previousBackend, fromAccount: lastAccount, reason: reason))
+    }
+
+    // MARK: - Handoff briefs
+
+    /// Writes MANTRI's handoff brief for a new conversation in the order's
+    /// folder, and returns it. `nil` if it could not be written.
+    func writeMantriHandoff(for order: Order, handoff: Handoff, to place: SessionPlace) -> CourtStore.HandoffRecord? {
+        var current = OrderRecord(order: order)
+        var earlier: [OrderRecord] = []
+        persist {
+            current = try store.loadRecord(orderID: order.id) ?? current
+            earlier = try store.orders(inWorkspace: order.workspacePath).filter { $0.id != order.id }
+                .suffix(HandoffBrief.earlierOrderLimit).compactMap { try store.loadRecord(orderID: $0.id) }
+        }
+        let text = HandoffBrief.forMantri(current: current, earlier: earlier, reason: handoff.reason, name: name)
+        return saveHandoff(
+            text, orderID: order.id, delegationID: nil, workspacePath: order.workspacePath, handoff: handoff, to: place)
+    }
+
+    /// Writes a task's handoff brief and returns it. `nil` if it could not be written.
+    func writeTaskHandoff(for delegation: Delegation, handoff: Handoff, to place: SessionPlace) -> CourtStore.HandoffRecord? {
+        var activity: [Activity] = []
+        persist { activity = try store.loadRecord(orderID: delegation.orderID)?.activity ?? [] }
+        let text = HandoffBrief.forTask(delegation, activity: activity, reason: handoff.reason, name: name)
+        return saveHandoff(
+            text, orderID: delegation.orderID, delegationID: delegation.id,
+            workspacePath: orders[delegation.orderID]?.workspacePath ?? delegation.folder ?? "", handoff: handoff, to: place)
+    }
+
+    private func saveHandoff(
+        _ text: String, orderID: String, delegationID: String?, workspacePath: String, handoff: Handoff, to place: SessionPlace
+    ) -> CourtStore.HandoffRecord? {
+        let record = CourtStore.HandoffRecord(
+            id: UUID().uuidString, orderID: orderID, delegationID: delegationID, workspacePath: workspacePath,
+            fromBackend: handoff.fromBackend, fromAccount: handoff.fromAccount, toBackend: place.backend.id,
+            toAccount: place.account.id, reason: handoff.reason, text: text, createdAt: now())
+        return persist({ try store.save(record) }) ? record : nil
+    }
+}

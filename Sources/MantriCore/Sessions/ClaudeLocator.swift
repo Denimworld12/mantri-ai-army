@@ -1,27 +1,34 @@
 import Foundation
 
 /// Finds the user's own `claude` program.
+typealias ClaudeLocator = ProgramLocator
+
+/// Finds one of the user's own CLI programs: `claude`, `codex`.
 ///
 /// An app started from the Dock does not get the shell's `PATH`, so looking
 /// there is not enough: the usual install folders are checked too, and the
 /// login shell is asked last.
-struct ClaudeLocator: Sendable {
+struct ProgramLocator: Sendable {
+    /// The program's name, as it is typed in the Terminal.
+    var program: String
     /// Set to use one exact program and skip the search.
     var explicitPath: String?
     var environment: [String: String]
     var homeDirectory: URL
 
     init(
+        program: String = "claude",
         explicitPath: String? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) {
+        self.program = program
         self.explicitPath = explicitPath
         self.environment = environment
         self.homeDirectory = homeDirectory
     }
 
-    /// Folders that commonly hold `claude` or the tools it starts.
+    /// Folders that commonly hold the program or the tools it starts.
     var usualFolders: [String] {
         let home = homeDirectory.path
         return [
@@ -44,13 +51,13 @@ struct ClaudeLocator: Sendable {
             return Self.isProgram(explicitPath) ? URL(fileURLWithPath: explicitPath) : nil
         }
         for folder in pathFolders + usualFolders {
-            let candidate = "\(folder)/claude"
+            let candidate = "\(folder)/\(program)"
             if Self.isProgram(candidate) { return URL(fileURLWithPath: candidate) }
         }
         return await askLoginShell()
     }
 
-    /// The `PATH` to give `claude`, so the programs it starts can be found
+    /// The `PATH` to give the program, so the programs it starts can be found
     /// even when the app itself was started without the shell's `PATH`.
     func searchPath(for program: URL) -> String {
         var folders = pathFolders
@@ -65,7 +72,7 @@ struct ClaudeLocator: Sendable {
         let shell = environment["SHELL"] ?? "/bin/zsh"
         guard Self.isProgram(shell) else { return nil }
         // Markers fence the answer off from anything the shell's start-up files print.
-        let script = "printf '<<%s>>' \"$(command -v claude)\""
+        let script = "printf '<<%s>>' \"$(command -v \(program))\""
         guard
             let result = await LineProcess.capture(
                 executable: URL(fileURLWithPath: shell), arguments: ["-ilc", script],

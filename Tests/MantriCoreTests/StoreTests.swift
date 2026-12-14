@@ -175,6 +175,34 @@ import Testing
         try store.enqueue(.init(id: "i", orderID: "done", delegationID: nil, text: "t", createdAt: date(9)))
     }
 
+    @Test func conversationsFromBeforeSeveralToolsAreClaudesOnTheOrdinaryAccount() throws {
+        do {
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in [
+                "CREATE TABLE orders (id TEXT PRIMARY KEY, text TEXT NOT NULL, workspace_path TEXT NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL, ended_at REAL, failure TEXT)",
+                "CREATE TABLE delegations (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), persona TEXT NOT NULL, summary TEXT NOT NULL, brief TEXT NOT NULL, status TEXT NOT NULL, result TEXT, started_at REAL NOT NULL, ended_at REAL)",
+                "CREATE TABLE reports (id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE REFERENCES orders(id), text TEXT NOT NULL, created_at REAL NOT NULL)",
+                "CREATE TABLE activity (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id), persona TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL)",
+                "CREATE TABLE conversations (workspace_path TEXT PRIMARY KEY, session_id TEXT NOT NULL, updated_at REAL NOT NULL)",
+                "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                "INSERT INTO conversations VALUES ('/work', 'sess-1', 1)",
+                "PRAGMA user_version = 1",
+            ] { try old.execute(sql) }
+        }
+        let store = try CourtStore(url: databaseURL)
+        #expect(try store.conversation(forWorkspace: "/work") == .init(sessionID: "sess-1", backend: .claude, accountID: "claude:ordinary"))
+        try store.saveSessionID("thr-1", forWorkspace: "/work", at: date(2), backend: .codex, accountID: "codex:abc")
+        #expect(try store.conversation(forWorkspace: "/work") == .init(sessionID: "thr-1", backend: .codex, accountID: "codex:abc"))
+
+        // The King's choice of tools.
+        #expect(try store.backendChoice(fallback: .claude) == BackendChoice())
+        try store.setCourtBackend(.codex)
+        try store.setBackend(.claude, for: .senapati)
+        #expect(try store.backendChoice(fallback: .claude) == BackendChoice(courtDefault: .codex, overrides: [.senapati: .claude]))
+        try store.setBackend(nil, for: .senapati)
+        #expect(try store.backendChoice(fallback: .claude).overrides.isEmpty)
+    }
+
     /// Two orders, each with a task, a line of activity, a report and an inbox item.
     private func twoOrders(in store: CourtStore) throws -> [OrderRecord] {
         var records: [OrderRecord] = []
@@ -478,7 +506,7 @@ import Testing
 @Suite struct ContractTests {
     @Test func commandsAndEventsSurviveBeingSentAsJSON() throws {
         let commands: [CourtCommand] = [
-            .refresh, .checkClaude, .chooseWorkspace(path: "/work"), .issueOrder(text: "Go"), .stopOrder(orderID: "o1"),
+            .refresh, .checkBackends, .chooseWorkspace(path: "/work"), .issueOrder(text: "Go"), .stopOrder(orderID: "o1"),
             .stopTask(delegationID: "t1"), .loadOrder(orderID: "o1"), .deleteOrder(orderID: "o1"),
             .removeKeptWorktree(delegationID: "t1"),
         ]
@@ -487,8 +515,8 @@ import Testing
 
         let at = Date(timeIntervalSince1970: 1000)
         let events: [CourtEvent] = [
-            .claudeChanged(.ready(version: "1", path: "/c")),
-            .claudeChanged(.notSignedIn(version: "1", path: "/c")),
+            .readinessChanged(.ready(version: "1", path: "/c")),
+            .readinessChanged(.notSignedIn(version: "1", path: "/c")),
             .workspaceChanged(path: nil),
             .personaChanged(PersonaState(persona: .sarathi, status: .flagged, detail: "Quiet", since: at)),
             .orderChanged(Order(id: "o", text: "t", workspacePath: "/w", status: .running, createdAt: at)),

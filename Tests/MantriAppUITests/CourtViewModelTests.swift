@@ -53,7 +53,7 @@ private actor RecordingClient: CourtClient {
 
     private static func snapshot(_ ids: [String]) -> CourtSnapshot {
         CourtSnapshot(
-            court: [], personas: [], claude: .ready(version: "1", path: "/c"), workspacePath: "/work",
+            court: [], personas: [], readiness: .ready(version: "1", path: "/c"), workspacePath: "/work",
             orders: ids.map { record($0) }, runningOrderIDs: [], stalls: [])
     }
 

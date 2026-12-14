@@ -53,8 +53,8 @@ struct LiveAcceptanceTests {
         var window = OffscreenWindow(CourtWindow(model: model))
         model.start()
 
-        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.claude.isReady }
-        transcript.add("Claude Code check: \(model.state.claude)")
+        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.readiness.isReady }
+        transcript.add("Claude Code check: \(model.state.readiness)")
         #expect(model.state.court.map(\.name) == ["MANTRI", "ACHARYA", "SENAPATI", "SARATHI", "DOOT"])
         #expect(model.state.orderBlocker == "Choose a working folder first.")
 
@@ -142,7 +142,7 @@ struct LiveAcceptanceTests {
         model = CourtViewModel(client: core)
         window = OffscreenWindow(CourtWindow(model: model))
         model.start()
-        try await wait(minutes: 2, "the reopened court to load") { model.state.isLoaded && model.state.claude.isReady }
+        try await wait(minutes: 2, "the reopened court to load") { model.state.isLoaded && model.state.readiness.isReady }
         try window.savePicture(to: pictures.appendingPathComponent("04-reopened.png"))
 
         #expect(model.state.workspacePath == workspace.path)
@@ -206,7 +206,7 @@ struct LiveAcceptanceTests {
         let model = CourtViewModel(client: core)
         let window = OffscreenWindow(CourtWindow(model: model))
         model.start()
-        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.claude.isReady }
+        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.readiness.isReady }
         model.chooseWorkspace(path: workspace.path)
         try await wait(minutes: 1, "the working folder to be accepted") { model.state.workspacePath != nil }
 
@@ -271,7 +271,7 @@ struct LiveAcceptanceTests {
         var core = try CourtCore(configuration: configuration, notifier: notifier)
         var model = CourtViewModel(client: core)
         model.start()
-        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.claude.isReady }
+        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.readiness.isReady }
         model.chooseWorkspace(path: workspace.path)
         try await wait(minutes: 1, "the working folder to be accepted") { model.state.workspacePath != nil }
 
@@ -351,7 +351,7 @@ struct LiveAcceptanceTests {
         let model = CourtViewModel(client: core)
         let window = OffscreenWindow(CourtWindow(model: model))
         model.start()
-        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.claude.isReady }
+        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.readiness.isReady }
         model.chooseWorkspace(path: workspace.path)
         try await wait(minutes: 1, "the working folder to be accepted") { model.state.workspacePath != nil }
 
@@ -420,7 +420,7 @@ struct LiveAcceptanceTests {
         let core = try CourtCore(configuration: configuration, notifier: nil)
         let model = CourtViewModel(client: core)
         model.start()
-        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.claude.isReady }
+        try await wait(minutes: 2, "the first-run check to pass") { model.state.isLoaded && model.state.readiness.isReady }
         model.chooseWorkspace(path: workspace.path)
         try await wait(minutes: 1, "the working folder to be accepted") { model.state.workspacePath != nil }
 

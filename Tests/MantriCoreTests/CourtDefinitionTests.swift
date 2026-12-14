@@ -17,9 +17,9 @@ import Testing
 
     @Test func mantriHasOnlyTheCourtsToolsAndNoneOfTheRuntimesOwn() throws {
         let mantri = try TestSupport.court().orchestrator
-        #expect(mantri.tools.isEmpty)
+        #expect(ClaudeCLIBackend.tools(for: mantri).isEmpty)
         #expect(mantri.courtTools == [.delegate, .courtStatus, .steer])
-        #expect(mantri.offeredToolNames == ["mcp__court__delegate", "mcp__court__court_status", "mcp__court__steer"])
+        #expect(ClaudeCLIBackend.offeredToolNames(for: mantri) == ["mcp__court__delegate", "mcp__court__court_status", "mcp__court__steer"])
         #expect(!mantri.worksInOwnCopy)
     }
 
@@ -28,7 +28,7 @@ import Testing
         for member in court.agents {
             #expect(member.courtTools == [.report])
             // No session may start a helper of the runtime's own.
-            #expect(!member.tools.contains { $0.hasPrefix("Agent") || $0.hasPrefix("Task") })
+            #expect(!ClaudeCLIBackend.tools(for: member).contains { $0.hasPrefix("Agent") || $0.hasPrefix("Task") })
         }
         #expect(court.persona(.sarathi)?.courtTools.isEmpty == true)
     }
@@ -37,11 +37,11 @@ import Testing
         let court = try TestSupport.court()
         #expect(court.persona(.senapati)?.worksInOwnCopy == true)
         #expect(court.persona(.acharya)?.worksInOwnCopy == false)
-        #expect(court.persona(.senapati)?.offeredToolNames.contains("Bash") == true)
+        #expect(court.persona(.senapati).map(ClaudeCLIBackend.offeredToolNames)?.contains("Bash") == true)
     }
 
     @Test func acharyaCannotChangeAnything() throws {
-        let tools = try #require(TestSupport.court().persona(.acharya)).tools
+        let tools = ClaudeCLIBackend.tools(for: try #require(TestSupport.court().persona(.acharya)))
         for forbidden in ["Write", "Edit", "Bash", "NotebookEdit", "Agent"] {
             #expect(!tools.contains(forbidden))
         }

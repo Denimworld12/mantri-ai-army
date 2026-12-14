@@ -15,10 +15,10 @@ public struct CourtWindow: View {
             if !model.state.isLoaded {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if model.state.claude.isReady {
+            } else if model.state.readiness.isReady {
                 court
             } else {
-                SetupView(readiness: model.state.claude) { model.checkClaudeAgain() }
+                SetupView(model: model)
             }
         }
         .frame(minWidth: 980, minHeight: 620)
@@ -32,7 +32,7 @@ public struct CourtWindow: View {
             Divider()
             VStack(spacing: 0) {
                 WorkspaceBar(
-                    state: model.state, chose: { model.folderChoiceEnded($0) },
+                    model: model, chose: { model.folderChoiceEnded($0) },
                     removeKept: { model.removeKeptWorktree($0) })
                 Divider()
                 NoticeList(notices: model.state.notices) { model.dismissNotice(at: $0) }
@@ -51,10 +51,18 @@ public struct CourtWindow: View {
     }
 }
 
-/// Shown instead of the court until Claude Code is installed and signed in.
+/// Shown instead of the court until the tool MANTRI runs on is installed
+/// and signed in. Lists every tool, so the King can run the court on
+/// another one that is ready.
 struct SetupView: View {
-    var readiness: ClaudeReadiness
-    var checkAgain: () -> Void
+    @Bindable var model: CourtViewModel
+    @State private var showsSettings = false
+
+    private var readiness: BackendReadiness { model.state.readiness }
+    private var tool: BackendStatus? { model.state.backend(for: .mantri) }
+    private var toolName: String { model.state.toolName(for: .mantri) }
+    private var program: String { tool?.id.rawValue ?? "claude" }
+    private func checkAgain() { model.checkBackendsAgain() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -80,10 +88,26 @@ struct SetupView: View {
                 Button("Check again", action: checkAgain)
                     .keyboardShortcut(.defaultAction)
                     .disabled(readiness == .checking)
+                Button("Tools and Accounts…") { showsSettings = true }
+                    .accessibilityIdentifier("toolsAndAccounts")
                 if readiness == .checking {
                     ProgressView().controlSize(.small)
                 }
             }
+            let others = model.state.backends.filter { $0.readiness.isReady && $0.id != tool?.id }
+            if !others.isEmpty, readiness != .checking {
+                Divider()
+                Text("Or run the court on a tool that is ready:")
+                    .foregroundStyle(.secondary)
+                HStack {
+                    ForEach(others) { other in
+                        Button("Use \(other.displayName)") { model.chooseBackend(other.id, for: nil) }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showsSettings) {
+            BackendSettingsView(model: model) { showsSettings = false }
         }
         .frame(maxWidth: 520, alignment: .leading)
         .padding(32)
@@ -93,22 +117,24 @@ struct SetupView: View {
 
     private var title: String {
         switch readiness {
-        case .unknown, .checking: "Looking for Claude Code…"
-        case .notInstalled: "Claude Code is not installed"
-        case .notSignedIn: "Claude Code is not signed in"
-        case .unusable: "Claude Code could not be used"
-        case .ready: "Claude Code is ready"
+        case .unknown, .checking: "Looking for \(toolName)…"
+        case .notInstalled: "\(toolName) is not installed"
+        case .notSignedIn: "\(toolName) is not signed in"
+        case .unusable: "\(toolName) could not be used"
+        case .ready: "\(toolName) is ready"
         }
     }
 
     private var explanation: String {
         switch readiness {
         case .unknown, .checking:
-            "The court works through the Claude Code program on this Mac."
+            "The court works through the \(toolName) program on this Mac."
         case .notInstalled:
-            "The court works through Claude Code, Anthropic's command-line program, using your own account. It was not found on this Mac."
+            program == "codex"
+                ? "\(toolName) is set to run the court, through Codex, OpenAI's command-line program, using your own account. It was not found on this Mac."
+                : "The court works through Claude Code, Anthropic's command-line program, using your own account. It was not found on this Mac."
         case .notSignedIn(let version, let path):
-            "Claude Code \(version) was found at \(path), but nobody is signed in. The court uses your sign-in; this app never sees it."
+            "\(toolName) \(version) was found at \(path), but nobody is signed in. The court uses your sign-in; this app never sees it."
         case .unusable(let reason):
             reason
         case .ready:
@@ -118,11 +144,24 @@ struct SetupView: View {
 
     private var steps: [LocalizedStringKey] {
         switch readiness {
+        case .notInstalled where program == "codex":
+            [
+                "Open the Terminal app.",
+                "Install Codex by running: `brew install codex`",
+                "Sign in by running `codex login` and following what it asks.",
+                "Come back here and choose Check again.",
+            ]
         case .notInstalled:
             [
                 "Open the Terminal app.",
                 "Install Claude Code by running: `curl -fsSL https://claude.ai/install.sh | bash`",
                 "Sign in by running `claude` and following what it asks.",
+                "Come back here and choose Check again.",
+            ]
+        case .notSignedIn where program == "codex":
+            [
+                "Open the Terminal app.",
+                "Run `codex login` and follow what it asks.",
                 "Come back here and choose Check again.",
             ]
         case .notSignedIn:
@@ -133,7 +172,7 @@ struct SetupView: View {
             ]
         case .unusable:
             [
-                "Open the Terminal app and run `claude --version` to see what is wrong.",
+                "Open the Terminal app and run `\(program) --version` to see what is wrong.",
                 "Once it answers, come back here and choose Check again.",
             ]
         case .unknown, .checking, .ready:
@@ -144,13 +183,15 @@ struct SetupView: View {
 
 /// The working folder and the button that changes it.
 struct WorkspaceBar: View {
-    var state: CourtState
+    @Bindable var model: CourtViewModel
+    private var state: CourtState { model.state }
     /// Gets the folder dialog's outcome, a failure included, so it can be shown.
     var chose: (Result<URL, any Error>) -> Void
     /// Removes the kept task folder of the task with this id.
     var removeKept: (String) -> Void = { _ in }
     @State private var isChoosing = false
     @State private var showsKept = false
+    @State private var showsSettings = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -167,6 +208,8 @@ struct WorkspaceBar: View {
                     .accessibilityIdentifier("workspacePath")
             }
             Spacer()
+            Button("Tools and Accounts…") { showsSettings = true }
+                .accessibilityIdentifier("toolsAndAccounts")
             if !state.keptWorktrees.isEmpty {
                 Button("Kept Folders (\(state.keptWorktrees.count))") { showsKept = true }
                     .accessibilityIdentifier("keptFolders")
@@ -180,6 +223,9 @@ struct WorkspaceBar: View {
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder], onCompletion: chose)
         .sheet(isPresented: $showsKept) {
             KeptWorktreeList(state: state, remove: removeKept) { showsKept = false }
+        }
+        .sheet(isPresented: $showsSettings) {
+            BackendSettingsView(model: model) { showsSettings = false }
         }
     }
 }

@@ -35,24 +35,74 @@ extension CourtCore {
     }
 
     /// Starts a session on `delegation`. Returns why it could not, if it could not.
-    func startTask(_ delegation: Delegation, resuming sessionID: String?) -> String? {
+    ///
+    /// `previous` is where the task's last session ran, for a task taken up
+    /// again; `lost` is set when that session's conversation turned out
+    /// not to exist any more, and is replaced on the same account. A session
+    /// that starts fresh in place of one it cannot continue is opened with
+    /// a handoff brief.
+    func startTask(_ delegation: Delegation, after previous: ResumePoint?, lost: ResumePoint? = nil) -> String? {
         guard let persona = court.persona(delegation.persona), let folder = delegation.folder else {
             return "The task has no court member or no folder."
         }
-        let message = sessionID == nil ? openingMessage(for: delegation) : Self.resumeMessage
+        let resolution: Resolution
+        if let lost, let backendID = lost.backend, let backend = registry.backend(backendID),
+            let account = account(id: lost.accountID ?? BackendAccount.ordinary(backendID).id)
+        {
+            resolution = .fresh(
+                SessionPlace(backend: backend, account: account),
+                handoff: Handoff(
+                    fromBackend: backendID, fromAccount: account.id, reason: "its earlier conversation could not be found"))
+        } else if let resolved = resolvePlace(for: persona, after: previous) {
+            resolution = resolved
+        } else {
+            return "No \(backend(for: persona.info.id).displayName) account is signed in."
+        }
+        let place = resolution.place
+        if let refusal = policyRefusal(for: persona, on: place.backend) {
+            return "Stopped for safety: \(refusal)"
+        }
+        warnOnce(for: persona, on: place.backend, orderID: delegation.orderID)
+
+        var sessionID: String?
+        var handoff: CourtStore.HandoffRecord?
+        var message = openingMessage(for: delegation)
+        switch resolution {
+        case .resume(_, let id):
+            sessionID = id
+            message = Self.resumeMessage
+        case .fresh(_, let wanted?):
+            handoff = writeTaskHandoff(for: delegation, handoff: wanted, to: place)
+            if let handoff { message = handoff.text + "\n\n" + message }
+            note(
+                delegation.persona,
+                "Starting the task in a new session on \(place.backend.displayName) (\(place.account.label)): \(wanted.reason). "
+                    + "It is given a summary of the work so far from the court's records.",
+                orderID: delegation.orderID, delegationID: delegation.id)
+        case .fresh(_, nil):
+            break
+        }
         var request = SessionRequest(
-            persona: persona, message: message, folder: URL(fileURLWithPath: folder), resumeSessionID: sessionID)
+            persona: persona, message: message, folder: URL(fileURLWithPath: folder), resumeSessionID: sessionID,
+            account: place.account)
         if let kingsFolder = orders[delegation.orderID]?.workspacePath, kingsFolder != folder {
             request.kingsFolder = URL(fileURLWithPath: kingsFolder)
         }
         let run: SessionRun
         do {
-            run = try backend.run(request)
+            run = try place.backend.run(request)
         } catch {
             return "\(error)"
         }
+        noteUse(of: place.account)
+        // Written now, so a task taken up again returns to this account even
+        // if its session never got as far as starting a conversation.
+        persist { try store.savePlace(backend: place.backend.id, accountID: place.account.id, forDelegation: delegation.id) }
+        resumable[delegation.id] = ResumePoint(sessionID: sessionID, backend: place.backend.id, accountID: place.account.id)
 
-        let session = TaskSession(delegationID: delegation.id, run: run, resumed: sessionID != nil)
+        let session = TaskSession(
+            delegationID: delegation.id, run: run, backend: place.backend.id, accountID: place.account.id,
+            handoffID: handoff?.id, resumed: sessionID != nil)
         tasks[delegation.id] = session
         supervisor.begin(
             key: delegation.id, orderID: delegation.orderID, delegationID: delegation.id, persona: delegation.persona,
@@ -102,11 +152,15 @@ extension CourtCore {
 
         switch event {
         case .started(let sessionID, let tools, let sandboxed):
-            if let failure = confinementFailure(of: persona, tools: tools, sandboxed: sandboxed) {
+            if let failure = confinementFailure(of: persona, on: session.backend, tools: tools, sandboxed: sandboxed) {
                 stopForSafety(failure)
                 return
             }
             persist { try store.saveSessionID(sessionID, forDelegation: id) }
+            resumable[id]?.sessionID = sessionID
+            if let handoffID = session.handoffID {
+                persist { try store.markHandoffConsumed(id: handoffID, at: now()) }
+            }
 
         case .said(.orchestrator, let text):
             record(delegation.persona, .said, text, orderID: orderID, delegationID: id)
@@ -124,8 +178,9 @@ extension CourtCore {
 
         case .toolUsed(.orchestrator, let tool, let detail):
             // The court's own tools are handled as `toolCalled`.
-            guard !persona.courtTools.map(\.sessionName).contains(tool) else { break }
-            guard persona.offeredToolNames.contains(tool) else {
+            let backend = registry.backend(session.backend)
+            guard backend?.courtToolNames(for: persona).contains(tool) != true else { break }
+            guard backend?.offeredToolNames(for: persona).contains(tool) == true else {
                 stopForSafety("Stopped for safety: \(persona.info.name) tried to use \(tool), which it was not given.")
                 return
             }
@@ -147,6 +202,9 @@ extension CourtCore {
 
         case .conversationLost:
             session.conversationLost = true
+
+        case .roomObserved(let room):
+            observeRoom(room, accountID: session.accountID)
 
         case .turnResult(let text, let isError):
             session.lastResult = (text, isError)
@@ -201,7 +259,8 @@ extension CourtCore {
             note(
                 delegation.persona, "The earlier conversation could not be continued, so the task starts again from its brief.",
                 orderID: order.id, delegationID: id)
-            if let failure = startTask(delegation, resuming: nil) {
+            let lost = ResumePoint(sessionID: nil, backend: session.backend, accountID: session.accountID)
+            if let failure = startTask(delegation, after: nil, lost: lost) {
                 closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
             }
             return
@@ -364,7 +423,7 @@ extension CourtCore {
     /// A task that was at work is continued in the conversation it was in.
     /// What MANTRI had not heard is still in the inbox and is told by `pump`.
     func recover() {
-        guard !recovered, claude.isReady else { return }
+        guard !recovered, readiness.isReady else { return }
         recovered = true
 
         let unfinished = delegations.values
@@ -375,12 +434,13 @@ extension CourtCore {
                 closeDelegation(delegation, as: .failed, result: "The folder this task was working in is gone.", tellMantri: true)
                 continue
             }
-            let sessionID = resumable[delegation.id]
+            let previous = resumable[delegation.id]
             note(
                 delegation.persona,
-                sessionID == nil ? "Starting the task again after the app was closed." : "Taking the task up again after the app was closed.",
+                previous?.sessionID == nil
+                    ? "Starting the task again after the app was closed." : "Taking the task up again after the app was closed.",
                 orderID: delegation.orderID, delegationID: delegation.id)
-            if let failure = startTask(delegation, resuming: sessionID) {
+            if let failure = startTask(delegation, after: previous) {
                 closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
             }
         }

@@ -38,7 +38,7 @@ struct CourtFixture {
         let (core, log) = try await core(
             stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, git: git,
             turnRetryDelays: turnRetryDelays)
-        await core.send(.checkClaude)
+        await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: workspace.path))
         return (core, log)
     }
@@ -590,14 +590,14 @@ struct CourtFixture {
     @Test func ordersAreRefusedUntilClaudeIsReadyAndAFolderIsChosen() async throws {
         backend.readiness = .notSignedIn(version: "1", path: "/fake/claude")
         let (core, log) = try await fixture.core()
-        await core.send(.checkClaude)
+        await core.send(.checkBackends)
         await core.send(.issueOrder(text: "Too early"))
         try await TestSupport.eventually {
             await log.notices == ["Claude Code is not ready yet, so MANTRI cannot take an order."]
         }
 
         backend.readiness = .ready(version: "1", path: "/fake/claude")
-        await core.send(.checkClaude)
+        await core.send(.checkBackends)
         await core.send(.issueOrder(text: "No folder yet"))
         try await TestSupport.eventually { await log.notices.last == "Choose a working folder before giving an order." }
 
@@ -654,7 +654,12 @@ struct CourtFixture {
         try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
 
         #expect(backend.sessions.map(\.request.resumeSessionID) == [nil, "mantri-1", nil])
-        #expect(backend.sessions.last?.request.message == "Second")
+        // The new conversation is told what came before it, from the records, and then the order.
+        let message = try #require(backend.sessions.last?.request.message)
+        #expect(message.hasPrefix(HandoffBrief.marker))
+        #expect(message.contains("the earlier conversation could not be found"))
+        #expect(message.contains("First"))
+        #expect(message.hasSuffix("\n\nSecond"))
         #expect(try await log.snapshot(from: core).orders.last?.report?.text == "My King, afresh.")
         #expect(await log.activity.contains { $0.text.contains("could not be continued") })
     }
@@ -835,7 +840,7 @@ struct CourtFixture {
             court: TestSupport.court(), store: CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")),
             backend: backend, notifier: nil, stallAfter: 0.1, toolStallAfter: 0.5, worktreesFolder: fixture.worktrees)
         let log = await EventLog(core)
-        await core.send(.checkClaude)
+        await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: fixture.workspace.path))
         _ = try await orderWithTwoAtWork(core, log)
         let senapati = backend.sessions(of: .senapati)[0]
@@ -1054,7 +1059,7 @@ struct CourtFixture {
 
         backend.script(.senapati, fixture.work(.senapati, session: "senapati-1", reporting: "Built app.py after the pause."))
         backend.script(.mantri, fixture.turn(saying: "My King, app.py is built."))
-        await core.send(.checkClaude)
+        await core.send(.checkBackends)
 
         _ = try await log.order(.reported)
         try await fixture.delivered(log)
@@ -1188,7 +1193,10 @@ struct CourtFixture {
 
         let sessions = backend.sessions(of: .acharya)
         #expect(sessions.map(\.request.resumeSessionID) == [nil, "a-1", nil])
-        #expect(sessions[2].request.message == "Plan the thing.")
+        // The fresh session is given what the lost one did, then its brief.
+        #expect(sessions[2].request.message.hasPrefix(HandoffBrief.marker))
+        #expect(sessions[2].request.message.contains("Read: x"))
+        #expect(sessions[2].request.message.hasSuffix("\n\nPlan the thing."))
         #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.result) == ["The plan."])
     }
 
@@ -1243,9 +1251,9 @@ struct CourtFixture {
         // As `mantri-court check` and `mantri-court show` open the court.
         let looking = try TestSupport.core(in: fixture.records, backend: backend, takesUpWork: false)
         let log = await EventLog(looking)
-        await looking.send(.checkClaude)
+        await looking.send(.checkBackends)
         _ = try await log.first { event -> Bool? in
-            if case .claudeChanged(let readiness) = event, readiness.isReady { return true }
+            if case .readinessChanged(let readiness) = event, readiness.isReady { return true }
             return nil
         }
         await looking.send(.issueOrder(text: "Another"))
@@ -1284,7 +1292,7 @@ struct CourtFixture {
 
         backend.readiness = .ready(version: "1", path: "/fake/claude")
         backend.script(.mantri, fixture.turn(saying: "My King, here."))
-        await core.send(.checkClaude)
+        await core.send(.checkBackends)
         _ = try await log.order(.reported)
     }
 
@@ -1318,7 +1326,7 @@ struct CourtFixture {
 
     @Test func shutdownGivesUpOnASessionThatNeverEnds() async throws {
         let (core, log) = try await fixture.core(shutdownTimeout: 0.3)
-        await core.send(.checkClaude)
+        await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: fixture.workspace.path))
         backend.stopDelay = nil
         backend.script(.mantri, [fixture.mantriStarts])
@@ -1343,7 +1351,12 @@ struct CourtFixture {
     private struct SplitBackend: SessionBackend {
         var fake: FakeBackend
         var real: ProcessBackend
-        func checkReadiness() async -> ClaudeReadiness { await fake.checkReadiness() }
+        var id: BackendID { fake.id }
+        var displayName: String { fake.displayName }
+        var abilities: BackendAbilities { fake.abilities }
+        func checkReadiness(account: BackendAccount) async -> BackendReadiness { await fake.checkReadiness(account: account) }
+        func offeredToolNames(for persona: CourtDefinition.Persona) -> Set<String> { fake.offeredToolNames(for: persona) }
+        func courtToolNames(for persona: CourtDefinition.Persona) -> Set<String> { fake.courtToolNames(for: persona) }
         func run(_ request: SessionRequest) throws -> SessionRun {
             request.persona.info.id == .senapati ? try real.run(request) : try fake.run(request)
         }
@@ -1362,7 +1375,7 @@ struct CourtFixture {
         do {
             let core = try TestSupport.core(in: fixture.records, backend: SplitBackend(fake: backend, real: real))
             let log = await EventLog(core)
-            await core.send(.checkClaude)
+            await core.send(.checkBackends)
             await core.send(.chooseWorkspace(path: fixture.workspace.path))
             backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "At work."))
             await core.send(.issueOrder(text: "Build it"))
@@ -1395,7 +1408,7 @@ struct CourtFixture {
         backend.script(.senapati, fixture.work(.senapati, session: "process", reporting: "Built it after the crash."))
         backend.script(.mantri, fixture.turn(saying: "My King, it is built."))
         let (core, log) = try await fixture.core()
-        await core.send(.checkClaude)
+        await core.send(.checkBackends)
         _ = try await log.order(.reported)
 
         #expect(!ProcessTree.isAlive(pid, startedAt: leftover.startTime))
@@ -1451,7 +1464,7 @@ struct CourtFixture {
         backend.script(.senapati, fixture.work(.senapati, session: "senapati-1", reporting: "Built it."))
         backend.script(.mantri, fixture.turn(saying: "My King, it is built."))
         let (core, log) = try await fixture.core()
-        await core.send(.checkClaude)
+        await core.send(.checkBackends)
         _ = try await log.order(.reported)
 
         #expect(ProcessTree.isAlive(unrelated.processIdentifier, startedAt: unrelated.startTime), "an unrelated program is left alone")
@@ -1469,7 +1482,7 @@ struct CourtFixture {
         let stubborn = ProcessBackend(script: "trap '' TERM; echo started; while :; do sleep 1; done")
         let core = try TestSupport.core(in: fixture.records, backend: stubborn)
         let log = await EventLog(core)
-        await core.send(.checkClaude)
+        await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: fixture.workspace.path))
         await core.send(.issueOrder(text: "Runs a process that will not stop when asked"))
         _ = try await log.order(.running)

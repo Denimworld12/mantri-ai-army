@@ -134,7 +134,7 @@ private func savePicture(_ view: some View, named name: String, width: CGFloat =
             .snapshot(
                 CourtSnapshot(
                     court: [PersonaInfo(id: .mantri, name: "MANTRI", title: "Chief minister", kind: .orchestrator)],
-                    personas: [], claude: .ready(version: "1", path: "/c"), workspacePath: "/work",
+                    personas: [], readiness: .ready(version: "1", path: "/c"), workspacePath: "/work",
                     orders: [record], runningOrderIDs: [], stalls: [])))
         return state
     }

@@ -20,13 +20,13 @@ public final class CourtViewModel {
         self.client = client
     }
 
-    /// Starts listening, then asks for the court's state and the Claude Code check.
+    /// Starts listening, then asks for the court's state and the check of every tool.
     public func start() {
         guard listening == nil else { return }
         listening = Task { [weak self, client] in
             let events = await client.events()
             await client.send(.refresh)
-            await client.send(.checkClaude)
+            await client.send(.checkBackends)
             for await event in events {
                 self?.apply(event)
             }
@@ -61,8 +61,22 @@ public final class CourtViewModel {
         send(.loadOrder(orderID: orderID))
     }
 
-    public func checkClaudeAgain() {
-        send(.checkClaude)
+    public func checkBackendsAgain() {
+        send(.checkBackends)
+    }
+
+    /// Runs `persona`'s sessions on `backend`; with no persona, sets the
+    /// court-wide default; with no backend, the persona follows the default.
+    public func chooseBackend(_ backend: BackendID?, for persona: PersonaID?) {
+        send(.chooseBackend(persona: persona, backend: backend))
+    }
+
+    public func addAccount(backend: BackendID, label: String, configPath: String) {
+        send(.addAccount(backend: backend, label: label, configPath: configPath))
+    }
+
+    public func removeAccount(_ accountID: String) {
+        send(.removeAccount(accountID: accountID))
     }
 
     public func chooseWorkspace(path: String) {

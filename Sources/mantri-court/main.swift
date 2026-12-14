@@ -4,14 +4,21 @@ import MantriCore
 
 // A second, windowless client of the court seam. It sends the same commands
 // the Mac app sends and prints the events that come back, which makes it the
-// quickest way to check the core against a real `claude` install.
+// quickest way to check the core against a real `claude` or `codex` install.
 //
 //   mantri-court check
+//   mantri-court backends
+//   mantri-court use <court|mantri|acharya|senapati> <claude|codex|default>
+//   mantri-court account add <claude|codex> <label> <folder>
+//   mantri-court account remove <account id>
 //   mantri-court show
 //   mantri-court folder <folder>
 //   mantri-court order --workspace <folder> "<order>"
 //
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set.
+//
+// `use` and `account` change the court's settings; the app reads them when it
+// opens, so make them while it is closed.
 //
 // Only `order` carries work out. `check`, `show` and `folder` look and never
 // take up what the app left unfinished: that would start sessions this
@@ -29,6 +36,10 @@ func fail(_ message: String) -> Never {
 let usage = """
     usage:
       mantri-court check
+      mantri-court backends
+      mantri-court use <court|mantri|acharya|senapati> <claude|codex|default>
+      mantri-court account add <claude|codex> <label> <folder>
+      mantri-court account remove <account id>
       mantri-court show
       mantri-court folder <folder>
       mantri-court order --workspace <folder> "<order>"
@@ -45,8 +56,14 @@ if ["help", "--help", "-h"].contains(verb) {
     exit(0)
 }
 switch verb {
-case "check", "show":
+case "check", "show", "backends":
     guard arguments.isEmpty else { fail(usage) }
+case "use":
+    guard arguments.count == 2 else { fail(usage) }
+case "account":
+    guard (arguments.first == "add" && arguments.count == 4) || (arguments.first == "remove" && arguments.count == 2) else {
+        fail(usage)
+    }
 case "folder":
     guard arguments.count == 1 else { fail(usage) }
 case "order":
@@ -68,12 +85,12 @@ func line(_ label: String, _ text: String) {
     print("[\(label)] \(text)")
 }
 
-func describe(_ readiness: ClaudeReadiness) -> String {
+func describe(_ readiness: BackendReadiness) -> String {
     switch readiness {
     case .unknown: "not checked"
     case .checking: "checking"
     case .ready(let version, let path): "ready: \(version) at \(path)"
-    case .notInstalled: "Claude Code is not installed"
+    case .notInstalled: "not installed"
     case .notSignedIn(let version, let path): "not signed in: \(version) at \(path)"
     case .unusable(let reason): "unusable: \(reason)"
     }
@@ -93,17 +110,78 @@ func printRecord(_ record: OrderRecord, names: [PersonaID: String]) {
     if let failure = record.order.failure { line("ENDED", failure) }
 }
 
+func printBackends(_ backends: [BackendStatus], _ choice: BackendChoice, court: [PersonaInfo]) {
+    for backend in backends {
+        line(backend.displayName, "\(backend.id.rawValue): \(describe(backend.readiness))")
+        for account in backend.accounts {
+            var detail = "\(account.label) [\(account.id)]: \(describe(account.readiness))"
+            if let room = account.room { detail += ", \(Int((room * 100).rounded()))% left" }
+            if let cooling = account.coolingUntil { detail += ", at its limit until \(cooling)" }
+            if let folder = account.configPath { detail += ", in \(folder)" }
+            line("ACCOUNT", detail)
+        }
+        if !backend.models.isEmpty { line("MODELS", backend.models.map(\.id).joined(separator: ", ")) }
+    }
+    line("DEFAULT", choice.courtDefault.rawValue)
+    for persona in court where persona.kind != .service {
+        line(persona.name, choice.backend(for: persona.id).rawValue + (choice.overrides[persona.id] == nil ? "" : " (chosen for it)"))
+    }
+}
+
 let events = await core.events()
 
 switch verb {
 case "check":
-    await core.send(.checkClaude)
+    await core.send(.checkBackends)
     for await event in events {
-        if case .claudeChanged(let readiness) = event, readiness != .checking {
+        if case .readinessChanged(let readiness) = event, readiness != .checking {
             print(describe(readiness))
             print(await core.contextModeStatus())
             exit(readiness.isReady ? 0 : 1)
         }
+    }
+
+case "backends":
+    await core.send(.checkBackends)
+    await core.send(.refresh)
+    for await event in events {
+        guard case .snapshot(let snapshot) = event else { continue }
+        printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
+        exit(0)
+    }
+
+case "use":
+    let persona: PersonaID?
+    if arguments[0] == "court" {
+        persona = nil
+    } else if let named = PersonaID(rawValue: arguments[0].lowercased()) {
+        persona = named
+    } else {
+        fail(usage)
+    }
+    let backend = arguments[1] == "default" ? nil : BackendID(arguments[1].lowercased())
+    if persona == nil, backend == nil { fail(usage) }
+    await core.send(.chooseBackend(persona: persona, backend: backend))
+    await core.send(.refresh)
+    for await event in events {
+        if case .notice(let text) = event { line("NOTICE", text) }
+        guard case .snapshot(let snapshot) = event else { continue }
+        printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
+        exit(0)
+    }
+
+case "account":
+    if arguments[0] == "add" {
+        await core.send(.addAccount(backend: BackendID(arguments[1].lowercased()), label: arguments[2], configPath: arguments[3]))
+    } else {
+        await core.send(.removeAccount(accountID: arguments[1]))
+    }
+    await core.send(.refresh)
+    for await event in events {
+        if case .notice(let text) = event { line("NOTICE", text) }
+        guard case .snapshot(let snapshot) = event else { continue }
+        printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
+        exit(0)
     }
 
 case "show":
@@ -136,7 +214,7 @@ case "folder":
 case "order":
     let (folder, text) = (arguments[1], arguments[2])
 
-    await core.send(.checkClaude)
+    await core.send(.checkBackends)
     await core.send(.chooseWorkspace(path: folder))
     await core.send(.refresh)
     var names: [PersonaID: String] = [:]
@@ -149,7 +227,7 @@ case "order":
         case .snapshot(let snapshot):
             names = Dictionary(uniqueKeysWithValues: snapshot.court.map { ($0.id, $0.name) })
             guard !sent else { break }
-            guard snapshot.claude.isReady else { fail(describe(snapshot.claude)) }
+            guard snapshot.readiness.isReady else { fail(describe(snapshot.readiness)) }
             guard let accepted, snapshot.workspacePath == accepted else {
                 // Work left by an earlier launch may already have been taken up
                 // again in another folder, which keeps the folder as it was.
@@ -196,7 +274,7 @@ case "order":
             accepted = path
         case .keptWorktreesChanged(let kept):
             if !kept.isEmpty { line("KEPT", "\(kept.count) task folder(s) kept aside") }
-        case .claudeChanged, .orderLoaded, .orderDeleted:
+        case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted:
             break
         }
         // DOOT's delivery note is the last thing that happens for an order.

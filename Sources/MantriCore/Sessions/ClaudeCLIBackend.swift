@@ -10,6 +10,15 @@ import Foundation
 /// court's tools and how a running task is sent a new instruction. The
 /// flags were checked against CLI 2.1.346.
 struct ClaudeCLIBackend: SessionBackend {
+    let id = BackendID.claude
+    let displayName = "Claude Code"
+    /// Everything is shown by the session itself: its first event lists the
+    /// tools and says whether the sandbox is on. File edits are kept inside
+    /// the folder by the permission mode, which the session does not report.
+    var abilities: BackendAbilities { Self.claudeAbilities }
+    static let claudeAbilities = BackendAbilities(
+        steering: .whileWorking, commandConfinement: .proven, editConfinement: .declared,
+        canRemoveBuiltInTools: true, resumes: true, listsModels: false)
     var locator: ClaudeLocator
     /// Replaces every persona's model. For cheap test runs only.
     var modelOverride: String?
@@ -37,7 +46,7 @@ struct ClaudeCLIBackend: SessionBackend {
         await locateContextMode().map { "\($0.version) at \($0.folder.path)" }
     }
 
-    func checkReadiness() async -> ClaudeReadiness {
+    func checkReadiness(account: BackendAccount) async -> BackendReadiness {
         guard let program = await locator.locate() else {
             // Told to use one exact program that is not there: the setting is
             // what is wrong, and installing Claude Code would not mend it.
@@ -48,7 +57,7 @@ struct ClaudeCLIBackend: SessionBackend {
             }
             return .notInstalled
         }
-        let environment = environment(for: program)
+        let environment = environment(for: program, account: account)
 
         guard
             let versionResult = await LineProcess.capture(
@@ -88,6 +97,7 @@ struct ClaudeCLIBackend: SessionBackend {
         let courtTools = request.persona.courtTools
         let locator = self.locator
         let leftovers = self.leftovers
+        let account = request.account
         let io = SessionIO()
         // Held until the process exists, then written in this order.
         io.write(CourtToolBridge.openingLine())
@@ -112,7 +122,7 @@ struct ClaudeCLIBackend: SessionBackend {
             let process: LineProcess
             do {
                 process = try LineProcess(
-                    executable: program, arguments: arguments, environment: environment(for: program),
+                    executable: program, arguments: arguments, environment: environment(for: program, account: account),
                     workingDirectory: request.folder, input: nil, keepInputOpen: true)
             } catch {
                 io.finished()
@@ -167,10 +177,34 @@ struct ClaudeCLIBackend: SessionBackend {
             answer: { io.answer(callID: $0, text: $1, isError: $2) })
     }
 
-    private func environment(for program: URL) -> [String: String] {
+    /// The environment `claude` runs in. An added account is its own
+    /// configuration folder, named by `CLAUDE_CONFIG_DIR`; any credential in
+    /// the app's environment that would be spent in its place is left out.
+    /// The ordinary account runs with the environment as it is.
+    private func environment(for program: URL, account: BackendAccount = .ordinary(.claude)) -> [String: String] {
         var environment = locator.environment
         environment["PATH"] = locator.searchPath(for: program)
+        if let folder = account.configDirectory {
+            environment["CLAUDE_CONFIG_DIR"] = folder.path
+            for name in Self.credentialVariables { environment[name] = nil }
+        }
         return environment
+    }
+
+    /// Variables that would make `claude` spend something other than the
+    /// account's own sign-in.
+    static let credentialVariables = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
+
+    func offeredToolNames(for persona: CourtDefinition.Persona) -> Set<String> {
+        Self.offeredToolNames(for: persona)
+    }
+
+    func courtToolNames(for persona: CourtDefinition.Persona) -> Set<String> {
+        Set(persona.courtTools.map(\.sessionName))
+    }
+
+    func signInHint(folder: String) -> String {
+        "In the Terminal, run: CLAUDE_CONFIG_DIR=\(ContextMode.quoted(folder)) claude auth login"
     }
 
     /// The session's standard input: what is written to it, and when it is closed.
@@ -274,6 +308,49 @@ extension ClaudeCLIBackend {
     /// What the CLI prints when `--resume` names a conversation it no longer has.
     static let lostConversationMarker = "No conversation found"
 
+    /// The CLI's own tools for each ability, in the order they are offered.
+    static let toolsByAbility: [CourtDefinition.Ability: [String]] = [
+        .read: ["Read"],
+        .search: ["Glob", "Grep"],
+        .edit: ["Edit", "Write"],
+        .shell: ["Bash"],
+        .web: ["WebSearch", "WebFetch"],
+    ]
+
+    /// The model for each tier, unless the persona names one for this CLI.
+    static let modelsByTier: [CourtDefinition.ModelTier: String] = [
+        .strong: "claude-opus-5-5",
+        .fast: "claude-sonnet-5-5",
+    ]
+
+    /// The CLI's own tools the persona may use, by name.
+    static func tools(for persona: CourtDefinition.Persona) -> [String] {
+        var tools: [String] = []
+        for ability in persona.abilities {
+            for tool in toolsByAbility[ability] ?? [] where !tools.contains(tool) {
+                tools.append(tool)
+            }
+        }
+        return tools
+    }
+
+    /// The model a persona's sessions run on.
+    static func model(for persona: CourtDefinition.Persona) -> String? {
+        persona.models[.claude] ?? persona.tier.flatMap { modelsByTier[$0] }
+    }
+
+    /// Every tool name a session running as this persona may be offered.
+    /// Anything beyond these means the session is not confined as intended.
+    ///
+    /// A persona with tools of the runtime's own may also be offered
+    /// Context Mode's search tool, and no other tool of Context Mode's:
+    /// see `ContextMode`.
+    static func offeredToolNames(for persona: CourtDefinition.Persona) -> Set<String> {
+        Set(
+            tools(for: persona) + persona.courtTools.map(\.sessionName)
+                + (ContextMode.applies(to: persona) ? [ContextMode.searchTool] : []))
+    }
+
     /// The full `claude` command line for one session.
     ///
     /// What keeps the persona inside its limits:
@@ -354,8 +431,8 @@ extension ClaudeCLIBackend {
         let agent: [String: Any] = [
             "description": persona.summary ?? "\(persona.info.name), \(persona.info.title)",
             "prompt": persona.prompt ?? "",
-            "tools": persona.tools + persona.courtTools.map(\.sessionName) + added,
-            "model": modelOverride ?? persona.model ?? "",
+            "tools": tools(for: persona) + persona.courtTools.map(\.sessionName) + added,
+            "model": modelOverride ?? model(for: persona) ?? "",
         ]
         let data = try JSONSerialization.data(
             withJSONObject: [persona.info.id.rawValue: agent], options: [.sortedKeys])
@@ -364,12 +441,7 @@ extension ClaudeCLIBackend {
 
     /// The CLI's own tools the persona needs, by bare name.
     static func builtInTools(for persona: CourtDefinition.Persona) -> [String] {
-        var tools: [String] = []
-        for tool in persona.tools {
-            let name = String(tool.prefix { $0 != "(" })
-            if !tools.contains(name) { tools.append(name) }
-        }
-        return tools
+        tools(for: persona)
     }
 
     /// Tools that would otherwise wait for a person's approval, which a

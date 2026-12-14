@@ -8,7 +8,12 @@ import Foundation
 public struct CourtState: Equatable, Sendable {
     public var court: [PersonaInfo] = []
     public var personas: [PersonaID: PersonaState] = [:]
-    public var claude: ClaudeReadiness = .unknown
+    /// Whether the tool MANTRI runs on is ready.
+    public var readiness: BackendReadiness = .unknown
+    /// Every tool the app knows, with its accounts.
+    public var backends: [BackendStatus] = []
+    /// Which tool each persona runs on.
+    public var backendChoice = BackendChoice()
     public var workspacePath: String?
     /// Oldest first.
     public var records: [OrderRecord] = []
@@ -73,9 +78,26 @@ public struct CourtState: Equatable, Sendable {
     /// Why an order cannot be given right now, or `nil` if it can. Work
     /// already under way does not stand in the way: MANTRI hears orders in turn.
     public var orderBlocker: String? {
-        if !claude.isReady { return "Claude Code is not ready." }
+        if !readiness.isReady { return "\(toolName(for: .mantri)) is not ready." }
         if workspacePath == nil { return "Choose a working folder first." }
         return nil
+    }
+
+    /// The tool a persona runs on, as the settings screen shows it.
+    public func backend(for persona: PersonaID) -> BackendStatus? {
+        backends.first { $0.id == backendChoice.backend(for: persona) }
+    }
+
+    /// The name of the tool a persona runs on.
+    public func toolName(for persona: PersonaID) -> String {
+        if let known = backend(for: persona) { return known.displayName }
+        let id = backendChoice.backend(for: persona)
+        switch id {
+        case .claude: return "Claude Code"
+        case .codex: return "Codex"
+        case .copilot: return "GitHub Copilot"
+        default: return id.rawValue
+        }
     }
 
     public func name(_ persona: PersonaID) -> String {
@@ -87,7 +109,9 @@ public struct CourtState: Equatable, Sendable {
         case .snapshot(let snapshot):
             court = snapshot.court
             personas = Dictionary(uniqueKeysWithValues: snapshot.personas.map { ($0.persona, $0) })
-            claude = snapshot.claude
+            readiness = snapshot.readiness
+            backends = snapshot.backends
+            backendChoice = snapshot.backendChoice
             workspacePath = snapshot.workspacePath
             // A snapshot carries no activity. The order on show has its
             // activity asked for again.
@@ -101,8 +125,12 @@ public struct CourtState: Equatable, Sendable {
             }
             isLoaded = true
 
-        case .claudeChanged(let readiness):
-            claude = readiness
+        case .readinessChanged(let readiness):
+            self.readiness = readiness
+
+        case .backendsChanged(let backends, let choice):
+            self.backends = backends
+            backendChoice = choice
 
         case .workspaceChanged(let path):
             workspacePath = path

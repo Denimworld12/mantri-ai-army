@@ -6,34 +6,50 @@ import Foundation
 /// Personas are words in text files, not code: changing what a persona says
 /// or may do is an edit to `Court/Resources`.
 struct CourtDefinition: Sendable {
+    /// What a persona may do with tools of the model runtime's own, named
+    /// the same for every tool. Each backend turns these into its own tools.
+    enum Ability: String, Sendable, Codable, CaseIterable {
+        /// Read a file.
+        case read
+        /// Find files and search inside them.
+        case search
+        /// Change files.
+        case edit
+        /// Run commands.
+        case shell
+        /// Search and read the web.
+        case web
+
+        /// Abilities that change what is on disk.
+        static let changesFiles: Set<Ability> = [.edit, .shell]
+    }
+
+    /// How capable a model a persona needs. Each backend maps it to one of its models.
+    enum ModelTier: String, Sendable, Codable {
+        case strong, fast
+    }
+
     struct Persona: Sendable {
         var info: PersonaInfo
-        /// Model the persona runs on. `nil` for services.
-        var model: String?
+        /// How capable a model the persona runs on. `nil` for services.
+        var tier: ModelTier?
+        /// An exact model for one backend, in place of the tier's.
+        var models: [BackendID: String] = [:]
         /// The persona's instructions. `nil` for services.
         var prompt: String?
         /// One line telling MANTRI what the persona is for.
         var summary: String?
-        /// The model runtime's own tools the persona may use (read a file,
-        /// run a command, ...). Empty for services and for MANTRI.
-        var tools: [String]
+        /// What the persona may do with the model runtime's own tools (read
+        /// a file, run a command, ...). Empty for services and for MANTRI.
+        var abilities: [Ability]
         /// The court's tools the persona is offered. Empty for services.
         var courtTools: [CourtTool] = []
         /// The persona changes files, so each of its tasks works in its own
         /// copy of the working folder instead of the folder itself.
         var worksInOwnCopy = false
 
-        /// Every tool name a session running as this persona may be offered.
-        /// Anything beyond these means the session is not confined as intended.
-        ///
-        /// A persona with tools of the runtime's own may also be offered
-        /// Context Mode's search tool, and no other tool of Context Mode's:
-        /// see `ContextMode`.
-        var offeredToolNames: Set<String> {
-            Set(
-                tools.map { String($0.prefix { $0 != "(" }) } + courtTools.map(\.sessionName)
-                    + (ContextMode.applies(to: self) ? [ContextMode.searchTool] : []))
-        }
+        /// The persona can change what is on disk, by editing or by commands.
+        var changesFiles: Bool { abilities.contains { Ability.changesFiles.contains($0) } }
     }
 
     var personas: [Persona]
@@ -80,10 +96,11 @@ extension CourtDefinition {
             var name: String
             var title: String
             var kind: PersonaKind
-            var model: String?
+            var tier: ModelTier?
+            var models: [String: String]?
             var promptFile: String?
             var summary: String?
-            var tools: [String]?
+            var abilities: [Ability]?
             var courtTools: [CourtTool]?
             var worksInOwnCopy: Bool?
         }
@@ -103,6 +120,9 @@ extension CourtDefinition {
         } catch {
             throw CourtDefinitionError.invalid("court.json could not be read (\(error))")
         }
+        guard file.version == 3 else {
+            throw CourtDefinitionError.invalid("court.json is version \(file.version); this app reads version 3")
+        }
 
         var personas: [Persona] = []
         for entry in file.personas {
@@ -117,11 +137,11 @@ extension CourtDefinition {
                     throw CourtDefinitionError.missingFile(promptFile)
                 }
                 prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard entry.model != nil else {
-                    throw CourtDefinitionError.invalid("\(entry.name) has no model")
+                guard entry.tier != nil else {
+                    throw CourtDefinitionError.invalid("\(entry.name) has no model tier")
                 }
                 let courtTools = entry.courtTools ?? []
-                guard !(entry.tools ?? []).isEmpty || !courtTools.isEmpty else {
+                guard !(entry.abilities ?? []).isEmpty || !courtTools.isEmpty else {
                     throw CourtDefinitionError.invalid("\(entry.name) has no tools")
                 }
                 // Without these the persona could never give out work, or never hand it back.
@@ -135,10 +155,11 @@ extension CourtDefinition {
             personas.append(
                 Persona(
                     info: PersonaInfo(id: entry.id, name: entry.name, title: entry.title, kind: entry.kind),
-                    model: entry.model,
+                    tier: entry.tier,
+                    models: Dictionary(uniqueKeysWithValues: (entry.models ?? [:]).map { (BackendID($0.key), $0.value) }),
                     prompt: prompt,
                     summary: entry.summary,
-                    tools: entry.tools ?? [],
+                    abilities: entry.abilities ?? [],
                     courtTools: entry.kind == .service ? [] : entry.courtTools ?? [],
                     worksInOwnCopy: entry.worksInOwnCopy ?? false
                 )
