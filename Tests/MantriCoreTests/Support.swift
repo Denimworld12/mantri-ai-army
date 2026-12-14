@@ -91,6 +91,7 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     private var _stopDelay: TimeInterval? = 0
     private var _refuses: Set<PersonaID> = []
     private var _onRun: (@Sendable (SessionRequest) -> Void)?
+    private var _ordinaryFolder: URL?
 
     var readiness: BackendReadiness {
         get { lock.withLock { _readiness } }
@@ -115,6 +116,14 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
         get { lock.withLock { _refuses } }
         set { lock.withLock { _refuses = newValue } }
     }
+
+    /// The folder the ordinary account signs in from. `nil` for none.
+    var ordinaryFolder: URL? {
+        get { lock.withLock { _ordinaryFolder } }
+        set { lock.withLock { _ordinaryFolder = newValue } }
+    }
+
+    func ordinarySignInFolder() -> URL? { ordinaryFolder }
 
     /// Called with each request, before its session starts.
     var onRun: (@Sendable (SessionRequest) -> Void)? {

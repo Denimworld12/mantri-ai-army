@@ -173,11 +173,30 @@ private func savePicture(_ view: some View, named name: String, width: CGFloat =
     }
 }
 
+@Suite struct ReportRowTests {
+    @Test func theOpeningOfAReportIsDrawnWithoutItsMarkup() throws {
+        let opening = try #require(ReportRow.opening(of: "\nThe file has **2 characters**: `hi`.\nMore."))
+        #expect(String(opening.characters) == "The file has 2 characters: hi.")
+        #expect(opening.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        #expect(String(try #require(ReportRow.opening(of: "## What was **built**\nText")).characters) == "What was built")
+        #expect(ReportRow.opening(of: "") == nil)
+    }
+}
+
 @Suite @MainActor struct ActivityLineTests {
     private let at = Date(timeIntervalSince1970: 1000)
 
     private func line(_ kind: ActivityKind, _ text: String) -> Activity {
         Activity(id: "a", orderID: "o", persona: .mantri, kind: kind, text: text, at: at)
+    }
+
+    @Test func whatAPersonaWroteKeepsItsFormattingAndACommandIsShownAsItRan() {
+        let said = ActivityLine.displayed(line(.said, "It has **2 characters** in `a.txt`."))
+        #expect(String(said.characters) == "It has 2 characters in a.txt.")
+        #expect(said.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        #expect(said.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+        let command = "grep -n '**' a_b_c.txt"
+        #expect(String(ActivityLine.displayed(line(.tool, command)).characters) == command)
     }
 
     @Test func aClosedLineIsCutAndAnOpenLineIsNot() {

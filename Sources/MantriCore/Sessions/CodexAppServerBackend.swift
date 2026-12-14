@@ -139,6 +139,11 @@ struct CodexAppServerBackend: SessionBackend {
         "In the Terminal, run: CODEX_HOME=\(ContextMode.quoted(folder)) codex login"
     }
 
+    /// `CODEX_HOME` as the app was started with it, or `~/.codex`.
+    func ordinarySignInFolder() -> URL? {
+        home(for: .ordinary(id)).signInFolder
+    }
+
     /// Asks a short-lived `app-server` one question and returns its answer.
     private func ask(_ method: String, _ params: [String: Any]?, account: BackendAccount) async -> [String: Any]? {
         guard let program = await locator.locate() else { return nil }

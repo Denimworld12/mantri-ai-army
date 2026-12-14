@@ -241,6 +241,49 @@ import Testing
         #expect(said.contains { $0.contains("cannot be removed") })
     }
 
+    @Test func anUnknownAccountIsNamedAsUnknownWhenRemoved() async throws {
+        let (core, log) = try await core()
+        await core.send(.removeAccount(accountID: "does-not-exist"))
+        try await TestSupport.eventually { await notices(log).contains("There is no account does-not-exist.") }
+        #expect(!(await notices(log)).contains { $0.contains("cannot be removed") })
+    }
+
+    @Test func theOrdinarySignInFolderCannotBeAddedAgain() async throws {
+        let ordinary = records.appendingPathComponent("ordinary-codex")
+        try FileManager.default.createDirectory(at: ordinary, withIntermediateDirectories: true)
+        let link = records.appendingPathComponent("ordinary-link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: ordinary)
+        codex.ordinaryFolder = ordinary
+        let (core, log) = try await core()
+        await core.send(.addAccount(backend: .codex, label: "Home", configPath: ordinary.path))
+        await core.send(.addAccount(backend: .codex, label: "Linked", configPath: link.path))
+        #expect(try store.addedAccounts().isEmpty)
+        try await TestSupport.eventually { await notices(log).filter { $0.contains("ordinary sign-in") }.count == 2 }
+        // The same folder is a fine account for another tool.
+        await core.send(.addAccount(backend: .claude, label: "Other", configPath: ordinary.path))
+        #expect(try store.addedAccounts().map(\.label) == ["Other"])
+    }
+
+    @Test func noAccountIsStillShownAsCheckingOnceTheCheckIsDone() async throws {
+        let (core, log) = try await core()
+        let signedOut = try await addAccount(core, .codex, "Empty")
+        codex.setReadiness(.notSignedIn(version: "test", path: "/fake/codex"), of: signedOut)
+        let seen = await log.events.count
+        await core.send(.checkBackends)
+        // The check ends by saying the court is ready again.
+        try await TestSupport.eventually {
+            await log.events.dropFirst(seen).contains { if case .readinessChanged(let r) = $0 { r.isReady } else { false } }
+        }
+        let last = try #require(
+            await log.events.dropFirst(seen).compactMap { event -> [BackendStatus]? in
+                if case .backendsChanged(let statuses, _) = event { statuses } else { nil }
+            }.last)
+        let accounts = last.flatMap(\.accounts)
+        #expect(!accounts.isEmpty)
+        #expect(accounts.allSatisfy { $0.readiness != .checking })
+        #expect(accounts.first { $0.id == signedOut }?.readiness == .notSignedIn(version: "test", path: "/fake/codex"))
+    }
+
     @Test func aSessionsReportedRoomIsRecorded() async throws {
         let (core, log) = try await core()
         claude.script(

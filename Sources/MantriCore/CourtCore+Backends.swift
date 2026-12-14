@@ -166,14 +166,19 @@ extension CourtCore {
             emit(.notice("The folder for a \(backend.displayName) account must be a full path, such as ~/.codex-work."))
             return
         }
+        // One folder written two ways (through a link, say) is one account.
+        func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path }
+        // The ordinary account's own folder is the same sign-in under another name.
+        if let ordinary = backend.ordinarySignInFolder(), resolved(ordinary.path) == resolved(path) {
+            emit(.notice("That folder is \(backend.displayName)'s ordinary sign-in, which is already one of its accounts."))
+            return
+        }
         do {
             try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
         } catch {
             emit(.notice("The folder \(path) could not be made: \(error.localizedDescription)"))
             return
         }
-        // One folder written two ways (through a link, say) is one account.
-        func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path }
         let folder = resolved(path)
         guard !addedAccounts.contains(where: { $0.backend == backendID && resolved($0.configPath) == folder }) else {
             emit(.notice("That folder is already one of \(backend.displayName)'s accounts."))
@@ -203,7 +208,11 @@ extension CourtCore {
 
     func removeAccount(_ id: String) {
         guard addedAccounts.contains(where: { $0.id == id }) else {
-            emit(.notice("The ordinary account of a tool cannot be removed."))
+            if registry.ids.contains(where: { BackendAccount.ordinary($0).id == id }) {
+                emit(.notice("The ordinary account of a tool cannot be removed."))
+            } else {
+                emit(.notice("There is no account \(id)."))
+            }
             return
         }
         guard persist({ try store.removeAccount(id: id) }) else { return }
@@ -242,7 +251,6 @@ extension CourtCore {
         emit(.readinessChanged(readiness))
         let targets = registry.backends.flatMap { backend in accounts(of: backend.id).map { (backend, $0) } }
         accountsBeingChecked = Set(targets.map { $0.1.id })
-        defer { accountsBeingChecked = [] }
         let results = await withTaskGroup(of: (String, BackendReadiness, AccountRoom?).self) { group in
             for (backend, account) in targets {
                 group.addTask {
@@ -261,6 +269,8 @@ extension CourtCore {
             accountReadiness[id] = checked
             if let room { observeRoom(room, accountID: id, announce: false) }
         }
+        // Every account has its answer now, so none is still shown as checking.
+        accountsBeingChecked = []
         for backend in registry.backends where backend.abilities.listsModels {
             guard let ready = accounts(of: backend.id).first(where: { accountReadiness[$0.id]?.isReady == true }) else { continue }
             backendModels[backend.id] = await backend.models(account: ready)
