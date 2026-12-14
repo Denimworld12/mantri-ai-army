@@ -18,13 +18,15 @@ import Testing
 enum FakeCodex {
     static let script = #"""
         #!/usr/bin/env python3
-        import json, os, sys
+        import json, os, signal, sys
         here = os.path.dirname(os.path.abspath(__file__))
         if sys.argv[1:] == ["--version"]:
             print("codex-cli 0.166.0"); sys.exit(0)
         if sys.argv[1:] == ["login", "status"]:
             print("Logged in using ChatGPT"); sys.exit(0)
         assert sys.argv[1:] == ["app-server"], sys.argv
+        # Outlives the polite stop long enough to read what was sent before it.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         log = open(os.path.join(here, "received.jsonl"), "a")
         with open(os.path.join(here, "env.json"), "w") as f:
             json.dump({"CODEX_HOME": os.environ.get("CODEX_HOME"), "cwd": os.getcwd(),
@@ -90,6 +92,7 @@ enum FakeCodex {
             elif method == "turn/interrupt":
                 send({"id": mid, "result": {}})
                 note("turn/completed", {"turn": {"id": "turn-%d" % turns, "status": "interrupted"}})
+                sys.exit(0)
             else:
                 send({"id": mid, "error": {"code": -32601, "message": "unknown " + method}})
         """#
