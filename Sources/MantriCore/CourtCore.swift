@@ -81,6 +81,9 @@ public actor CourtCore: CourtClient {
     let now: @Sendable () -> Date
     /// See `Configuration.takesUpWork`.
     private let takesUpWork: Bool
+    /// Held for as long as this court is open, when it takes up work, so no
+    /// other process takes up the same work. See `CourtLock`.
+    private let lock: CourtLock?
 
     /// How long `shutdown` waits for sessions to end. Longer than the time
     /// a stopped process is given before it is killed and its output drained.
@@ -173,7 +176,13 @@ public actor CourtCore: CourtClient {
 
     /// Opens the court with its bundled personas, its records at
     /// `configuration.databaseURL`, and the user's `claude` CLI as the model.
+    ///
+    /// A court that takes up work refuses to open, with a plain message,
+    /// while another process has a court at work on the same records.
     public init(configuration: Configuration, notifier: (any NotificationPosting)?) throws {
+        // Taken before the records are read, so that what this court finds
+        // unfinished is not also being carried out by another.
+        let lock = configuration.takesUpWork ? try CourtLock(beside: configuration.databaseURL) : nil
         let locator = ClaudeLocator(explicitPath: configuration.claudePath)
         try self.init(
             court: CourtDefinition.load(from: CourtDefinition.bundledDirectory()),
@@ -185,6 +194,7 @@ public actor CourtCore: CourtClient {
             stallAfter: configuration.stallAfter,
             worktreesFolder: configuration.worktreesURL,
             takesUpWork: configuration.takesUpWork,
+            lock: lock,
             // An app started from the Dock has a bare PATH; look where the locator looks.
             git: Git(searchPath: locator.searchPath(for: URL(fileURLWithPath: "/usr/bin/git"))))
     }
@@ -192,7 +202,7 @@ public actor CourtCore: CourtClient {
     init(
         court: CourtDefinition, store: sending CourtStore, backend: any SessionBackend,
         notifier: (any NotificationPosting)?, stallAfter: TimeInterval, worktreesFolder: URL, takesUpWork: Bool = true,
-        git: Git = Git(),
+        lock: CourtLock? = nil, git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         gitShutdownTimeout: TimeInterval = 120,
         now: @escaping @Sendable () -> Date = { Date() }
@@ -200,6 +210,7 @@ public actor CourtCore: CourtClient {
         self.shutdownTimeout = shutdownTimeout
         self.gitShutdownTimeout = max(gitShutdownTimeout, shutdownTimeout)
         self.takesUpWork = takesUpWork
+        self.lock = lock
         self.court = court
         self.store = store
         self.backend = backend
