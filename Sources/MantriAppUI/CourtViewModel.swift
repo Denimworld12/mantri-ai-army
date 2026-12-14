@@ -13,6 +13,8 @@ public final class CourtViewModel {
 
     private let client: any CourtClient
     private var listening: Task<Void, Never>?
+    /// Orders whose activity has been asked for and has not yet come.
+    private var loading: Set<String> = []
 
     public init(client: any CourtClient) {
         self.client = client
@@ -26,15 +28,37 @@ public final class CourtViewModel {
             await client.send(.refresh)
             await client.send(.checkClaude)
             for await event in events {
-                self?.state.apply(event)
+                self?.apply(event)
             }
         }
+    }
+
+    /// Takes one event from the court, then asks for the activity of the
+    /// order on show if it is not there.
+    func apply(_ event: CourtEvent) {
+        switch event {
+        case .snapshot: loading = []
+        case .orderLoaded(let record): loading.remove(record.id)
+        case .orderDeleted(let orderID): loading.remove(orderID)
+        default: break
+        }
+        state.apply(event)
+        loadSelectedActivity()
     }
 
     /// The order shown in the detail pane.
     public var selectedOrderID: String? {
         get { state.selectedOrderID }
-        set { state.selectedOrderID = newValue }
+        set {
+            state.selectedOrderID = newValue
+            loadSelectedActivity()
+        }
+    }
+
+    private func loadSelectedActivity() {
+        guard let orderID = state.selectedOrderNeedingActivity, !loading.contains(orderID) else { return }
+        loading.insert(orderID)
+        send(.loadOrder(orderID: orderID))
     }
 
     public func checkClaudeAgain() {
@@ -70,6 +94,22 @@ public final class CourtViewModel {
     public func stopOrder(_ orderID: String) {
         guard state.isRunning(orderID) else { return }
         send(.stopOrder(orderID: orderID))
+    }
+
+    /// Stops one task and leaves the rest of its order at work.
+    public func stopTask(_ delegationID: String) {
+        send(.stopTask(delegationID: delegationID))
+    }
+
+    /// Removes an order that has ended, with the task folders it kept aside.
+    public func deleteOrder(_ orderID: String) {
+        guard !state.isRunning(orderID) else { return }
+        send(.deleteOrder(orderID: orderID))
+    }
+
+    /// Removes a kept task folder and its branch.
+    public func removeKeptWorktree(_ delegationID: String) {
+        send(.removeKeptWorktree(delegationID: delegationID))
     }
 
     public func dismissNotice(at index: Int) {

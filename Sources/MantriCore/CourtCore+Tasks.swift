@@ -9,6 +9,31 @@ extension CourtCore {
         "The court was closed while you were at work on this task, and has now reopened. "
         + "Carry on from where you stopped. When the work is done, hand it back with the report tool."
 
+    /// Why a task the King stopped on its own did not finish, as MANTRI and the King read it.
+    static let stoppedByKingReason = "The King stopped this task before it finished."
+
+    /// Stops one task at the King's word and leaves the rest of its order at
+    /// work. Once its session is gone MANTRI is told it did not finish.
+    func stopTask(delegationID id: String) {
+        // A court that only looks is not the one running the task. A task
+        // whose work is being brought in has already finished.
+        guard takesUpWork, let delegation = delegations[id], delegation.status == .running,
+            orders[delegation.orderID] != nil, endings[delegation.orderID] == nil, !landing.contains(id)
+        else { return }
+        guard var session = tasks[id] else {
+            // Recorded as at work but with no session yet (left by the last
+            // launch and not yet taken up): there is nothing to wait for.
+            note(.sarathi, "Stopping the task.", orderID: delegation.orderID, delegationID: id)
+            closeDelegation(delegation, as: .stopped, result: Self.stoppedByKingReason, tellMantri: true)
+            return
+        }
+        guard !session.stoppedByKing else { return }
+        note(.sarathi, "Stopping the task.", orderID: delegation.orderID, delegationID: id)
+        session.stoppedByKing = true
+        tasks[id] = session
+        session.run.stop()
+    }
+
     /// Starts a session on `delegation`. Returns why it could not, if it could not.
     func startTask(_ delegation: Delegation, resuming sessionID: String?) -> String? {
         guard let persona = court.persona(delegation.persona), let folder = delegation.folder else {
@@ -154,6 +179,12 @@ extension CourtCore {
             settleEnding(of: order.id)
             return
         }
+        // The King stopped this task alone. MANTRI hears that it did not
+        // finish, as of a task that failed, and the order goes on.
+        if session.stoppedByKing, session.reported == nil {
+            closeDelegation(delegation, as: .stopped, result: Self.stoppedByKingReason, tellMantri: true)
+            return
+        }
         // Quitting before the work was handed back: the task stays recorded
         // as running and is taken up again at the next launch.
         if shuttingDown, session.reported == nil {
@@ -272,6 +303,7 @@ extension CourtCore {
         delegations[delegation.id] = delegation
         persist { try store.save(delegation) }
         emit(.delegationChanged(delegation))
+        if worktreeRoots[delegation.id] != nil { announceKeptWorktrees() }
 
         let (persona, orderID, id) = (delegation.persona, delegation.orderID, delegation.id)
         switch status {

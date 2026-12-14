@@ -72,6 +72,11 @@ struct OrderDetail: View {
     var state: CourtState
     /// Stops the order with this id.
     var stop: (String) -> Void
+    /// Stops the task with this id, and only it.
+    var stopTask: (String) -> Void = { _ in }
+    /// Deletes the order with this id.
+    var delete: (String) -> Void = { _ in }
+    @State private var confirmsDelete = false
 
     var body: some View {
         if let record = state.selectedRecord {
@@ -98,12 +103,19 @@ struct OrderDetail: View {
                             section("The court's work") {
                                 VStack(alignment: .leading, spacing: 12) {
                                     ForEach(record.delegations) { delegation in
-                                        DelegationCard(delegation: delegation, name: state.name(delegation.persona))
+                                        DelegationCard(
+                                            delegation: delegation, name: state.name(delegation.persona),
+                                            stop: state.isRunning(record.id) && delegation.status == .running
+                                                ? { stopTask(delegation.id) } : nil)
                                     }
                                 }
                             }
                         }
-                        if !record.activity.isEmpty {
+                        if !state.isLoaded(record.id) {
+                            section("Activity") {
+                                ProgressView().controlSize(.small)
+                            }
+                        } else if !record.activity.isEmpty {
                             section("Activity") {
                                 ActivityLog(activity: record.activity, state: state)
                             }
@@ -142,6 +154,21 @@ struct OrderDetail: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 StatusBadge(text: record.order.status.label, tint: record.order.status.tint)
+                if !state.isRunning(record.id) {
+                    Button("Delete…", role: .destructive) { confirmsDelete = true }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("deleteOrder")
+                }
+            }
+            .confirmationDialog("Delete this order?", isPresented: $confirmsDelete) {
+                Button("Delete", role: .destructive) { delete(record.id) }
+            } message: {
+                let kept = state.keptWorktrees(under: record.id).count
+                Text(
+                    kept == 0
+                        ? "Its report, tasks and activity are removed from the records."
+                        : "Its report, tasks and activity are removed from the records, and so are the \(kept) task folders it kept aside, with their branches. Work on them that was never brought in is lost."
+                )
             }
             Text(record.order.text)
                 .font(.title3.weight(.semibold))
@@ -212,6 +239,8 @@ struct RunningBar: View {
 struct DelegationCard: View {
     var delegation: Delegation
     var name: String
+    /// Stops this task alone, when it can be stopped.
+    var stop: (() -> Void)? = nil
     @State private var showsBrief = false
 
     var body: some View {
@@ -223,6 +252,11 @@ struct DelegationCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer()
+                if let stop {
+                    Button("Stop", role: .destructive, action: stop)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("stopTask")
+                }
                 StatusBadge(text: delegation.status.label, tint: delegation.status.tint)
             }
             if let result = delegation.result, !result.isEmpty {
@@ -258,12 +292,13 @@ struct DelegationCard: View {
 }
 
 /// Every line of activity under an order, each under the name it belongs to.
+/// Lines are made only as they scroll into view: an order can have thousands.
 struct ActivityLog: View {
     var activity: [Activity]
     var state: CourtState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        LazyVStack(alignment: .leading, spacing: 6) {
             ForEach(activity) { entry in
                 ActivityLine(entry: entry, name: state.name(entry.persona))
             }

@@ -205,13 +205,14 @@ enum TestSupport {
     /// A core over a fake backend, with its records and its tasks' folders in `folder`.
     static func core(
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
-        shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git()
+        shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git(),
+        turnRetryDelays: [TimeInterval] = []
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
             backend: backend, notifier: notifier, stallAfter: stallAfter,
             worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, git: git,
-            shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout)
+            shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays)
     }
 
     /// Waits until `condition` holds.
@@ -299,6 +300,20 @@ actor EventLog {
             tasks.append(delegation)
         }
         return tasks
+    }
+
+    /// Asks for one order's whole record, activity included, and waits for it.
+    func record(of orderID: String, from core: CourtCore) async throws -> OrderRecord {
+        let seen = events.count
+        await core.send(.loadOrder(orderID: orderID))
+        let deadline = Date().addingTimeInterval(TestSupport.timeout)
+        while Date() < deadline {
+            for event in events.dropFirst(seen) {
+                if case .orderLoaded(let record) = event, record.id == orderID { return record }
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw TimedOut()
     }
 
     func snapshot(from core: CourtCore) async throws -> CourtSnapshot {

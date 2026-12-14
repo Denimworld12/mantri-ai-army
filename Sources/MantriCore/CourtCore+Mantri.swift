@@ -13,7 +13,9 @@ extension CourtCore {
         var waiting: [CourtStore.InboxItem] = []
         persist { waiting = try store.waitingInbox() }
         guard
-            let first = waiting.first(where: { orders[$0.orderID] != nil && endings[$0.orderID] == nil }),
+            let first = waiting.first(where: {
+                orders[$0.orderID] != nil && endings[$0.orderID] == nil && retryWaits[$0.orderID] == nil
+            }),
             let order = orders[first.orderID]
         else { return }
 
@@ -24,9 +26,19 @@ extension CourtCore {
 
     private func startTurn(for order: Order, items: [CourtStore.InboxItem], resuming sessionID: String?) {
         var message = items.map(\.text).joined(separator: "\n\n")
-        // An order is told once. If it is being told again, the turn that
-        // first heard it was cut short by a quit after it had given out work.
-        if items.contains(where: { $0.delegationID == nil }), delegations.values.contains(where: { $0.orderID == order.id }) {
+        if turnRetries[order.id, default: 0] > 0 {
+            // The last turn on this ended with an error, perhaps after it
+            // had given out work. What it was told is told again.
+            message =
+                "[Court note] Your last turn on this ended with an error before it finished, so what it was told is "
+                + "told again. Any work you gave out in it still stands, and its results will be brought to you. "
+                + "Ask for the court's status before giving anything out again.\n\n"
+                + message
+        } else if items.contains(where: { $0.delegationID == nil }),
+            delegations.values.contains(where: { $0.orderID == order.id })
+        {
+            // An order is told once. If it is being told again, the turn that
+            // first heard it was cut short by a quit after it had given out work.
             message =
                 "[Court note] The court was closed while you were handling this order. The work you had already "
                 + "given out for it still stands, and its results will be brought to you. Do not give it out again.\n\n"
@@ -165,8 +177,11 @@ extension CourtCore {
             if !errorOutput.isEmpty { return errorOutput }
             return "Claude Code ended without a report (exit code \(exitCode))."
         }
+        // A turn can fail for reasons that pass in seconds: the service is
+        // busy, a limit is reached, the connection drops. It is tried again
+        // after a pause; what it was telling MANTRI stays in the inbox.
         guard let result = ended.lastResult, !result.isError else {
-            end(orderID, as: .failed, reason: failure())
+            retryOrFail(order, reason: failure())
             return
         }
         // Only the turn that closes the order owes the King words. A turn
@@ -185,6 +200,7 @@ extension CourtCore {
             end(orderID, as: .failed, reason: "The court's records could not be written, so the order cannot go on.")
             return
         }
+        turnRetries[orderID] = nil
         // The order goes on while any of its tasks is at work, or has a result MANTRI has not heard.
         guard tasksAtWork(on: orderID).isEmpty, !stillOwed else {
             refreshCourt()
@@ -204,6 +220,40 @@ extension CourtCore {
         emit(.reportArrived(report))
         pump()
         await deliver(report, for: order)
+    }
+
+    /// Tries a failed turn again after a pause, or fails the order once
+    /// every try has been used.
+    private func retryOrFail(_ order: Order, reason: String) {
+        let tried = turnRetries[order.id, default: 0]
+        guard tried < turnRetryDelays.count else {
+            turnRetries[order.id] = nil
+            end(order.id, as: .failed, reason: reason)
+            return
+        }
+        turnRetries[order.id] = tried + 1
+        let delay = turnRetryDelays[tried]
+        let when = delay < 1 ? "in a moment" : "in \(Int(delay.rounded(.up))) seconds"
+        note(
+            .mantri,
+            "This turn ended with an error: \(ClaudeStreamParser.shorten(reason, to: 200)) "
+                + "Trying again \(when) (\(tried + 1) of \(turnRetryDelays.count)).",
+            orderID: order.id)
+        let orderID = order.id
+        retryWaits[orderID] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            await self?.retryWaitEnded(orderID)
+        }
+        refreshCourt()
+        // Another order's turn need not wait for this one's pause.
+        pump()
+    }
+
+    private func retryWaitEnded(_ orderID: String) {
+        guard retryWaits.removeValue(forKey: orderID) != nil else { return }
+        refreshCourt()
+        pump()
     }
 
     // MARK: - The court's tools

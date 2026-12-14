@@ -1,0 +1,122 @@
+import CourtContract
+import Foundation
+
+/// The records as the King looks after them: reading one order in full,
+/// the task folders kept aside, and removing what is no longer wanted.
+extension CourtCore {
+    /// Sends one order's whole record, its activity included.
+    func loadOrder(orderID: String) {
+        var record: OrderRecord?
+        persist { record = try store.loadRecord(orderID: orderID) }
+        if let record { emit(.orderLoaded(record)) }
+    }
+
+    // MARK: - Kept task folders
+
+    /// A kept task folder, with what is needed to take it away.
+    struct KeptTask {
+        var kept: KeptWorktree
+        var worktree: TaskWorktree
+        /// The King's folder the copy was made from.
+        var workspace: Workspace
+    }
+
+    /// Every task folder that is still there after its task ended, oldest first.
+    func keptTasks() -> [KeptTask] {
+        var ended: [CourtStore.EndedTaskFolder] = []
+        persist { ended = try store.endedTasksWithOwnFolder() }
+        return ended.compactMap { record in
+            let delegation = record.delegation
+            guard let branch = delegation.branch, FileManager.default.fileExists(atPath: record.worktreeRoot) else {
+                return nil
+            }
+            let root = URL(fileURLWithPath: record.worktreeRoot)
+            return KeptTask(
+                kept: KeptWorktree(
+                    delegationID: delegation.id, orderID: delegation.orderID, persona: delegation.persona,
+                    summary: delegation.summary, status: delegation.status, path: record.worktreeRoot, branch: branch,
+                    endedAt: delegation.endedAt),
+                worktree: TaskWorktree(
+                    url: delegation.folder.map(URL.init(fileURLWithPath:)) ?? root, root: root, branch: branch,
+                    leftUncommittedChangesBehind: false),
+                workspace: Workspace(url: URL(fileURLWithPath: record.workspacePath)))
+        }
+    }
+
+    func keptWorktrees() -> [KeptWorktree] {
+        keptTasks().map(\.kept)
+    }
+
+    func announceKeptWorktrees() {
+        emit(.keptWorktreesChanged(keptWorktrees()))
+    }
+
+    /// Removes one kept task folder and its branch, at the King's word.
+    func removeKeptWorktree(delegationID id: String) async {
+        guard takesUpWork else {
+            emit(.notice("This court is only looking at the records, so it cannot remove anything."))
+            return
+        }
+        guard let task = keptTasks().first(where: { $0.kept.delegationID == id }) else {
+            announceKeptWorktrees()
+            return
+        }
+        if let problem = await discard(task) {
+            emit(.notice(problem))
+        } else {
+            note(
+                task.kept.persona, "The kept folder and the branch \(task.kept.branch) were removed.",
+                orderID: task.kept.orderID, delegationID: id)
+        }
+        announceKeptWorktrees()
+    }
+
+    /// Takes a kept folder and its branch away. Returns why it could not, if it could not.
+    private func discard(_ task: KeptTask) async -> String? {
+        let id = task.kept.delegationID
+        // Only a folder the court made is ever removed.
+        let inside = worktreesFolder.standardizedFileURL.path + "/"
+        guard task.worktree.root.standardizedFileURL.path.hasPrefix(inside) else {
+            return "\(task.kept.path) is not one of the court's task folders, so it was left alone."
+        }
+        guard !discarding.contains(id) else { return "The folder \(task.kept.path) is already being removed." }
+        discarding.insert(id)
+        defer { discarding.remove(id) }
+        let (workspace, worktree, git) = (task.workspace, task.worktree, git)
+        return await offActor { workspace.discard(worktree, git: git) }
+    }
+
+    // MARK: - Deleting an order
+
+    /// Removes an order that has ended from the records, with the folders
+    /// and branches its tasks left kept aside. If one of those cannot be
+    /// removed the order stays, so that nothing kept is lost track of.
+    func deleteOrder(orderID: String) async {
+        guard takesUpWork else {
+            emit(.notice("This court is only looking at the records, so it cannot delete anything."))
+            return
+        }
+        guard orders[orderID] == nil else {
+            emit(.notice("An order cannot be deleted while it is running. Stop it first."))
+            return
+        }
+        guard !deleting.contains(orderID) else { return }
+        var order: Order?
+        persist { order = try store.order(id: orderID) }
+        guard order != nil else { return }
+        deleting.insert(orderID)
+        defer { deleting.remove(orderID) }
+
+        for task in keptTasks() where task.kept.orderID == orderID {
+            if let problem = await discard(task) {
+                emit(.notice("The order was not deleted. \(problem)"))
+                announceKeptWorktrees()
+                return
+            }
+        }
+        if persist({ try store.deleteOrder(id: orderID) }) {
+            emit(.orderDeleted(orderID: orderID))
+        }
+        announceKeptWorktrees()
+    }
+}

@@ -17,8 +17,19 @@ public struct CourtState: Equatable, Sendable {
     /// Every session SARATHI has flagged as gone quiet.
     public var stalls: [StallFlag] = []
     public var notices: [String] = []
-    /// The order shown in the detail pane.
-    public var selectedOrderID: String?
+    /// Task folders kept aside because their work was not brought in.
+    public var keptWorktrees: [KeptWorktree] = []
+    /// The order shown in the detail pane. Moving away from an order lets
+    /// go of its activity, so only the order being looked at holds it.
+    public var selectedOrderID: String? {
+        didSet {
+            guard oldValue != selectedOrderID, let left = oldValue else { return }
+            unloadActivity(of: left)
+        }
+    }
+    /// Orders whose activity is held in full. The rest have none: it is
+    /// asked for (`loadOrder`) when the order is shown.
+    public var loadedOrderIDs: Set<String> = []
     /// False until the first snapshot arrives.
     public var isLoaded = false
 
@@ -26,6 +37,28 @@ public struct CourtState: Equatable, Sendable {
 
     public var selectedRecord: OrderRecord? {
         records.first { $0.id == selectedOrderID }
+    }
+
+    /// The order on show, when its activity has not been loaded yet.
+    public var selectedOrderNeedingActivity: String? {
+        guard let selectedOrderID, selectedRecord != nil, !loadedOrderIDs.contains(selectedOrderID) else { return nil }
+        return selectedOrderID
+    }
+
+    public func isLoaded(_ orderID: String) -> Bool {
+        loadedOrderIDs.contains(orderID)
+    }
+
+    /// The kept task folders of one order.
+    public func keptWorktrees(under orderID: String) -> [KeptWorktree] {
+        keptWorktrees.filter { $0.orderID == orderID }
+    }
+
+    private mutating func unloadActivity(of orderID: String) {
+        loadedOrderIDs.remove(orderID)
+        if let index = records.firstIndex(where: { $0.id == orderID }) {
+            records[index].activity = []
+        }
     }
 
     public func isRunning(_ orderID: String) -> Bool {
@@ -56,9 +89,13 @@ public struct CourtState: Equatable, Sendable {
             personas = Dictionary(uniqueKeysWithValues: snapshot.personas.map { ($0.persona, $0) })
             claude = snapshot.claude
             workspacePath = snapshot.workspacePath
+            // A snapshot carries no activity. The order on show has its
+            // activity asked for again.
             records = snapshot.orders
+            loadedOrderIDs = []
             runningOrderIDs = snapshot.runningOrderIDs
             stalls = snapshot.stalls
+            keptWorktrees = snapshot.keptWorktrees
             if selectedRecord == nil {
                 selectedOrderID = snapshot.runningOrderIDs.last ?? snapshot.orders.last?.id
             }
@@ -78,6 +115,8 @@ public struct CourtState: Equatable, Sendable {
                 records[index].order = order
             } else {
                 records.append(OrderRecord(order: order))
+                // A new order has no activity yet, so it is all here.
+                loadedOrderIDs.insert(order.id)
                 selectedOrderID = order.id
             }
             if order.status == .running {
@@ -96,7 +135,9 @@ public struct CourtState: Equatable, Sendable {
             }
 
         case .activity(let activity):
-            guard let index = records.firstIndex(where: { $0.id == activity.orderID }) else { return }
+            // An order whose activity is not held gets it all when it is loaded.
+            guard isLoaded(activity.orderID), let index = records.firstIndex(where: { $0.id == activity.orderID })
+            else { return }
             records[index].activity.append(activity)
 
         case .reportArrived(let report):
@@ -105,6 +146,24 @@ public struct CourtState: Equatable, Sendable {
 
         case .stallsChanged(let flags):
             stalls = flags
+
+        case .orderLoaded(let record):
+            guard let index = records.firstIndex(where: { $0.id == record.id }) else { return }
+            // Only the order on show holds its activity.
+            guard record.id == selectedOrderID else { return }
+            records[index] = record
+            loadedOrderIDs.insert(record.id)
+
+        case .orderDeleted(let orderID):
+            records.removeAll { $0.id == orderID }
+            runningOrderIDs.removeAll { $0 == orderID }
+            stalls.removeAll { $0.orderID == orderID }
+            keptWorktrees.removeAll { $0.orderID == orderID }
+            loadedOrderIDs.remove(orderID)
+            if selectedOrderID == orderID { selectedOrderID = records.last?.id }
+
+        case .keptWorktreesChanged(let kept):
+            keptWorktrees = kept
 
         case .notice(let text):
             // One failure can be told many times over (every write to records

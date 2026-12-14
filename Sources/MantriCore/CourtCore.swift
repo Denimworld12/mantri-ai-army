@@ -89,7 +89,7 @@ public actor CourtCore: CourtClient {
     /// Seconds the Mac has been awake. SARATHI measures silence with it.
     let awake: @Sendable () -> TimeInterval
     /// See `Configuration.takesUpWork`.
-    private let takesUpWork: Bool
+    let takesUpWork: Bool
     /// Held for as long as this court is open, when it takes up work, so no
     /// other process takes up the same work. See `CourtLock`.
     private let lock: CourtLock?
@@ -100,6 +100,9 @@ public actor CourtCore: CourtClient {
     /// How long `shutdown` waits for git work under way, which is longer so
     /// that a landing can finish and have its result recorded.
     private let gitShutdownTimeout: TimeInterval
+    /// How long to wait before each new try of a turn of MANTRI's that
+    /// ended with an error. Once every one has been used the order fails.
+    let turnRetryDelays: [TimeInterval]
 
     var supervisor: Supervisor
     private var personas: [PersonaID: PersonaState] = [:]
@@ -142,6 +145,17 @@ public actor CourtCore: CourtClient {
     /// Ending them, while that is under way.
     private var endingLeftovers: Task<Void, Never>?
     var shuttingDown = false
+    /// Turns of MANTRI's that ended with an error and were tried again, by
+    /// order id, since the order's last turn that ended well.
+    var turnRetries: [String: Int] = [:]
+    /// Orders whose failed turn waits to be tried again, by order id.
+    var retryWaits: [String: Task<Void, Never>] = [:]
+    /// Orders being deleted, and tasks whose kept folder is being removed.
+    var deleting: Set<String> = []
+    var discarding: Set<String> = []
+
+    /// The pauses before a failed turn of MANTRI's is tried again.
+    public static let standardTurnRetryDelays: [TimeInterval] = [3, 8, 20]
 
     /// One of MANTRI's turns: a session that hears what the inbox holds for one order.
     struct MantriTurn {
@@ -169,6 +183,8 @@ public actor CourtCore: CourtClient {
         var resumed: Bool
         var conversationLost = false
         var guardFailure: String?
+        /// The King stopped this one task; the rest of its order goes on.
+        var stoppedByKing = false
         /// What the court member handed back with the `report` tool.
         var reported: String?
         var lastResult: (text: String, isError: Bool)?
@@ -221,11 +237,13 @@ public actor CourtCore: CourtClient {
         lock: CourtLock? = nil, git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         gitShutdownTimeout: TimeInterval = 120,
+        turnRetryDelays: [TimeInterval] = CourtCore.standardTurnRetryDelays,
         now: @escaping @Sendable () -> Date = { Date() },
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws {
         self.shutdownTimeout = shutdownTimeout
         self.gitShutdownTimeout = max(gitShutdownTimeout, shutdownTimeout)
+        self.turnRetryDelays = turnRetryDelays
         self.takesUpWork = takesUpWork
         self.lock = lock
         self.court = court
@@ -283,6 +301,14 @@ public actor CourtCore: CourtClient {
             issueOrder(text: text)
         case .stopOrder(let orderID):
             stopOrder(orderID: orderID)
+        case .stopTask(let delegationID):
+            stopTask(delegationID: delegationID)
+        case .loadOrder(let orderID):
+            loadOrder(orderID: orderID)
+        case .deleteOrder(let orderID):
+            await deleteOrder(orderID: orderID)
+        case .removeKeptWorktree(let delegationID):
+            await removeKeptWorktree(delegationID: delegationID)
         }
     }
 
@@ -308,6 +334,8 @@ public actor CourtCore: CourtClient {
     @discardableResult
     public func shutdown() async -> Bool {
         shuttingDown = true
+        for wait in retryWaits.values { wait.cancel() }
+        retryWaits = [:]
         turn?.run.stop()
         for session in tasks.values { session.run.stop() }
         let started = Date()
@@ -343,9 +371,11 @@ public actor CourtCore: CourtClient {
         for listener in listeners.values { listener.yield(event) }
     }
 
+    /// Every order with its tasks and report, but not its activity: a
+    /// client asks for that one order at a time (`loadOrder`).
     private func snapshot() -> CourtSnapshot {
         var records: [OrderRecord] = []
-        persist { records = try store.loadRecords() }
+        persist { records = try store.loadRecords(activity: false) }
         return CourtSnapshot(
             court: court.infos,
             personas: court.infos.compactMap { personas[$0.id] },
@@ -353,7 +383,8 @@ public actor CourtCore: CourtClient {
             workspacePath: workspace?.path,
             orders: records,
             runningOrderIDs: records.map(\.id).filter { orders[$0] != nil },
-            stalls: supervisor.flags)
+            stalls: supervisor.flags,
+            keptWorktrees: keptWorktrees())
     }
 
     // MARK: - Commands
@@ -465,6 +496,8 @@ public actor CourtCore: CourtClient {
         order.failure = failure
         persist { try store.save(order) }
         orders[order.id] = nil
+        turnRetries[order.id] = nil
+        retryWaits.removeValue(forKey: order.id)?.cancel()
         for id in delegations.values.filter({ $0.orderID == order.id }).map(\.id) {
             delegations[id] = nil
             worktreeRoots[id] = nil
@@ -644,6 +677,8 @@ public actor CourtCore: CourtClient {
         if turn == nil {
             if orders.isEmpty {
                 set(.mantri, .idle, "")
+            } else if !retryWaits.isEmpty {
+                set(.mantri, .waiting, "Retrying: the last turn ended with an error")
             } else {
                 var waitingOn: [String] = []
                 for delegation in atWork where !waitingOn.contains(name(delegation.persona)) {

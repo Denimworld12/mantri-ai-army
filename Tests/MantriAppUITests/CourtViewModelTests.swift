@@ -45,4 +45,45 @@ private actor RecordingClient: CourtClient {
         model.dismissNotice(at: 0)
         #expect(model.state.notices.isEmpty)
     }
+    private static let at = Date(timeIntervalSince1970: 1000)
+
+    private static func record(_ id: String) -> OrderRecord {
+        OrderRecord(order: Order(id: id, text: id, workspacePath: "/work", status: .reported, createdAt: at))
+    }
+
+    private static func snapshot(_ ids: [String]) -> CourtSnapshot {
+        CourtSnapshot(
+            court: [], personas: [], claude: .ready(version: "1", path: "/c"), workspacePath: "/work",
+            orders: ids.map { record($0) }, runningOrderIDs: [], stalls: [])
+    }
+
+    @Test func theOrderOnShowHasItsActivityAskedForOnce() async {
+        let client = RecordingClient()
+        let model = CourtViewModel(client: client)
+        model.apply(.snapshot(Self.snapshot(["a", "b"])))
+        model.apply(.notice("anything"))
+        #expect(await client.commands() == [.loadOrder(orderID: "b")])
+
+        model.apply(.orderLoaded(Self.record("b")))
+        model.selectedOrderID = "a"
+        model.selectedOrderID = "b"
+        #expect(
+            await client.commands() == [.loadOrder(orderID: "b"), .loadOrder(orderID: "a"), .loadOrder(orderID: "b")])
+    }
+
+    @Test func stoppingDeletingAndRemovingAreSentToTheCourt() async {
+        let client = RecordingClient()
+        let model = CourtViewModel(client: client)
+        model.apply(.snapshot(Self.snapshot([])))
+        model.apply(.orderChanged(Order(id: "r", text: "r", workspacePath: "/work", status: .running, createdAt: Self.at)))
+        model.stopTask("t1")
+        // A running order is not deleted; one that has ended is.
+        model.deleteOrder("r")
+        model.deleteOrder("old")
+        model.removeKeptWorktree("t2")
+        #expect(
+            await client.commands() == [
+                .stopTask(delegationID: "t1"), .deleteOrder(orderID: "old"), .removeKeptWorktree(delegationID: "t2"),
+            ])
+    }
 }
