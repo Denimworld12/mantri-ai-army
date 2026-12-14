@@ -159,6 +159,13 @@ final class FakeNotifier: NotificationPosting, @unchecked Sendable {
 struct TimedOut: Error {}
 
 enum TestSupport {
+    /// How long a test waits for an event or condition before it gives up
+    /// with `TimedOut`. Each wait polls and returns as soon as what it waits
+    /// for has happened, so this costs nothing when a test passes; it is
+    /// generous because GitHub's shared runners, running the suites in
+    /// parallel, can take many times longer than a local machine.
+    static let timeout: TimeInterval = 30
+
     static func temporaryFolder() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("mantri-tests-\(UUID().uuidString)")
@@ -192,7 +199,7 @@ enum TestSupport {
     }
 
     /// Waits until `condition` holds.
-    static func eventually(within seconds: Double = 30, _ condition: @Sendable () async throws -> Bool) async throws {
+    static func eventually(within seconds: TimeInterval = TestSupport.timeout, _ condition: @Sendable () async throws -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             if try await condition() { return }
@@ -217,7 +224,7 @@ actor EventLog {
     private func append(_ event: CourtEvent) { events.append(event) }
 
     /// Waits until an event matches, and returns what `match` made of it.
-    func first<T: Sendable>(within seconds: Double = 30, _ match: @Sendable (CourtEvent) -> T?) async throws -> T {
+    func first<T: Sendable>(within seconds: TimeInterval = TestSupport.timeout, _ match: @Sendable (CourtEvent) -> T?) async throws -> T {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             for event in events {
@@ -228,7 +235,7 @@ actor EventLog {
         throw TimedOut()
     }
 
-    func order(_ status: OrderStatus, within seconds: Double = 30) async throws -> Order {
+    func order(_ status: OrderStatus, within seconds: TimeInterval = TestSupport.timeout) async throws -> Order {
         try await first(within: seconds) { event in
             if case .orderChanged(let order) = event, order.status == status { return order }
             return nil
@@ -251,7 +258,7 @@ actor EventLog {
 
     /// Waits for a task to reach `status` and returns it as it was then.
     func delegation(
-        _ status: DelegationStatus, persona: PersonaID? = nil, after seen: Int = 0, within seconds: Double = 30
+        _ status: DelegationStatus, persona: PersonaID? = nil, after seen: Int = 0, within seconds: TimeInterval = TestSupport.timeout
     ) async throws -> Delegation {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
@@ -281,7 +288,7 @@ actor EventLog {
     func snapshot(from core: CourtCore) async throws -> CourtSnapshot {
         let seen = events.count
         await core.send(.refresh)
-        let deadline = Date().addingTimeInterval(30)
+        let deadline = Date().addingTimeInterval(TestSupport.timeout)
         while Date() < deadline {
             for event in events.dropFirst(seen) {
                 if case .snapshot(let snapshot) = event { return snapshot }
