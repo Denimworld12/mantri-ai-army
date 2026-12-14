@@ -31,7 +31,7 @@ extension CourtCore {
         tasks[delegation.id] = session
         supervisor.begin(
             key: delegation.id, orderID: delegation.orderID, delegationID: delegation.id, persona: delegation.persona,
-            at: now())
+            at: moment())
         latestLine[delegation.id] = delegation.summary
         lastActiveTask[delegation.persona] = delegation.id
         refreshCourt()
@@ -67,7 +67,7 @@ extension CourtCore {
             let persona = court.persona(delegation.persona)
         else { return }
         let orderID = delegation.orderID
-        noteSignOfLife(key: id, persona: delegation.persona, orderID: orderID, delegationID: id)
+        observe(event, key: id, session: token, persona: delegation.persona, orderID: orderID, delegationID: id)
 
         func stopForSafety(_ failure: String) {
             session.guardFailure = failure
@@ -131,7 +131,8 @@ extension CourtCore {
             await finishTask(id, exitCode: exitCode, errorOutput: errorOutput)
             return
 
-        case .said(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat, .inputAcknowledged:
+        case .said(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat, .inputAcknowledged,
+            .toolStarted, .toolReturned, .launched:
             break
         }
         tasks[id] = session

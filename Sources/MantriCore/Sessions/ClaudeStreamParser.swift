@@ -87,6 +87,9 @@ struct ClaudeStreamParser {
                 } else {
                     events.append(.toolUsed(actor, tool: name, detail: Self.describe(tool: name, input: input)))
                 }
+                if actor == .orchestrator, let id = block["id"] as? String {
+                    events.append(.toolStarted(callID: id))
+                }
             default:
                 break
             }
@@ -104,6 +107,9 @@ struct ClaudeStreamParser {
             events.append(.inputAcknowledged)
         }
         for block in contentBlocks(of: event) where block["type"] as? String == "tool_result" {
+            if actor == .orchestrator, let id = block["tool_use_id"] as? String {
+                events.append(.toolReturned(callID: id))
+            }
             guard block["is_error"] as? Bool == true else { continue }
             let reason = Self.shorten(Self.text(of: block["content"]), to: 300)
             if actor == .orchestrator, let id = block["tool_use_id"] as? String, delegationIDs.contains(id) {

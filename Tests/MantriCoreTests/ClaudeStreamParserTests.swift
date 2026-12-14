@@ -95,6 +95,19 @@ import Testing
         #expect(parse(#"{"type":"assistant"}"#) == [.heartbeat])
     }
 
+    @Test func aToolCallIsSeenToStartAndToReturn() {
+        var parser = ClaudeStreamParser()
+        let use = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"swift build"}}]}}"#
+        #expect(
+            parser.parse(line: Data(use.utf8)) == [
+                .toolUsed(.orchestrator, tool: "Bash", detail: "swift build"), .toolStarted(callID: "toolu_1"),
+            ])
+        let returned = #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Build complete"}]}}"#
+        #expect(parser.parse(line: Data(returned.utf8)) == [.toolReturned(callID: "toolu_1")])
+        let failed = #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_2","is_error":true,"content":"exit 1"}]}}"#
+        #expect(parser.parse(line: Data(failed.utf8)) == [.toolReturned(callID: "toolu_2"), .toolRefused(.orchestrator, reason: "exit 1")])
+    }
+
     @Test func aFailedResultIsMarkedAsAnError() {
         let line = #"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Not logged in"}"#
         #expect(parse(line) == [.turnResult(text: "Not logged in", isError: true)])

@@ -791,6 +791,64 @@ struct CourtFixture {
         await core.shutdown()
     }
 
+    @Test func sarathiLetsALongCommandRunButStillFlagsASessionThatIsSilent() async throws {
+        // A stall after 0.2 seconds; a command may run for 3.
+        let (core, log) = try await fixture.readyCore(stallAfter: 0.2)
+        let order = try await orderWithTwoAtWork(core, log)
+        let senapati = backend.sessions(of: .senapati)[0]
+        let senapatiTask = try #require(await log.tasksGivenOut.first { $0.persona == .senapati })
+        // SENAPATI starts a long build. ACHARYA says nothing at all.
+        senapati.push([.toolUsed(.orchestrator, tool: "Bash", detail: "swift build"), .toolStarted(callID: "build")])
+
+        _ = try await log.first(within: 5) { event -> StallFlag? in
+            if case .stallsChanged(let flags) = event { return flags.first { $0.persona == .acharya } }
+            return nil
+        }
+        // Many times the ordinary limit, and SENAPATI's build is not flagged.
+        try await Task.sleep(for: .seconds(1.5))
+        var snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.stalls.map(\.persona) == [.acharya])
+        #expect(!(await log.activity.contains { $0.persona == .sarathi && $0.delegationID == senapatiTask.id }))
+
+        // The build returns. Silence after it is flagged at the ordinary limit.
+        senapati.push([.toolReturned(callID: "build")])
+        let flag = try await log.first(within: 2) { event -> StallFlag? in
+            if case .stallsChanged(let flags) = event { return flags.first { $0.persona == .senapati } }
+            return nil
+        }
+        #expect(flag.delegationID == senapatiTask.id)
+        #expect(flag.quietSeconds < 2)
+        snapshot = try await log.snapshot(from: core)
+        #expect(Set(snapshot.stalls.map(\.persona)) == [.acharya, .senapati])
+
+        await core.send(.stopOrder(orderID: order.id))
+        _ = try await log.order(.stopped)
+        await core.shutdown()
+    }
+
+    @Test func aCommandThatRunsPastItsOwnLimitIsFlaggedAsSuch() async throws {
+        let core = try CourtCore(
+            court: TestSupport.court(), store: CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")),
+            backend: backend, notifier: nil, stallAfter: 0.1, toolStallAfter: 0.5, worktreesFolder: fixture.worktrees)
+        let log = await EventLog(core)
+        await core.send(.checkClaude)
+        await core.send(.chooseWorkspace(path: fixture.workspace.path))
+        _ = try await orderWithTwoAtWork(core, log)
+        let senapati = backend.sessions(of: .senapati)[0]
+        let senapatiTask = try #require(await log.tasksGivenOut.first { $0.persona == .senapati })
+        senapati.push([.toolUsed(.orchestrator, tool: "Bash", detail: "npm install"), .toolStarted(callID: "install")])
+
+        let note = try await log.first(within: 5) { event -> Activity? in
+            if case .activity(let activity) = event, activity.persona == .sarathi, activity.delegationID == senapatiTask.id {
+                return activity
+            }
+            return nil
+        }
+        #expect(note.text.hasPrefix("Flagged: no word from SENAPATI for "))
+        #expect(note.text.hasSuffix(", while one command ran."))
+        await core.shutdown()
+    }
+
     @Test func aSessionThatOffersMantriOtherToolsIsStoppedAndFails() async throws {
         let (core, log) = try await fixture.readyCore()
         backend.script(.mantri, [.started(sessionID: "m", tools: CourtFixture.mantriTools + ["Bash", "Agent"], sandboxed: true)])
@@ -1274,6 +1332,130 @@ struct CourtFixture {
         let (core, _) = try await fixture.readyCore()
         #expect(await core.shutdown())
         #expect(backend.sessions.isEmpty)
+    }
+
+    /// Gives SENAPATI's sessions to `real`, a real process, and every
+    /// other persona's to the fixture's scripted backend.
+    private struct SplitBackend: SessionBackend {
+        var fake: FakeBackend
+        var real: ProcessBackend
+        func checkReadiness() async -> ClaudeReadiness { await fake.checkReadiness() }
+        func run(_ request: SessionRequest) throws -> SessionRun {
+            request.persona.info.id == .senapati ? try real.run(request) : try fake.run(request)
+        }
+    }
+
+    private func storedProcesses() throws -> [CourtStore.SessionProcess] {
+        try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")).sessionProcesses()
+    }
+
+    /// The app is killed while SENAPATI's session, and a command it started,
+    /// are running. At the next launch that session is ended, command and
+    /// all, before the task is taken up again, so it never runs twice.
+    @Test func aSessionLeftRunningByACrashIsEndedBeforeItsTaskIsTakenUpAgain() async throws {
+        // SENAPATI's session starts a build in the background and waits on it.
+        let real = ProcessBackend(script: "sleep 300 & echo started; wait")
+        do {
+            let core = try TestSupport.core(in: fixture.records, backend: SplitBackend(fake: backend, real: real))
+            let log = await EventLog(core)
+            await core.send(.checkClaude)
+            await core.send(.chooseWorkspace(path: fixture.workspace.path))
+            backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "At work."))
+            await core.send(.issueOrder(text: "Build it"))
+            _ = try await log.delegation(.running, persona: .senapati)
+            try await TestSupport.eventually { try self.storedProcesses().contains { $0.pid == real.pid } }
+            // The session is up, and its conversation is recorded for taking the task up again.
+            try await TestSupport.eventually {
+                try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")).tasksOfRunningOrders()
+                    .contains { $0.sessionID == "process" }
+            }
+            // The app is killed: nothing it would have done from here on happens.
+            real.abandon()
+        }
+        let pid = try #require(real.pid)
+        let leftover = try #require(try storedProcesses().first { $0.pid == pid })
+        #expect(leftover.delegationID != nil)
+        try await TestSupport.eventually { !ProcessTree.descendants(of: pid).isEmpty }
+        let build = try #require(ProcessTree.descendants(of: pid).first)
+        #expect(ProcessTree.isAlive(pid, startedAt: leftover.startTime), "the session is still running after the crash")
+
+        // The next launch.
+        let aliveWhenTakenUp = LockedFlag()
+        backend.onRun = { request in
+            if request.persona.info.id == .senapati {
+                aliveWhenTakenUp.set(
+                    ProcessTree.isAlive(pid, startedAt: leftover.startTime)
+                        || ProcessTree.isAlive(build.pid, startedAt: build.startTime))
+            }
+        }
+        backend.script(.senapati, fixture.work(.senapati, session: "process", reporting: "Built it after the crash."))
+        backend.script(.mantri, fixture.turn(saying: "My King, it is built."))
+        let (core, log) = try await fixture.core()
+        await core.send(.checkClaude)
+        _ = try await log.order(.reported)
+
+        #expect(!ProcessTree.isAlive(pid, startedAt: leftover.startTime))
+        #expect(!ProcessTree.isAlive(build.pid, startedAt: build.startTime), "the command the session started is ended too")
+        #expect(aliveWhenTakenUp.value == false, "the old session was ended before the task was taken up again")
+        let resumed = try #require(backend.sessions(of: .senapati).first)
+        #expect(backend.sessions(of: .senapati).count == 1)
+        #expect(resumed.request.resumeSessionID == "process")
+        #expect(
+            await log.activity.contains {
+                $0.persona == .sarathi && $0.delegationID == leftover.delegationID && $0.text.hasPrefix("Ended a session the last launch left running")
+            })
+        #expect(try storedProcesses().isEmpty)
+        await core.shutdown()
+    }
+
+    /// A record of a session whose process is gone, or whose id now belongs
+    /// to another program, is cleared away; nothing is signalled, and the
+    /// task is taken up once.
+    @Test func aStaleSessionRecordIsClearedAndTheTaskTakenUpOnce() async throws {
+        let taskID: String
+        let orderID: String
+        do {
+            let (core, log) = try await fixture.readyCore()
+            backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "At work."))
+            backend.script(.senapati, [fixture.starts(.senapati, session: "senapati-1")])
+            await core.send(.issueOrder(text: "Build it"))
+            let task = try await log.delegation(.running, persona: .senapati)
+            (taskID, orderID) = (task.id, task.orderID)
+            try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+            #expect(await core.shutdown())
+        }
+
+        // A session that has exited...
+        let gone = try LineProcess(
+            executable: URL(fileURLWithPath: "/usr/bin/true"), arguments: [], environment: [:], workingDirectory: nil,
+            input: nil)
+        for await _ in gone.output {}
+        // ...and one whose process id has since been given to an unrelated program.
+        let unrelated = try LineProcess(
+            executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["60"], environment: [:], workingDirectory: nil,
+            input: nil)
+        defer { unrelated.stop() }
+        let store = try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite"))
+        try store.save(
+            CourtStore.SessionProcess(
+                id: "exited", pid: gone.processIdentifier, startTime: gone.startTime, orderID: orderID, delegationID: taskID))
+        try store.save(
+            CourtStore.SessionProcess(
+                id: "reused", pid: unrelated.processIdentifier, startTime: unrelated.startTime - 3600, orderID: orderID,
+                delegationID: taskID))
+
+        backend.script(.senapati, fixture.work(.senapati, session: "senapati-1", reporting: "Built it."))
+        backend.script(.mantri, fixture.turn(saying: "My King, it is built."))
+        let (core, log) = try await fixture.core()
+        await core.send(.checkClaude)
+        _ = try await log.order(.reported)
+
+        #expect(ProcessTree.isAlive(unrelated.processIdentifier, startedAt: unrelated.startTime), "an unrelated program is left alone")
+        #expect(backend.sessions(of: .senapati).count == 2, "one session before the quit, and one that took the task up")
+        #expect(backend.sessions(of: .senapati).last?.request.resumeSessionID == "senapati-1")
+        #expect(!(await log.activity.contains { $0.text.hasPrefix("Ended a session the last launch left running") }))
+        #expect(try storedProcesses().isEmpty)
+        await core.shutdown()
     }
 
     /// The case the wait exists for: a session that ignores the polite stop

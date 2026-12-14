@@ -5,7 +5,26 @@ import Foundation
 /// one goes quiet.
 ///
 /// It is plain code on purpose. A timer never forgets to check on a task.
+///
+/// Silence is measured in time the Mac was awake, not on the wall clock:
+/// a session cannot say anything while the Mac sleeps, so the hours it
+/// slept are not counted against it. Each reading of the clock is a
+/// `Moment`: the date, for what is shown, and the awake time, for what is
+/// measured.
+///
+/// A session that is waiting for a tool call to return, such as a build or
+/// a test run, is silent by design until it does: the stream carries
+/// nothing while a command runs. Such a session is held to `toolStallAfter`,
+/// a longer limit, instead of `stallAfter`.
 struct Supervisor: Sendable {
+    /// One reading of the clock.
+    struct Moment: Sendable, Equatable {
+        var date: Date
+        /// Seconds the Mac has been awake, from any fixed starting point.
+        /// It does not move while the Mac sleeps.
+        var awake: TimeInterval
+    }
+
     /// One session under watch: MANTRI's turn, or a court member's task.
     struct Watched: Sendable, Equatable {
         var orderID: String
@@ -13,9 +32,14 @@ struct Supervisor: Sendable {
         var delegationID: String?
         var persona: PersonaID
         var startedAt: Date
-        /// When the session last showed any sign of life.
-        var lastEventAt: Date
+        /// When, in awake time, the session last showed any sign of life.
+        var lastEventAwake: TimeInterval
+        /// Tool calls the session has started that have not returned, by call id.
+        var toolsRunning: Set<String> = []
         var flag: StallFlag?
+
+        /// Whether the session is waiting for a tool call, such as a command, to return.
+        var isRunningATool: Bool { !toolsRunning.isEmpty }
     }
 
     /// The key MANTRI's turn is watched under. Tasks are watched under their task id.
@@ -23,10 +47,21 @@ struct Supervisor: Sendable {
 
     /// How long a session may be silent before it is flagged.
     var stallAfter: TimeInterval
+    /// How long a session may be silent while a tool call it started has
+    /// not returned. Never shorter than `stallAfter`.
+    var toolStallAfter: TimeInterval
     private(set) var watched: [String: Watched] = [:]
 
-    init(stallAfter: TimeInterval) {
+    init(stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil) {
         self.stallAfter = stallAfter
+        self.toolStallAfter = max(stallAfter, toolStallAfter ?? Self.toolStallAfter(for: stallAfter))
+    }
+
+    /// The tool-call limit used when none is given: half an hour, or
+    /// fifteen times `stallAfter` when that is shorter, so a short test
+    /// limit gives a short tool limit too.
+    static func toolStallAfter(for stallAfter: TimeInterval) -> TimeInterval {
+        min(1800, stallAfter * 15)
     }
 
     /// Every flagged session, oldest flag first.
@@ -39,9 +74,10 @@ struct Supervisor: Sendable {
         watched.values.sorted { ($0.startedAt, $0.delegationID ?? "") < ($1.startedAt, $1.delegationID ?? "") }
     }
 
-    mutating func begin(key: String, orderID: String, delegationID: String?, persona: PersonaID, at date: Date) {
+    mutating func begin(key: String, orderID: String, delegationID: String?, persona: PersonaID, at moment: Moment) {
         watched[key] = Watched(
-            orderID: orderID, delegationID: delegationID, persona: persona, startedAt: date, lastEventAt: date, flag: nil)
+            orderID: orderID, delegationID: delegationID, persona: persona, startedAt: moment.date,
+            lastEventAwake: moment.awake, flag: nil)
     }
 
     /// Stops watching. Returns `true` if the session was flagged.
@@ -51,24 +87,39 @@ struct Supervisor: Sendable {
     }
 
     /// Records a sign of life. Returns `true` if that cleared a stall flag.
-    mutating func noteEvent(key: String, at date: Date) -> Bool {
+    mutating func noteEvent(key: String, at moment: Moment) -> Bool {
         guard watched[key] != nil else { return false }
-        watched[key]?.lastEventAt = date
+        watched[key]?.lastEventAwake = moment.awake
         guard watched[key]?.flag != nil else { return false }
         watched[key]?.flag = nil
         return true
     }
 
+    /// The session has started a tool call that has yet to return.
+    mutating func toolStarted(key: String, callID: String) {
+        watched[key]?.toolsRunning.insert(callID)
+    }
+
+    /// A tool call the session started has returned.
+    mutating func toolReturned(key: String, callID: String) {
+        watched[key]?.toolsRunning.remove(callID)
+    }
+
+    /// The session under `key`, if it is watched.
+    func session(_ key: String) -> Watched? {
+        watched[key]
+    }
+
     /// Returns a flag for each session that has just gone quiet for too
     /// long. A session that is already flagged is not flagged again.
-    mutating func check(at date: Date) -> [StallFlag] {
+    mutating func check(at moment: Moment) -> [StallFlag] {
         var raised: [StallFlag] = []
         for (key, session) in watched.sorted(by: { $0.key < $1.key }) where session.flag == nil {
-            let quiet = date.timeIntervalSince(session.lastEventAt)
-            guard quiet >= stallAfter else { continue }
+            let quiet = moment.awake - session.lastEventAwake
+            guard quiet >= (session.isRunningATool ? toolStallAfter : stallAfter) else { continue }
             let flag = StallFlag(
                 orderID: session.orderID, delegationID: session.delegationID, persona: session.persona,
-                quietSeconds: Int(quiet), flaggedAt: date)
+                quietSeconds: Int(quiet), flaggedAt: moment.date)
             watched[key]?.flag = flag
             raised.append(flag)
         }

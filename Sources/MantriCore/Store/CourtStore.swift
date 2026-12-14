@@ -17,7 +17,7 @@ final class CourtStore {
     private let database: SQLiteDatabase
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
-    private static let schemaVersion: Int64 = 2
+    private static let schemaVersion: Int64 = 3
 
     init(url: URL) throws {
         database = try SQLiteDatabase(url: url)
@@ -31,6 +31,7 @@ final class CourtStore {
         }
         if current < 1 { try createFirstSchema() }
         if current < 2 { try addSessionsAndInbox() }
+        if current < 3 { try addSessionProcesses() }
     }
 
     private func createFirstSchema() throws {
@@ -126,6 +127,24 @@ final class CourtStore {
                 """)
             try database.execute("CREATE INDEX inbox_waiting ON inbox(delivered_at, created_at)")
             try database.execute("PRAGMA user_version = 2")
+        }
+    }
+
+    /// Version 3: the process each running session is, so that one the
+    /// app lost track of can be ended at the next launch.
+    private func addSessionProcesses() throws {
+        try database.transaction {
+            try database.execute(
+                """
+                CREATE TABLE session_processes (
+                    id TEXT PRIMARY KEY,
+                    pid INTEGER NOT NULL,
+                    start_time REAL NOT NULL,
+                    order_id TEXT NOT NULL,
+                    delegation_id TEXT
+                )
+                """)
+            try database.execute("PRAGMA user_version = 3")
         }
     }
 
@@ -315,6 +334,50 @@ final class CourtStore {
             Self.delegation(from: row).map {
                 TaskRecord(delegation: $0, sessionID: row[12].string, worktreeRoot: row[13].string)
             }
+        }
+    }
+
+    // MARK: Session processes
+
+    /// A session's process, recorded while it runs. A record still here at
+    /// launch is a session the last launch did not see end.
+    struct SessionProcess: Equatable, Sendable {
+        /// The session's own id, distinct for each session.
+        var id: String
+        var pid: Int32
+        /// When the process started, in seconds since 1970, which tells it
+        /// apart from a later process given the same id.
+        var startTime: TimeInterval
+        var orderID: String
+        /// The task the session worked on. `nil` for one of MANTRI's turns.
+        var delegationID: String?
+    }
+
+    func save(_ process: SessionProcess) throws {
+        try database.execute(
+            """
+            INSERT INTO session_processes (id, pid, start_time, order_id, delegation_id) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET pid = excluded.pid, start_time = excluded.start_time
+            """,
+            [
+                .text(process.id), .integer(Int64(process.pid)), .real(process.startTime), .text(process.orderID),
+                Self.value(process.delegationID),
+            ])
+    }
+
+    func forgetSessionProcess(id: String) throws {
+        try database.execute("DELETE FROM session_processes WHERE id = ?", [.text(id)])
+    }
+
+    /// Every session process recorded and not yet forgotten.
+    func sessionProcesses() throws -> [SessionProcess] {
+        try database.query(
+            "SELECT id, pid, start_time, order_id, delegation_id FROM session_processes ORDER BY rowid"
+        ).compactMap { row in
+            guard let id = row[0].string, let pid = row[1].double, let startTime = row[2].double, let orderID = row[3].string
+            else { return nil }
+            return SessionProcess(
+                id: id, pid: Int32(pid), startTime: startTime, orderID: orderID, delegationID: row[4].string)
         }
     }
 

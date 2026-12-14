@@ -25,6 +25,10 @@ public actor CourtCore: CourtClient {
         public var worktreesURL: URL
         /// How long a session may be silent before SARATHI flags it.
         public var stallAfter: TimeInterval
+        /// How long a session may be silent while a tool call it started,
+        /// such as a build or a test run, has not returned. `nil` for the
+        /// default, see `Supervisor.toolStallAfter(for:)`.
+        public var toolStallAfter: TimeInterval?
         /// Use this exact `claude` program instead of searching for one.
         public var claudePath: String?
         /// Run every persona on this model instead of its own. For cheap test runs.
@@ -49,8 +53,8 @@ public actor CourtCore: CourtClient {
         }
 
         /// The configuration the app runs with. Developer overrides, all optional:
-        /// `MANTRI_DATA_DIR`, `MANTRI_STALL_SECONDS`, `MANTRI_CLAUDE_PATH`, `MANTRI_MODEL`,
-        /// `MANTRI_CONTEXT_MODE`.
+        /// `MANTRI_DATA_DIR`, `MANTRI_STALL_SECONDS`, `MANTRI_TOOL_STALL_SECONDS`,
+        /// `MANTRI_CLAUDE_PATH`, `MANTRI_MODEL`, `MANTRI_CONTEXT_MODE`.
         public static func standard(environment: [String: String] = ProcessInfo.processInfo.environment) -> Configuration {
             let folder: URL
             if let override = environment["MANTRI_DATA_DIR"], !override.isEmpty {
@@ -62,6 +66,9 @@ public actor CourtCore: CourtClient {
             var configuration = Configuration(databaseURL: folder.appendingPathComponent("court.sqlite"))
             if let seconds = environment["MANTRI_STALL_SECONDS"].flatMap(TimeInterval.init), seconds > 0 {
                 configuration.stallAfter = seconds
+            }
+            if let seconds = environment["MANTRI_TOOL_STALL_SECONDS"].flatMap(TimeInterval.init), seconds > 0 {
+                configuration.toolStallAfter = seconds
             }
             configuration.claudePath = environment["MANTRI_CLAUDE_PATH"].flatMap { $0.isEmpty ? nil : $0 }
             configuration.modelOverride = environment["MANTRI_MODEL"].flatMap { $0.isEmpty ? nil : $0 }
@@ -79,6 +86,8 @@ public actor CourtCore: CourtClient {
     let gitLane = GitLane()
     let worktreesFolder: URL
     let now: @Sendable () -> Date
+    /// Seconds the Mac has been awake. SARATHI measures silence with it.
+    let awake: @Sendable () -> TimeInterval
     /// See `Configuration.takesUpWork`.
     private let takesUpWork: Bool
     /// Held for as long as this court is open, when it takes up work, so no
@@ -127,6 +136,11 @@ public actor CourtCore: CourtClient {
     var lastActiveTask: [PersonaID: String] = [:]
     /// Work left by the last launch has been taken up again.
     var recovered = false
+    /// Session processes the last launch recorded and did not see end.
+    /// They are ended before any work is taken up again.
+    private var leftoverProcesses: [CourtStore.SessionProcess] = []
+    /// Ending them, while that is under way.
+    private var endingLeftovers: Task<Void, Never>?
     var shuttingDown = false
 
     /// One of MANTRI's turns: a session that hears what the inbox holds for one order.
@@ -192,6 +206,7 @@ public actor CourtCore: CourtClient {
                 contextMode: ContextModeLocator(choice: .init(setting: configuration.contextMode))),
             notifier: notifier,
             stallAfter: configuration.stallAfter,
+            toolStallAfter: configuration.toolStallAfter,
             worktreesFolder: configuration.worktreesURL,
             takesUpWork: configuration.takesUpWork,
             lock: lock,
@@ -201,11 +216,13 @@ public actor CourtCore: CourtClient {
 
     init(
         court: CourtDefinition, store: sending CourtStore, backend: any SessionBackend,
-        notifier: (any NotificationPosting)?, stallAfter: TimeInterval, worktreesFolder: URL, takesUpWork: Bool = true,
+        notifier: (any NotificationPosting)?, stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
+        worktreesFolder: URL, takesUpWork: Bool = true,
         lock: CourtLock? = nil, git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         gitShutdownTimeout: TimeInterval = 120,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws {
         self.shutdownTimeout = shutdownTimeout
         self.gitShutdownTimeout = max(gitShutdownTimeout, shutdownTimeout)
@@ -218,7 +235,8 @@ public actor CourtCore: CourtClient {
         self.git = git
         self.worktreesFolder = worktreesFolder
         self.now = now
-        self.supervisor = Supervisor(stallAfter: stallAfter)
+        self.awake = awake
+        self.supervisor = Supervisor(stallAfter: stallAfter, toolStallAfter: toolStallAfter)
 
         let start = now()
         for info in court.infos {
@@ -234,6 +252,8 @@ public actor CourtCore: CourtClient {
             worktreeRoots[record.delegation.id] = record.worktreeRoot
             resumable[record.delegation.id] = record.sessionID
         }
+        // Read before any session of this launch is recorded beside them.
+        leftoverProcesses = try store.sessionProcesses()
         if let saved = try store.workspacePath {
             workspace = try? Workspace.validated(path: saved)
         }
@@ -341,7 +361,11 @@ public actor CourtCore: CourtClient {
     private func checkClaude() async {
         claude = .checking
         emit(.claudeChanged(claude))
-        claude = await backend.checkReadiness()
+        let readiness = await backend.checkReadiness()
+        // Before the court counts as ready, so no order starts a session
+        // beside one that is still running from the last launch.
+        if readiness.isReady, takesUpWork { await endLeftoverSessions() }
+        claude = readiness
         emit(.claudeChanged(claude))
         if claude.isReady, takesUpWork {
             recover()
@@ -471,6 +495,17 @@ public actor CourtCore: CourtClient {
 
     // MARK: - SARATHI
 
+    /// Reads the clock: the date, and the time the Mac has been awake.
+    func moment() -> Supervisor.Moment {
+        Supervisor.Moment(date: now(), awake: awake())
+    }
+
+    /// Seconds the Mac has been awake since it started. It stands still
+    /// while the Mac sleeps, unlike the wall clock.
+    @Sendable static func awakeTime() -> TimeInterval {
+        TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000
+    }
+
     private func startTicker() {
         guard ticker == nil else { return }
         let interval = max(0.05, min(1, supervisor.stallAfter / 4))
@@ -483,26 +518,82 @@ public actor CourtCore: CourtClient {
     }
 
     private func tick() {
-        let raised = supervisor.check(at: now())
+        let raised = supervisor.check(at: moment())
         guard !raised.isEmpty else { return }
         emit(.stallsChanged(supervisor.flags))
         for flag in raised {
+            let runningATool = supervisor.session(flag.delegationID ?? Supervisor.orchestratorKey)?.isRunningATool == true
             note(
-                .sarathi, "Flagged: no word from \(name(flag.persona)) for \(flag.quietSeconds) seconds.",
+                .sarathi,
+                runningATool
+                    ? "Flagged: no word from \(name(flag.persona)) for \(flag.quietSeconds) seconds, while one command ran."
+                    : "Flagged: no word from \(name(flag.persona)) for \(flag.quietSeconds) seconds.",
                 orderID: flag.orderID, delegationID: flag.delegationID)
         }
         refreshCourt()
     }
 
+    /// What any session's event tells SARATHI and the records, whoever's
+    /// session it is. `session` names the session among all others.
+    func observe(
+        _ event: SessionEvent, key: String, session: UUID, persona: PersonaID, orderID: String, delegationID: String?
+    ) {
+        noteSignOfLife(key: key, persona: persona, orderID: orderID, delegationID: delegationID)
+        switch event {
+        case .toolStarted(let callID):
+            supervisor.toolStarted(key: key, callID: callID)
+        case .toolReturned(let callID):
+            supervisor.toolReturned(key: key, callID: callID)
+        case .launched(let processID, let startTime):
+            persist {
+                try store.save(
+                    CourtStore.SessionProcess(
+                        id: session.uuidString, pid: processID, startTime: startTime, orderID: orderID,
+                        delegationID: delegationID))
+            }
+        case .ended:
+            persist { try store.forgetSessionProcess(id: session.uuidString) }
+        default:
+            break
+        }
+    }
+
     /// A session showed it is alive. Clears its flag if it had one.
-    func noteSignOfLife(key: String, persona: PersonaID, orderID: String, delegationID: String?) {
-        guard supervisor.noteEvent(key: key, at: now()) else { return }
+    private func noteSignOfLife(key: String, persona: PersonaID, orderID: String, delegationID: String?) {
+        guard supervisor.noteEvent(key: key, at: moment()) else { return }
         emit(.stallsChanged(supervisor.flags))
         // A session's last gasp after it was told to stop is not the court moving again.
         if endings[orderID] == nil, !shuttingDown {
             note(.sarathi, "\(name(persona)) is moving again.", orderID: orderID, delegationID: delegationID)
         }
         refreshCourt()
+    }
+
+    /// Ends the sessions the last launch left running, with every command
+    /// they started, so that work taken up again never runs twice. A
+    /// session the app was killed in the middle of is still running, with
+    /// nobody watching it, until this ends it. Runs once; a second caller
+    /// waits for the first.
+    private func endLeftoverSessions() async {
+        if endingLeftovers == nil, !leftoverProcesses.isEmpty {
+            let leftovers = leftoverProcesses
+            leftoverProcesses = []
+            let grace = LineProcess.killGrace
+            endingLeftovers = Task {
+                let ended = await Task.detached {
+                    leftovers.filter { ProcessTree.terminate($0.pid, startedAt: $0.startTime, grace: grace) }
+                }.value
+                for leftover in leftovers {
+                    persist { try store.forgetSessionProcess(id: leftover.id) }
+                }
+                for leftover in ended where orders[leftover.orderID] != nil {
+                    note(
+                        .sarathi, "Ended a session the last launch left running, before taking its work up again.",
+                        orderID: leftover.orderID, delegationID: leftover.delegationID)
+                }
+            }
+        }
+        await endingLeftovers?.value
     }
 
     /// Stops watching a session, and says so if it had been flagged.

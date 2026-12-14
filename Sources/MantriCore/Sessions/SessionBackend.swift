@@ -44,6 +44,11 @@ enum SessionEvent: Sendable, Equatable {
     case delegateRejected(id: String, reason: String)
     case delegateFinished(id: String, succeeded: Bool, summary: String)
     case toolUsed(SessionActor, tool: String, detail: String)
+    /// The persona started a tool call, such as a command, and it has not
+    /// returned. Nothing more may arrive on the stream until it does.
+    case toolStarted(callID: String)
+    /// A tool call the persona started has returned, whatever its outcome.
+    case toolReturned(callID: String)
     case toolRefused(SessionActor, reason: String)
     /// The session asks the app to carry out one of the court's tools. It
     /// waits until `SessionRun.answer` is called with the same `callID`.
@@ -52,6 +57,10 @@ enum SessionEvent: Sendable, Equatable {
     case inputAcknowledged
     /// The session is alive but has nothing to show.
     case heartbeat
+    /// The session's process is running, as `processID`, which started at
+    /// `startTime` (seconds since 1970). Lets a session the app lost track
+    /// of, because it was killed, be found and ended at the next launch.
+    case launched(processID: Int32, startTime: TimeInterval)
     /// The persona finished a stretch of work. A session that is sent
     /// another message afterwards has several; only `ended` closes it.
     case turnResult(text: String, isError: Bool)

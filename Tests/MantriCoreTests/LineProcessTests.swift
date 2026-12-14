@@ -104,6 +104,61 @@ import Testing
         #expect(Date().timeIntervalSince(started) < 20)
     }
 
+    /// Runs `script`, which starts commands and prints their process ids
+    /// on its first line, then stops it, and checks that every one of those
+    /// commands is gone soon after.
+    private func expectStoppingToEndTheCommandsOf(_ script: String) async throws {
+        let process = try LineProcess(
+            executable: shell, arguments: ["-c", script], environment: [:], workingDirectory: nil, input: nil)
+        var commands: [ProcessTree.Entry] = []
+        for await item in process.output {
+            switch item {
+            case .line(let data):
+                let ids = String(decoding: data, as: UTF8.self).split(separator: " ").compactMap { pid_t($0) }
+                commands = ProcessTree.all().filter { ids.contains($0.pid) }
+                #expect(!ids.isEmpty && commands.count == ids.count, "the commands should be running before the stop")
+                process.stop()
+            case .exit:
+                break
+            }
+        }
+        // The program itself is gone; its commands follow within the kill grace.
+        let started = commands
+        do {
+            try await TestSupport.eventually(within: LineProcess.killGrace + 5) {
+                !started.contains { ProcessTree.isAlive($0.pid, startedAt: $0.startTime) }
+            }
+        } catch {
+            for command in commands { kill(command.pid, SIGKILL) }
+            Issue.record("commands outlived the stop: \(commands.map(\.pid))")
+        }
+    }
+
+    @Test func stoppingAProgramStopsTheCommandsItStarted() async throws {
+        // A build and a server left running in the background, as a session might leave them.
+        try await expectStoppingToEndTheCommandsOf("sleep 300 & a=$!; sleep 301 & echo $a $!; wait")
+    }
+
+    @Test func stoppingAProgramStopsACommandThatPutItselfInAGroupOfItsOwn() async throws {
+        // With job control on, each background job leads a process group of its own.
+        try await expectStoppingToEndTheCommandsOf("set -m; sleep 302 & echo $!; wait")
+    }
+
+    @Test func stoppingAProgramStopsCommandsThatIgnoreThePoliteStop() async throws {
+        try await expectStoppingToEndTheCommandsOf("(trap '' TERM; while :; do sleep 1; done) & echo $!; wait")
+    }
+
+    @Test func theProgramLeadsAProcessGroupOfItsOwn() async throws {
+        let process = try LineProcess(
+            executable: shell, arguments: ["-c", "sleep 60"], environment: [:], workingDirectory: nil, input: nil)
+        #expect(getpgid(process.processIdentifier) == process.processIdentifier)
+        #expect(getpgid(process.processIdentifier) != getpgrp())
+        #expect(ProcessTree.isAlive(process.processIdentifier, startedAt: process.startTime))
+        process.stop()
+        for await _ in process.output {}
+        #expect(!ProcessTree.isAlive(process.processIdentifier, startedAt: process.startTime))
+    }
+
     @Test func aProgramThatCannotStartThrows() {
         #expect(throws: (any Error).self) {
             try LineProcess(
