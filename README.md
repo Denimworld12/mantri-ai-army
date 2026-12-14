@@ -1,13 +1,34 @@
 # MANTRI AI Army
-<img width="620" height="330" alt="शिवकवी कविराज भूषण" src="https://github.com/user-attachments/assets/4f485c9b-cc6f-4889-b4b0-6254ec29eaa5" />
 
-A native multi-agent AI orchestration app, built our own way (studying [infinitary-apps](https://github.com/infinitary-labs/infinitary-apps) for ideas, not forking it). Royal-court themed agent personas lead by MANTRI (मंत्री), the chief advisor, commanding a crew of specialized agents.
+[![CI](https://github.com/Denimworld12/mantri-ai-army/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Denimworld12/mantri-ai-army/actions/workflows/ci.yml)
+![Platform: macOS 15+](https://img.shields.io/badge/platform-macOS%2015%2B-lightgrey)
+![Swift 6](https://img.shields.io/badge/Swift-6-orange)
+
+<p align="center">
+  <img width="620" alt="शिवकवी कविराज भूषण" src="https://github.com/user-attachments/assets/4f485c9b-cc6f-4889-b4b0-6254ec29eaa5" />
+</p>
+
+A native multi-agent AI orchestration app, built our own way (studying [infinitary-apps](https://github.com/infinitary-labs/infinitary-apps) for ideas, not forking it). Royal-court themed agent personas led by MANTRI (मंत्री), the chief advisor, commanding a crew of specialized agents.
 
 Starting platform: macOS. iOS, Android, and Windows follow later.
 
-## What works today (M2: "The court works in parallel")
+## Contents
+
+- [What works today](#what-works-today)
+- [Requirements](#requirements)
+- [Build and run](#build-and-run)
+- [Test](#test)
+- [How it is put together](#how-it-is-put-together)
+- [Not decided yet](#not-decided-yet)
+- [License](#license)
+
+## What works today
+
+**M2: "The court works in parallel."**
 
 One window. You type an order to MANTRI. MANTRI answers, or gives the work to the court and reports back. You can give another order while the first is still being worked on.
+
+### The court
 
 | Persona | Role | What it is |
 |---|---|---|
@@ -17,7 +38,7 @@ One window. You type an order to MANTRI. MANTRI answers, or gives the work to th
 | SARATHI | Charioteer | App code. Watches every running session and flags each one that goes quiet; you can stop the order. |
 | DOOT | Messenger | App code. Posts a macOS notification when MANTRI's report arrives. |
 
-What M2 added to M1:
+### What M2 added to M1
 
 - **The court's own tools.** MANTRI delegates with tools the app owns and answers itself (`delegate`, `court_status`, `steer`), not with the runtime's built-in sub-agents. Court members hand their work back with `report`.
 - **Parallel work.** Each task is a separate supervised session, so several run at once, including several of SENAPATI's.
@@ -27,7 +48,7 @@ What M2 added to M1:
 
 Every order, task, line of activity and report is saved to SQLite as it happens and is there after a relaunch. The conversation with MANTRI continues across relaunches, one conversation per working folder.
 
-Known limits in M2:
+### Known limits in M2
 
 - A task starts from your folder's last commit. Changes you have not committed are not seen by SENAPATI, and MANTRI is told to say so.
 - If a task's work clashes with what is in your folder by the time it is handed back, it is not merged. It stays on its branch and in its worktree, and the report says where.
@@ -37,7 +58,9 @@ Known limits in M2:
 - Taking work up again after a quit covers a normal quit. If the app is killed or crashes, sessions it had started may be left running.
 - MANTRI hears one thing at a time. A second order waits for MANTRI's current turn to end, though the tasks already given out keep working meanwhile.
 
-Not in M2: other model providers, an API-key backend, phone apps, voice, schedules, outside integrations, model routing, auto-update, App Store distribution.
+### Not in M2
+
+Other model providers, an API-key backend, phone apps, voice, schedules, outside integrations, model routing, auto-update, App Store distribution.
 
 ## Requirements
 
@@ -56,11 +79,17 @@ Choose a working folder, type an order, press Return.
 
 ## Test
 
+### Unit tests
+
 ```sh
 swift test
 ```
 
-This runs the unit tests and skips the live acceptance tests. To run the live acceptance tests for real, against your own Claude Code (it uses real model allowance and takes several minutes):
+This runs the unit tests and skips the live acceptance tests.
+
+### Live acceptance tests
+
+To run the live acceptance tests for real, against your own Claude Code (it uses real model allowance and takes several minutes):
 
 ```sh
 MANTRI_LIVE_ACCEPTANCE=1 swift test --filter LiveAcceptanceTests
@@ -76,6 +105,8 @@ There are five, all through the app's own window and view model:
 
 Set `MANTRI_ACCEPTANCE_DIR` to keep the working folders, records, window pictures and transcripts somewhere you choose.
 
+### From a terminal
+
 `mantri-court` is the same core with no window, useful for a quick check from a terminal. Only `order` carries work out, and it also takes up anything the app left unfinished. If that unfinished work belongs to a different working folder, the folder cannot change and the new order is refused. `check`, `show` and `folder` only look: they start no session and leave every order as it is. Only one process at a time may carry out work on the same records: while the app is open, `order` refuses to start with a plain message (and a second copy of the app will not open its court), so close the other one first. `show` works alongside it.
 
 ```sh
@@ -86,7 +117,7 @@ swift run mantri-court show
 
 ## How it is put together
 
-```
+```text
 MantriApp      SwiftUI shell: builds the core, hands it to the window, nothing else
 MantriAppUI    the window. Depends only on CourtContract
    |  commands in / events out
@@ -169,7 +200,15 @@ Things to know:
 
 ### Developer settings
 
-Environment variables read at launch, all optional: `MANTRI_DATA_DIR` (where the records and the task worktrees are kept; default `~/Library/Application Support/MANTRI AI Army`), `MANTRI_STALL_SECONDS` (how long a session may be silent before SARATHI flags it; default 120), `MANTRI_CLAUDE_PATH` (use this exact `claude`), `MANTRI_MODEL` (run every persona on one model), `MANTRI_CONTEXT_MODE` (`off` to run without Context Mode).
+Environment variables read at launch, all optional:
+
+| Variable | What it does | Default |
+|---|---|---|
+| `MANTRI_DATA_DIR` | Where the records and the task worktrees are kept. | `~/Library/Application Support/MANTRI AI Army` |
+| `MANTRI_STALL_SECONDS` | How long a session may be silent before SARATHI flags it. | 120 |
+| `MANTRI_CLAUDE_PATH` | Use this exact `claude`. | |
+| `MANTRI_MODEL` | Run every persona on one model. | |
+| `MANTRI_CONTEXT_MODE` | `off` to run without Context Mode. | |
 
 ## Not decided yet
 
@@ -179,3 +218,7 @@ Two things M2 does in the simplest way, which are also open:
 
 - SENAPATI's parallel tasks have no names of their own. Each is shown as SENAPATI with its task's summary and id.
 - A finished task's work is merged into your working folder straight away, as in M1 where SENAPATI wrote there directly. Holding it on its branch for you to review first would be a different choice.
+
+## License
+
+No license has been chosen yet; licensing is one of the open decisions listed above.
