@@ -265,27 +265,80 @@ struct ActivityLog: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(activity) { entry in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(entry.at, format: .dateTime.hour().minute().second())
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Text(state.name(entry.persona))
-                        .font(.caption.weight(.semibold))
-                        .frame(width: 76, alignment: .leading)
-                    Image(systemName: entry.kind.symbol)
-                        .font(.caption)
-                        .foregroundStyle(entry.kind == .refused ? .red : .secondary)
-                        .frame(width: 14)
-                    Text(entry.text)
-                        .font(entry.kind == .tool ? .callout.monospaced() : .callout)
-                        .lineLimit(entry.kind == .said ? 4 : 2)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                ActivityLine(entry: entry, name: state.name(entry.persona))
             }
         }
         .accessibilityIdentifier("activityLog")
+    }
+}
+
+/// One line of activity. A long line is cut short; clicking it, or its
+/// "Show all", opens it to its full text.
+struct ActivityLine: View {
+    var entry: Activity
+    var name: String
+    @State private var isExpanded: Bool
+    @State private var shownHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
+
+    init(entry: Activity, name: String, expanded: Bool = false) {
+        self.entry = entry
+        self.name = name
+        _isExpanded = State(initialValue: expanded)
+    }
+
+    /// How many lines of a closed line are shown: more for what a persona
+    /// said than for the rest. An open line shows all of its text.
+    static func lineLimit(for kind: ActivityKind, expanded: Bool) -> Int? {
+        if expanded { return nil }
+        return kind == .said ? 4 : 2
+    }
+
+    /// The text does not fit in the lines a closed line shows.
+    private var isCut: Bool { fullHeight > shownHeight + 1 }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(entry.at, format: .dateTime.hour().minute().second())
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            Text(name)
+                .font(.caption.weight(.semibold))
+                .frame(width: 76, alignment: .leading)
+            Image(systemName: entry.kind.symbol)
+                .font(.caption)
+                .foregroundStyle(entry.kind == .refused ? .red : .secondary)
+                .frame(width: 14)
+            VStack(alignment: .leading, spacing: 2) {
+                text
+                    .lineLimit(Self.lineLimit(for: entry.kind, expanded: isExpanded))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { shownHeight = $0 }
+                    // The whole text, laid out but not drawn, to tell whether the shown text is cut.
+                    .background(alignment: .topLeading) {
+                        text
+                            .fixedSize(horizontal: false, vertical: true)
+                            .hidden()
+                            .onGeometryChange(for: CGFloat.self, of: \.size.height) { fullHeight = $0 }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { if isCut { isExpanded = true } }
+                if isExpanded || isCut {
+                    Button(isExpanded ? "Show less" : "Show all") { isExpanded.toggle() }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        .accessibilityIdentifier("activityLineToggle")
+                }
+            }
+        }
+    }
+
+    private var text: Text {
+        Text(entry.text)
+            .font(entry.kind == .tool ? .callout.monospaced() : .callout)
     }
 }
 
@@ -300,26 +353,5 @@ extension ActivityKind {
         case .refused: "xmark.octagon"
         case .note: "info.circle"
         }
-    }
-}
-
-/// Model text shown with its inline formatting and its line breaks kept.
-struct MarkdownText: View {
-    var text: String
-
-    init(_ text: String) {
-        self.text = text
-    }
-
-    var body: some View {
-        Text(attributed)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var attributed: AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     }
 }
