@@ -19,6 +19,12 @@ import Foundation
 ///   can never wait for a person who is not there.
 /// - `GIT_*` variables from the app's own environment are dropped, so git
 ///   acts on the folder it is given and nothing else.
+///
+/// Another git process at work on the same repository (an editor checking
+/// the folder's status, say) holds a lock file for a moment, and git
+/// refuses to run beside it. A command refused for that is tried again for
+/// a little while before it fails. Git takes the lock before it changes
+/// anything, so trying again is safe.
 struct Git: Sendable {
     struct Failure: Error, CustomStringConvertible, Equatable {
         var command: String
@@ -30,6 +36,8 @@ struct Git: Sendable {
     }
 
     private let environment: [String: String]
+    /// How long a command waits, all told, for another git process's lock.
+    var lockPatience: TimeInterval = 3
 
     /// `searchPath` is where to look for `git`; `nil` keeps the environment's own `PATH`.
     init(environment: [String: String] = ProcessInfo.processInfo.environment, searchPath: String? = nil) {
@@ -49,6 +57,22 @@ struct Git: Sendable {
     /// Runs `git <arguments>` in `folder` and returns what it printed, trimmed.
     @discardableResult
     func run(_ arguments: [String], in folder: URL) throws -> String {
+        let giveUp = Date().addingTimeInterval(lockPatience)
+        while true {
+            do {
+                return try runOnce(arguments, in: folder)
+            } catch let failure as Failure where Self.isHeldByAnotherProcess(failure) && Date() < giveUp {
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+        }
+    }
+
+    /// Whether git refused because another git process holds one of the repository's lock files.
+    static func isHeldByAnotherProcess(_ failure: Failure) -> Bool {
+        failure.output.contains(".lock': File exists")
+    }
+
+    private func runOnce(_ arguments: [String], in folder: URL) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["git"] + Self.safetyArguments + ["-C", folder.path] + arguments
