@@ -328,6 +328,35 @@ import Testing
         #expect(try store.handoffBriefs(orderID: try #require(try await log.snapshot(from: core).orders.last).id).isEmpty)
     }
 
+    @Test func whenOnlyMantrisAccountIsAtItsLimitMantriMovesToOneWithRoomLeft() async throws {
+        let (core, log) = try await core()
+        let accountA = try await addAccount(core, .claude, "A")
+        claude.setRoom(AccountRoom(remaining: 0.9, resetsAt: nil, limitReached: false), of: accountA)
+        claude.setRoom(AccountRoom(remaining: 0.2, resetsAt: nil, limitReached: false), of: "claude:ordinary")
+        await core.send(.checkBackends)
+        claude.script(.mantri, fixture.turn(saying: "My King, done."))
+        await core.send(.issueOrder(text: "First"))
+        _ = try await log.order(.reported)
+        try await fixture.delivered(log)
+        #expect(claude.sessions(of: .mantri).last?.request.account.id == accountA)
+
+        // A reaches its limit; the ordinary account is nearly used up but can still take a session.
+        claude.setRoom(AccountRoom(remaining: 0, resetsAt: Date().addingTimeInterval(3600), limitReached: true), of: accountA)
+        claude.setRoom(AccountRoom(remaining: 0.03, resetsAt: nil, limitReached: false), of: "claude:ordinary")
+        await core.send(.checkBackends)
+        try await TestSupport.eventually {
+            try await log.snapshot(from: core).backends.first { $0.id == .claude }?.accounts.first { $0.id == accountA }?.coolingUntil != nil
+        }
+        claude.script(.mantri, fixture.turn(saying: "My King, again."))
+        await core.send(.issueOrder(text: "Second"))
+        try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report?.text == "My King, again." }
+        let session = try #require(claude.sessions(of: .mantri).last)
+        #expect(session.request.account.id == "claude:ordinary")
+        #expect(session.request.resumeSessionID == nil)
+        #expect(session.request.message.hasPrefix(HandoffBrief.marker))
+        #expect(session.request.message.hasSuffix("Second"))
+    }
+
     @Test func movingMantriToAnotherToolHandsTheWorkOverInABrief() async throws {
         let (core, log) = try await core()
         claude.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Survey the code", brief: "Look."), saying: "Asking."))
