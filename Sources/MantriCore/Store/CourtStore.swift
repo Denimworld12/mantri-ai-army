@@ -15,11 +15,14 @@ import Foundation
 /// written. Converting through the Unix epoch loses the last bits.
 final class CourtStore {
     private let database: SQLiteDatabase
+    /// The records file. The folder it is in is the court's own.
+    let url: URL
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
     private static let schemaVersion: Int64 = 4
 
     init(url: URL) throws {
+        self.url = url
         database = try SQLiteDatabase(url: url)
         try migrate()
     }

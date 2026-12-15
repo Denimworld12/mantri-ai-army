@@ -221,7 +221,7 @@ Environment variables read at launch, all optional:
 
 | Variable | What it does | Default |
 |---|---|---|
-| `MANTRI_DATA_DIR` | Where the records and the task worktrees are kept. | `~/Library/Application Support/MANTRI AI Army` |
+| `MANTRI_DATA_DIR` | Where the records and the task worktrees are kept. This folder, any folder inside it, or any folder that holds it cannot be the working folder. | `~/Library/Application Support/MANTRI AI Army` |
 | `MANTRI_STALL_SECONDS` | How long a session may be silent before SARATHI flags it. | 120 |
 | `MANTRI_TOOL_STALL_SECONDS` | How long a session may be silent while a command it started, such as a build or a test run, is still running. | 1800 |
 | `MANTRI_CLAUDE_PATH` | Use this exact `claude`. | |

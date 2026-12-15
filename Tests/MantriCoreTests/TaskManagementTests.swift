@@ -136,7 +136,7 @@ import Testing
         // The King was shown that the turn is being tried again.
         #expect(
             await log.activity.contains {
-                $0.persona == .mantri && $0.text == "This turn ended with an error: API Error: overloaded Trying again in a moment (1 of 3)."
+                $0.persona == .mantri && $0.text == "This turn ended with an error: API Error: overloaded. Trying again in a moment (1 of 3)."
             })
         _ = try await log.first { event -> Bool? in
             if case .personaChanged(let state) = event, state.persona == .mantri, state.status == .waiting,

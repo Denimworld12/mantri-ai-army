@@ -297,10 +297,12 @@ extension CourtCore {
         turnRetries[order.id] = tried + 1
         let delay = turnRetryDelays[tried]
         let when = delay < 1 ? "in a moment" : "in \(Int(delay.rounded(.up))) seconds"
+        // The tool's own words seldom end a sentence; this one is closed before the next begins.
+        var error = ClaudeStreamParser.shorten(reason, to: 200)
+        if let last = error.last, !".!?…".contains(last) { error += "." }
         note(
             .mantri,
-            "This turn ended with an error: \(ClaudeStreamParser.shorten(reason, to: 200)) "
-                + "Trying again \(when) (\(tried + 1) of \(turnRetryDelays.count)).",
+            "This turn ended with an error: \(error) Trying again \(when) (\(tried + 1) of \(turnRetryDelays.count)).",
             orderID: order.id)
         let orderID = order.id
         retryWaits[orderID] = Task { [weak self] in

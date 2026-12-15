@@ -20,6 +20,20 @@ private actor RecordingClient: CourtClient {
         try? await Task.sleep(for: wait)
         return commands
     }
+
+    /// The commands once `count` have come, or whatever came within the
+    /// time allowed. Sending is asynchronous, and a loaded machine running
+    /// every suite at once can take far longer than a fixed pause.
+    func commands(count: Int, within limit: Duration = .seconds(10)) async -> [CourtCommand] {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: limit)
+        while commands.count < count, clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        // Long enough for a command sent in error to arrive as well.
+        try? await Task.sleep(for: .milliseconds(50))
+        return commands
+    }
 }
 
 @Suite @MainActor struct CourtViewModelTests {
@@ -27,7 +41,7 @@ private actor RecordingClient: CourtClient {
         let client = RecordingClient()
         let model = CourtViewModel(client: client)
         model.folderChoiceEnded(.success(URL(fileURLWithPath: "/some/folder")))
-        #expect(await client.commands() == [.chooseWorkspace(path: "/some/folder")])
+        #expect(await client.commands(count: 1) == [.chooseWorkspace(path: "/some/folder")])
         #expect(model.state.notices.isEmpty)
     }
 
@@ -62,13 +76,13 @@ private actor RecordingClient: CourtClient {
         let model = CourtViewModel(client: client)
         model.apply(.snapshot(Self.snapshot(["a", "b"])))
         model.apply(.notice("anything"))
-        #expect(await client.commands() == [.loadOrder(orderID: "b")])
+        #expect(await client.commands(count: 1) == [.loadOrder(orderID: "b")])
 
         model.apply(.orderLoaded(Self.record("b")))
         model.selectedOrderID = "a"
         model.selectedOrderID = "b"
         #expect(
-            await client.commands() == [.loadOrder(orderID: "b"), .loadOrder(orderID: "a"), .loadOrder(orderID: "b")])
+            await client.commands(count: 3) == [.loadOrder(orderID: "b"), .loadOrder(orderID: "a"), .loadOrder(orderID: "b")])
     }
 
     @Test func stoppingDeletingAndRemovingAreSentToTheCourt() async {
@@ -82,7 +96,7 @@ private actor RecordingClient: CourtClient {
         model.deleteOrder("old")
         model.removeKeptWorktree("t2")
         #expect(
-            await client.commands() == [
+            await client.commands(count: 3) == [
                 .stopTask(delegationID: "t1"), .deleteOrder(orderID: "old"), .removeKeptWorktree(delegationID: "t2"),
             ])
     }
