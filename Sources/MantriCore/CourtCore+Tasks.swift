@@ -205,6 +205,7 @@ extension CourtCore {
 
         case .roomObserved(let room):
             observeRoom(room, accountID: session.accountID)
+            if room.limitReached { session.reachedLimit = true }
 
         case .turnResult(let text, let isError):
             session.lastResult = (text, isError)
@@ -261,6 +262,26 @@ extension CourtCore {
                 orderID: order.id, delegationID: id)
             let lost = ResumePoint(sessionID: nil, backend: session.backend, accountID: session.accountID)
             if let failure = startTask(delegation, after: nil, lost: lost) {
+                closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
+            }
+            return
+        }
+
+        // Its account reached its limit before the work was handed back:
+        // start the task again, once, on another account that can take it.
+        if session.reported == nil, session.reachedLimit, !movedForLimit.contains(id),
+            AccountPicker.isCooling(accountUsage[session.accountID], now: now()),
+            let next = pickAccount(on: backend(for: delegation.persona).id), next.id != session.accountID, isUsable(next)
+        {
+            movedForLimit.insert(id)
+            let from = account(id: session.accountID)?.label ?? session.accountID
+            note(
+                delegation.persona,
+                "The account the task ran on, \(from), reached its usage limit before the work was handed back, so the "
+                    + "task starts again on \(next.label).",
+                orderID: order.id, delegationID: id)
+            let previous = ResumePoint(sessionID: resumable[id]?.sessionID, backend: session.backend, accountID: session.accountID)
+            if let failure = startTask(delegation, after: previous) {
                 closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
             }
             return

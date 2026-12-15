@@ -252,12 +252,12 @@ enum TestSupport {
     static func core(
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
         shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git(),
-        turnRetryDelays: [TimeInterval] = []
+        turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
             backend: backend, notifier: notifier, stallAfter: stallAfter,
-            worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, git: git,
+            worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, taskLimits: taskLimits, git: git,
             shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays)
     }
 

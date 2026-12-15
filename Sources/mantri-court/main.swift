@@ -24,6 +24,8 @@ import MantriCore
 // Only `order` carries work out. `check`, `show` and `folder` look and never
 // take up what the app left unfinished: that would start sessions this
 // command does not stay to watch, and would change the orders it is showing.
+// `check` may also forget that accounts were resting at their limit, as Check
+// Again does in the app, so the next order can try them.
 //
 // Like the app, `order` holds the court's records while it runs, and refuses
 // to start while the app or another `order` is at work on them, so the same
@@ -140,7 +142,7 @@ let events = await core.events()
 
 switch verb {
 case "check":
-    await core.send(.checkBackends)
+    await core.send(.checkBackendsAgain)
     for await event in events {
         if case .readinessChanged(let readiness) = event, readiness != .checking {
             print(describe(readiness))
@@ -308,6 +310,12 @@ case "order":
             print(report.text)
         case .notice(let text):
             line("NOTICE", text)
+            // A notice before the order is on record is the court refusing it
+            // (every account at its limit, say): nothing will follow.
+            if sent, orderID == nil {
+                await core.shutdown()
+                exit(1)
+            }
         case .workspaceChanged(let path):
             accepted = path
         case .keptWorktreesChanged(let kept):

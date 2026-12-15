@@ -108,7 +108,7 @@ Set `MANTRI_ACCEPTANCE_DIR` to keep the working folders, records, window picture
 
 ### From a terminal
 
-`mantri-court` is the same core with no window, useful for a quick check from a terminal. Only `order` carries work out, and it also takes up anything the app left unfinished. If that unfinished work belongs to a different working folder, the folder cannot change and the new order is refused. `check`, `backends`, `show` and `folder` only look: they start no session and leave every order as it is. `use` and `account` change which tool each persona runs on and which accounts there are; make those changes while the app is closed, since it reads them when it opens. Both exit 1 when the court refuses the change, so a script can tell; `use` shows the saved choice even while `MANTRI_BACKEND` is set. Only one process at a time may carry out work on the same records: while the app is open, `order` refuses to start with a plain message (and a second copy of the app will not open its court), so close the other one first. `show` works alongside it.
+`mantri-court` is the same core with no window, useful for a quick check from a terminal. Only `order` carries work out, and it also takes up anything the app left unfinished. If that unfinished work belongs to a different working folder, the folder cannot change and the new order is refused. `check`, `backends`, `show` and `folder` only look: they start no session and leave every order as it is, though `check` may also let accounts resting at their limit be tried again (see [Choosing a tool per persona](#choosing-a-tool-per-persona)); an app that is already open does not see that, so use its own **Check Again**. `use` and `account` change which tool each persona runs on and which accounts there are; make those changes while the app is closed, since it reads them when it opens. Both exit 1 when the court refuses the change, so a script can tell; `use` shows the saved choice even while `MANTRI_BACKEND` is set. Only one process at a time may carry out work on the same records: while the app is open, `order` refuses to start with a plain message (and a second copy of the app will not open its court), so close the other one first. `show` works alongside it.
 
 ```sh
 swift run mantri-court check
@@ -148,7 +148,7 @@ Personas are words, not code. To change what a persona is told or what it may do
 1. Your order is saved, and put in the inbox for MANTRI.
 2. MANTRI hears what is in the inbox in one turn: one headless `claude` process, continuing the folder's conversation. In that turn it can call `delegate`, which starts a task in a session of its own and returns at once with the task's id.
 3. The turn ends. The tasks work on, side by side. Each one's activity is shown and saved as it happens.
-4. When a task calls `report`, its result is saved to the inbox. For SENAPATI, the app first commits the work and merges it into your folder. A task whose session ends without calling `report` has failed: MANTRI is told so, and nothing it wrote is committed or merged. SENAPATI's files stay in the task's worktree, on its branch.
+4. When a task calls `report`, its result is saved to the inbox. For SENAPATI, the app first commits the work and merges it into your folder. A task whose session ends without calling `report` has failed: MANTRI is told so, and nothing it wrote is committed or merged. SENAPATI's files stay in the task's worktree, on its branch. The exception is a task whose account reached its usage limit, which may [start again on another account](#choosing-a-tool-per-persona).
 5. MANTRI hears the result in a new turn, and may give out more work.
 6. When a turn of MANTRI's ends with no task at work for the order and nothing left in the inbox for it, what MANTRI said in that turn is the report.
 
@@ -213,6 +213,8 @@ Each persona can run on Claude Code or on Codex. **Tools and Accounts…** in th
 - A persona that only reads runs in Codex's `read-only` sandbox; SENAPATI runs in `workspace-write` with no network and no extra writable folders. Nothing is ever approved. The sandbox Codex reports when the conversation opens is checked, and a session outside its limits is stopped.
 - A persona that changes files is never put on a tool with no sandbox. A tool that only declares one is allowed with a warning shown once.
 - You can add more accounts per tool, each its own configuration folder that you sign in to once (`CLAUDE_CONFIG_DIR` for Claude Code, `CODEX_HOME` for Codex). A new session goes to the signed-in account with the most room left, as the tool last reported it; with no report, to the one used least recently. An account at its limit is rested until its window resets. A task stays on its account while that account can be used, so taking it up again continues its conversation. While every account of the tool is at its limit, a session that has a conversation stays on its last account if that account is still signed in, since moving would lose the conversation for no gain.
+- When a task's account reaches its limit before the task hands its work back, the task starts again, once, on another signed-in account that has room, with a handoff brief. If there is none, or it reaches its limit too, the task fails and MANTRI is told, as before.
+- While every signed-in account of MANTRI's tool is at its limit, a new order is refused at once with a notice saying when the first account frees up; in the window, Give Order is closed and the text typed so far is kept. If the limit was lifted sooner (a new plan, another sign-in), **Check Again** in **Tools and Accounts…**, or `mantri-court check`, lets the next order try an account whose tool cannot say how much room it has. A Claude Code account being served on paid extra usage is not at its limit, but accounts with more of their allowance left are used first. An order already running whose turns are refused still fails after its retries, and its failure says the same.
 - When a session cannot continue its conversation (the persona moved to another tool, its account can no longer be used, or the conversation is gone), it starts afresh with a handoff brief built from the court's records: the goal, the decisions made, where things stand, and what is left. Briefs are kept in the records.
 
 ### Developer settings
@@ -230,6 +232,8 @@ Environment variables read at launch, all optional:
 | `MANTRI_CODEX_PATH` | Use this exact `codex`. | |
 | `MANTRI_CODEX_MODEL` | Run every persona that is on Codex on one model. | |
 | `MANTRI_BACKEND` | Run every persona on one tool (`claude` or `codex`), whatever was chosen in the window. | |
+| `MANTRI_MAX_TASKS_PER_ORDER` | The most tasks one order may give out, counting those that have ended. Past it `delegate` is refused and MANTRI is told to report what was done; the King sees a notice once. | 30 |
+| `MANTRI_MAX_TASKS_AT_ONCE` | The most tasks, across all orders, that may be at work at the same moment. Past it `delegate` is refused (not queued) until results come back; the King sees a notice once per order. | 12 |
 
 ## Not decided yet
 

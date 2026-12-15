@@ -265,6 +265,12 @@ struct OrderBox: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
+        // A resting account frees up by the clock, with no event to say so.
+        TimelineView(.everyMinute) { _ in content }
+            .onAppear { isFocused = true }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 10) {
                 TextField("Your order for \(model.state.name(.mantri))", text: $model.draftOrder, axis: .vertical)
@@ -285,7 +291,6 @@ struct OrderBox: View {
             }
         }
         .padding(16)
-        .onAppear { isFocused = true }
     }
 
     private var canSend: Bool {

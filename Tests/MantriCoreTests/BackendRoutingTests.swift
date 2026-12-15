@@ -304,13 +304,13 @@ import Testing
         claude.setRoom(AccountRoom(remaining: 0.9, resetsAt: nil, limitReached: false), of: accountA)
         claude.setRoom(AccountRoom(remaining: 0.2, resetsAt: nil, limitReached: false), of: "claude:ordinary")
         await core.send(.checkBackends)
-        claude.script(.mantri, fixture.turn(saying: "My King, done."))
+        claude.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "Asking."))
+        claude.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
         await core.send(.issueOrder(text: "First"))
-        _ = try await log.order(.reported)
-        try await fixture.delivered(log)
+        try await TestSupport.eventually { claude.sessions(of: .mantri).first?.hasEnded == true }
         #expect(claude.sessions(of: .mantri).last?.request.account.id == accountA)
 
-        // Both accounts reach their limit; A frees up later than the ordinary one.
+        // While the task works, both accounts reach their limit; A frees up later than the ordinary one.
         let soon = Date().addingTimeInterval(600)
         claude.setRoom(AccountRoom(remaining: 0, resetsAt: soon.addingTimeInterval(3000), limitReached: true), of: accountA)
         claude.setRoom(AccountRoom(remaining: 0, resetsAt: soon, limitReached: true), of: "claude:ordinary")
@@ -318,14 +318,213 @@ import Testing
         try await TestSupport.eventually {
             try await log.snapshot(from: core).backends.first { $0.id == .claude }?.accounts.allSatisfy { $0.coolingUntil != nil } == true
         }
-        claude.script(.mantri, fixture.turn(saying: "My King, again."))
-        await core.send(.issueOrder(text: "Second"))
-        try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report?.text == "My King, again." }
+        // MANTRI hears the result in the same conversation, on the account it was on.
+        claude.script(.mantri, fixture.turn(saying: "My King, the plan."))
+        try #require(claude.sessions(of: .acharya).first).push(fixture.reports("The plan."))
+        _ = try await log.order(.reported)
         let session = try #require(claude.sessions(of: .mantri).last)
         #expect(session.request.account.id == accountA)
         #expect(session.request.resumeSessionID == "mantri-1")
-        #expect(session.request.message == "Second")
-        #expect(try store.handoffBriefs(orderID: try #require(try await log.snapshot(from: core).orders.last).id).isEmpty)
+        #expect(session.request.message.hasPrefix("[Court inbox]"))
+        let order = try #require(try await log.snapshot(from: core).orders.last)
+        #expect(try store.handoffBriefs(orderID: order.id).isEmpty)
+    }
+
+    @Test func aNewOrderIsRefusedWhileEveryAccountIsRestingAndSaysWhenOneFreesUp() async throws {
+        let (core, log) = try await core()
+        let accountA = try await addAccount(core, .claude, "A")
+        let soon = Date().addingTimeInterval(1800)
+        claude.setRoom(AccountRoom(remaining: 0, resetsAt: soon.addingTimeInterval(3600), limitReached: true), of: accountA)
+        claude.setRoom(AccountRoom(remaining: 0, resetsAt: soon, limitReached: true), of: "claude:ordinary")
+        await core.send(.checkBackends)
+        try await TestSupport.eventually {
+            try await log.snapshot(from: core).backends.first { $0.id == .claude }?.accounts.allSatisfy { $0.coolingUntil != nil } == true
+        }
+        await core.send(.issueOrder(text: "Plan the thing"))
+        try await TestSupport.eventually { await notices(log).contains { $0.contains("usage limit") } }
+        let refusal = try #require(await notices(log).first { $0.contains("usage limit") })
+        let clock = DateFormatter()
+        clock.timeStyle = .short
+        clock.dateStyle = Calendar.current.isDate(soon, inSameDayAs: Date()) ? .none : .medium
+        #expect(refusal.contains("Every Claude Code account is at its usage limit"))
+        #expect(refusal.contains("frees up at \(clock.string(from: soon)) (in about 30 minutes)"))
+        // Nothing was started or recorded.
+        #expect(claude.sessions.isEmpty)
+        #expect(try await log.snapshot(from: core).orders.isEmpty)
+
+        // One account signed in with room is enough for an order to be taken.
+        claude.setRoom(AccountRoom(remaining: 0.5, resetsAt: nil, limitReached: false), of: accountA)
+        await core.send(.checkBackends)
+        claude.script(.mantri, fixture.turn(saying: "My King, done."))
+        await core.send(.issueOrder(text: "Plan the thing"))
+        _ = try await log.order(.reported)
+    }
+
+    @Test func anOrderWhoseTurnsReachTheLastAccountsLimitFailsNamingWhenOneFreesUp() async throws {
+        let (core, log) = try await core()
+        let resets = Date().addingTimeInterval(45 * 60)
+        claude.script(
+            .mantri,
+            [
+                fixture.mantriStarts, .roomObserved(AccountRoom(remaining: 0, resetsAt: resets, limitReached: true)),
+                .turnResult(text: "Claude AI usage limit reached", isError: true), .ended(exitCode: 1, errorOutput: ""),
+            ])
+        await core.send(.issueOrder(text: "Think"))
+        let failed = try await log.order(.failed)
+        #expect(failed.failure?.hasPrefix("Claude AI usage limit reached. Every Claude Code account is at its usage limit") == true)
+        #expect(failed.failure?.contains("(in about 45 minutes)") == true)
+    }
+
+    @Test func checkingAgainLetsAnOrderTryARestingAccountWhoseToolCannotMeasureIt() async throws {
+        let (core, log) = try await core()
+        let refused: [SessionEvent] = [
+            fixture.mantriStarts,
+            .roomObserved(AccountRoom(remaining: 0, resetsAt: Date().addingTimeInterval(3 * 86400), limitReached: true)),
+            .turnResult(text: "Claude AI usage limit reached", isError: true), .ended(exitCode: 1, errorOutput: ""),
+        ]
+        claude.script(.mantri, refused)
+        await core.send(.issueOrder(text: "First"))
+        _ = try await log.order(.failed)
+
+        // The check made at launch does not lift the rest.
+        await core.send(.checkBackends)
+        await core.send(.issueOrder(text: "Second"))
+        #expect(claude.sessions.count == 1)
+        #expect(try store.accountUsage()["claude:ordinary"]?.coolingUntil != nil)
+
+        // Asked for by the King, it does; an account still at its limit rests again.
+        await core.send(.checkBackendsAgain)
+        claude.script(.mantri, refused)
+        await core.send(.issueOrder(text: "Third"))
+        try await TestSupport.eventually { try await log.snapshot(from: core).orders.map(\.order.status) == [.failed, .failed] }
+        await core.send(.issueOrder(text: "Fourth"))
+        #expect(claude.sessions.count == 2)
+
+        // Once the limit is really lifted, orders are taken as usual.
+        await core.send(.checkBackendsAgain)
+        claude.script(.mantri, fixture.turn(saying: "My King, done."))
+        await core.send(.issueOrder(text: "Fifth"))
+        _ = try await log.order(.reported)
+        #expect(try store.accountUsage()["claude:ordinary"]?.coolingUntil == nil)
+    }
+
+    @Test func ordersKeepBeingTakenOnAnAccountServedOnExtraUsage() async throws {
+        let (core, log) = try await core()
+        let resets = Int(Date().addingTimeInterval(3 * 86400).timeIntervalSince1970)
+        let line =
+            #"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":true,"resetsAt":\#(resets),"unifiedWindows":{"seven_day":{"utilization":1.0,"resetsAt":\#(resets)}}}}"#
+        var parser = ClaudeStreamParser()
+        let served = parser.parse(line: Data(line.utf8))
+        for count in 1...2 {
+            claude.script(.mantri, [fixture.mantriStarts] + served + Array(fixture.turn(saying: "My King, done.").dropFirst()))
+            await core.send(.issueOrder(text: "Order \(count)"))
+            try await TestSupport.eventually {
+                try await log.snapshot(from: core).orders.map(\.order.status) == Array(repeating: .reported, count: count)
+            }
+        }
+        #expect(claude.sessions.count == 2)
+    }
+
+    @Test func checkingAgainKeepsTheRestOfAnAccountWhileAnotherCanTakeWork() async throws {
+        let (core, log) = try await core()
+        let accountA = try await addAccount(core, .claude, "A")
+        let resets = Date().addingTimeInterval(3 * 86400)
+        claude.setRoom(AccountRoom(remaining: 0, resetsAt: resets, limitReached: true), of: accountA)
+        claude.setRoom(AccountRoom(remaining: 0.3, resetsAt: resets, limitReached: false), of: "claude:ordinary")
+        await core.send(.checkBackends)
+        // From here on the tool cannot say how much room either has.
+        claude.setRoom(nil, of: accountA)
+        claude.setRoom(nil, of: "claude:ordinary")
+        await core.send(.checkBackendsAgain)
+        #expect(try store.accountUsage()[accountA]?.coolingUntil != nil)
+        claude.script(.mantri, fixture.turn(saying: "My King, done."))
+        await core.send(.issueOrder(text: "Plan the thing"))
+        _ = try await log.order(.reported)
+        #expect(claude.sessions.map(\.request.account.id) == ["claude:ordinary"])
+    }
+
+    @Test func checkingAgainKeepsTheRestOfAnAccountItsToolStillMeasuresAtItsLimit() async throws {
+        let (core, _) = try await core()
+        claude.setRoom(AccountRoom(remaining: 0, resetsAt: Date().addingTimeInterval(3600), limitReached: true), of: "claude:ordinary")
+        await core.send(.checkBackendsAgain)
+        await core.send(.checkBackendsAgain)
+        await core.send(.issueOrder(text: "Plan the thing"))
+        #expect(claude.sessions.isEmpty)
+        #expect(try store.accountUsage()["claude:ordinary"]?.coolingUntil != nil)
+    }
+
+    // MARK: - A task whose account reaches its limit
+
+    /// A task's session that reaches its account's limit before handing back.
+    private func limited(_ session: String, resets: Date) -> [SessionEvent] {
+        [
+            fixture.starts(.acharya, session: session), .toolUsed(.orchestrator, tool: "Read", detail: "notes.md"),
+            .roomObserved(AccountRoom(remaining: 0, resetsAt: resets, limitReached: true)),
+            .turnResult(text: "Claude AI usage limit reached", isError: true), .ended(exitCode: 1, errorOutput: ""),
+        ]
+    }
+
+    @Test func aTaskWhoseAccountReachesItsLimitStartsAgainOnAnotherAccountWithABrief() async throws {
+        let (core, log) = try await core()
+        let accountA = try await addAccount(core, .claude, "A")
+        claude.setRoom(AccountRoom(remaining: 0.9, resetsAt: nil, limitReached: false), of: accountA)
+        claude.setRoom(AccountRoom(remaining: 0.4, resetsAt: nil, limitReached: false), of: "claude:ordinary")
+        await core.send(.checkBackends)
+        claude.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it", brief: "Plan the thing."), saying: "Asking."))
+        claude.script(.acharya, limited("a-1", resets: Date().addingTimeInterval(3600)))
+        claude.script(.acharya, fixture.work(.acharya, session: "a-2", reporting: "The plan."))
+        claude.script(.mantri, fixture.turn(saying: "My King, the plan."))
+        await core.send(.issueOrder(text: "Plan the thing"))
+        _ = try await log.order(.reported)
+
+        let sessions = claude.sessions(of: .acharya)
+        #expect(sessions.count == 2)
+        #expect(sessions[0].request.account.id == accountA)
+        let moved = sessions[1]
+        #expect(moved.request.account.id == "claude:ordinary")
+        #expect(moved.request.resumeSessionID == nil)
+        #expect(moved.request.message.hasPrefix(HandoffBrief.marker))
+        #expect(moved.request.message.contains("A, has reached its limit, so it moved to"))
+        #expect(moved.request.message.contains("Read: notes.md"))
+        #expect(moved.request.message.hasSuffix("Plan the thing."))
+        let record = try #require(try await log.snapshot(from: core).orders.last)
+        #expect(record.delegations.map(\.status) == [.completed])
+        #expect(record.delegations.first?.result == "The plan.")
+        let briefs = try store.handoffBriefs(orderID: record.id).filter { $0.delegationID != nil }
+        #expect(briefs.map(\.fromAccount) == [accountA])
+        #expect(briefs.map(\.toAccount) == ["claude:ordinary"])
+        // MANTRI heard only the result, not a failure.
+        #expect(claude.sessions(of: .mantri).last?.request.message.contains("has handed back") == true)
+    }
+
+    @Test func aTaskIsMovedForALimitOnlyOnceAndFailsAsBeforeWhenNoAccountIsLeft() async throws {
+        let (core, log) = try await core()
+        let accountA = try await addAccount(core, .claude, "A")
+        claude.setRoom(AccountRoom(remaining: 0.9, resetsAt: nil, limitReached: false), of: accountA)
+        claude.setRoom(AccountRoom(remaining: 0.4, resetsAt: nil, limitReached: false), of: "claude:ordinary")
+        await core.send(.checkBackends)
+        claude.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "Asking."))
+        // The second account reaches its limit too.
+        claude.script(.acharya, limited("a-1", resets: Date().addingTimeInterval(3600)))
+        claude.script(.acharya, limited("a-2", resets: Date().addingTimeInterval(3600)))
+        claude.script(.mantri, fixture.turn(saying: "My King, it could not be done."))
+        await core.send(.issueOrder(text: "Plan the thing"))
+        _ = try await log.order(.reported)
+        #expect(claude.sessions(of: .acharya).count == 2)
+        let record = try #require(try await log.snapshot(from: core).orders.last)
+        #expect(record.delegations.map(\.status) == [.failed])
+        #expect(record.delegations.first?.result == "Claude AI usage limit reached")
+    }
+
+    @Test func aTaskStaysFailedWhenItsAccountReachesItsLimitAndNoOtherCanTakeIt() async throws {
+        let (core, log) = try await core()
+        claude.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "Asking."))
+        claude.script(.acharya, limited("a-1", resets: Date().addingTimeInterval(3600)))
+        claude.script(.mantri, fixture.turn(saying: "My King, it could not be done."))
+        await core.send(.issueOrder(text: "Plan the thing"))
+        _ = try await log.order(.reported)
+        #expect(claude.sessions(of: .acharya).count == 1)
+        #expect(try await log.snapshot(from: core).orders.last?.delegations.map(\.status) == [.failed])
     }
 
     @Test func whenOnlyMantrisAccountIsAtItsLimitMantriMovesToOneWithRoomLeft() async throws {
@@ -491,5 +690,25 @@ struct ClaudeRoomTests {
         }
         #expect(full.limitReached)
         #expect(full.remaining == 0)
+    }
+
+    @Test(arguments: [
+        #"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":true,"unifiedWindows":{"five_hour":{"utilization":1.0}}}}"#,
+        #"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":true}}"#,
+    ])
+    func anAccountServedOnExtraUsageIsNotAtItsLimit(line: String) throws {
+        var parser = ClaudeStreamParser()
+        guard case .roomObserved(let room)? = parser.parse(line: Data(line.utf8)).first else {
+            Issue.record("no room")
+            return
+        }
+        #expect(!room.limitReached)
+        #expect(room.remaining > 0)
+        let refusal = #"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":false}}"#
+        guard case .roomObserved(let refused)? = parser.parse(line: Data(refusal.utf8)).first else {
+            Issue.record("no room")
+            return
+        }
+        #expect(refused.limitReached)
     }
 }

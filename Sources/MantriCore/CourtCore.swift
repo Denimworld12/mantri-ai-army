@@ -47,6 +47,8 @@ public actor CourtCore: CourtClient {
         /// `off` to run sessions without Context Mode. Otherwise the user's
         /// own install is used if there is one.
         public var contextMode: String?
+        /// How many tasks one order may give out, and how many may be at work at once.
+        public var taskLimits = TaskLimits.standard
 
         public init(
             databaseURL: URL, stallAfter: TimeInterval = 120, claudePath: String? = nil, modelOverride: String? = nil
@@ -61,7 +63,7 @@ public actor CourtCore: CourtClient {
         /// The configuration the app runs with. Developer overrides, all optional:
         /// `MANTRI_DATA_DIR`, `MANTRI_STALL_SECONDS`, `MANTRI_TOOL_STALL_SECONDS`,
         /// `MANTRI_CLAUDE_PATH`, `MANTRI_MODEL`, `MANTRI_CONTEXT_MODE`, `MANTRI_CODEX_PATH`,
-        /// `MANTRI_CODEX_MODEL`, `MANTRI_BACKEND`.
+        /// `MANTRI_CODEX_MODEL`, `MANTRI_BACKEND`, `MANTRI_MAX_TASKS_PER_ORDER`, `MANTRI_MAX_TASKS_AT_ONCE`.
         public static func standard(environment: [String: String] = ProcessInfo.processInfo.environment) -> Configuration {
             let folder: URL
             if let override = environment["MANTRI_DATA_DIR"], !override.isEmpty {
@@ -83,12 +85,39 @@ public actor CourtCore: CourtClient {
             configuration.codexPath = environment["MANTRI_CODEX_PATH"].flatMap { $0.isEmpty ? nil : $0 }
             configuration.codexModelOverride = environment["MANTRI_CODEX_MODEL"].flatMap { $0.isEmpty ? nil : $0 }
             configuration.backendOverride = environment["MANTRI_BACKEND"].flatMap { $0.isEmpty ? nil : $0 }
+            if let count = environment["MANTRI_MAX_TASKS_PER_ORDER"].flatMap(Int.init), count > 0 {
+                configuration.taskLimits.perOrder = count
+            }
+            if let count = environment["MANTRI_MAX_TASKS_AT_ONCE"].flatMap(Int.init), count > 0 {
+                configuration.taskLimits.atOnce = count
+            }
             return configuration
         }
     }
 
+    /// The most tasks the court gives out: per order, and at work at once.
+    ///
+    /// A confused MANTRI can give work out on every result it hears, and
+    /// each task is a session that spends the account's allowance (and for
+    /// SENAPATI a copy of the folder). Past either limit `delegate` is
+    /// refused, with a message, rather than queued.
+    public struct TaskLimits: Sendable, Equatable {
+        /// Tasks one order may give out, counting those that have ended.
+        public var perOrder: Int
+        /// Tasks of all orders that may be at work at the same moment.
+        public var atOnce: Int
+
+        public init(perOrder: Int, atOnce: Int) {
+            self.perOrder = perOrder
+            self.atOnce = atOnce
+        }
+
+        public static let standard = TaskLimits(perOrder: 30, atOnce: 12)
+    }
+
     let court: CourtDefinition
     let store: CourtStore
+    let taskLimits: TaskLimits
     /// Every CLI tool the court can run a session on.
     let registry: BackendRegistry
     let dispatch: Dispatch
@@ -175,6 +204,12 @@ public actor CourtCore: CourtClient {
     var turnRetries: [String: Int] = [:]
     /// Orders whose failed turn waits to be tried again, by order id.
     var retryWaits: [String: Task<Void, Never>] = [:]
+    /// Tasks whose session reached its account's limit and were moved to
+    /// another account. A task is moved once.
+    var movedForLimit: Set<String> = []
+    /// Orders that have been told they reached a task limit, by order id
+    /// and limit, so the King's notice is shown once.
+    var limitsNoted: Set<String> = []
     /// Orders being deleted, and tasks whose kept folder is being removed.
     var deleting: Set<String> = []
     var discarding: Set<String> = []
@@ -229,11 +264,14 @@ public actor CourtCore: CourtClient {
         var stoppedByKing = false
         /// What the court member handed back with the `report` tool.
         var reported: String?
+        /// The session's account said it reached its usage limit.
+        var reachedLimit = false
         var lastResult: (text: String, isError: Bool)?
     }
 
     /// A task that MANTRI has given out and that waits for its folder.
     struct Preparation {
+        var orderID: String
         /// The turn of MANTRI's that gave the task out. It is not over until `work` is.
         var turn: UUID
         /// Ends when the task has been started, or given up and its folder taken away.
@@ -275,6 +313,7 @@ public actor CourtCore: CourtClient {
             toolStallAfter: configuration.toolStallAfter,
             worktreesFolder: configuration.worktreesURL,
             takesUpWork: configuration.takesUpWork,
+            taskLimits: configuration.taskLimits,
             lock: lock,
             // An app started from the Dock has a bare PATH; look where the locator looks.
             git: Git(searchPath: locator.searchPath(for: URL(fileURLWithPath: "/usr/bin/git"))))
@@ -284,7 +323,7 @@ public actor CourtCore: CourtClient {
     init(
         court: CourtDefinition, store: sending CourtStore, backend: any SessionBackend,
         notifier: (any NotificationPosting)?, stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
-        worktreesFolder: URL, takesUpWork: Bool = true,
+        worktreesFolder: URL, takesUpWork: Bool = true, taskLimits: TaskLimits = .standard,
         lock: CourtLock? = nil, git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         gitShutdownTimeout: TimeInterval = 120,
@@ -294,7 +333,8 @@ public actor CourtCore: CourtClient {
     ) throws {
         try self.init(
             court: court, store: store, registry: BackendRegistry([backend]), notifier: notifier, stallAfter: stallAfter,
-            toolStallAfter: toolStallAfter, worktreesFolder: worktreesFolder, takesUpWork: takesUpWork, lock: lock, git: git,
+            toolStallAfter: toolStallAfter, worktreesFolder: worktreesFolder, takesUpWork: takesUpWork, taskLimits: taskLimits,
+            lock: lock, git: git,
             shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays,
             now: now, awake: awake)
     }
@@ -302,7 +342,7 @@ public actor CourtCore: CourtClient {
     init(
         court: CourtDefinition, store: sending CourtStore, registry: BackendRegistry, backendOverride: BackendID? = nil,
         notifier: (any NotificationPosting)?, stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
-        worktreesFolder: URL, takesUpWork: Bool = true,
+        worktreesFolder: URL, takesUpWork: Bool = true, taskLimits: TaskLimits = .standard,
         lock: CourtLock? = nil, git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         gitShutdownTimeout: TimeInterval = 120,
@@ -314,6 +354,7 @@ public actor CourtCore: CourtClient {
         self.gitShutdownTimeout = max(gitShutdownTimeout, shutdownTimeout)
         self.turnRetryDelays = turnRetryDelays
         self.takesUpWork = takesUpWork
+        self.taskLimits = taskLimits
         self.lock = lock
         self.court = court
         self.store = store
@@ -373,6 +414,8 @@ public actor CourtCore: CourtClient {
             emit(.snapshot(snapshot()))
         case .checkBackends:
             await checkBackends()
+        case .checkBackendsAgain:
+            await checkBackends(retryingResting: true)
         case .chooseBackend(let persona, let backend):
             chooseBackend(backend, for: persona)
         case .addAccount(let backend, let label, let configPath):
@@ -507,6 +550,16 @@ public actor CourtCore: CourtClient {
             emit(.notice("Choose a working folder before giving an order."))
             return
         }
+        // Every session of the order would be refused: say when that ends instead.
+        let mantriTool = backend(for: .mantri)
+        if let freeAt = everyAccountResting(on: mantriTool.id) {
+            emit(
+                .notice(
+                    "Every \(mantriTool.displayName) account is at its usage limit, so \(name(.mantri)) cannot take an order "
+                        + "now. The first one frees up \(Self.describeTime(freeAt, from: now())). Give the order again then, "
+                        + "or check the tools again if the limit was lifted sooner."))
+            return
+        }
 
         let order = Order(
             id: UUID().uuidString, text: text, workspacePath: workspace.path, status: .running, createdAt: now())
@@ -571,7 +624,9 @@ public actor CourtCore: CourtClient {
         orders[order.id] = nil
         turnRetries[order.id] = nil
         retryWaits.removeValue(forKey: order.id)?.cancel()
+        limitsNoted = limitsNoted.filter { !$0.hasPrefix(order.id + ":") }
         for id in delegations.values.filter({ $0.orderID == order.id }).map(\.id) {
+            movedForLimit.remove(id)
             delegations[id] = nil
             worktreeRoots[id] = nil
             resumable[id] = nil

@@ -528,6 +528,10 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Check every tool and account again, and report `backendsChanged`
     /// and `readinessChanged`.
     case checkBackends
+    /// `checkBackends`, asked for by the King. When every signed-in account
+    /// of a tool is resting at its limit, those whose room the tool cannot
+    /// say may be tried again.
+    case checkBackendsAgain
     /// Run `persona`'s sessions on `backend`. With no persona, sets the
     /// court-wide default; with a persona and no backend, removes that
     /// persona's override so it follows the default again.
