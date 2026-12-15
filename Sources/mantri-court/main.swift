@@ -18,7 +18,8 @@ import MantriCore
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set.
 //
 // `use` and `account` change the court's settings; the app reads them when it
-// opens, so make them while it is closed.
+// opens, so make them while it is closed. They exit 1 when the court refuses
+// the change, and `use` shows the saved choice even while MANTRI_BACKEND is set.
 //
 // Only `order` carries work out. `check`, `show` and `folder` look and never
 // take up what the app left unfinished: that would start sessions this
@@ -80,6 +81,9 @@ let core: CourtCore
 do {
     var configuration = CourtCore.Configuration.standard()
     configuration.takesUpWork = verb == "order"
+    // `use` changes the saved choice, so it is the saved choice that must show
+    // whether the change was made; MANTRI_BACKEND would hide it.
+    if verb == "use" { configuration.backendOverride = nil }
     core = try CourtCore(configuration: configuration, notifier: nil)
 } catch {
     fail("\(error)")
@@ -167,25 +171,55 @@ case "use":
     if persona == nil, backend == nil { fail(usage) }
     await core.send(.chooseBackend(persona: persona, backend: backend))
     await core.send(.refresh)
+    var refused = false
     for await event in events {
-        if case .notice(let text) = event { line("NOTICE", text) }
+        if case .notice(let text) = event {
+            line("NOTICE", text)
+            refused = true
+        }
         guard case .snapshot(let snapshot) = event else { continue }
         printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
+        // A notice may only be a warning about the tool chosen, so the choice
+        // itself says whether the court made the change.
+        let made =
+            if let persona { snapshot.backendChoice.overrides[persona] == backend } else { snapshot.backendChoice.courtDefault == backend }
+        guard made else {
+            if !refused { line("NOTICE", "\(arguments[0]) does not run on a tool of its own, so there is nothing to choose for it.") }
+            exit(1)
+        }
+        if let set = ProcessInfo.processInfo.environment["MANTRI_BACKEND"], !set.isEmpty {
+            line("NOTICE", "MANTRI_BACKEND is set, so every persona runs on \(set) until it is removed.")
+        }
         exit(0)
     }
 
 case "account":
+    func accountIDs(_ snapshot: CourtSnapshot) -> Set<String> {
+        Set(snapshot.backends.flatMap { $0.accounts.map(\.id) })
+    }
+    // Adding an account can bring a notice that is not a refusal (nobody is
+    // signed in to it yet), so the accounts before and after say whether the
+    // court made the change.
+    var stream = events.makeAsyncIterator()
+    await core.send(.refresh)
+    var before: Set<String>?
+    while before == nil, let event = await stream.next() {
+        if case .snapshot(let snapshot) = event { before = accountIDs(snapshot) }
+    }
+    guard let before else { fail("The court closed before it showed its accounts.") }
     if arguments[0] == "add" {
         await core.send(.addAccount(backend: BackendID(arguments[1].lowercased()), label: arguments[2], configPath: arguments[3]))
     } else {
         await core.send(.removeAccount(accountID: arguments[1]))
     }
     await core.send(.refresh)
-    for await event in events {
+    while let event = await stream.next() {
         if case .notice(let text) = event { line("NOTICE", text) }
         guard case .snapshot(let snapshot) = event else { continue }
         printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
-        exit(0)
+        let after = accountIDs(snapshot)
+        let made = arguments[0] == "add" ? !after.subtracting(before).isEmpty : before.contains(arguments[1]) && !after.contains(arguments[1])
+        exit(made ? 0 : 1)
     }
 
 case "show":
