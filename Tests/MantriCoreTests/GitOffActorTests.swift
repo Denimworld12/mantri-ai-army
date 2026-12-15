@@ -104,6 +104,26 @@ import Testing
         await core.shutdown()
     }
 
+    @Test func aTaskRefusedWhileItsOwnOrdersTasksAwaitTheirFoldersIsToBeGivenOutAgain() async throws {
+        let (core, _) = try await fixture.readyCore(git: gate.git, taskLimits: .init(perOrder: 30, atOnce: 2))
+        backend.script(
+            .mantri,
+            [fixture.mantriStarts] + fixture.delegates("c1", to: "senapati", "One") + fixture.delegates("c2", to: "senapati", "Two")
+                + fixture.delegates("c3", to: "senapati", "Three"))
+        gate.shut()
+        await core.send(.issueOrder(text: "Build three things"))
+        try await gate.holdsACommand()
+        let mantri = try #require(backend.sessions(of: .mantri).first)
+        try await TestSupport.eventually { mantri.answer(to: "c3") != nil }
+        #expect(backend.sessions(of: .senapati).isEmpty)
+        let refused = try #require(mantri.answer(to: "c3"))
+        #expect(refused.isError)
+        #expect(refused.text.contains("Give it out again when a result of this order's is brought to you"))
+        #expect(!refused.text.contains("None of them is this order's"))
+        gate.open()
+        await core.shutdown()
+    }
+
     @Test func aTurnDoesNotEndBeforeTheTaskItGaveOutHasItsFolder() async throws {
         let (core, log) = try await fixture.readyCore(git: gate.git)
         // The whole turn is played at once: its end is known before git has made the folder.

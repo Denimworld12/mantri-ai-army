@@ -80,7 +80,19 @@ public struct CourtState: Equatable, Sendable {
     public var orderBlocker: String? {
         if !readiness.isReady { return "\(toolName(for: .mantri)) is not ready." }
         if workspacePath == nil { return "Choose a working folder first." }
+        if let freeAt = everyAccountResting(on: backend(for: .mantri)) {
+            let day: Date.FormatStyle.DateStyle = Calendar.current.isDateInToday(freeAt) ? .omitted : .abbreviated
+            return "Every \(toolName(for: .mantri)) account is at its usage limit. The first one frees up at "
+                + "\(freeAt.formatted(date: day, time: .shortened)). If the limit was lifted sooner, choose Check Again in Tools and Accounts."
+        }
         return nil
+    }
+
+    /// When the first account of `tool` frees up, if every signed-in one is resting at its limit.
+    private func everyAccountResting(on tool: BackendStatus?) -> Date? {
+        let signedIn = tool?.accounts.filter(\.readiness.isReady) ?? []
+        let resting = signedIn.compactMap(\.coolingUntil).filter { $0 > Date() }
+        return resting.count == signedIn.count ? resting.min() : nil
     }
 
     /// The tool a persona runs on, as the settings screen shows it.

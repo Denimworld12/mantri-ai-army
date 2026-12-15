@@ -414,6 +414,8 @@ public actor CourtCore: CourtClient {
             emit(.snapshot(snapshot()))
         case .checkBackends:
             await checkBackends()
+        case .checkBackendsAgain:
+            await checkBackends(retryingResting: true)
         case .chooseBackend(let persona, let backend):
             chooseBackend(backend, for: persona)
         case .addAccount(let backend, let label, let configPath):
@@ -554,7 +556,8 @@ public actor CourtCore: CourtClient {
             emit(
                 .notice(
                     "Every \(mantriTool.displayName) account is at its usage limit, so \(name(.mantri)) cannot take an order "
-                        + "now. The first one frees up \(Self.describeTime(freeAt, from: now())). Give the order again then."))
+                        + "now. The first one frees up \(Self.describeTime(freeAt, from: now())). Give the order again then, "
+                        + "or check the tools again if the limit was lifted sooner."))
             return
         }
 

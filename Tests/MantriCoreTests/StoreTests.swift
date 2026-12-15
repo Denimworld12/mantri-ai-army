@@ -506,7 +506,7 @@ import Testing
 @Suite struct ContractTests {
     @Test func commandsAndEventsSurviveBeingSentAsJSON() throws {
         let commands: [CourtCommand] = [
-            .refresh, .checkBackends, .chooseWorkspace(path: "/work"), .issueOrder(text: "Go"), .stopOrder(orderID: "o1"),
+            .refresh, .checkBackends, .checkBackendsAgain, .chooseWorkspace(path: "/work"), .issueOrder(text: "Go"), .stopOrder(orderID: "o1"),
             .stopTask(delegationID: "t1"), .loadOrder(orderID: "o1"), .deleteOrder(orderID: "o1"),
             .removeKeptWorktree(delegationID: "t1"),
         ]

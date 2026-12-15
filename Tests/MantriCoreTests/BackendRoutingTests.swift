@@ -375,6 +375,49 @@ import Testing
         #expect(failed.failure?.contains("(in about 45 minutes)") == true)
     }
 
+    @Test func checkingAgainLetsAnOrderTryARestingAccountWhoseToolCannotMeasureIt() async throws {
+        let (core, log) = try await core()
+        let refused: [SessionEvent] = [
+            fixture.mantriStarts,
+            .roomObserved(AccountRoom(remaining: 0, resetsAt: Date().addingTimeInterval(3 * 86400), limitReached: true)),
+            .turnResult(text: "Claude AI usage limit reached", isError: true), .ended(exitCode: 1, errorOutput: ""),
+        ]
+        claude.script(.mantri, refused)
+        await core.send(.issueOrder(text: "First"))
+        _ = try await log.order(.failed)
+
+        // The check made at launch does not lift the rest.
+        await core.send(.checkBackends)
+        await core.send(.issueOrder(text: "Second"))
+        #expect(claude.sessions.count == 1)
+        #expect(try store.accountUsage()["claude:ordinary"]?.coolingUntil != nil)
+
+        // Asked for by the King, it does; an account still at its limit rests again.
+        await core.send(.checkBackendsAgain)
+        claude.script(.mantri, refused)
+        await core.send(.issueOrder(text: "Third"))
+        try await TestSupport.eventually { try await log.snapshot(from: core).orders.map(\.order.status) == [.failed, .failed] }
+        await core.send(.issueOrder(text: "Fourth"))
+        #expect(claude.sessions.count == 2)
+
+        // Once the limit is really lifted, orders are taken as usual.
+        await core.send(.checkBackendsAgain)
+        claude.script(.mantri, fixture.turn(saying: "My King, done."))
+        await core.send(.issueOrder(text: "Fifth"))
+        _ = try await log.order(.reported)
+        #expect(try store.accountUsage()["claude:ordinary"]?.coolingUntil == nil)
+    }
+
+    @Test func checkingAgainKeepsTheRestOfAnAccountItsToolStillMeasuresAtItsLimit() async throws {
+        let (core, _) = try await core()
+        claude.setRoom(AccountRoom(remaining: 0, resetsAt: Date().addingTimeInterval(3600), limitReached: true), of: "claude:ordinary")
+        await core.send(.checkBackendsAgain)
+        await core.send(.checkBackendsAgain)
+        await core.send(.issueOrder(text: "Plan the thing"))
+        #expect(claude.sessions.isEmpty)
+        #expect(try store.accountUsage()["claude:ordinary"]?.coolingUntil != nil)
+    }
+
     // MARK: - A task whose account reaches its limit
 
     /// A task's session that reaches its account's limit before handing back.

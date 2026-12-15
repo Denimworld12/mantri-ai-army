@@ -62,7 +62,7 @@ public final class CourtViewModel {
     }
 
     public func checkBackendsAgain() {
-        send(.checkBackends)
+        send(.checkBackendsAgain)
     }
 
     /// Runs `persona`'s sessions on `backend`; with no persona, sets the

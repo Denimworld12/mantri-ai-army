@@ -229,8 +229,14 @@ extension CourtCore {
         let after = AccountPicker.usage(after: room, was: before, at: now())
         accountUsage[accountID] = after
         persist { try store.save(after, forAccount: accountID) }
-        let moved = abs((before?.room ?? -1) - (after.room ?? -1)) >= 0.01 || (before?.coolingUntil == nil) != (after.coolingUntil == nil)
+        let moved = abs((before?.room ?? -1) - (after.room ?? -1)) >= 0.01 || before?.coolingUntil != after.coolingUntil
         if announce, moved { announceBackends() }
+    }
+
+    private func forgetRoom(accountID: String) {
+        let usage = CourtStore.AccountUsage(lastUsedAt: accountUsage[accountID]?.lastUsedAt)
+        accountUsage[accountID] = usage
+        persist { try store.save(usage, forAccount: accountID) }
     }
 
     /// Notes that a session is starting on `account`, which the picker uses to spread work.
@@ -246,7 +252,12 @@ extension CourtCore {
     /// Checks every tool and every account, measures each signed-in
     /// account's room where the tool can say without spending any of it,
     /// and asks each ready tool for its models.
-    func checkBackends() async {
+    ///
+    /// With `retryingResting`, what was known of a signed-in account resting
+    /// at its limit is forgotten when its tool cannot measure it, so the next
+    /// session finds out whether it still is.
+    func checkBackends(retryingResting: Bool = false) async {
+        let resting = retryingResting ? accountUsage.filter { AccountPicker.isCooling($0.value, now: now()) } : [:]
         readiness = .checking
         emit(.readinessChanged(readiness))
         let targets = registry.backends.flatMap { backend in accounts(of: backend.id).map { (backend, $0) } }
@@ -267,7 +278,11 @@ extension CourtCore {
             // An account removed while it was checked stays removed.
             guard account(id: id) != nil else { continue }
             accountReadiness[id] = checked
-            if let room { observeRoom(room, accountID: id, announce: false) }
+            if let room {
+                observeRoom(room, accountID: id, announce: false)
+            } else if checked.isReady, let known = resting[id], known.measuredAt == accountUsage[id]?.measuredAt {
+                forgetRoom(accountID: id)
+            }
         }
         // Every account has its answer now, so none is still shown as checking.
         accountsBeingChecked = []

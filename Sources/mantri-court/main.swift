@@ -140,7 +140,7 @@ let events = await core.events()
 
 switch verb {
 case "check":
-    await core.send(.checkBackends)
+    await core.send(.checkBackendsAgain)
     for await event in events {
         if case .readinessChanged(let readiness) = event, readiness != .checking {
             print(describe(readiness))

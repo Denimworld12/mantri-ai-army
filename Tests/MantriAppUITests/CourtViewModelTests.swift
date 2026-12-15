@@ -85,6 +85,47 @@ private actor RecordingClient: CourtClient {
             await client.commands(count: 3) == [.loadOrder(orderID: "b"), .loadOrder(orderID: "a"), .loadOrder(orderID: "b")])
     }
 
+    @Test func anOrderIsKeptInTheBoxWhileEveryAccountRests() async {
+        func tool(_ limits: [(BackendReadiness, Date?)]) -> CourtEvent {
+            let accounts = limits.enumerated().map { index, limit in
+                AccountStatus(
+                    id: "claude:\(index)", backend: .claude, label: "\(index)", configPath: nil, readiness: limit.0, coolingUntil: limit.1)
+            }
+            return .backendsChanged(
+                [
+                    BackendStatus(
+                        id: .claude, displayName: "Claude Code", readiness: .ready(version: "1", path: "/c"),
+                        abilities: BackendAbilities(
+                            steering: .whileWorking, commandConfinement: .proven, editConfinement: .proven,
+                            canRemoveBuiltInTools: true, resumes: true, listsModels: false),
+                        models: [], accounts: accounts, signInHint: "")
+                ], BackendChoice())
+        }
+        let ready = BackendReadiness.ready(version: "1", path: "/c")
+        let later = Date().addingTimeInterval(3600)
+        let client = RecordingClient()
+        let model = CourtViewModel(client: client)
+        model.apply(.snapshot(Self.snapshot([])))
+        model.draftOrder = "A long order"
+
+        // An account nobody is signed in to is no way out.
+        model.apply(tool([(ready, later), (ready, later.addingTimeInterval(60)), (.notInstalled, nil)]))
+        #expect(model.state.orderBlocker?.hasPrefix("Every Claude Code account is at its usage limit.") == true)
+        model.issueOrder()
+        #expect(model.draftOrder == "A long order")
+        model.checkBackendsAgain()
+        #expect(await client.commands(count: 1) == [.checkBackendsAgain])
+
+        // One with room, or whose rest is over, is enough.
+        model.apply(tool([(ready, later), (ready, nil)]))
+        #expect(model.state.orderBlocker == nil)
+        model.apply(tool([(ready, later), (ready, Date().addingTimeInterval(-1))]))
+        #expect(model.state.orderBlocker == nil)
+        model.issueOrder()
+        #expect(model.draftOrder.isEmpty)
+        #expect(await client.commands(count: 2) == [.checkBackendsAgain, .issueOrder(text: "A long order")])
+    }
+
     @Test func stoppingDeletingAndRemovingAreSentToTheCourt() async {
         let client = RecordingClient()
         let model = CourtViewModel(client: client)

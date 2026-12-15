@@ -417,7 +417,7 @@ extension CourtCore {
         } else if atWork >= taskLimits.atOnce {
             key = "\(orderID):atOnce"
             let next =
-                tasksAtWork(on: orderID).isEmpty
+                tasksAtWork(on: orderID).isEmpty && !preparing.values.contains { $0.orderID == orderID }
                 ? "None of them is this order's, so tell the King this work could not be started now and can be given "
                     + "again once the court is less busy."
                 : "Give it out again when a result of this order's is brought to you, or tell the King what is left undone."
