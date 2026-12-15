@@ -352,7 +352,8 @@ extension CourtCore {
     /// taken up again, or a turn tried again, stays where it was. Only
     /// when the King moved the persona to another tool, or the account can
     /// no longer be used (signed out, removed, at its limit), does the
-    /// session move, with a handoff brief in place of the conversation.
+    /// session move, with a handoff brief in place of the conversation; and
+    /// not even then while every account of the tool is as unusable.
     /// Returns `nil` when no account of the persona's tool is signed in.
     func resolvePlace(for persona: CourtDefinition.Persona, after previous: ResumePoint?) -> Resolution? {
         let backend = backend(for: persona.info.id)
@@ -366,6 +367,16 @@ extension CourtCore {
             return .fresh(place, handoff: nil)
         }
         guard let account = pickAccount(on: backend.id) else { return nil }
+        // When no account of the tool can take a session (all at their limit,
+        // say), another one is no better, and moving would lose the
+        // conversation: stay on the last account while it is signed in.
+        if let previous, previous.backend == backend.id, let lastAccount, account.id != lastAccount, !isUsable(account),
+            let last = self.account(id: lastAccount), accountReadiness[last.id]?.isReady == true
+        {
+            let place = SessionPlace(backend: backend, account: last)
+            if let sessionID = previous.sessionID { return .resume(place, sessionID: sessionID) }
+            return .fresh(place, handoff: nil)
+        }
         let place = SessionPlace(backend: backend, account: account)
         guard let previous, let sessionID = previous.sessionID, let previousBackend = previous.backend else {
             return .fresh(place, handoff: nil)
