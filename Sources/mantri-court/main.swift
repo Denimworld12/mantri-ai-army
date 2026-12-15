@@ -308,6 +308,12 @@ case "order":
             print(report.text)
         case .notice(let text):
             line("NOTICE", text)
+            // A notice before the order is on record is the court refusing it
+            // (every account at its limit, say): nothing will follow.
+            if sent, orderID == nil {
+                await core.shutdown()
+                exit(1)
+            }
         case .workspaceChanged(let path):
             accepted = path
         case .keptWorktreesChanged(let kept):

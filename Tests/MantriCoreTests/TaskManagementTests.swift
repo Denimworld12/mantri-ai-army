@@ -194,6 +194,79 @@ import Testing
         #expect(backend.sessions(of: .mantri).count == 1)
     }
 
+    // MARK: - Task limits
+
+    @Test func anOrderCanGiveOutOnlySoManyTasks() async throws {
+        let (core, log) = try await fixture.readyCore(taskLimits: .init(perOrder: 2, atOnce: 10))
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "acharya", "One") + fixture.delegates("c2", to: "acharya", "Two")
+                    + fixture.delegates("c3", to: "acharya", "Three") + fixture.delegates("c4", to: "acharya", "Four"),
+                saying: "Asking."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-2")])
+        await core.send(.issueOrder(text: "Plan many things"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).first?.answer(to: "c4") != nil }
+        let turn = try #require(backend.sessions(of: .mantri).first)
+        #expect(turn.answer(to: "c1")?.isError == false)
+        #expect(turn.answer(to: "c2")?.isError == false)
+        for call in ["c3", "c4"] {
+            let refused = try #require(turn.answer(to: call))
+            #expect(refused.isError)
+            #expect(refused.text.hasPrefix("Refused: this order has already given out 2 tasks, the most one order may."))
+        }
+        #expect(backend.sessions(of: .acharya).count == 2)
+        #expect(await log.tasksGivenOut.count == 2)
+        // The King is told once, however often MANTRI tries.
+        try await TestSupport.eventually {
+            await log.activity.contains { $0.persona == .sarathi && $0.text.contains("reached the limit of 2 tasks") }
+        }
+        let notices = await log.events.compactMap { if case .notice(let text) = $0 { text } else { nil } }
+        #expect(notices.filter { $0.contains("reached the limit of 2 tasks") }.count == 1)
+        #expect(await log.activity.filter { $0.persona == .sarathi && $0.text.contains("reached the limit of 2 tasks") }.count == 1)
+
+        // The tasks it did give out carry on and are reported as usual.
+        backend.script(.mantri, fixture.turn(saying: "One back."))
+        backend.script(.mantri, fixture.turn(saying: "My King, two of four are planned."))
+        backend.sessions(of: .acharya)[0].push(fixture.reports("Planned one."))
+        backend.sessions(of: .acharya)[1].push(fixture.reports("Planned two."))
+        _ = try await log.order(.reported)
+    }
+
+    @Test func onlySoManyTasksMayBeAtWorkAtOnceAcrossOrders() async throws {
+        let (core, log) = try await fixture.readyCore(taskLimits: .init(perOrder: 30, atOnce: 2))
+        backend.script(
+            .mantri,
+            fixture.turn(fixture.delegates("c1", to: "acharya", "One") + fixture.delegates("c2", to: "senapati", "Two"), saying: "Asking."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        await core.send(.issueOrder(text: "First"))
+        try await TestSupport.eventually { await log.tasksGivenOut.count == 2 }
+
+        // A second order finds both places taken.
+        backend.script(.mantri, fixture.turn(fixture.delegates("c3", to: "acharya", "Three"), saying: "My King, the court is full."))
+        await core.send(.issueOrder(text: "Second"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 2 && backend.sessions(of: .mantri)[1].answer(to: "c3") != nil }
+        let refused = try #require(backend.sessions(of: .mantri)[1].answer(to: "c3"))
+        #expect(refused.isError)
+        #expect(refused.text.hasPrefix("Refused: 2 tasks are already at work across the court, the most that may run at once"))
+        #expect(refused.text.hasSuffix("None of them is this order's, so tell the King this work could not be started now and can be given again once the court is less busy."))
+        #expect(backend.sessions(of: .acharya).count == 1)
+        try await TestSupport.eventually { await log.activity.contains { $0.persona == .sarathi && $0.text.contains("at work at once") } }
+        let notices = await log.events.compactMap { if case .notice(let text) = $0 { text } else { nil } }
+        #expect(notices.contains { $0.contains("2 tasks are at work at once, the limit") })
+
+        // Once one is back, there is room again.
+        backend.script(.mantri, fixture.turn(fixture.delegates("c4", to: "acharya", "Four"), saying: "Asking again."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-2")])
+        backend.sessions(of: .acharya)[0].push(fixture.reports("Planned one."))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).last?.answer(to: "c4") != nil }
+        #expect(backend.sessions(of: .mantri).last?.answer(to: "c4")?.isError == false)
+        #expect(backend.sessions(of: .acharya).count == 2)
+        #expect(await core.shutdown())
+    }
+
     // MARK: - Kept task folders
 
     @Test func keptTaskFoldersAreListedAndCanBeRemovedWithTheirBranch() async throws {

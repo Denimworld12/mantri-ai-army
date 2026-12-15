@@ -331,8 +331,32 @@ extension CourtCore {
 
     // MARK: - Where a session runs
 
+    /// When the first account of `backend` frees up, if every signed-in
+    /// account of it is known to be resting at its usage limit. `nil` when
+    /// any signed-in account can be tried, or none is signed in.
+    func everyAccountResting(on backend: BackendID) -> Date? {
+        let signedIn = accounts(of: backend).filter { accountReadiness[$0.id]?.isReady == true }
+        let resting = signedIn.compactMap { account -> Date? in
+            AccountPicker.isCooling(accountUsage[account.id], now: now()) ? accountUsage[account.id]?.coolingUntil : nil
+        }
+        guard !signedIn.isEmpty, resting.count == signedIn.count else { return nil }
+        return resting.min()
+    }
+
+    /// `date` as the King reads it in a notice: the time of day, with the
+    /// day too when it is not today, and how far off it is.
+    static func describeTime(_ date: Date, from now: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.timeStyle = .short
+        formatter.dateStyle = Calendar.current.isDate(date, inSameDayAs: now) ? .none : .medium
+        let minutes = max(1, Int((date.timeIntervalSince(now) / 60).rounded(.up)))
+        let away =
+            minutes < 120 ? "\(minutes) minute\(minutes == 1 ? "" : "s")" : "\(Int((Double(minutes) / 60).rounded())) hours"
+        return "at \(formatter.string(from: date)) (in about \(away))"
+    }
+
     /// Whether an account can take a session now.
-    private func isUsable(_ account: BackendAccount) -> Bool {
+    func isUsable(_ account: BackendAccount) -> Bool {
         AccountPicker.isHealthy(
             AccountPicker.Candidate(account: account, readiness: accountReadiness[account.id] ?? .unknown, usage: accountUsage[account.id]),
             now: now())

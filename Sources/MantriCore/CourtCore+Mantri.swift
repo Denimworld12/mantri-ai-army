@@ -291,6 +291,14 @@ extension CourtCore {
         let tried = turnRetries[order.id, default: 0]
         guard tried < turnRetryDelays.count else {
             turnRetries[order.id] = nil
+            var reason = reason
+            let tool = backend(for: .mantri)
+            if let freeAt = everyAccountResting(on: tool.id) {
+                if let last = reason.last, !".!?…".contains(last) { reason += "." }
+                reason +=
+                    " Every \(tool.displayName) account is at its usage limit; the first one frees up "
+                    + "\(Self.describeTime(freeAt, from: now())). Give the order again then."
+            }
             end(order.id, as: .failed, reason: reason)
             return
         }
@@ -366,6 +374,9 @@ extension CourtCore {
         guard !brief.isEmpty else {
             return answer("The brief is empty. \(persona.info.name) sees only the brief, so it must say what is wanted.", true)
         }
+        if let refusal = taskLimitRefusal(for: orderID) {
+            return answer(refusal, true)
+        }
 
         let id = newTaskID()
         let delegation = Delegation(
@@ -382,7 +393,48 @@ extension CourtCore {
         let work = Task {
             await self.giveOwnCopy(to: delegation, with: persona, of: order, turn: token, answer: answer)
         }
-        preparing[id] = Preparation(turn: token, work: work)
+        preparing[id] = Preparation(orderID: orderID, turn: token, work: work)
+    }
+
+    /// Why no more work may be given out now, if a task limit says so.
+    /// What MANTRI is told; the King is told once per order and limit.
+    private func taskLimitRefusal(for orderID: String) -> String? {
+        let given =
+            delegations.values.filter { $0.orderID == orderID }.count
+            + preparing.values.filter { $0.orderID == orderID }.count
+        let atWork = tasks.count + preparing.count
+        let refusal: String
+        let notice: String
+        let key: String
+        if given >= taskLimits.perOrder {
+            key = "\(orderID):perOrder"
+            refusal =
+                "Refused: this order has already given out \(given) tasks, the most one order may. No more work can be "
+                + "given out for it. Wait for the tasks still at work, then report to the King what was done and what is left undone."
+            notice =
+                "This order reached the limit of \(taskLimits.perOrder) tasks, so \(name(.mantri)) can give out no more for it. "
+                + "MANTRI_MAX_TASKS_PER_ORDER changes the limit."
+        } else if atWork >= taskLimits.atOnce {
+            key = "\(orderID):atOnce"
+            let next =
+                tasksAtWork(on: orderID).isEmpty
+                ? "None of them is this order's, so tell the King this work could not be started now and can be given "
+                    + "again once the court is less busy."
+                : "Give it out again when a result of this order's is brought to you, or tell the King what is left undone."
+            refusal =
+                "Refused: \(atWork) tasks are already at work across the court, the most that may run at once, so this task "
+                + "was not started. " + next
+            notice =
+                "\(atWork) tasks are at work at once, the limit, so a task \(name(.mantri)) gave out was refused. "
+                + "MANTRI_MAX_TASKS_AT_ONCE changes the limit."
+        } else {
+            return nil
+        }
+        if limitsNoted.insert(key).inserted {
+            emit(.notice(notice))
+            note(.sarathi, notice, orderID: orderID)
+        }
+        return refusal
     }
 
     /// Makes the task's own copy of the King's folder, then starts the task in it.
