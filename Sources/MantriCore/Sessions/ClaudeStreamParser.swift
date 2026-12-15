@@ -42,9 +42,12 @@ struct ClaudeStreamParser {
 
     /// The account's allowance, from a `rate_limit_event` line: the CLI
     /// reports how much of each window is used and whether work is refused.
+    /// Work past a window that is served on paid extra usage is not refused;
+    /// such an account can be used, after any with more room.
     static func room(from event: [String: Any]) -> AccountRoom? {
         guard let info = event["rate_limit_info"] as? [String: Any] else { return nil }
-        let refused = (info["status"] as? String) == "rejected"
+        let onExtraUsage = info["isUsingOverage"] as? Bool == true
+        let refused = (info["status"] as? String) == "rejected" && !onExtraUsage
         var used: Double?
         var resetsAt = (info["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0) }
         for case let window as [String: Any] in (info["unifiedWindows"] as? [String: Any] ?? [:]).values {
@@ -54,8 +57,9 @@ struct ClaudeStreamParser {
                 resetsAt = (window["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0) } ?? resetsAt
             }
         }
-        guard used != nil || refused else { return nil }
-        let remaining = refused ? 0 : max(0, min(1, 1 - (used ?? 0)))
+        guard used != nil || refused || onExtraUsage else { return nil }
+        let left = refused ? 0 : max(0, min(1, 1 - (used ?? 1)))
+        let remaining = onExtraUsage ? max(AccountPicker.lowRoom, left) : left
         return AccountRoom(remaining: remaining, resetsAt: resetsAt, limitReached: refused)
     }
 

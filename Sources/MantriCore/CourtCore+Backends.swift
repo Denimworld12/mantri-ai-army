@@ -253,11 +253,12 @@ extension CourtCore {
     /// account's room where the tool can say without spending any of it,
     /// and asks each ready tool for its models.
     ///
-    /// With `retryingResting`, what was known of a signed-in account resting
-    /// at its limit is forgotten when its tool cannot measure it, so the next
-    /// session finds out whether it still is.
+    /// With `retryingResting`, when every signed-in account of a tool is
+    /// resting at its limit, what was known of those the tool could not
+    /// measure is forgotten, so the next session finds out whether they
+    /// still are. While one is not resting, work goes there instead.
     func checkBackends(retryingResting: Bool = false) async {
-        let resting = retryingResting ? accountUsage.filter { AccountPicker.isCooling($0.value, now: now()) } : [:]
+        let usageBefore = accountUsage
         readiness = .checking
         emit(.readinessChanged(readiness))
         let targets = registry.backends.flatMap { backend in accounts(of: backend.id).map { (backend, $0) } }
@@ -278,9 +279,14 @@ extension CourtCore {
             // An account removed while it was checked stays removed.
             guard account(id: id) != nil else { continue }
             accountReadiness[id] = checked
-            if let room {
-                observeRoom(room, accountID: id, announce: false)
-            } else if checked.isReady, let known = resting[id], known.measuredAt == accountUsage[id]?.measuredAt {
+            if let room { observeRoom(room, accountID: id, announce: false) }
+        }
+        if retryingResting {
+            let stuck = Set(registry.ids.filter { everyAccountResting(on: $0) != nil })
+            for (id, checked, room) in results where checked.isReady && room == nil {
+                guard let account = account(id: id), stuck.contains(account.backend),
+                    usageBefore[id]?.measuredAt == accountUsage[id]?.measuredAt
+                else { continue }
                 forgetRoom(accountID: id)
             }
         }

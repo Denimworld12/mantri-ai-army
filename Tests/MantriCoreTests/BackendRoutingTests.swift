@@ -408,6 +408,41 @@ import Testing
         #expect(try store.accountUsage()["claude:ordinary"]?.coolingUntil == nil)
     }
 
+    @Test func ordersKeepBeingTakenOnAnAccountServedOnExtraUsage() async throws {
+        let (core, log) = try await core()
+        let resets = Int(Date().addingTimeInterval(3 * 86400).timeIntervalSince1970)
+        let line =
+            #"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":true,"resetsAt":\#(resets),"unifiedWindows":{"seven_day":{"utilization":1.0,"resetsAt":\#(resets)}}}}"#
+        var parser = ClaudeStreamParser()
+        let served = parser.parse(line: Data(line.utf8))
+        for count in 1...2 {
+            claude.script(.mantri, [fixture.mantriStarts] + served + Array(fixture.turn(saying: "My King, done.").dropFirst()))
+            await core.send(.issueOrder(text: "Order \(count)"))
+            try await TestSupport.eventually {
+                try await log.snapshot(from: core).orders.map(\.order.status) == Array(repeating: .reported, count: count)
+            }
+        }
+        #expect(claude.sessions.count == 2)
+    }
+
+    @Test func checkingAgainKeepsTheRestOfAnAccountWhileAnotherCanTakeWork() async throws {
+        let (core, log) = try await core()
+        let accountA = try await addAccount(core, .claude, "A")
+        let resets = Date().addingTimeInterval(3 * 86400)
+        claude.setRoom(AccountRoom(remaining: 0, resetsAt: resets, limitReached: true), of: accountA)
+        claude.setRoom(AccountRoom(remaining: 0.3, resetsAt: resets, limitReached: false), of: "claude:ordinary")
+        await core.send(.checkBackends)
+        // From here on the tool cannot say how much room either has.
+        claude.setRoom(nil, of: accountA)
+        claude.setRoom(nil, of: "claude:ordinary")
+        await core.send(.checkBackendsAgain)
+        #expect(try store.accountUsage()[accountA]?.coolingUntil != nil)
+        claude.script(.mantri, fixture.turn(saying: "My King, done."))
+        await core.send(.issueOrder(text: "Plan the thing"))
+        _ = try await log.order(.reported)
+        #expect(claude.sessions.map(\.request.account.id) == ["claude:ordinary"])
+    }
+
     @Test func checkingAgainKeepsTheRestOfAnAccountItsToolStillMeasuresAtItsLimit() async throws {
         let (core, _) = try await core()
         claude.setRoom(AccountRoom(remaining: 0, resetsAt: Date().addingTimeInterval(3600), limitReached: true), of: "claude:ordinary")
@@ -655,5 +690,25 @@ struct ClaudeRoomTests {
         }
         #expect(full.limitReached)
         #expect(full.remaining == 0)
+    }
+
+    @Test(arguments: [
+        #"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":true,"unifiedWindows":{"five_hour":{"utilization":1.0}}}}"#,
+        #"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":true}}"#,
+    ])
+    func anAccountServedOnExtraUsageIsNotAtItsLimit(line: String) throws {
+        var parser = ClaudeStreamParser()
+        guard case .roomObserved(let room)? = parser.parse(line: Data(line.utf8)).first else {
+            Issue.record("no room")
+            return
+        }
+        #expect(!room.limitReached)
+        #expect(room.remaining > 0)
+        let refusal = #"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":false}}"#
+        guard case .roomObserved(let refused)? = parser.parse(line: Data(refusal.utf8)).first else {
+            Issue.record("no room")
+            return
+        }
+        #expect(refused.limitReached)
     }
 }
