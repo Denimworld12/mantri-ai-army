@@ -68,6 +68,10 @@ case "folder":
     guard arguments.count == 1 else { fail(usage) }
 case "order":
     guard arguments.count == 3, arguments[0] == "--workspace" else { fail(usage) }
+    // The court takes no blank order and says nothing of it, so there would be nothing to wait for.
+    guard !arguments[2].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        fail("The order is empty. Say what MANTRI is to do.")
+    }
 default:
     fail(usage)
 }

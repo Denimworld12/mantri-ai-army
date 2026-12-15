@@ -346,8 +346,12 @@ public actor CourtCore: CourtClient {
         accountUsage = try store.accountUsage()
         // Read before any session of this launch is recorded beside them.
         leftoverProcesses = try store.sessionProcesses()
-        if let saved = try store.workspacePath {
-            workspace = try? Workspace.validated(path: saved)
+        // A folder that holds the court's own records, chosen before that was
+        // refused, is not taken up again: the King chooses another.
+        if let saved = try store.workspacePath, let restored = try? Workspace.validated(path: saved),
+            (try? restored.checkApart(from: [store.url.deletingLastPathComponent(), worktreesFolder])) != nil
+        {
+            workspace = restored
         }
     }
 
@@ -478,6 +482,7 @@ public actor CourtCore: CourtClient {
                 emit(.notice("The working folder cannot change while an order is running."))
                 return
             }
+            try chosen.checkApart(from: [store.url.deletingLastPathComponent(), worktreesFolder])
             workspace = chosen
             persist { try store.setWorkspacePath(chosen.path) }
             emit(.workspaceChanged(path: chosen.path))

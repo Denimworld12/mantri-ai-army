@@ -608,6 +608,37 @@ struct CourtFixture {
         #expect(try await log.snapshot(from: core).orders.isEmpty)
     }
 
+    @Test func theCourtsOwnFoldersCannotBeTheWorkingFolder() async throws {
+        let (core, log) = try await fixture.core()
+        await core.send(.checkBackends)
+        let records = fixture.records.path
+        try FileManager.default.createDirectory(at: fixture.worktrees.appendingPathComponent("abc"), withIntermediateDirectories: true)
+
+        // The records folder itself, a task's folder inside it, and a folder that holds it.
+        await core.send(.chooseWorkspace(path: records))
+        await core.send(.chooseWorkspace(path: fixture.worktrees.appendingPathComponent("abc").path))
+        await core.send(.chooseWorkspace(path: fixture.records.deletingLastPathComponent().path))
+        try await TestSupport.eventually { await log.notices.count == 3 }
+        let notices = await log.notices
+        #expect(notices[0] == "The folder \(records) is part of the court's own records in \(records), so it cannot be the working folder.")
+        #expect(notices[1].hasPrefix("The folder \(fixture.worktrees.path)/abc is part of the court's own records in "))
+        #expect(notices[2].hasPrefix("The folder \(fixture.records.deletingLastPathComponent().path) holds the court's own records"))
+        #expect(try await log.snapshot(from: core).workspacePath == nil)
+        // Nothing was made a repository, so the records were not committed anywhere.
+        #expect(!FileManager.default.fileExists(atPath: fixture.records.appendingPathComponent(".git").path))
+
+        // A folder beside them is accepted.
+        await core.send(.chooseWorkspace(path: workspace.path))
+        try await TestSupport.eventually { try await log.snapshot(from: core).workspacePath == workspace.path }
+    }
+
+    @Test func aSavedWorkingFolderThatHoldsTheRecordsIsNotTakenUpAgain() async throws {
+        // As a launch before such folders were refused may have left it.
+        try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")).setWorkspacePath(fixture.records.path)
+        let (core, log) = try await fixture.core()
+        #expect(try await log.snapshot(from: core).workspacePath == nil)
+    }
+
     @Test func recordsSurviveARelaunchAndTheNextOrderResumesTheConversation() async throws {
         do {
             let (core, log) = try await fixture.readyCore()

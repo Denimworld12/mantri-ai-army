@@ -11,12 +11,21 @@ struct Workspace: Sendable, Equatable {
         case missing(String)
         case notAFolder(String)
         case notWritable(String)
+        /// The folder is the court's own, or inside it: the records and the tasks' folders.
+        case insideCourtFolder(path: String, courtFolder: String)
+        /// The folder holds the court's own folder.
+        case holdsCourtFolder(path: String, courtFolder: String)
 
         var description: String {
             switch self {
             case .missing(let path): "The folder \(path) does not exist."
             case .notAFolder(let path): "\(path) is a file, not a folder."
             case .notWritable(let path): "The folder \(path) cannot be written to."
+            case .insideCourtFolder(let path, let courtFolder):
+                "The folder \(path) is part of the court's own records in \(courtFolder), so it cannot be the working folder."
+            case .holdsCourtFolder(let path, let courtFolder):
+                "The folder \(path) holds the court's own records in \(courtFolder), so it cannot be the working folder: "
+                    + "the court's work there would take its own records into the folder's history."
             }
         }
     }
@@ -40,6 +49,29 @@ struct Workspace: Sendable, Equatable {
             throw Problem.notWritable(resolved.path)
         }
         return Workspace(url: resolved)
+    }
+
+    /// Refuses a folder that is one of the court's own (`courtFolders`: the
+    /// records and the tasks' folders), lies inside one, or holds one. The
+    /// court makes a folder that is not yet a repository into one and
+    /// commits all of it, and git work in a task's folder belongs to the
+    /// court alone, so either way the court would be working on its own
+    /// records.
+    func checkApart(from courtFolders: [URL]) throws {
+        let mine = path.hasSuffix("/") ? path : path + "/"
+        for folder in courtFolders {
+            let court = Self.canonical(folder.path)
+            let theirs = court.hasSuffix("/") ? court : court + "/"
+            if mine.hasPrefix(theirs) { throw Problem.insideCourtFolder(path: path, courtFolder: court) }
+            if theirs.hasPrefix(mine) { throw Problem.holdsCourtFolder(path: path, courtFolder: court) }
+        }
+    }
+
+    /// `path` as `realpath` gives it, or as it is if it does not exist yet.
+    private static func canonical(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return URL(fileURLWithPath: path).standardizedFileURL.path }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 }
 
