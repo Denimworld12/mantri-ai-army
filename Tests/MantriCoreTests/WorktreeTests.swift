@@ -140,12 +140,21 @@ import Testing
     }
 
     @Test func workWaitsForAnotherGitProcessThatHoldsTheKingsFolderForAMoment() throws {
+        // Ample patience: the wait ends as soon as the lock goes, so this
+        // only keeps a busy machine from failing the test.
+        var git = git
+        git.lockPatience = 30
         let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
         try write("print('hi')", to: "app.py", in: worktree.url)
         // An editor's git is at work in the King's folder, and lets go shortly.
         let lock = folder.appendingPathComponent(".git/index.lock")
         FileManager.default.createFile(atPath: lock.path, contents: nil)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { try? FileManager.default.removeItem(at: lock) }
+        // A thread of its own, so the release is not held up behind other
+        // tests' work on the shared dispatch queues.
+        Thread {
+            Thread.sleep(forTimeInterval: 0.5)
+            try? FileManager.default.removeItem(at: lock)
+        }.start()
 
         let landing = try workspace.land(worktree, message: "Build the app", git: git)
 
