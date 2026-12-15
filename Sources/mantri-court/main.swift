@@ -24,6 +24,8 @@ import MantriCore
 // Only `order` carries work out. `check`, `show` and `folder` look and never
 // take up what the app left unfinished: that would start sessions this
 // command does not stay to watch, and would change the orders it is showing.
+// `check` may also forget that accounts were resting at their limit, as Check
+// Again does in the app, so the next order can try them.
 //
 // Like the app, `order` holds the court's records while it runs, and refuses
 // to start while the app or another `order` is at work on them, so the same
