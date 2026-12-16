@@ -247,24 +247,36 @@ struct CourtFixture {
 
         await core.send(.issueOrder(text: "Build both halves"))
         try await TestSupport.eventually { backend.sessions(of: .senapati).count == 2 }
-        let (server, client) = (backend.sessions(of: .senapati)[0], backend.sessions(of: .senapati)[1])
         try await TestSupport.eventually { await log.tasksGivenOut.count == 2 }
+        // Each task starts when its own folder is ready, so either may start first:
+        // tell them apart by what they were given, not by order.
         let tasks = await log.tasksGivenOut
-        #expect(tasks.map(\.summary) == ["Build the server", "Build the client"])
+        let serverTask = try #require(tasks.first { $0.summary == "Build the server" })
+        let clientTask = try #require(tasks.first { $0.summary == "Build the client" })
+        let server = try #require(backend.sessions(of: .senapati).first { $0.request.folder.path == serverTask.folder })
+        let client = try #require(backend.sessions(of: .senapati).first { $0.request.folder.path == clientTask.folder })
 
         // Two sessions alive together, confined to different folders.
         #expect(!server.hasEnded && !client.hasEnded)
-        #expect(server.request.folder.path == tasks[0].folder)
-        #expect(client.request.folder.path == tasks[1].folder)
         #expect(server.request.folder != client.request.folder)
         try fixture.write("server", to: "server.js", in: server.request.folder)
         try fixture.write("client", to: "client.js", in: client.request.folder)
         #expect(fixture.read("server.js", in: client.request.folder) == nil)
 
+        // The core hears the two sessions independently, so the client's tool use is
+        // sent only once the server's has been heard: it is then the latest for good.
         server.push([fixture.starts(.senapati, session: "s-server"), .toolUsed(.orchestrator, tool: "Write", detail: "server.js")])
+        _ = try await log.first { event -> Bool? in
+            if case .activity(let activity) = event, activity.text == "Write: server.js" { return true }
+            return nil
+        }
         client.push([fixture.starts(.senapati, session: "s-client"), .toolUsed(.orchestrator, tool: "Write", detail: "client.js")])
         _ = try await log.first { event -> Bool? in
-            if case .activity(let activity) = event, activity.text == "Write: client.js" { return true }
+            if case .personaChanged(let state) = event, state.persona == .senapati,
+                state.detail == "2 tasks at work. Latest: Write: client.js"
+            {
+                return true
+            }
             return nil
         }
         _ = try await log.first { event -> Bool? in
@@ -343,6 +355,8 @@ struct CourtFixture {
         let building = try await log.delegation(.running, persona: .senapati)
         let folder = URL(fileURLWithPath: try #require(building.folder))
         try fixture.write("half", to: "app.py", in: folder)
+        // The task is announced just before its session is started.
+        try await TestSupport.eventually { !backend.sessions(of: .senapati).isEmpty }
         let senapati = try #require(backend.sessions(of: .senapati).first)
         senapati.push(
             [
@@ -1092,7 +1106,10 @@ struct CourtFixture {
                 if case .activity(let activity) = event, activity.text == "Write: app.py" { return true }
                 return nil
             }
-            try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+            _ = try await log.first { event -> Bool? in
+                if case .personaChanged(let state) = event, state.persona == .mantri, state.status == .waiting { return true }
+                return nil
+            }
             folder = backend.sessions(of: .senapati)[0].request.folder
             try fixture.write("half", to: "app.py", in: folder)
 
@@ -1492,7 +1509,13 @@ struct CourtFixture {
             await core.send(.issueOrder(text: "Build it"))
             let task = try await log.delegation(.running, persona: .senapati)
             (taskID, orderID) = (task.id, task.orderID)
-            try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+            // Wait until the core has heard MANTRI's turn end, not only until the session has
+            // sent its end. A quit in between leaves the order unheard, so the next launch
+            // rightly tells MANTRI of it again, in a turn this test has no script for.
+            _ = try await log.first { event -> Bool? in
+                if case .personaChanged(let state) = event, state.persona == .mantri, state.status == .waiting { return true }
+                return nil
+            }
             #expect(await core.shutdown())
         }
 

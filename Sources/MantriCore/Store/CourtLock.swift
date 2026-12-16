@@ -40,6 +40,10 @@ final class CourtLock: Sendable {
     }
 
     deinit {
+        // Let go of outright, not only closed: a program this process is just
+        // starting has a copy of the descriptor until it is running, and the
+        // lock would stay held for as long as that copy is open.
+        flock(descriptor, LOCK_UN)
         close(descriptor)
     }
 }

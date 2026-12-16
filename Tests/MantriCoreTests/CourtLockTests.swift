@@ -55,6 +55,27 @@ import Testing
         _ = second
     }
 
+    /// A program being started has a copy of the lock's descriptor for a
+    /// moment. The lock must be free as soon as its holder lets go, all the same.
+    @Test func theLockIsFreeAtOnceWhileOtherProgramsAreBeingStarted() throws {
+        let starters = (0..<4).map { _ in
+            Thread {
+                while !Thread.current.isCancelled {
+                    let program = Process()
+                    program.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+                    guard (try? program.run()) != nil else { continue }
+                    program.waitUntilExit()
+                }
+            }
+        }
+        starters.forEach { $0.start() }
+        defer { starters.forEach { $0.cancel() } }
+        for _ in 0..<2000 {
+            let lock = try CourtLock(beside: databaseURL)
+            withExtendedLifetime(lock) {}
+        }
+    }
+
     @Test func lookingAtTheRecordsNeedsNoLock() async throws {
         let other = try LockHolder(path: databaseURL.path + ".lock")
         defer { other.end() }
