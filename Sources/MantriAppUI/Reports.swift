@@ -21,19 +21,24 @@ struct ReportList: View {
             } else {
                 List(selection: $selection) {
                     ForEach(state.records.reversed()) { record in
-                        ReportRow(record: record)
+                        ReportRow(record: record, waitingFor: state.isWaiting(record.id) ? state.name(.mantri) : nil)
                             .tag(record.id)
                     }
                 }
                 .listStyle(.inset)
             }
         }
+        // Takes the column's whole width whether it holds a list or not, so
+        // the heading stays put when the first order arrives.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityIdentifier("reportList")
     }
 }
 
 struct ReportRow: View {
     var record: OrderRecord
+    /// MANTRI's name, while the order waits for MANTRI to take it up.
+    var waitingFor: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -42,7 +47,7 @@ struct ReportRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                StatusBadge(text: record.order.status.label, tint: record.order.status.tint)
+                OrderBadge(status: record.order.status, waitingFor: waitingFor)
             }
             Text(record.order.text)
                 .font(.body.weight(.medium))
@@ -82,6 +87,8 @@ struct OrderDetail: View {
     var stopTask: (String) -> Void = { _ in }
     /// Deletes the order with this id.
     var delete: (String) -> Void = { _ in }
+    /// Opens the folder dialog, for when no working folder is chosen yet.
+    var chooseFolder: () -> Void = {}
     @State private var confirmsDelete = false
 
     var body: some View {
@@ -143,10 +150,27 @@ struct OrderDetail: View {
             }
             .accessibilityIdentifier("orderDetail")
         } else {
-            Text(state.records.isEmpty ? "Give \(state.name(.mantri)) an order to begin." : "Choose a report.")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 12) {
+                Text(emptyMessage)
+                    .foregroundStyle(.secondary)
+                if offersFolderChoice {
+                    Button("Choose Folder…", action: chooseFolder)
+                        .controlSize(.large)
+                        .accessibilityIdentifier("chooseFolderToBegin")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// No order can be given before there is a folder to work in, so with
+    /// none chosen the first step is the folder, and it can be taken from here.
+    var offersFolderChoice: Bool { state.workspacePath == nil }
+
+    /// What the pane says when no order is on show.
+    var emptyMessage: String {
+        if offersFolderChoice { return "Choose a working folder to begin." }
+        return state.records.isEmpty ? "Give \(state.name(.mantri)) an order to begin." : "Choose a report."
     }
 
     private func header(_ record: OrderRecord) -> some View {
@@ -159,7 +183,8 @@ struct OrderDetail: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                StatusBadge(text: record.order.status.label, tint: record.order.status.tint)
+                OrderBadge(
+                    status: record.order.status, waitingFor: state.isWaiting(record.id) ? state.name(.mantri) : nil)
                 if !state.isRunning(record.id) {
                     Button("Delete…", role: .destructive) { confirmsDelete = true }
                         .controlSize(.small)
@@ -217,7 +242,16 @@ struct RunningBar: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            if let stall = stalls.first {
+            if state.isWaiting(record.id) {
+                Image(systemName: "clock")
+                    .foregroundStyle(.secondary)
+                Text(
+                    "Waiting for \(state.name(.mantri)), who hears one order at a time and is busy with another. "
+                        + "This order is taken up as soon as \(state.name(.mantri)) is free."
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("waitingForMantri")
+            } else if let stall = stalls.first {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                 Text(
@@ -238,6 +272,21 @@ struct RunningBar: View {
         }
         .padding(12)
         .background((stalls.isEmpty ? Color.secondary : Color.orange).opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// An order's status as a badge. A running order that MANTRI has not taken
+/// up yet says it is waiting, not running.
+struct OrderBadge: View {
+    var status: OrderStatus
+    /// MANTRI's name, while the order waits for MANTRI.
+    var waitingFor: String?
+
+    var isWaiting: Bool { status == .running && waitingFor != nil }
+    var text: String { isWaiting ? "Waiting for \(waitingFor ?? "")" : status.label }
+
+    var body: some View {
+        StatusBadge(text: text, tint: isWaiting ? .orange : status.tint)
     }
 }
 

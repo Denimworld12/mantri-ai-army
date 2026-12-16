@@ -101,6 +101,46 @@ import Testing
         #expect(state.stalls == [flags[1]])
     }
 
+    @Test func anOrderWaitingForMantriIsToldApartFromOneAtWork() {
+        var state = CourtState()
+        var first = snapshot(
+            orders: [OrderRecord(order: order("a", .running)), OrderRecord(order: order("b", .running))], running: ["a", "b"])
+        first.waitingOrderIDs = ["b"]
+        state.apply(.snapshot(first))
+        #expect(state.isRunning("b") && state.isWaiting("b"))
+        #expect(!state.isWaiting("a"))
+
+        // MANTRI takes it up.
+        state.apply(.waitingOrdersChanged([]))
+        #expect(!state.isWaiting("b"))
+
+        // An order that ends is no longer waiting, whatever was last heard.
+        state.apply(.orderChanged(order("c", .running)))
+        state.apply(.waitingOrdersChanged(["c"]))
+        state.apply(.orderChanged(order("c", .stopped)))
+        #expect(state.waitingOrderIDs.isEmpty)
+        state.apply(.orderChanged(order("d", .running)))
+        state.apply(.waitingOrdersChanged(["d"]))
+        state.apply(.orderDeleted(orderID: "d"))
+        #expect(state.waitingOrderIDs.isEmpty)
+    }
+
+    @Test func noticesStackNoHigherThanTheLimitAndCanAllBeDismissed() {
+        var state = CourtState()
+        state.apply(.snapshot(snapshot()))
+        for index in 1...5 { state.apply(.notice("Cannot use /folder-\(index) as the working folder: it does not exist.")) }
+        // Only the newest are kept, oldest first.
+        #expect(state.notices.count == CourtState.noticeLimit)
+        #expect(state.notices.last == "Cannot use /folder-5 as the working folder: it does not exist.")
+        #expect(state.notices.first == "Cannot use /folder-\(6 - CourtState.noticeLimit) as the working folder: it does not exist.")
+        // The same refusal again is not stacked twice.
+        state.apply(.notice("Cannot use /folder-5 as the working folder: it does not exist."))
+        #expect(state.notices.count == CourtState.noticeLimit)
+
+        state.dismissAllNotices()
+        #expect(state.notices.isEmpty)
+    }
+
     @Test func theOrderBoxExplainsWhyItIsClosed() {
         var state = CourtState()
         state.apply(.snapshot(snapshot()))
@@ -136,7 +176,7 @@ import Testing
         #expect(state.notices == ["The court's records could not be used: disk full", "Something else"])
 
         // Once dismissed, the same thing happening again is told again.
-        state.notices.removeFirst()
+        state.dismissNotice(at: 0)
         state.apply(.notice("The court's records could not be used: disk full"))
         #expect(state.notices == ["Something else", "The court's records could not be used: disk full"])
     }

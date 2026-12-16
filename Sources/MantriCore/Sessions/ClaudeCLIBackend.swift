@@ -51,9 +51,7 @@ struct ClaudeCLIBackend: SessionBackend {
             // Told to use one exact program that is not there: the setting is
             // what is wrong, and installing Claude Code would not mend it.
             if let explicitPath = locator.explicitPath {
-                return .unusable(
-                    reason: "MANTRI_CLAUDE_PATH is set to \(explicitPath), which is not a program that can be run. "
-                        + "Correct the setting or remove it, then open the app again.")
+                return .badProgramSetting(variable: "MANTRI_CLAUDE_PATH", path: explicitPath)
             }
             return .notInstalled
         }

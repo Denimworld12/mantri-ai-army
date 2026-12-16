@@ -287,6 +287,8 @@ struct CourtFixture {
         let hearing = backend.sessions(of: .mantri)[1]
         #expect(hearing.request.message.contains("The client is built."))
         #expect(!hearing.request.message.contains("The server is built."))
+        // The server is still at work, so this turn's words are not the report yet.
+        #expect(!hearing.request.message.contains(CourtCore.lastResultReminder))
         server.push(fixture.reports("The server is built."))
         _ = try await log.delegation(.completed, persona: .senapati, after: 0)
         try await TestSupport.eventually { await log.tasksGivenOut.count == 2 && fixture.read("server.js", in: workspace) != nil }
@@ -296,6 +298,8 @@ struct CourtFixture {
         _ = try await log.order(.reported)
         let last = backend.sessions(of: .mantri)[2]
         #expect(last.request.message.contains("The server is built."))
+        // Nothing else is at work: MANTRI is reminded its report must stand on its own.
+        #expect(last.request.message.contains(CourtCore.lastResultReminder))
         snapshot = try await log.snapshot(from: core)
         #expect(snapshot.orders.first?.report?.text == "My King, the server and the client are built.")
         #expect(snapshot.orders.first?.delegations.map(\.status) == [.completed, .completed])
@@ -571,6 +575,11 @@ struct CourtFixture {
         #expect(snapshot.orders.map(\.order.text) == ["First", "Second"])
         #expect(snapshot.runningOrderIDs == snapshot.orders.map(\.id))
         #expect(backend.sessions.count == 1)
+        // And it is told as waiting, while the first, which MANTRI took up at once, never was.
+        let (first, second) = (snapshot.orders[0].id, snapshot.orders[1].id)
+        #expect(snapshot.waitingOrderIDs == [second])
+        #expect(await log.events.contains(.waitingOrdersChanged([second])))
+        #expect(!(await log.events.contains { if case .waitingOrdersChanged(let ids) = $0 { ids.contains(first) } else { false } }))
         // The working folder is locked while anything is running.
         #expect(await log.notices == ["The working folder cannot change while an order is running."])
         #expect(snapshot.workspacePath == workspace.path)
@@ -582,7 +591,10 @@ struct CourtFixture {
         #expect(await log.notices.count == 1)
 
         backend.sessions[0].push([.turnResult(text: "My King, first answer.", isError: false), fixture.ends])
+        // Taken up once the first turn ends.
+        try await TestSupport.eventually { await log.events.last { if case .waitingOrdersChanged = $0 { true } else { false } } == .waitingOrdersChanged([]) }
         try await TestSupport.eventually { try await log.snapshot(from: core).runningOrderIDs.isEmpty }
+        #expect(try await log.snapshot(from: core).waitingOrderIDs.isEmpty)
         #expect(backend.sessions.map(\.request.message) == ["First", "Second"])
         #expect(try await log.snapshot(from: core).orders.map(\.report?.text) == ["My King, first answer.", "My King, second answer."])
     }
@@ -602,7 +614,7 @@ struct CourtFixture {
         try await TestSupport.eventually { await log.notices.last == "Choose a working folder before giving an order." }
 
         await core.send(.chooseWorkspace(path: "/no/such/folder"))
-        try await TestSupport.eventually { await log.notices.last == "The folder /no/such/folder does not exist." }
+        try await TestSupport.eventually { await log.notices.last == "Cannot use /no/such/folder as the working folder: it does not exist." }
         await core.send(.issueOrder(text: "   "))
         #expect(backend.sessions.isEmpty)
         #expect(try await log.snapshot(from: core).orders.isEmpty)
@@ -620,9 +632,10 @@ struct CourtFixture {
         await core.send(.chooseWorkspace(path: fixture.records.deletingLastPathComponent().path))
         try await TestSupport.eventually { await log.notices.count == 3 }
         let notices = await log.notices
-        #expect(notices[0] == "The folder \(records) is part of the court's own records in \(records), so it cannot be the working folder.")
-        #expect(notices[1].hasPrefix("The folder \(fixture.worktrees.path)/abc is part of the court's own records in "))
-        #expect(notices[2].hasPrefix("The folder \(fixture.records.deletingLastPathComponent().path) holds the court's own records"))
+        // Each names the chosen folder once, then why it cannot be used.
+        #expect(notices[0] == "Cannot use \(records) as the working folder: it is the court's own records folder.")
+        #expect(notices[1].hasPrefix("Cannot use \(fixture.worktrees.path)/abc as the working folder: it is inside the court's own records, in "))
+        #expect(notices[2].hasPrefix("Cannot use \(fixture.records.deletingLastPathComponent().path) as the working folder: it holds the court's own records"))
         #expect(try await log.snapshot(from: core).workspacePath == nil)
         // Nothing was made a repository, so the records were not committed anywhere.
         #expect(!FileManager.default.fileExists(atPath: fixture.records.appendingPathComponent(".git").path))
@@ -1135,7 +1148,9 @@ struct CourtFixture {
         #expect(backend.sessions(of: .acharya).count == 1)
         let retold = try #require(backend.sessions(of: .mantri).last)
         #expect(retold.request.message.contains("The answer is 42."))
-        #expect(!retold.request.message.contains("[Court note]"))
+        // Not told that its turn was cut short: the turn heard nothing that stands.
+        #expect(!retold.request.message.contains("The court was closed"))
+        #expect(!retold.request.message.contains("Your last turn on this ended with an error"))
         #expect(retold.request.resumeSessionID == "mantri-1")
         #expect(try await log.snapshot(from: core).orders.first?.report?.text == "My King, the answer is 42.")
     }

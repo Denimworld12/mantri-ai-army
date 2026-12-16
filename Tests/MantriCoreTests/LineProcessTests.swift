@@ -230,12 +230,7 @@ import Testing
         let readiness = await ClaudeCLIBackend(
             locator: ClaudeLocator(explicitPath: missing, environment: [:], homeDirectory: folder)
         ).checkReadiness()
-        guard case .unusable(let reason) = readiness else {
-            Issue.record("a set path that is not a program should be unusable, got \(readiness)")
-            return
-        }
-        #expect(reason.contains("MANTRI_CLAUDE_PATH"))
-        #expect(reason.contains(missing))
+        #expect(readiness == .badProgramSetting(variable: "MANTRI_CLAUDE_PATH", path: missing))
     }
 }
 

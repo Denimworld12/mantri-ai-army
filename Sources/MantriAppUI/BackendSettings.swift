@@ -68,7 +68,7 @@ struct BackendSettingsView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 280)
+                    .frame(width: Self.pickerWidth)
                     .accessibilityIdentifier("courtDefault")
                 }
                 ForEach(members) { persona in
@@ -81,13 +81,16 @@ struct BackendSettingsView: View {
                             }
                         }
                         .labelsHidden()
-                        .frame(width: 280)
+                        .frame(width: Self.pickerWidth)
                         .accessibilityIdentifier("backend-\(persona.id.rawValue)")
                     }
                 }
             }
         }
     }
+
+    /// Wide enough for a tool's name, its readiness and its version.
+    static let pickerWidth: CGFloat = 360
 
     private var defaultBinding: Binding<BackendID> {
         Binding(
@@ -193,7 +196,7 @@ struct AccountRow: View {
         } else if let room = account.room {
             parts.append("\(Int((room * 100).rounded()))% of its allowance left")
         } else if account.readiness.isReady {
-            parts.append("room not measured yet")
+            parts.append("how much use is left is not known yet")
         }
         parts.append(account.configPath ?? "the tool's own sign-in")
         return parts.joined(separator: " · ")
@@ -206,11 +209,21 @@ extension BackendReadiness {
         switch self {
         case .unknown: "not checked"
         case .checking: "checking"
-        case .ready(let version, _): "ready (\(version))"
+        case .ready(let version, _): "ready (\(Self.shortVersion(version)))"
         case .notInstalled: "not installed"
         case .notSignedIn: "not signed in"
         case .unusable: "cannot be used"
+        case .badProgramSetting: "set path is wrong"
         }
+    }
+
+    /// A version as the tool reports it, without the tool's own name that
+    /// `claude --version` adds ("2.1.348 (Claude Code)"): the name is
+    /// already shown beside it.
+    static func shortVersion(_ version: String) -> String {
+        let suffix = " (Claude Code)"
+        guard version.hasSuffix(suffix), version.count > suffix.count else { return version }
+        return String(version.dropLast(suffix.count))
     }
 }
 

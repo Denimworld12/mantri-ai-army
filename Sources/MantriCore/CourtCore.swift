@@ -175,6 +175,8 @@ public actor CourtCore: CourtClient {
     var resumable: [String: ResumePoint] = [:]
     /// MANTRI's turn, while there is one. There is never more than one.
     var turn: MantriTurn?
+    /// The running orders MANTRI has not taken up yet, as last told to the clients.
+    var waitingOrderIDs: [String] = []
     /// The tasks that have a session running now, by task id.
     var tasks: [String: TaskSession] = [:]
     /// Tasks whose folder git is still making, by the id they will have.
@@ -512,6 +514,7 @@ public actor CourtCore: CourtClient {
             workspacePath: workspace?.path,
             orders: records,
             runningOrderIDs: records.map(\.id).filter { orders[$0] != nil },
+            waitingOrderIDs: waitingOrderIDs,
             stalls: supervisor.flags,
             keptWorktrees: keptWorktrees())
     }
@@ -572,8 +575,10 @@ public actor CourtCore: CourtClient {
         guard saved else { return }
         orders[order.id] = order
         emit(.orderChanged(order))
-        refreshCourt()
+        // MANTRI takes the order up at once if it is free, so the order is
+        // shown waiting only when it really waits.
         pump()
+        refreshCourt()
     }
 
     private func stopOrder(orderID: String) {
@@ -849,6 +854,29 @@ public actor CourtCore: CourtClient {
         } else {
             startTicker()
         }
+
+        let waiting = ordersWaitingForMantri()
+        if waiting != waitingOrderIDs {
+            waitingOrderIDs = waiting
+            emit(.waitingOrdersChanged(waiting))
+        }
+    }
+
+    /// The running orders MANTRI has not taken up yet: the order itself is
+    /// still unheard in the inbox, and MANTRI's turn, if any, is on another
+    /// order. An order whose turn waits to be tried again is not among them.
+    private func ordersWaitingForMantri() -> [String] {
+        var inbox: [CourtStore.InboxItem] = []
+        persist { inbox = try store.waitingInbox() }
+        var waiting: [String] = []
+        for item in inbox where item.delegationID == nil {
+            let id = item.orderID
+            guard orders[id] != nil, endings[id] == nil, retryWaits[id] == nil, turn?.orderID != id,
+                !waiting.contains(id)
+            else { continue }
+            waiting.append(id)
+        }
+        return waiting
     }
 
     // MARK: - Helpers

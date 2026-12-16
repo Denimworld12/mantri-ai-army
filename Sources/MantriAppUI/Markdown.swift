@@ -22,7 +22,50 @@ struct MarkdownText: View {
     /// One block's text with its inline formatting, line breaks kept.
     static func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        guard let parsed = try? AttributedString(markdown: text, options: options) else { return AttributedString(text) }
+        return hyphensInCodeDrawnPlain(parsed)
+    }
+
+    /// Inline code is drawn in a monospaced face, whose hyphen fills a whole
+    /// cell and reads as a minus sign: `--help` looks like "−−help". And a
+    /// line may break after any hyphen, parting `--` from `help`.
+    ///
+    /// So a hyphen in inline code is drawn in the face of the text around
+    /// it, and a hyphen that starts a word of code (`--help`, `-v`) is a
+    /// non-breaking hyphen (U+2011), which looks the same but holds the
+    /// word together. A hyphen inside a word (`claude-501`) stays as written.
+    static func hyphensInCodeDrawnPlain(_ text: AttributedString) -> AttributedString {
+        var result = AttributedString()
+        for run in text.runs {
+            let piece = text[run.range]
+            guard let intent = run.inlinePresentationIntent, intent.contains(.code) else {
+                result.append(piece)
+                continue
+            }
+            var plain = intent
+            plain.remove(.code)
+            var hyphenAttributes = run.attributes
+            hyphenAttributes.inlinePresentationIntent = plain.isEmpty ? nil : plain
+
+            let characters = Array(piece.characters)
+            var code = ""
+            for (index, character) in characters.enumerated() {
+                guard character == "-" else {
+                    code.append(character)
+                    continue
+                }
+                if !code.isEmpty {
+                    result.append(AttributedString(code, attributes: run.attributes))
+                    code = ""
+                }
+                let before = index > 0 ? characters[index - 1] : nil
+                let after = index + 1 < characters.count ? characters[index + 1] : nil
+                let startsWord = (before == nil || before!.isWhitespace || before == "-") && after.map { !$0.isWhitespace } == true
+                result.append(AttributedString(startsWord ? "\u{2011}" : "-", attributes: hyphenAttributes))
+            }
+            if !code.isEmpty { result.append(AttributedString(code, attributes: run.attributes)) }
+        }
+        return result
     }
 }
 

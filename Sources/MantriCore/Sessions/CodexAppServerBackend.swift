@@ -79,9 +79,7 @@ struct CodexAppServerBackend: SessionBackend {
     func checkReadiness(account: BackendAccount) async -> BackendReadiness {
         guard let program = await locator.locate() else {
             if let explicitPath = locator.explicitPath {
-                return .unusable(
-                    reason: "MANTRI_CODEX_PATH is set to \(explicitPath), which is not a program that can be run. "
-                        + "Correct the setting or remove it, then open the app again.")
+                return .badProgramSetting(variable: "MANTRI_CODEX_PATH", path: explicitPath)
             }
             return .notInstalled
         }

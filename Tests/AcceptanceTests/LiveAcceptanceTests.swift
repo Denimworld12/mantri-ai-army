@@ -561,7 +561,7 @@ struct WindowOverCoreTests {
         let missing = "/no/such/folder-\(UUID().uuidString)"
         model.folderChoiceEnded(.success(URL(fileURLWithPath: missing)))
         try await wait("the refusal to be shown") { !model.state.notices.isEmpty }
-        #expect(model.state.notices == ["The folder \(missing) does not exist."])
+        #expect(model.state.notices == ["Cannot use \(missing) as the working folder: it does not exist."])
         #expect(model.state.workspacePath == nil)
     }
 
@@ -571,7 +571,7 @@ struct WindowOverCoreTests {
         try "x".write(to: file, atomically: true, encoding: .utf8)
         model.folderChoiceEnded(.success(file))
         try await wait("the refusal to be shown") { !model.state.notices.isEmpty }
-        #expect(model.state.notices.first?.hasSuffix("is a file, not a folder.") == true)
+        #expect(model.state.notices.first?.hasSuffix("as the working folder: it is a file, not a folder.") == true)
         #expect(model.state.workspacePath == nil)
     }
 
