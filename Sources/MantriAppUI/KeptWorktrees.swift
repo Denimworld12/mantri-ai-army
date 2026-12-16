@@ -2,8 +2,8 @@ import AppKit
 import CourtContract
 import SwiftUI
 
-/// The task folders kept aside because their work was not brought in, each
-/// with a way to look at it in Finder and a way to remove it.
+/// The task folders kept aside (`KeptWorktree` says why), each with a way
+/// to look at it in Finder and a way to remove it.
 struct KeptWorktreeList: View {
     var state: CourtState
     var remove: (String) -> Void

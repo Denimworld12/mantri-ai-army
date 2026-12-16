@@ -217,7 +217,7 @@ extension Workspace {
             tell(.copying)
         }
 
-       let startedFrom = try checkedOut(git: git)
+        let startedFrom = try checkedOut(git: git)
         let prefix = try prefixInRepository(git: stoppable)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let root = folder.appendingPathComponent(taskID)

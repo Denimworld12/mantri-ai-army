@@ -452,7 +452,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var waitingOrderIDs: [String]
     /// Every session SARATHI has flagged as gone quiet, oldest flag first.
     public var stalls: [StallFlag]
-    /// Task folders kept aside because their work was not brought in, oldest first.
+    /// Task folders kept aside (`KeptWorktree` says why), oldest first.
     public var keptWorktrees: [KeptWorktree]
 
     public init(
