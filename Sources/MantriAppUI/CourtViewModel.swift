@@ -10,6 +10,15 @@ import Observation
 public final class CourtViewModel {
     public private(set) var state = CourtState()
     public var draftOrder = ""
+    /// The sheet over the window. Buttons and menu commands both open it.
+    var sheet: CourtSheet?
+    /// The folder dialog is open. The working-folder bar, the empty order
+    /// pane and the menu can open it.
+    var isChoosingFolder = false
+    /// The order on show is asking whether to delete it.
+    var isConfirmingDelete = false
+    /// Goes up each time the keyboard is asked to go to the order box.
+    private(set) var orderBoxRequests = 0
 
     private let client: any CourtClient
     private var listening: Task<Void, Never>?
@@ -129,6 +138,30 @@ public final class CourtViewModel {
         send(.removeKeptWorktree(delegationID: delegationID))
     }
 
+    // MARK: Menu commands
+
+    /// The court is on show with nothing over it, so its buttons can be used.
+    private var isCourtInReach: Bool { state.readiness.isReady && isWindowInReach }
+    private var isWindowInReach: Bool { state.isLoaded && sheet == nil && !isChoosingFolder && !isConfirmingDelete }
+
+    // Each command can be used exactly when its button can.
+    var canGoToOrderBox: Bool { isCourtInReach }
+    var canChooseFolder: Bool { isCourtInReach && state.runningOrderIDs.isEmpty }
+    var canShowKeptFolders: Bool { isCourtInReach && !state.keptWorktrees.isEmpty }
+    var canShowTools: Bool { isWindowInReach }
+    var canStopSelectedOrder: Bool { isCourtInReach && state.selectedOrderID.map(state.isRunning) == true }
+
+    func goToOrderBox() {
+        guard canGoToOrderBox else { return }
+        orderBoxRequests += 1
+    }
+
+    /// Stops the order on show, and no other.
+    func stopSelectedOrder() {
+        guard canStopSelectedOrder, let orderID = state.selectedOrderID else { return }
+        stopOrder(orderID)
+    }
+
     public func dismissNotice(at index: Int) {
         state.dismissNotice(at: index)
     }
@@ -140,4 +173,12 @@ public final class CourtViewModel {
     private func send(_ command: CourtCommand) {
         Task { [client] in await client.send(command) }
     }
+}
+
+/// A sheet the window can show.
+enum CourtSheet: String, Identifiable {
+    case tools
+    case keptFolders
+
+    var id: String { rawValue }
 }

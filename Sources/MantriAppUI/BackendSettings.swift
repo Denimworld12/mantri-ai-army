@@ -48,8 +48,7 @@ struct BackendSettingsView: View {
             Divider()
             HStack {
                 Spacer()
-                Button("Done", action: done)
-                    .keyboardShortcut(.defaultAction)
+                DoneButton(done: done)
             }
             .padding(16)
         }

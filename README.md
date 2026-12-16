@@ -36,7 +36,7 @@ One window. You type an order to MANTRI. MANTRI answers, or gives the work to th
 | ACHARYA | Teacher and strategist | Its own model session for each task. Reads and searches; cannot change anything. |
 | SENAPATI | Commander | Its own model session for each task. Edits files and runs commands, only inside a copy of your working folder made for that task. |
 | SARATHI | Charioteer | App code. Watches every running session and flags each one that goes quiet; you can stop that one task, or the whole order. |
-| DOOT | Messenger | App code. Posts a macOS notification when MANTRI's report arrives, or when an order fails, with the order and the reason. An order you stopped posts none. |
+| DOOT | Messenger | App code. Posts a macOS notification when MANTRI's report arrives, or when an order fails, with the order and the reason. The report text reads as plain sentences: headings, list dashes, tables and link marks are dropped, and a link shows as its words. An order you stopped posts none. |
 
 ### What M2 added to M1
 
@@ -92,6 +92,20 @@ open "build/MANTRI AI Army.app"
 ```
 
 Choose a working folder, type an order, press Return.
+
+### Keyboard shortcuts
+
+The main actions are in the menu bar too. A command can be used whenever its button in the window can.
+
+| Action | Shortcut | Menu |
+|---|---|---|
+| New Order: go to the order box | Cmd-N | File |
+| Stop Order: stop the order on show, while it runs | Cmd-Period | File |
+| Choose Folder… | Cmd-O | File |
+| Kept Folders… | Shift-Cmd-K | File |
+| Tools and Accounts… | Cmd-Comma | MANTRI AI Army |
+| Give the order typed in the box | Return or Cmd-Return | |
+| Close Tools and Accounts or Kept Folders | Return or Escape | |
 
 ## Test
 
