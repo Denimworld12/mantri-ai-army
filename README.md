@@ -36,7 +36,7 @@ One window. You type an order to MANTRI. MANTRI answers, or gives the work to th
 | ACHARYA | Teacher and strategist | Its own model session for each task. Reads and searches; cannot change anything. |
 | SENAPATI | Commander | Its own model session for each task. Edits files and runs commands, only inside a copy of your working folder made for that task. |
 | SARATHI | Charioteer | App code. Watches every running session and flags each one that goes quiet; you can stop that one task, or the whole order. |
-| DOOT | Messenger | App code. Posts a macOS notification when MANTRI's report arrives. |
+| DOOT | Messenger | App code. Posts a macOS notification when MANTRI's report arrives, or when an order fails, with the order and the reason. An order you stopped posts none. |
 
 ### What M2 added to M1
 
@@ -132,7 +132,7 @@ MantriCore     Foundation + SQLite only, no UI imports
    |- Sessions     one protocol; the claude CLI and codex app-server backends; the bridge that carries the court's tools
    |- Backends     which tool and account each session runs on; handoff briefs
    |- Supervisor   every running session, stall detection (SARATHI)
-   |- Dispatch     reports to notifications (DOOT)
+   |- Dispatch     reports and failed orders to notifications (DOOT)
    |- Store        SQLite: orders, tasks, activity, reports, conversations, the inbox
    `- Workspace    the working folder, and the git worktree of each task
    |
@@ -148,11 +148,18 @@ Personas are words, not code. To change what a persona is told or what it may do
 1. Your order is saved, and put in the inbox for MANTRI.
 2. MANTRI hears what is in the inbox in one turn: one headless `claude` process, continuing the folder's conversation. In that turn it can call `delegate`, which starts a task in a session of its own and returns at once with the task's id.
 3. The turn ends. The tasks work on, side by side. Each one's activity is shown and saved as it happens.
-4. When a task calls `report`, its result is saved to the inbox. For SENAPATI, the app first commits the work and merges it into your folder. A task whose session ends without calling `report` has failed: MANTRI is told so, and nothing it wrote is committed or merged. SENAPATI's files stay in the task's worktree, on its branch. The exception is a task whose account reached its usage limit, which may [start again on another account](#choosing-a-tool-per-persona).
+4. When a task calls `report`, its result is saved to the inbox. For SENAPATI, the app first commits the work and merges it into your folder. A task whose session ends without calling `report` has failed: MANTRI is told so, and nothing it wrote is committed or merged. SENAPATI's files stay in the task's worktree, on its branch. The exceptions are a session that ended with an error, which is tried again as below, and a task whose account reached its usage limit or was signed out, which may [start again on another account](#choosing-a-tool-per-persona).
 5. MANTRI hears the result in a new turn, and may give out more work.
 6. When a turn of MANTRI's ends with no task at work for the order and nothing left in the inbox for it, what MANTRI said in that turn is the report.
 
 A turn of MANTRI's that ends with an error (the service busy, a limit reached, a dropped connection) is tried again up to three times, after a pause of a few seconds that grows each time, and MANTRI is shown as retrying. What the turn was hearing stays in the inbox until a try ends well, and the tasks at work go on meanwhile. Only when every try has failed does the order fail and its tasks stop.
+
+A court member's session that ends with an error before its work is handed back is tried again in the same way, with the same pauses, up to three times in the whole task. The session is resumed, so the task goes on from where it stopped. It counts as at work meanwhile, and stopping it or its order, or quitting, does not wait for the pause. Only when every try has failed does the task fail, and MANTRI is told. Work that was handed back is never done again.
+
+Two errors are not tried again, since no pause would mend them:
+
+- **The working folder is gone.** If it was moved or deleted, a new order is refused at once, what you typed stays in the order box, and the window asks for a folder again. An order already running ends at its next turn or try, saying the same.
+- **The sign-in has ended.** See [Choosing a tool per persona](#choosing-a-tool-per-persona).
 
 The court's tools are not a separate server program. They travel on the same input and output the app already has with each `claude` process (`CourtToolBridge`), so a tool call is answered by the core's own code and can never reach anything the core does not hand it.
 
@@ -214,6 +221,7 @@ Each persona can run on Claude Code or on Codex. **Tools and Accounts…** in th
 - A persona that changes files is never put on a tool with no sandbox. A tool that only declares one is allowed with a warning shown once.
 - You can add more accounts per tool, each its own configuration folder that you sign in to once (`CLAUDE_CONFIG_DIR` for Claude Code, `CODEX_HOME` for Codex). A new session goes to the signed-in account with the most room left, as the tool last reported it; with no report, to the one used least recently. An account at its limit is rested until its window resets. A task stays on its account while that account can be used, so taking it up again continues its conversation. While every account of the tool is at its limit, a session that has a conversation stays on its last account if that account is still signed in, since moving would lose the conversation for no gain.
 - When a task's account reaches its limit before the task hands its work back, the task starts again, once, on another signed-in account that has room, with a handoff brief. If there is none, or it reaches its limit too, the task fails and MANTRI is told, as before.
+- When a session finds that nobody is signed in to its account any more (you signed out in the Terminal, or the sign-in ran out), the account is marked signed out and nothing is tried on it again. The turn or the task moves to another signed-in account of the tool, with a handoff brief. If there is none it fails, saying how to sign in, and if it was MANTRI's tool the window shows the sign-in steps. After signing in, choose **Check Again**: orders that were waiting are then taken up.
 - While every signed-in account of MANTRI's tool is at its limit, a new order is refused at once with a notice saying when the first account frees up; in the window, Give Order is closed and the text typed so far is kept. If the limit was lifted sooner (a new plan, another sign-in), **Check Again** in **Tools and Accounts…**, or `mantri-court check`, lets the next order try an account whose tool cannot say how much room it has. A Claude Code account being served on paid extra usage is not at its limit, but accounts with more of their allowance left are used first. An order already running whose turns are refused still fails after its retries, and its failure says the same.
 - When a session cannot continue its conversation (the persona moved to another tool, its account can no longer be used, or the conversation is gone), it starts afresh with a handoff brief built from the court's records: the goal, the decisions made, where things stand, and what is left. Briefs are kept in the records.
 

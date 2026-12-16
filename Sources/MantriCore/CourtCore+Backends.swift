@@ -233,6 +233,25 @@ extension CourtCore {
         if announce, moved { announceBackends() }
     }
 
+    /// Records that nobody is signed in to an account any more, as one of
+    /// its sessions found out. No session goes there until a check finds it
+    /// signed in again, and if it was the last one of MANTRI's tool the
+    /// court is no longer ready, which brings up the steps for signing in.
+    func noteSignedOut(accountID: String) {
+        guard case .ready(let version, let path)? = accountReadiness[accountID] else { return }
+        accountReadiness[accountID] = .notSignedIn(version: version, path: path)
+        announceBackends()
+        settleReadiness()
+    }
+
+    /// Why work cannot go on with no account of `backend` signed in, and
+    /// what to do about it. `accountID` is the one it last ran on, if any.
+    func nobodySignedIn(on backend: any SessionBackend, accountID: String? = nil) -> String {
+        let folder = accountID.flatMap { account(id: $0) }?.configDirectory?.path
+        return "No \(backend.displayName) account is signed in. To sign in, run “\(backend.signInCommand(folder: folder))” in the "
+            + "Terminal. Then choose Check Again and give the order again."
+    }
+
     private func forgetRoom(accountID: String) {
         let usage = CourtStore.AccountUsage(lastUsedAt: accountUsage[accountID]?.lastUsedAt)
         accountUsage[accountID] = usage

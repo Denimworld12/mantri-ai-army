@@ -201,8 +201,8 @@ struct ClaudeCLIBackend: SessionBackend {
         Set(persona.courtTools.map(\.sessionName))
     }
 
-    func signInHint(folder: String) -> String {
-        "In the Terminal, run: CLAUDE_CONFIG_DIR=\(ContextMode.quoted(folder)) claude auth login"
+    func signInCommand(folder: String?) -> String {
+        (folder.map { "CLAUDE_CONFIG_DIR=\(ContextMode.quoted($0)) " } ?? "") + "claude auth login"
     }
 
     /// `CLAUDE_CONFIG_DIR` as the app was started with it, or `~/.claude`.

@@ -40,6 +40,9 @@ public final class CourtViewModel {
         case .snapshot: loading = []
         case .orderLoaded(let record): loading.remove(record.id)
         case .orderDeleted(let orderID): loading.remove(orderID)
+        case .orderRefused(let text, _):
+            // Back into the box it was sent from, before anything typed since.
+            draftOrder = draftOrder.isEmpty ? text : text + "\n" + draftOrder
         default: break
         }
         state.apply(event)

@@ -40,7 +40,7 @@ import Testing
     }
 
     private func notices(_ log: EventLog) async -> [String] {
-        await log.events.compactMap { if case .notice(let text) = $0 { text } else { nil } }
+        await log.notices
     }
 
     // MARK: - Choosing a tool per persona

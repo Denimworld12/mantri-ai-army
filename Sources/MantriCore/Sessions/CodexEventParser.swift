@@ -22,6 +22,8 @@ struct CodexEventParser {
     private var lastWords = ""
     /// An error Codex reported and will not retry.
     private var lastError: String?
+    /// That error was the service refusing the account's sign-in.
+    private var lastErrorWasSignIn = false
 
     mutating func parse(method: String, params: [String: Any]) -> [SessionEvent] {
         switch method {
@@ -32,24 +34,29 @@ struct CodexEventParser {
         case "turn/completed":
             let turn = params["turn"] as? [String: Any] ?? [:]
             let status = turn["status"] as? String ?? "completed"
-            let error = (turn["error"] as? [String: Any])?["message"] as? String
+            let details = turn["error"] as? [String: Any]
+            let error = details?["message"] as? String
             defer {
                 lastWords = ""
                 lastError = nil
+                lastErrorWasSignIn = false
             }
             switch status {
             case "failed":
-                return [.turnResult(text: error ?? lastError ?? "Codex ended the turn with an error.", isError: true)]
+                let result = SessionEvent.turnResult(
+                    text: error ?? lastError ?? "Codex ended the turn with an error.", isError: true)
+                return details.map(Self.isSignedOut) == true || lastErrorWasSignIn ? [.signedOut, result] : [result]
             case "interrupted":
                 return [.turnResult(text: lastWords.isEmpty ? "The work was interrupted." : lastWords, isError: true)]
             default:
                 return [.turnResult(text: lastWords, isError: false)]
             }
         case "error":
-            if params["willRetry"] as? Bool != true,
-                let message = (params["error"] as? [String: Any])?["message"] as? String
+            if params["willRetry"] as? Bool != true, let error = params["error"] as? [String: Any],
+                let message = error["message"] as? String
             {
                 lastError = message
+                lastErrorWasSignIn = Self.isSignedOut(error)
             }
             return [.heartbeat]
         case "account/rateLimits/updated":
@@ -57,6 +64,16 @@ struct CodexEventParser {
         default:
             return [.heartbeat]
         }
+    }
+
+    /// Whether an error is the service refusing the account's sign-in, by
+    /// the kind Codex gives it: `"unauthorized"`, or an HTTP status of 401 in
+    /// `{"httpConnectionFailed": {"httpStatusCode": 401}}` and its like. The
+    /// message is never read, since it may quote anything.
+    static func isSignedOut(_ error: [String: Any]) -> Bool {
+        if let kind = error["codexErrorInfo"] as? String { return kind == "unauthorized" }
+        let kinds = error["codexErrorInfo"] as? [String: Any] ?? [:]
+        return kinds.values.contains { ($0 as? [String: Any])?["httpStatusCode"] as? Int == 401 }
     }
 
     private func started(_ item: [String: Any]) -> [SessionEvent] {

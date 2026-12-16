@@ -75,6 +75,10 @@ enum SessionEvent: Sendable, Equatable {
     case conversationLost
     /// The tool said how much of the account's allowance is left.
     case roomObserved(AccountRoom)
+    /// The tool refused to work because nobody is signed in to the account
+    /// any more. Only reported for the tool's own words on that, so that no
+    /// other error is taken for it. Comes before the `turnResult` it explains.
+    case signedOut
     /// The session process is gone. Always the last event.
     case ended(exitCode: Int32, errorOutput: String)
 }
@@ -114,9 +118,9 @@ protocol SessionBackend: Sendable {
     /// The names under which the court's own tools appear in `toolUsed`.
     /// They are carried out through `toolCalled`, never directly.
     func courtToolNames(for persona: CourtDefinition.Persona) -> Set<String>
-    /// One line on how to sign in to another account on this tool, with its
-    /// configuration kept in `folder`.
-    func signInHint(folder: String) -> String
+    /// The command that signs in to an account whose configuration is kept
+    /// in `folder`, or to the ordinary account when there is none.
+    func signInCommand(folder: String?) -> String
     /// The configuration folder the ordinary account signs in from, or
     /// `nil` if the tool keeps no such folder.
     func ordinarySignInFolder() -> URL?
@@ -129,7 +133,10 @@ extension SessionBackend {
     func checkReadiness() async -> BackendReadiness { await checkReadiness(account: .ordinary(id)) }
     func models(account: BackendAccount) async -> [ModelChoice] { [] }
     func measureRoom(account: BackendAccount) async -> AccountRoom? { nil }
-    func signInHint(folder: String) -> String { "" }
+    func signInCommand(folder: String?) -> String { "\(id.rawValue) login" }
+    /// One line on how to sign in to another account on this tool, with its
+    /// configuration kept in `folder`.
+    func signInHint(folder: String) -> String { "In the Terminal, run: \(signInCommand(folder: folder))" }
     func ordinarySignInFolder() -> URL? { nil }
 }
 

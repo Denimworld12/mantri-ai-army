@@ -133,8 +133,8 @@ struct CodexAppServerBackend: SessionBackend {
         return room
     }
 
-    func signInHint(folder: String) -> String {
-        "In the Terminal, run: CODEX_HOME=\(ContextMode.quoted(folder)) codex login"
+    func signInCommand(folder: String?) -> String {
+        (folder.map { "CODEX_HOME=\(ContextMode.quoted($0)) " } ?? "") + "codex login"
     }
 
     /// `CODEX_HOME` as the app was started with it, or `~/.codex`.

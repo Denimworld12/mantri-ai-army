@@ -992,7 +992,8 @@ struct CourtFixture {
         // The task still at work is not left running under an order nobody will report.
         #expect(backend.sessions(of: .senapati)[0].stopCount == 1)
         #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.status) == [.completed, .stopped])
-        #expect(fixture.notifier.posted.isEmpty)
+        try await TestSupport.eventually { !fixture.notifier.posted.isEmpty }
+        #expect(fixture.notifier.posted == [.init(title: "An order failed", body: "“Plan and build”: API Error: overloaded")])
     }
 
     @Test func aTurnThatEndsWithoutAWordFailsWithItsReason() async throws {
