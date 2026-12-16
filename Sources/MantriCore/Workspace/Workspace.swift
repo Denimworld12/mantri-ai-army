@@ -63,7 +63,7 @@ struct Workspace: Sendable, Equatable {
     /// Refuses a folder that is one of the court's own (`courtFolders`: the
     /// records and the tasks' folders), lies inside one, or holds one. The
     /// court makes a folder that is not yet a repository into one and
-    /// commits all of it, and git work in a task's folder belongs to the
+    /// commits what is in it, and git work in a task's folder belongs to the
     /// court alone, so either way the court would be working on its own
     /// records.
     func checkApart(from courtFolders: [URL]) throws {
@@ -216,9 +216,10 @@ extension Workspace {
         return ClaudeStreamParser.shorten(reason, to: 300)
     }
 
-    /// Files in a task's folder that the King's ignore rules leave out of
-    /// every commit, so they are not brought in with the rest. Ask before
-    /// `land`, which removes the worktree.
+    /// Files in a task's folder that ignore rules, the King's or those of
+    /// `makeFirstCommit`, leave out of every commit, so they are not
+    /// brought in with the rest. Ask before `land`, which removes the
+    /// worktree.
     ///
     /// Asked from the top of the worktree, which is a repository by its own
     /// `.git`, and named as the persona's folder sees them.

@@ -54,7 +54,7 @@ A worktree needs a commit to start from. So the first time SENAPATI is given wor
 
 - **What is left out.** Files that are commonly secret (`.env` and `.env.*`, but not samples such as `.env.example`; `*.pem`, `*.p8`, `*.p12`, `*.pfx`; `id_rsa` and the like; `.key` files, unless they are Keynote presentations) and generated folders (`node_modules`, `.venv`, `venv`, `__pycache__`, `.build`, `DerivedData`). It goes by name, so a secret in a file with another name is committed; only a `.key` file is looked into, to tell a Keynote presentation from a key.
 - **How.** The rules go into the repository's own `.git/info/exclude`, with each `.key` file that is left out listed by its own path. Nothing is moved, deleted or added among your files, and a `.gitignore` of yours has the last word. A repository that already has commits is left as it is.
-- **What it means for tasks.** Files left out stay in your folder but are not in a task's worktree, so a task cannot read your `.env` there and has to install packages again if it needs them. The rules stay in force for later commits; edit `.git/info/exclude` to change them.
+- **What it means for tasks.** Files left out stay in your folder but are not in a task's worktree, so a task cannot read your `.env` there and has to install packages again if it needs them. The rules stay in force for later commits, though a `.key` file added later is not covered; edit `.git/info/exclude` to change them.
 - **What you see.** The order's activity says that the commit is being made, which can take a minute or more in a large folder, then that the folder is a repository and what was left out, and then that the task's copy is being made.
 - **Stop** ends it within a second or two. The folder may then be a repository without a commit; the next order carries on from there.
 
@@ -62,7 +62,7 @@ A worktree needs a commit to start from. So the first time SENAPATI is given wor
 
 - A task starts from your folder's last commit. Changes you have not committed are not seen by SENAPATI, and MANTRI is told to say so.
 - If a task's work clashes with what is in your folder by the time it is handed back, it is not merged. It stays on its branch and in its worktree, and the report says where.
-- Only what git would commit is brought in. Files your `.gitignore` leaves out (build output, say) stay in the task's worktree and go when it is removed; the report names them.
+- Only what git would commit is brought in. Files your ignore rules leave out (build output, say), or [the app's own](#the-first-commit-in-a-plain-folder), stay in the task's worktree and go when it is removed; the report names them.
 - If your working folder sits inside a larger repository that ignores it, the folder becomes a repository of its own.
 - The worktree of a stopped, failed or unmerged task is kept (under the app's data folder, in `worktrees/`) until you remove it. **Kept Folders** in the window lists them, shows each in Finder, and removes one with its branch. Deleting an order that has ended removes its kept folders too. Kept work cannot be brought in from the window.
 - If the app is killed or crashes, the sessions it had started keep running, with the commands they started, until the app is opened again. At the next launch it ends them before taking their work up again.
