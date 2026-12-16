@@ -118,6 +118,8 @@ struct TaskWorktree: Sendable, Equatable {
     /// What was checked out in the King's folder when the task began. `nil`
     /// for a task recorded before this was.
     var startedFrom: CheckedOut?
+    /// The King's installed dependencies in the task's copy.
+    var dependencies = CopiedDependencies()
 }
 
 /// What is checked out in a folder.
@@ -235,9 +237,16 @@ extension Workspace {
         // Only for telling: a task can start without it.
         let empty = Set(
             ((try? links(in: workFolder, git: git)) ?? []) + ((try? repositoriesNotRecorded(in: url, git: git)) ?? []))
-        return TaskWorktree(
+        var worktree = TaskWorktree(
             url: workFolder, root: root, branch: branch, leftUncommittedChangesBehind: uncommitted,
             repositoriesLeftEmpty: empty.sorted(), startedFrom: startedFrom)
+        do {
+            worktree.dependencies = try copyDependencies(into: worktree, git: git, stop: stop)
+        } catch {
+            abandon(root, branch: branch, git: git)
+            throw error
+        }
+        return worktree
     }
 
     /// The working folder's path from the top of its repository, with a slash
@@ -357,7 +366,7 @@ extension Workspace {
     }
 
     /// The top of the King's repository.
-    private func top(git: Git) throws -> URL {
+    func top(git: Git) throws -> URL {
         URL(fileURLWithPath: try git.run(["rev-parse", "--show-toplevel"], in: url))
     }
 
@@ -369,18 +378,19 @@ extension Workspace {
     /// (a package a build needs, say), and goes with the other ignored files.
     private func repositoriesIgnored(writtenIn worktree: TaskWorktree, git: Git) throws -> [String] {
         let top = try top(git: git)
+        let copied = Set(copiedFolders(in: worktree, git: git))
         func replacesARepository(_ path: String) -> Bool {
-            Self.isFolder(worktree.root.appendingPathComponent(path).path) == false
+            !copied.contains(path) && Self.isFolder(worktree.root.appendingPathComponent(path).path) == false
                 && Self.holdsRepository(top.appendingPathComponent(path).path)
         }
-        let ignored = try git.list(
-            ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], in: worktree.root)
+        let ignored = try Self.ignored(in: worktree.root, git: git)
         var found = ignored.filter { !$0.hasSuffix("/") && replacesARepository($0) }
         var waiting = ignored.filter { $0.hasSuffix("/") }.map { String($0.dropLast()) }
         while let path = waiting.popLast() {
             let (theirs, copy) = (top.appendingPathComponent(path).path, worktree.root.appendingPathComponent(path).path)
-            // What the King's folder does not have holds no repository of the King's.
-            guard access(theirs, F_OK) == 0, access(copy + "/.git", F_OK) != 0 else { continue }
+            // What the King's folder does not have holds no repository of the
+            // King's, and the court's own copies are left as they are.
+            guard !copied.contains(path), access(theirs, F_OK) == 0, access(copy + "/.git", F_OK) != 0 else { continue }
             if access(theirs + "/.git", F_OK) == 0 {
                 if Self.holdsFiles(worktree.root.appendingPathComponent(path)) { found.append(path) }
             } else {
@@ -448,8 +458,10 @@ extension Workspace {
         // Git passes over files in the folder of a link by itself. One with a
         // repository in it is left out by name: git would go into it, refuse
         // it if it has no commit, or record a commit that only this copy has.
-        let leftOut = written
+        // So are copied dependencies that the task stopped ignoring.
+        let leftOut = try (written
             .filter { FileManager.default.fileExists(atPath: worktree.root.appendingPathComponent($0 + "/.git").path) }
+            + copiedFoldersNoLongerIgnored(in: worktree, git: git))
             .map { ":(top,exclude,literal)\($0)" }
         try git.run(["add", "-A"] + (leftOut.isEmpty ? [] : ["--", "."] + leftOut), in: worktree.root)
         let held = Set(try stagedOverRepositories(in: worktree, git: git))
@@ -621,6 +633,8 @@ extension Workspace {
     ///
     /// Asked from the top of the worktree, which is a repository by its own
     /// `.git`, and named as the persona's folder sees them.
+    ///
+    /// Installed dependencies the court copied there are not named.
     func filesLeftOut(of worktree: TaskWorktree, git: Git) -> [String] {
         let below = worktree.url.path.dropFirst(worktree.root.path.count).drop { $0 == "/" }
         let prefix = below.isEmpty ? "" : below + "/"
@@ -630,9 +644,16 @@ extension Workspace {
                 ["status", "--porcelain", "-z", "--ignored", "--ignore-submodules=all", "--", prefix.isEmpty ? "." : String(below)],
                 in: worktree.root))
             ?? ""
+        let copied = copiedFolders(in: worktree, git: git).map { $0 + "/" }
         return listing.split(separator: "\0")
             .filter { $0.hasPrefix("!! ") }
             .map { String($0.dropFirst(3)) }
+            .flatMap { name -> [String] in
+                guard name.hasSuffix("/"), copied.contains(where: { $0.hasPrefix(name) }) else { return [name] }
+                // It is a copied folder, or one that holds it: what else is in there is named.
+                let inside = (try? Self.ignored(in: worktree.root, below: [name], git: git)) ?? []
+                return inside.filter { item in !copied.contains { ($0.hasPrefix(item) && item.hasSuffix("/")) || item.hasPrefix($0) } }
+            }
             .map { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : $0 }
             // The session's own housekeeping is not the task's work.
             .filter { !$0.hasPrefix(".claude/") }
@@ -642,6 +663,7 @@ extension Workspace {
     /// everything the task put on it is on another branch or in the King's
     /// folder, so this never loses work.
     func remove(_ worktree: TaskWorktree, git: Git) {
+        removeCopiedFolders(from: worktree, git: git)
         _ = try? git.run(["worktree", "remove", "--force", worktree.root.path], in: url)
         if (try? ownCommits(of: worktree, besidesOtherBranches: true, git: git))?.isEmpty == true {
             _ = try? git.run(["branch", "-D", worktree.branch], in: url)
@@ -651,12 +673,7 @@ extension Workspace {
     /// Takes away a copy no task has worked in, whole or half made, without
     /// waiting for its files to be deleted: in a large folder that takes long.
     func abandon(_ root: URL, branch: String, git: Git) {
-        if let aside = try? FileManager.default.url(
-            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: root.deletingLastPathComponent(), create: true)
-        {
-            try? FileManager.default.moveItem(at: root, to: aside.appendingPathComponent(root.lastPathComponent))
-            Thread.detachNewThread { try? FileManager.default.removeItem(at: aside) }
-        }
+        Self.deleteInBackground([root])
         // Forced twice: git keeps a copy locked while it makes it.
         _ = try? git.run(["worktree", "remove", "--force", "--force", root.path], in: url)
         _ = try? git.run(["branch", "-d", branch], in: url)
@@ -671,6 +688,7 @@ extension Workspace {
     /// (it was moved, say); git forgets it the next time it tidies up.
     func discard(_ worktree: TaskWorktree, git: Git) -> String? {
         let fileManager = FileManager.default
+        removeCopiedFolders(from: worktree, git: git)
         _ = try? git.run(["worktree", "remove", "--force", "--force", worktree.root.path], in: url)
         if fileManager.fileExists(atPath: worktree.root.path) {
             do {

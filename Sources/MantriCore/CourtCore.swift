@@ -177,6 +177,8 @@ public actor CourtCore: CourtClient {
     var startPoints: [String: CheckedOut] = [:]
     /// Folders a task's copy has no files for, because each is a repository of its own, by task id.
     var repositoriesLeftEmpty: [String: [String]] = [:]
+    /// The installed dependencies in a task's copy, by task id.
+    var dependencies: [String: CopiedDependencies] = [:]
     /// Where a task from the last launch can be taken up again, by task id.
     var resumable: [String: ResumePoint] = [:]
     /// MANTRI's turn, while there is one. There is never more than one.
@@ -293,7 +295,7 @@ public actor CourtCore: CourtClient {
         var turn: UUID
         /// Ends when the task has been started, or given up and its folder taken away.
         var work: Task<Void, Never>
-        /// Calls off the git work the wait is for.
+        /// Calls off the work the wait is for.
         var stop: GitStop
     }
 
@@ -694,6 +696,7 @@ public actor CourtCore: CourtClient {
             worktreeRoots[id] = nil
             startPoints[id] = nil
             repositoriesLeftEmpty[id] = nil
+            dependencies[id] = nil
             resumable[id] = nil
             latestLine[id] = nil
         }

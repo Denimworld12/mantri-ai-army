@@ -22,22 +22,24 @@ struct CourtFixture {
     /// A core over the fixture's records. A second call stands in for quitting and reopening the app.
     func core(
         stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
-        turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard
+        turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
+        awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) async throws -> (CourtCore, EventLog) {
         let core = try TestSupport.core(
             in: records, backend: backend, notifier: notifier, stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout,
-            git: git, turnRetryDelays: turnRetryDelays, taskLimits: taskLimits)
+            git: git, turnRetryDelays: turnRetryDelays, taskLimits: taskLimits, awake: awake)
         return (core, await EventLog(core))
     }
 
     /// A core that has passed the first-run check and has a working folder.
     func readyCore(
         stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
-        turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard
+        turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
+        awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) async throws -> (CourtCore, EventLog) {
         let (core, log) = try await core(
             stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, git: git,
-            turnRetryDelays: turnRetryDelays, taskLimits: taskLimits)
+            turnRetryDelays: turnRetryDelays, taskLimits: taskLimits, awake: awake)
         await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: workspace.path))
         return (core, log)
@@ -915,11 +917,20 @@ struct CourtFixture {
     }
 
     @Test func sarathiFlagsEachQuietSessionAndClearsTheFlagWhenItMoves() async throws {
-        let (core, log) = try await fixture.readyCore(stallAfter: 0.2)
+        // Silence is measured on a clock that only moves when this test moves it.
+        let clock = StillClock()
+        let (core, log) = try await fixture.readyCore(stallAfter: 0.2, awake: { clock.read() })
         let order = try await orderWithTwoAtWork(core, log)
         let tasks = await log.tasksGivenOut
+        // Both tasks are watched and MANTRI's first turn no longer is.
+        try await TestSupport.eventually {
+            let personas = try await log.snapshot(from: core).personas
+            let detail = personas.first(where: { $0.persona == .sarathi })?.detail ?? ""
+            return detail.contains("ACHARYA") && detail.contains("SENAPATI") && !detail.contains("MANTRI")
+        }
 
         // Both go quiet. Each is flagged in its own right.
+        clock.advance(by: 1)
         let ids = Set(tasks.map(\.id))
         let flags = try await log.first { event -> [StallFlag]? in
             if case .stallsChanged(let flags) = event, Set(flags.compactMap(\.delegationID)) == ids, flags.count == 2 { return flags }

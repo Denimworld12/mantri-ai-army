@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Only for work that can be begun again from wherever it was cut short:
 /// making a repository and its first commit, and a task's copy of the
-/// folder. Bringing a task's work in is never given one.
+/// folder and its dependencies. Bringing a task's work in is never given one.
 final class GitStop: @unchecked Sendable {
     /// Thrown by a command that was called off.
     struct Stopped: Error, CustomStringConvertible {
