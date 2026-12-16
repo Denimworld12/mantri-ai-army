@@ -124,18 +124,33 @@ struct TaskWorktree: Sendable, Equatable {
 enum CheckedOut: Sendable, Equatable {
     case branch(String)
     case commit(String)
+    /// A commit in the middle of an operation (`rebase` or `bisect`) that
+    /// takes the folder off its branch for a while. `branch` is the one it
+    /// began on, if it began on one.
+    case midway(operation: String, commit: String, branch: String?)
 
     private static let branches = "refs/heads/"
 
-    /// As it is kept in the records: the branch's full name, or the commit's id.
+    /// As it is kept in the records: the branch's full name, or the commit's
+    /// id, or the operation, the commit's id and any branch's full name with
+    /// spaces between, which none of them can hold.
     var recorded: String {
         switch self {
         case .branch(let name): Self.branches + name
         case .commit(let id): id
+        case .midway(let operation, let commit, let branch):
+            ([operation, commit] + (branch.map { [Self.branches + $0] } ?? [])).joined(separator: " ")
         }
     }
 
     init(recorded: String) {
+        let parts = recorded.split(separator: " ").map(String.init)
+        if parts.count > 1 {
+            self = .midway(
+                operation: parts[0], commit: parts[1],
+                branch: parts.count > 2 ? String(parts[2].dropFirst(Self.branches.count)) : nil)
+            return
+        }
         self = recorded.hasPrefix(Self.branches) ? .branch(String(recorded.dropFirst(Self.branches.count))) : .commit(recorded)
     }
 
@@ -144,6 +159,7 @@ enum CheckedOut: Sendable, Equatable {
         switch self {
         case .branch(let name): "branch \(name)"
         case .commit(let id): "commit \(id.prefix(7)), on no branch"
+        case .midway(let operation, _, let branch): "the middle of a \(operation)" + (branch.map { " of branch \($0)" } ?? "")
         }
     }
 }
@@ -206,7 +222,7 @@ extension Workspace {
             tell(.copying)
         }
 
-        let startedFrom = try checkedOut(git: git)
+        let startedFrom = try startingPoint(git: git)
         let prefix = try prefixInRepository(git: stoppable)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let root = folder.appendingPathComponent(taskID)
@@ -295,10 +311,35 @@ extension Workspace {
 
     /// Folders of a task's copy with files in them that no commit can hold,
     /// because the folder is a repository of its own: one the King's
-    /// repository links to, or one the task made. Named from the top of the copy.
+    /// repository links to, one that is only in the King's folder, or one the
+    /// task made. Named from the top of the copy.
     private func repositoriesWrittenIn(_ worktree: TaskWorktree, git: Git) throws -> [String] {
-        let found = try links(in: worktree.root, git: git) + repositoriesNotRecorded(in: worktree.root, git: git)
-        return Set(found).filter { Self.holdsFiles(worktree.root.appendingPathComponent($0)) }.sorted()
+        let top = try top(git: git)
+        let linked = try links(in: worktree.root, git: git)
+            .filter { Self.holdsFiles(worktree.root.appendingPathComponent($0)) }
+        var known: [String: Bool] = [:]
+        func isTheKingsRepository(_ path: String) throws -> Bool {
+            if let answer = known[path] { return answer }
+            let answer = try access(top.appendingPathComponent(path + "/.git").path, F_OK) == 0
+                && git.list(["ls-files", "-z", "--", ":(top,literal)\(path)"], in: worktree.root).isEmpty
+            known[path] = answer
+            return answer
+        }
+        let written = try git.list(["ls-files", "--others", "--exclude-standard", "-z"], in: worktree.root)
+            .compactMap { path -> String? in
+                var folder = ""
+                for part in path.split(separator: "/") {
+                    folder += (folder.isEmpty ? "" : "/") + part
+                    if try isTheKingsRepository(folder) { return folder }
+                }
+                return path.hasSuffix("/") ? folder : nil
+            }
+        return Set(linked + written).sorted()
+    }
+
+    /// The top of the King's repository.
+    private func top(git: Git) throws -> URL {
+        URL(fileURLWithPath: try git.run(["rev-parse", "--show-toplevel"], in: url))
     }
 
     /// Folders among those the copy ignores that have files in them and are
@@ -307,7 +348,7 @@ extension Workspace {
     /// One that is a repository in the copy too was fetched there by a tool
     /// (a package a build needs, say), and goes with the other ignored files.
     private func repositoriesIgnored(writtenIn worktree: TaskWorktree, git: Git) throws -> [String] {
-        let top = URL(fileURLWithPath: try git.run(["rev-parse", "--show-toplevel"], in: url))
+        let top = try top(git: git)
         var found: [String] = []
         var waiting = try git.list(
             ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], in: worktree.root
@@ -370,8 +411,13 @@ extension Workspace {
         // Git passes over files in the folder of a link by itself. One with a
         // repository in it is left out by name: git would go into it, refuse
         // it if it has no commit, or record a commit that only this copy has.
+        // So is one with no link, whose files git would take for ordinary ones.
+        let linked = Set(try links(in: worktree.root, git: git))
         let leftOut = apart
-            .filter { FileManager.default.fileExists(atPath: worktree.root.appendingPathComponent($0 + "/.git").path) }
+            .filter {
+                !linked.contains($0)
+                    || FileManager.default.fileExists(atPath: worktree.root.appendingPathComponent($0 + "/.git").path)
+            }
             .map { ":(top,exclude,literal)\($0)" }
         try git.run(["add", "-A"] + (leftOut.isEmpty ? [] : ["--", "."] + leftOut), in: worktree.root)
         if !git.succeeds(["diff-index", "--cached", "--quiet", "HEAD", "--"], in: worktree.root) {
@@ -395,6 +441,29 @@ extension Workspace {
         return .commit(try git.run(["rev-parse", "HEAD"], in: url))
     }
 
+    /// What a task that begins now starts from.
+    private func startingPoint(git: Git) throws -> CheckedOut {
+        let now = try checkedOut(git: git)
+        guard let folder = gitFolder(git: git) else { return now }
+        func state(_ name: String) -> String? {
+            (try? String(contentsOfFile: folder + "/" + name, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let commit = try git.run(["rev-parse", "HEAD"], in: url)
+        if let name = state("rebase-merge/head-name") ?? state("rebase-apply/head-name") {
+            let branches = "refs/heads/"
+            return .midway(
+                operation: "rebase", commit: commit,
+                branch: name.hasPrefix(branches) ? String(name.dropFirst(branches.count)) : nil)
+        }
+        if state("BISECT_LOG") != nil {
+            let branch = state("BISECT_START").flatMap {
+                git.succeeds(["show-ref", "--verify", "--quiet", "refs/heads/\($0)"], in: url) ? $0 : nil
+            }
+            return .midway(operation: "bisect", commit: commit, branch: branch)
+        }
+        return now
+    }
+
     /// Whether the folder is still where it was when the task began. A
     /// commit on its own has moved on when other work was added to it, and
     /// is still the same place.
@@ -413,9 +482,20 @@ extension Workspace {
         let commit = try git.run(["rev-parse", "--short", worktree.branch], in: url)
         let target = try checkedOut(git: git)
         let start = worktree.startedFrom
+        let operation = operationInProgress(git: git)
+        if let start, case .midway(let name, let first, let branch) = start {
+            let own = try git.run(["rev-list", "--reverse", "--abbrev-commit", "\(first)..\(worktree.branch)"], in: url)
+                .split(whereSeparator: \.isNewline).joined(separator: " ")
+            guard !own.isEmpty else { return .unchanged }
+            return .kept(
+                commit: commit,
+                reason: (operation.map { "\($0) is in progress there, and was left exactly as it is; " } ?? "")
+                    + "the task started in \(start.description)"
+                    + "; to bring in only the task's own work, once that \(name) is over"
+                    + (branch.map { " and branch \($0) is checked out" } ?? "") + ", run: git cherry-pick \(own)")
+        }
         // The work belongs where it started, so that is where the King is told to merge it.
         let merge = "with \((start ?? target).description) checked out, run: git merge \(worktree.branch)"
-        let operation = operationInProgress(git: git)
         let moved = start.map { !isStill($0, now: target, git: git) } ?? false
         if operation != nil || moved {
             // With HEAD elsewhere the branch may be ahead of it with nothing
@@ -467,11 +547,8 @@ extension Workspace {
     /// What the King has begun with git in the working folder and not
     /// finished, if anything. Work merged into the middle of it would be
     /// mixed up with it or lost with it.
-    ///
-    /// Git keeps these beside `HEAD`, which for a folder that is itself a
-    /// worktree is not in the repository's `.git`.
     private func operationInProgress(git: Git) -> String? {
-        guard let path = try? git.run(["rev-parse", "--absolute-git-dir"], in: url) else { return nil }
+        guard let path = gitFolder(git: git) else { return nil }
         func has(_ name: String) -> Bool { FileManager.default.fileExists(atPath: path + "/" + name) }
         func points(_ name: String) -> Bool { git.succeeds(["rev-parse", "--verify", "--quiet", name], in: url) }
 
@@ -484,6 +561,12 @@ extension Workspace {
         if has("sequencer/todo") { return "a cherry-pick or revert of several commits" }
         if has("BISECT_LOG") { return "a bisect" }
         return nil
+    }
+
+    /// Where git keeps what it has begun in the working folder: beside `HEAD`,
+    /// which for a folder that is itself a worktree is not in the repository's `.git`.
+    private func gitFolder(git: Git) -> String? {
+        try? git.run(["rev-parse", "--absolute-git-dir"], in: url)
     }
 
     /// Whether every commit on `branch` is also on the King's `HEAD` or another branch.

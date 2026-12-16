@@ -163,6 +163,7 @@ public actor CourtCore: CourtClient {
     /// What is known of each account's allowance, by account id.
     var accountUsage: [String: CourtStore.AccountUsage] = [:]
     private var workspace: Workspace?
+    private var workspaceChoices = 0
     private var ticker: Task<Void, Never>?
     private var listeners: [UUID: AsyncStream<CourtEvent>.Continuation] = [:]
 
@@ -541,6 +542,8 @@ public actor CourtCore: CourtClient {
     // MARK: - Commands
 
     private func chooseWorkspace(path: String) async {
+        workspaceChoices += 1
+        let choice = workspaceChoices
         do {
             let chosen = try Workspace.validated(path: path)
             guard canChange(to: chosen) else { return }
@@ -551,6 +554,7 @@ public actor CourtCore: CourtClient {
                 do { try chosen.checkIsNotAFolderOfRepositories(git: git) } catch { return error as? Workspace.Problem }
                 return nil
             }
+            guard choice == workspaceChoices else { return }
             if let problem { throw problem }
             // An order may have been given meanwhile.
             guard canChange(to: chosen) else { return }

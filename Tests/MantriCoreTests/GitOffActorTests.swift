@@ -46,6 +46,35 @@ import Testing
         }
     }
 
+    // MARK: Choosing the working folder
+
+    @Test(arguments: [true, false], [true, false])
+    func anOlderChoiceOfFolderThatFinishesLateChangesNothingAndSaysNothing(olderIsUsable: Bool, newerIsUsable: Bool) async throws {
+        let (core, log) = try await fixture.core(git: gate.git)
+        let older = try TestSupport.temporaryFolder()
+        if !olderIsUsable {
+            let inside = older.appendingPathComponent("alpha")
+            try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+            try Git().run(["init"], in: inside)
+        }
+        let newer = newerIsUsable ? workspace.path : "/no/such/folder"
+        gate.shut()
+        let first = Task { await core.send(.chooseWorkspace(path: older.path)) }
+        try await gate.holdsACommand()
+        let second = Task { await core.send(.chooseWorkspace(path: newer)) }
+        if !newerIsUsable { await second.value }
+        // Long enough for the second choice to be heard behind the first.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(gate.isHoldingACommand)
+        gate.open()
+        await first.value
+        await second.value
+
+        #expect(try await log.snapshot(from: core).workspacePath == (newerIsUsable ? newer : nil))
+        #expect(!(await log.events.contains(.workspaceChanged(path: older.path))))
+        #expect(await log.folderRefusals.filter { $0.contains(older.path) }.isEmpty)
+    }
+
     // MARK: Making a task's folder
 
     /// No task has a folder or a branch left in the King's repository.
