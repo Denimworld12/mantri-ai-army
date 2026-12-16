@@ -132,7 +132,7 @@ public actor CourtCore: CourtClient {
     let takesUpWork: Bool
     /// Held for as long as this court is open, when it takes up work, so no
     /// other process takes up the same work. See `CourtLock`.
-    private var lock: CourtLock?
+    private let lock: CourtLock?
 
     /// How long `shutdown` waits for sessions to end. Longer than the time
     /// a stopped process is given before it is killed and its output drained.
@@ -498,7 +498,6 @@ public actor CourtCore: CourtClient {
         }
         ticker?.cancel()
         ticker = nil
-        lock = nil
         return turn == nil && tasks.isEmpty && gitJobs == 0
     }
 
