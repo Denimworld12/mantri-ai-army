@@ -154,9 +154,9 @@ Personas are words, not code. To change what a persona is told or what it may do
 
 A turn of MANTRI's that ends with an error (the service busy, a limit reached, a dropped connection) is tried again up to three times, after a pause of a few seconds that grows each time, and MANTRI is shown as retrying. What the turn was hearing stays in the inbox until a try ends well, and the tasks at work go on meanwhile. Only when every try has failed does the order fail and its tasks stop.
 
-A court member's session that ends with an error before its work is handed back is tried again in the same way, with the same pauses, up to three times in the whole task. The session is resumed, so the task goes on from where it stopped. It counts as at work meanwhile, and stopping it or its order, or quitting, does not wait for the pause. Only when every try has failed does the task fail, and MANTRI is told. Work that was handed back is never done again.
+A court member's session that ends with an error before its work is handed back is tried again in the same way, with the same pauses, up to three times in the whole task. The session is resumed, so the task goes on from where it stopped. It counts as at work meanwhile, and stopping it or its order, or quitting, does not wait for the pause. Only when every try has failed does the task fail, and MANTRI is told. Work that was handed back is never done again. A task whose account reached its usage limit is not tried again this way; see [Choosing a tool per persona](#choosing-a-tool-per-persona).
 
-Two errors are not tried again, since no pause would mend them:
+For MANTRI and court members alike, two errors are not tried again, since no pause would mend them:
 
 - **The working folder is gone.** If it was moved or deleted, a new order is refused at once, what you typed stays in the order box, and the window asks for a folder again. An order already running ends at its next turn or try, saying the same.
 - **The sign-in has ended.** See [Choosing a tool per persona](#choosing-a-tool-per-persona).

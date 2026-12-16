@@ -266,7 +266,7 @@ extension CourtCore {
             closeDelegation(delegation, as: .failed, result: guardFailure, tellMantri: true)
             return
         }
-        // Its conversation from before the quit is gone: start the task over, once.
+        // The conversation it was to continue is gone: start the task over, once.
         if session.reported == nil, session.resumed, session.conversationLost {
             persist { try store.saveSessionID(nil, forDelegation: id) }
             note(

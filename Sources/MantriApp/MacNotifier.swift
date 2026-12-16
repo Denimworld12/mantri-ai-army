@@ -9,7 +9,7 @@ final class MacNotifier: NSObject, NotificationPosting, UNUserNotificationCenter
         Bundle.main.bundleIdentifier == nil ? nil : .current()
     }
 
-    /// Asks for permission once and makes reports show even while the window is in front.
+    /// Asks for permission once and makes notifications show even while the window is in front.
     func prepare() {
         guard let center else { return }
         center.delegate = self
