@@ -89,6 +89,20 @@ open "build/MANTRI AI Army.app"
 
 Choose a working folder, type an order, press Return.
 
+### Keyboard shortcuts
+
+The main actions are in the menu bar too. A command can be used whenever its button in the window can.
+
+| Action | Shortcut | Menu |
+|---|---|---|
+| New Order: go to the order box | Cmd-N | File |
+| Stop Order: stop the order on show, while it runs | Cmd-Period | File |
+| Choose Folder… | Cmd-O | File |
+| Kept Folders… | Shift-Cmd-K | File |
+| Tools and Accounts… | Cmd-Comma | MANTRI AI Army |
+| Give the order typed in the box | Return or Cmd-Return | |
+| Close Tools and Accounts or Kept Folders | Return or Escape | |
+
 ## Test
 
 ### Unit tests

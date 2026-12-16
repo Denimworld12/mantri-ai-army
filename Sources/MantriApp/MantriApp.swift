@@ -12,7 +12,7 @@ struct MantriApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window("MANTRI AI Army", id: "court") {
+        Window("MANTRI AI Army", id: CourtCommands.windowID) {
             switch delegate.launch {
             case .ready(let model):
                 CourtWindow(model: model)
@@ -25,6 +25,7 @@ struct MantriApp: App {
         // window closed makes the next launch come up with no window at all.
         .defaultLaunchBehavior(.presented)
         .restorationBehavior(.disabled)
+        .commands { CourtCommands(model: delegate.launch.model) }
     }
 }
 
@@ -33,6 +34,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     enum Launch {
         case ready(CourtViewModel)
         case failed(String)
+
+        var model: CourtViewModel? {
+            if case .ready(let model) = self { model } else { nil }
+        }
     }
 
     let launch: Launch

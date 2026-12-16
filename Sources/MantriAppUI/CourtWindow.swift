@@ -5,9 +5,6 @@ import SwiftUI
 /// selected order on the right, and the order box along the bottom.
 public struct CourtWindow: View {
     @Bindable private var model: CourtViewModel
-    /// The folder dialog is open. Both the working-folder bar and the empty
-    /// order pane can open it.
-    @State private var isChoosingFolder = false
 
     public init(model: CourtViewModel) {
         self.model = model
@@ -25,6 +22,14 @@ public struct CourtWindow: View {
             }
         }
         .frame(minWidth: 980, minHeight: 620)
+        .sheet(item: $model.sheet) { sheet in
+            switch sheet {
+            case .tools:
+                BackendSettingsView(model: model) { model.sheet = nil }
+            case .keptFolders:
+                KeptWorktreeList(state: model.state, remove: { model.removeKeptWorktree($0) }) { model.sheet = nil }
+            }
+        }
         .task { model.start() }
     }
 
@@ -35,8 +40,7 @@ public struct CourtWindow: View {
             Divider()
             VStack(spacing: 0) {
                 WorkspaceBar(
-                    model: model, isChoosing: $isChoosingFolder, chose: { model.folderChoiceEnded($0) },
-                    removeKept: { model.removeKeptWorktree($0) })
+                    model: model, isChoosing: $model.isChoosingFolder, chose: { model.folderChoiceEnded($0) })
                 Divider()
                 NoticeList(
                     notices: model.state.notices, dismiss: { model.dismissNotice(at: $0) },
@@ -47,7 +51,7 @@ public struct CourtWindow: View {
                     Divider()
                     OrderDetail(
                         state: model.state, stop: { model.stopOrder($0) }, stopTask: { model.stopTask($0) },
-                        delete: { model.deleteOrder($0) }, chooseFolder: { isChoosingFolder = true })
+                        delete: { model.deleteOrder($0) }, chooseFolder: { model.isChoosingFolder = true })
                 }
                 Divider()
                 OrderBox(model: model)
@@ -61,7 +65,6 @@ public struct CourtWindow: View {
 /// another one that is ready.
 struct SetupView: View {
     @Bindable var model: CourtViewModel
-    @State private var showsSettings = false
 
     private var readiness: BackendReadiness { model.state.readiness }
     private var tool: BackendStatus? { model.state.backend(for: .mantri) }
@@ -93,7 +96,7 @@ struct SetupView: View {
                 Button("Check again", action: checkAgain)
                     .keyboardShortcut(.defaultAction)
                     .disabled(readiness == .checking)
-                Button("Tools and Accounts…") { showsSettings = true }
+                Button("Tools and Accounts…") { model.sheet = .tools }
                     .accessibilityIdentifier("toolsAndAccounts")
                 if readiness == .checking {
                     ProgressView().controlSize(.small)
@@ -110,9 +113,6 @@ struct SetupView: View {
                     }
                 }
             }
-        }
-        .sheet(isPresented: $showsSettings) {
-            BackendSettingsView(model: model) { showsSettings = false }
         }
         .frame(maxWidth: 520, alignment: .leading)
         .padding(32)
@@ -205,10 +205,6 @@ struct WorkspaceBar: View {
     @Binding var isChoosing: Bool
     /// Gets the folder dialog's outcome, a failure included, so it can be shown.
     var chose: (Result<URL, any Error>) -> Void
-    /// Removes the kept task folder of the task with this id.
-    var removeKept: (String) -> Void = { _ in }
-    @State private var showsKept = false
-    @State private var showsSettings = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -225,10 +221,10 @@ struct WorkspaceBar: View {
                     .accessibilityIdentifier("workspacePath")
             }
             Spacer()
-            Button("Tools and Accounts…") { showsSettings = true }
+            Button("Tools and Accounts…") { model.sheet = .tools }
                 .accessibilityIdentifier("toolsAndAccounts")
             if !state.keptWorktrees.isEmpty {
-                Button("Kept Folders (\(state.keptWorktrees.count))") { showsKept = true }
+                Button("Kept Folders (\(state.keptWorktrees.count))") { model.sheet = .keptFolders }
                     .accessibilityIdentifier("keptFolders")
             }
             Button(state.workspacePath == nil ? "Choose Folder…" : "Change…") { isChoosing = true }
@@ -238,12 +234,6 @@ struct WorkspaceBar: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder], onCompletion: chose)
-        .sheet(isPresented: $showsKept) {
-            KeptWorktreeList(state: state, remove: removeKept) { showsKept = false }
-        }
-        .sheet(isPresented: $showsSettings) {
-            BackendSettingsView(model: model) { showsSettings = false }
-        }
     }
 }
 
@@ -299,6 +289,7 @@ struct OrderBox: View {
         // A resting account frees up by the clock, with no event to say so.
         TimelineView(.everyMinute) { _ in content }
             .onAppear { isFocused = true }
+            .onChange(of: model.orderBoxRequests) { isFocused = true }
     }
 
     private var content: some View {

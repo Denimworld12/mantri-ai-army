@@ -27,15 +27,9 @@ struct Dispatch: Sendable {
             identifier: order.id)
     }
 
-    /// The report cut down to notification size: plain text, one paragraph.
+    /// A text cut down to notification size: plain sentences, one paragraph.
     static func body(for text: String) -> String {
-        let plain = text
-            .replacingOccurrences(of: "**", with: "")
-            .replacingOccurrences(of: "`", with: "")
-            .split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
+        let plain = PlainText.reading(text)
         guard plain.count > bodyLimit else { return plain }
         return String(plain.prefix(bodyLimit - 1)) + "…"
     }

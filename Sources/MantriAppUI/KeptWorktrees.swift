@@ -32,8 +32,7 @@ struct KeptWorktreeList: View {
             }
             HStack {
                 Spacer()
-                Button("Done", action: done)
-                    .keyboardShortcut(.defaultAction)
+                DoneButton(done: done)
             }
         }
         .padding(20)

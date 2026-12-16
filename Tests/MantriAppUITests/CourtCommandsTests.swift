@@ -1,0 +1,144 @@
+import AppKit
+import CourtContract
+import Foundation
+import SwiftUI
+import Testing
+
+@testable import MantriAppUI
+
+/// A court that only remembers what it was asked.
+private actor AskedCourt: CourtClient {
+    private(set) var commands: [CourtCommand] = []
+    func send(_ command: CourtCommand) async { commands.append(command) }
+    func events() async -> AsyncStream<CourtEvent> { AsyncStream { _ in } }
+}
+
+@Suite @MainActor struct CourtCommandsTests {
+    private let ready = BackendReadiness.ready(version: "1", path: "/c")
+
+    private func snapshot(readiness: BackendReadiness, running: [String] = [], kept: [KeptWorktree] = []) -> CourtEvent {
+        let orders = ["a", "b"].map { id in
+            OrderRecord(
+                order: Order(
+                    id: id, text: id, workspacePath: "/work", status: running.contains(id) ? .running : .reported,
+                    createdAt: Date(timeIntervalSince1970: 1000)))
+        }
+        return .snapshot(
+            CourtSnapshot(
+                court: [], personas: [], readiness: readiness, workspacePath: "/work", orders: orders,
+                runningOrderIDs: running, stalls: [], keptWorktrees: kept))
+    }
+
+    private let kept = KeptWorktree(
+        delegationID: "t", orderID: "a", persona: .senapati, summary: "Build", status: .stopped, path: "/kept", branch: "b",
+        endedAt: nil)
+
+    @Test func stopOrderActsOnTheOrderOnShowAndOnlyWhileItRuns() async {
+        let court = AskedCourt()
+        let model = CourtViewModel(client: court)
+        #expect(!model.canStopSelectedOrder)
+        model.apply(snapshot(readiness: ready, running: ["a"]))
+        model.selectedOrderID = "b"
+        #expect(!model.canStopSelectedOrder)
+        model.stopSelectedOrder()
+        model.selectedOrderID = "a"
+        #expect(model.canStopSelectedOrder)
+        model.stopSelectedOrder()
+
+        let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+        while await !court.commands.contains(.stopOrder(orderID: "a")), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await court.commands.contains(.stopOrder(orderID: "a")))
+        #expect(await !court.commands.contains(.stopOrder(orderID: "b")))
+
+        model.selectedOrderID = nil
+        #expect(!model.canStopSelectedOrder)
+    }
+
+    @Test func aCommandIsDisabledWheneverItsButtonIs() {
+        let model = CourtViewModel(client: AskedCourt())
+        func enabled() -> [Bool] {
+            [model.canGoToOrderBox, model.canChooseFolder, model.canShowKeptFolders, model.canShowTools]
+        }
+        // Nothing is on show yet.
+        #expect(enabled() == [false, false, false, false])
+        // The setup page has only the button for the tools.
+        model.apply(snapshot(readiness: .notInstalled, kept: [kept]))
+        #expect(enabled() == [false, false, false, true])
+        model.apply(snapshot(readiness: ready))
+        #expect(enabled() == [true, true, false, true])
+        model.apply(snapshot(readiness: ready, running: ["a"], kept: [kept]))
+        #expect(enabled() == [true, false, true, true])
+
+        // A sheet or the folder dialog covers every button.
+        model.apply(snapshot(readiness: ready, kept: [kept]))
+        #expect(enabled() == [true, true, true, true])
+        for sheet in [CourtSheet.tools, .keptFolders] {
+            model.sheet = sheet
+            #expect(enabled() == [false, false, false, false])
+        }
+        model.sheet = nil
+        model.isChoosingFolder = true
+        #expect(enabled() == [false, false, false, false])
+        model.goToOrderBox()
+        #expect(model.orderBoxRequests == 0)
+    }
+
+    @Test func newOrderPutsTheKeyboardInTheOrderBoxAndKeepsTheDraft() async throws {
+        let model = CourtViewModel(client: AskedCourt())
+        model.apply(snapshot(readiness: ready))
+        model.draftOrder = "Half an order"
+        let window = window(OrderBox(model: model), size: CGSize(width: 600, height: 120))
+        defer { window.close() }
+        try await wait { window.firstResponder is NSTextView }
+        window.makeFirstResponder(nil)
+        try await wait { !(window.firstResponder is NSTextView) }
+
+        model.goToOrderBox()
+        try await wait { window.firstResponder is NSTextView }
+        #expect((window.firstResponder as? NSTextView)?.string == "Half an order")
+        #expect(model.draftOrder == "Half an order")
+    }
+
+    @Test(arguments: ["\u{1b}", "\r"])
+    func escapeAndReturnCloseBothSheets(key: String) async throws {
+        let model = CourtViewModel(client: AskedCourt())
+        model.apply(snapshot(readiness: ready, kept: [kept]))
+        var closed = 0
+        let sheets = [
+            AnyView(BackendSettingsView(model: model) { closed += 1 }),
+            AnyView(KeptWorktreeList(state: model.state, remove: { _ in }) { closed += 1 }),
+        ]
+        for (index, sheet) in sheets.enumerated() {
+            let window = window(sheet, size: CGSize(width: 700, height: 700))
+            defer { window.close() }
+            try await Task.sleep(for: .milliseconds(100))
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                    context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+                    keyCode: key == "\r" ? 36 : 53))
+            #expect(window.performKeyEquivalent(with: event))
+            try await wait { closed == index + 1 }
+            #expect(closed == index + 1)
+        }
+    }
+
+    /// A window that is never put on the screen.
+    private func window(_ view: some View, size: CGSize) -> NSWindow {
+        _ = NSApplication.shared
+        let hosting = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        return window
+    }
+
+    private func wait(for condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(condition())
+    }
+}
