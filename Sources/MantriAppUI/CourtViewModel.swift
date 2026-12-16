@@ -15,6 +15,8 @@ public final class CourtViewModel {
     /// The folder dialog is open. The working-folder bar, the empty order
     /// pane and the menu can open it.
     var isChoosingFolder = false
+    /// The order on show is asking whether to delete it.
+    var isConfirmingDelete = false
     /// Goes up each time the keyboard is asked to go to the order box.
     private(set) var orderBoxRequests = 0
 
@@ -140,7 +142,7 @@ public final class CourtViewModel {
 
     /// The court is on show with nothing over it, so its buttons can be used.
     private var isCourtInReach: Bool { state.readiness.isReady && isWindowInReach }
-    private var isWindowInReach: Bool { state.isLoaded && sheet == nil && !isChoosingFolder }
+    private var isWindowInReach: Bool { state.isLoaded && sheet == nil && !isChoosingFolder && !isConfirmingDelete }
 
     // Each command can be used exactly when its button can.
     var canGoToOrderBox: Bool { isCourtInReach }

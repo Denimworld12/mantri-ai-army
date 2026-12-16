@@ -71,7 +71,7 @@ private actor AskedCourt: CourtClient {
         model.apply(snapshot(readiness: ready, running: ["a"], kept: [kept]))
         #expect(enabled() == [true, false, true, true])
 
-        // A sheet or the folder dialog covers every button.
+        // A sheet, the folder dialog or the delete confirmation covers every button.
         model.apply(snapshot(readiness: ready, kept: [kept]))
         #expect(enabled() == [true, true, true, true])
         for sheet in [CourtSheet.tools, .keptFolders] {
@@ -83,6 +83,12 @@ private actor AskedCourt: CourtClient {
         #expect(enabled() == [false, false, false, false])
         model.goToOrderBox()
         #expect(model.orderBoxRequests == 0)
+        model.isChoosingFolder = false
+        #expect(enabled() == [true, true, true, true])
+        model.isConfirmingDelete = true
+        #expect(enabled() == [false, false, false, false])
+        model.isConfirmingDelete = false
+        #expect(enabled() == [true, true, true, true])
     }
 
     @Test func newOrderPutsTheKeyboardInTheOrderBoxAndKeepsTheDraft() async throws {

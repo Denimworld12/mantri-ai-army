@@ -91,7 +91,8 @@ struct OrderDetail: View {
     var chooseFolder: () -> Void = {}
     /// The scroll bar style to lay out for. `nil` follows the Mac's setting.
     var scrollerStyle: NSScroller.Style? = nil
-    @State private var confirmsDelete = false
+    /// The order on show is asking whether to delete it.
+    var confirmsDelete: Binding<Bool> = .constant(false)
 
     var body: some View {
         if let record = state.selectedRecord {
@@ -192,12 +193,12 @@ struct OrderDetail: View {
                 OrderBadge(
                     status: record.order.status, waitingFor: state.isWaiting(record.id) ? state.name(.mantri) : nil)
                 if !state.isRunning(record.id) {
-                    Button("Delete…", role: .destructive) { confirmsDelete = true }
+                    Button("Delete…", role: .destructive) { confirmsDelete.wrappedValue = true }
                         .controlSize(.small)
                         .accessibilityIdentifier("deleteOrder")
                 }
             }
-            .confirmationDialog("Delete this order?", isPresented: $confirmsDelete) {
+            .confirmationDialog("Delete this order?", isPresented: confirmsDelete) {
                 Button("Delete", role: .destructive) { delete(record.id) }
             } message: {
                 let kept = state.keptWorktrees(under: record.id).count

@@ -51,7 +51,8 @@ public struct CourtWindow: View {
                     Divider()
                     OrderDetail(
                         state: model.state, stop: { model.stopOrder($0) }, stopTask: { model.stopTask($0) },
-                        delete: { model.deleteOrder($0) }, chooseFolder: { model.isChoosingFolder = true })
+                        delete: { model.deleteOrder($0) }, chooseFolder: { model.isChoosingFolder = true },
+                        confirmsDelete: $model.isConfirmingDelete)
                 }
                 Divider()
                 OrderBox(model: model)
