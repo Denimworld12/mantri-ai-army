@@ -1092,7 +1092,10 @@ struct CourtFixture {
                 if case .activity(let activity) = event, activity.text == "Write: app.py" { return true }
                 return nil
             }
-            try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+            _ = try await log.first { event -> Bool? in
+                if case .personaChanged(let state) = event, state.persona == .mantri, state.status == .waiting { return true }
+                return nil
+            }
             folder = backend.sessions(of: .senapati)[0].request.folder
             try fixture.write("half", to: "app.py", in: folder)
 
