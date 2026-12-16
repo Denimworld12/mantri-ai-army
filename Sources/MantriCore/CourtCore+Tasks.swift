@@ -139,10 +139,17 @@ extension CourtCore {
             [Court note] You are working in \(folder). It is your own copy of the King's working folder, \(kingsFolder), \
             made for this task. Where the brief names a file in the King's folder, use the same file in your copy. \
             When you hand back, the court moves your changes into the King's folder and removes the copy, so in your \
-            answer name files by their path inside the folder, not by the copy's full path.
+            answer name files by their path inside the folder, not by the copy's full path.\
+            \(repositoriesLeftEmpty[delegation.id].map { " " + Self.emptyRepositoriesNote($0) } ?? "")
 
             \(delegation.brief)
             """
+    }
+
+    /// What SENAPATI is told of the folders that are repositories of their own.
+    private static func emptyRepositoriesNote(_ folders: [String]) -> String {
+        "These folders are git repositories of their own, and their files are not in your copy: \(folders.joined(separator: ", ")). "
+            + "Do not write in them: the court cannot bring that into the King's folder. If the work needs them, say so when you hand back."
     }
 
     private func handleTask(_ event: SessionEvent, id: String, token: UUID) async {
@@ -419,27 +426,48 @@ extension CourtCore {
             let leftOut = workspace.filesLeftOut(of: worktree, git: git)
             return (leftOut, Result { try workspace.land(worktree, message: message, git: git) })
         }
-        var lost = ""
-        if !leftOut.isEmpty {
-            let examples = leftOut.prefix(3).joined(separator: ", ") + (leftOut.count > 3 ? ", and others" : "")
-            lost =
-                " Not brought in, because the folder's ignore rules leave them out: \(examples). "
-                + "They went with the task's copy; if they matter, they must be made again in a place that is not ignored."
-        }
         do {
-            switch try landed.get() {
-            case .unchanged:
-                return "No files were changed." + lost
-            case .landed(let commit):
-                return "The work is recorded as commit \(commit) and is now in the King's working folder." + lost
-            case .kept(let commit, let reason):
-                return
-                    "The work is recorded as commit \(commit) on branch \(worktree.branch), but it could not be brought into "
-                    + "the King's working folder (\(reason)). It is kept in \(worktree.root.path)."
-            }
+            return Self.describe(try landed.get(), of: worktree, leftOut: leftOut)
         } catch {
             return "The work could not be recorded (\(error)). The files are kept in \(worktree.root.path)."
         }
+    }
+
+    /// What became of a task's files, in words. `leftOut` are those the
+    /// King's ignore rules keep out of every commit.
+    private static func describe(_ landing: Landing, of worktree: TaskWorktree, leftOut: [String]) -> String {
+        var ignored = ""
+        if !leftOut.isEmpty {
+            ignored = " Not brought in, because the folder's ignore rules leave them out: \(Workspace.examples(of: leftOut)). "
+        }
+        let gone = "They went with the task's copy; if they matter, they must be made again in a place that is not ignored."
+        switch landing {
+        case .unchanged:
+            return "No files were changed." + (ignored.isEmpty ? "" : ignored + gone)
+        case .landed(let commit, let target):
+            return landedText(commit, target) + (ignored.isEmpty ? "" : ignored + gone)
+        case .kept(let commit, let reason):
+            return
+                "The work is recorded as commit \(commit) on branch \(worktree.branch), but it could not be brought into "
+                + "the King's working folder (\(reason)). It is kept in \(worktree.root.path)."
+        case .leftInCopy(let folders, let rest):
+            let apart =
+                "Files were written in \(Workspace.examples(of: folders)), which git treats as a separate repository, so they "
+                + "could not be recorded or brought in. They are kept only in the task's copy, \(worktree.url.path): "
+                + "copy them from there by hand if they are wanted."
+            switch rest {
+            case .unchanged:
+                return apart + " No other files were changed." + (ignored.isEmpty ? "" : ignored + "They are in the copy too.")
+            case .landed(let commit, let target):
+                return landedText(commit, target) + " But not all of it: " + apart
+                    + (ignored.isEmpty ? "" : ignored + "They are in the copy too.")
+            case .kept, .leftInCopy: return describe(rest, of: worktree, leftOut: leftOut) + " " + apart
+            }
+        }
+    }
+
+    private static func landedText(_ commit: String, _ target: CheckedOut) -> String {
+        "The work is recorded as commit \(commit) and is now in the King's working folder, on \(target.description)."
     }
 
     private func worktree(of delegation: Delegation) -> TaskWorktree? {
@@ -448,7 +476,7 @@ extension CourtCore {
         }
         return TaskWorktree(
             url: URL(fileURLWithPath: folder), root: URL(fileURLWithPath: root), branch: branch,
-            leftUncommittedChangesBehind: false)
+            leftUncommittedChangesBehind: false, startedFrom: startPoints[delegation.id])
     }
 
     /// Writes a task's end to the records. With `tellMantri`, what became of

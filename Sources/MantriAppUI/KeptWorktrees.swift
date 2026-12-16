@@ -14,7 +14,7 @@ struct KeptWorktreeList: View {
             Text("Kept task folders")
                 .font(.headline)
             Text(
-                "The work of a task that was stopped, failed, or clashed with your folder is kept in its own folder and on its own branch. Removing one deletes both."
+                "The work of a task that was stopped, failed, could not be merged into your folder, or wrote inside another repository is kept in its own folder and on its own branch. Removing one deletes both."
             )
             .font(.callout)
             .foregroundStyle(.secondary)

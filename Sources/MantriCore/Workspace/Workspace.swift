@@ -15,6 +15,8 @@ struct Workspace: Sendable, Equatable {
         case insideCourtFolder(path: String, courtFolder: String)
         /// The folder holds the court's own folder.
         case holdsCourtFolder(path: String, courtFolder: String)
+        /// The folder has no commit of its own for a task to start from, and holds these repositories.
+        case holdsRepositories(path: String, repositories: [String])
 
         /// Every refusal is told the same way: what was chosen, then why it cannot be used.
         var description: String {
@@ -31,6 +33,11 @@ struct Workspace: Sendable, Equatable {
                     path,
                     "it holds the court's own records, in \(courtFolder), and the court's work there would take its own "
                         + "records into the folder's history.")
+            case .holdsRepositories(let path, let repositories):
+                Self.refusal(
+                    path,
+                    "it is a folder of git repositories (\(Workspace.examples(of: repositories))), and a task's copy of it "
+                        + "would have them empty. Choose one of them instead.")
             }
         }
 
@@ -76,6 +83,11 @@ struct Workspace: Sendable, Equatable {
         }
     }
 
+    /// The first few of `names`, for a sentence.
+    static func examples(of names: [String]) -> String {
+        names.prefix(3).joined(separator: ", ") + (names.count > 3 ? ", and others" : "")
+    }
+
     /// `path` as `realpath` gives it, or as it is if it does not exist yet.
     private static func canonical(_ path: String) -> String {
         guard let resolved = realpath(path, nil) else { return URL(fileURLWithPath: path).standardizedFileURL.path }
@@ -99,17 +111,56 @@ struct TaskWorktree: Sendable, Equatable {
     /// The King's folder had changes that were not committed when the task
     /// began. The task starts from the last commit and does not see them.
     var leftUncommittedChangesBehind: Bool
+    /// Folders that are git repositories of their own (submodules, or
+    /// repositories inside the King's), as the persona's folder names them.
+    /// Their files are not in the task's copy.
+    var repositoriesLeftEmpty: [String] = []
+    /// What was checked out in the King's folder when the task began. `nil`
+    /// for a task recorded before this was.
+    var startedFrom: CheckedOut?
+}
+
+/// What is checked out in a folder: a branch, or a commit on its own.
+enum CheckedOut: Sendable, Equatable {
+    case branch(String)
+    case commit(String)
+
+    private static let branches = "refs/heads/"
+
+    /// As it is kept in the records: the branch's full name, or the commit's id.
+    var recorded: String {
+        switch self {
+        case .branch(let name): Self.branches + name
+        case .commit(let id): id
+        }
+    }
+
+    init(recorded: String) {
+        self = recorded.hasPrefix(Self.branches) ? .branch(String(recorded.dropFirst(Self.branches.count))) : .commit(recorded)
+    }
+
+    /// For a sentence.
+    var description: String {
+        switch self {
+        case .branch(let name): "branch \(name)"
+        case .commit(let id): "commit \(id.prefix(7)), on no branch"
+        }
+    }
 }
 
 /// What became of a task's work when it was handed back.
 enum Landing: Sendable, Equatable {
     /// The task changed no files.
     case unchanged
-    /// Committed and brought into the King's working folder.
-    case landed(commit: String)
+    /// Committed and brought into the King's working folder, onto `target`.
+    case landed(commit: String, onto: CheckedOut)
     /// Committed, but it could not be brought in. The branch and the
     /// worktree are kept exactly as they are.
     case kept(commit: String, reason: String)
+    /// `rest` is what became of everything else, but the task also wrote in
+    /// `folders`, which are repositories of their own, and a commit cannot
+    /// hold those files. The worktree, the only place they are, is kept.
+    indirect case leftInCopy(folders: [String], rest: Landing)
 }
 
 extension Workspace {
@@ -130,6 +181,11 @@ extension Workspace {
     /// committed to it. Such a folder becomes a repository of its own, and
     /// the one around it is not touched.
     ///
+    /// The first commit would hold a repository inside the folder only as a
+    /// link, so a folder that needs one and holds repositories is refused,
+    /// and left as it is. With a commit to start from it is allowed, and the
+    /// worktree says which folders are empty in it.
+    ///
     /// `stop` can call all of it off at any point, and then nothing of the
     /// task's copy is left. `tell` hears of the first commit, and of the copy
     /// that follows it; see `makeFirstCommit`.
@@ -137,18 +193,20 @@ extension Workspace {
         taskID: String, under folder: URL, git: Git, stop: GitStop? = nil, tell: (FirstCommitNews) -> Void = { _ in }
     ) throws -> TaskWorktree {
         let stoppable = git.stoppable(by: stop)
-        let needsRepository =
-            try !stoppable.isInsideWorkTree(url) || stoppable.succeeds(["check-ignore", "--quiet", "."], in: url)
+        let isRepository = try isRepository(git: stoppable)
+        let hasCommit = isRepository && hasCommit(git: stoppable)
+        if !hasCommit { try refuseRepositoriesInside(isRepository: isRepository, git: stoppable) }
         var uncommitted = false
-        if !needsRepository, stoppable.succeeds(["rev-parse", "--verify", "--quiet", "HEAD"], in: url) {
+        if hasCommit {
             // Without the lock it would take to note what it saw, which it could leave behind if killed.
             uncommitted = !(try stoppable.run(["--no-optional-locks", "status", "--porcelain", "."], in: url)).isEmpty
         } else {
-            try makeFirstCommit(makingRepository: needsRepository, git: git, stop: stop, tell: tell)
+            try makeFirstCommit(makingRepository: !isRepository, git: git, stop: stop, tell: tell)
             try stop?.check()
             tell(.copying)
         }
 
+        let startedFrom = try checkedOut(git: git)
         let prefix = try prefixInRepository(git: stoppable)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let root = folder.appendingPathComponent(taskID)
@@ -163,8 +221,12 @@ extension Workspace {
 
         let workFolder = prefix.isEmpty ? root : root.appendingPathComponent(prefix)
         try FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true)
+        // Only for telling: a task can start without it.
+        let empty = Set(
+            ((try? links(in: workFolder, git: git)) ?? []) + ((try? repositoriesNotRecorded(in: url, git: git)) ?? []))
         return TaskWorktree(
-            url: workFolder, root: root, branch: branch, leftUncommittedChangesBehind: uncommitted)
+            url: workFolder, root: root, branch: branch, leftUncommittedChangesBehind: uncommitted,
+            repositoriesLeftEmpty: empty.sorted(), startedFrom: startedFrom)
     }
 
     /// The working folder's path from the top of its repository, with a slash
@@ -173,31 +235,266 @@ extension Workspace {
         String(try git.output(of: ["rev-parse", "--show-prefix"], in: url).dropLast())
     }
 
+    // MARK: Repositories inside
+
+    /// Refuses a folder no task could work in because it is only a folder of
+    /// repositories: see `prepareWorktree`, which refuses it too. Asked when
+    /// the folder is chosen, so the King hears it before giving an order.
+    func checkIsNotAFolderOfRepositories(git: Git) throws {
+        let isRepository = try isRepository(git: git)
+        if isRepository, hasCommit(git: git) { return }
+        try refuseRepositoriesInside(isRepository: isRepository, git: git)
+    }
+
+    /// Whether the folder's work can be committed to a repository it is already in.
+    private func isRepository(git: Git) throws -> Bool {
+        try git.isInsideWorkTree(url) && !git.succeeds(["check-ignore", "--quiet", "."], in: url)
+    }
+
+    private func hasCommit(git: Git) -> Bool {
+        git.succeeds(["rev-parse", "--verify", "--quiet", "HEAD"], in: url)
+    }
+
+    private func refuseRepositoriesInside(isRepository: Bool, git: Git) throws {
+        let found: [String]
+        if isRepository {
+            found = try links(in: url, git: git) + repositoriesNotRecorded(in: url, git: git)
+        } else {
+            // Git looks through the folder as it would to commit it, but with
+            // its own files kept elsewhere, so the folder stays as it is.
+            let elsewhere = FileManager.default.temporaryDirectory.appendingPathComponent("mantri-look-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: elsewhere) }
+            try git.run(["init"], in: elsewhere)
+            found = try repositoriesNotRecorded(
+                in: url, git: git,
+                as: ["--git-dir=\(elsewhere.appendingPathComponent(".git").path)", "--work-tree=\(url.path)"])
+        }
+        guard found.isEmpty else { throw Problem.holdsRepositories(path: path, repositories: Set(found).sorted()) }
+    }
+
+    /// Repositories that git has on record below `folder`, each as a link to
+    /// one of its commits: submodules, and repositories added like a file.
+    private func links(in folder: URL, git: Git) throws -> [String] {
+        // "<mode> <object> <stage>\t<path>", with the mode 160000 for a link.
+        try git.list(["ls-files", "--stage", "-z"], in: folder)
+            .filter { $0.hasPrefix("160000 ") }
+            .compactMap { $0.split(separator: "\t", maxSplits: 1).last.map(String.init) }
+    }
+
+    /// Repositories below `folder` that git has no record of and no rule to ignore.
+    ///
+    /// Git's own search for files to add is used: it passes over ignored
+    /// folders, does not go into a repository it finds or follow symbolic
+    /// links, and names a repository, alone of all folders, with a slash.
+    private func repositoriesNotRecorded(in folder: URL, git: Git, as options: [String] = []) throws -> [String] {
+        try git.list(options + ["ls-files", "--others", "--exclude-standard", "-z"], in: folder)
+            .filter { $0.hasSuffix("/") }
+            .map { String($0.dropLast()) }
+    }
+
+    /// Folders of a task's copy with files in them that no commit can hold,
+    /// because the folder is a repository of its own: one the King's
+    /// repository links to, or one the task made. Named from the top of the copy.
+    private func repositoriesWrittenIn(_ worktree: TaskWorktree, git: Git) throws -> [String] {
+        let found = try links(in: worktree.root, git: git) + repositoriesNotRecorded(in: worktree.root, git: git)
+        return Set(found).filter { Self.holdsFiles(worktree.root.appendingPathComponent($0)) }.sorted()
+    }
+
+    /// Folders among those the copy ignores that have files in them and are
+    /// repositories in the King's folder. Being ignored, they are in no commit either.
+    ///
+    /// One that is a repository in the copy too was fetched there by a tool
+    /// (a package a build needs, say), and goes with the other ignored files.
+    private func repositoriesIgnored(writtenIn worktree: TaskWorktree, git: Git) throws -> [String] {
+        let top = URL(fileURLWithPath: try git.run(["rev-parse", "--show-toplevel"], in: url))
+        var found: [String] = []
+        var waiting = try git.list(
+            ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], in: worktree.root
+        ).filter { $0.hasSuffix("/") }.map { String($0.dropLast()) }
+        while let path = waiting.popLast() {
+            let (theirs, copy) = (top.appendingPathComponent(path).path, worktree.root.appendingPathComponent(path).path)
+            // What the King's folder does not have holds no repository of the King's.
+            guard access(theirs, F_OK) == 0, access(copy + "/.git", F_OK) != 0 else { continue }
+            if access(theirs + "/.git", F_OK) == 0 {
+                if Self.holdsFiles(worktree.root.appendingPathComponent(path)) { found.append(path) }
+            } else {
+                waiting += Self.subfolders(of: copy).map { path + "/" + $0 }
+            }
+        }
+        return found
+    }
+
+    /// The folders directly in `path`. Links are not followed. Build output
+    /// can be very large, so nothing is asked about each file on its own.
+    private static func subfolders(of path: String) -> [String] {
+        guard let directory = opendir(path) else { return [] }
+        defer { closedir(directory) }
+        var names: [String] = []
+        while let entry = readdir(directory) {
+            guard entry.pointee.d_type == DT_DIR else { continue }
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+            }
+            if name != ".", name != ".." { names.append(name) }
+        }
+        return names
+    }
+
+    /// Whether there is anything but folders in `folder`. Links are not followed.
+    private static func holdsFiles(_ folder: URL) -> Bool {
+        let fileManager = FileManager.default
+        guard (try? fileManager.attributesOfItem(atPath: folder.path))?[.type] as? FileAttributeType == .typeDirectory else {
+            return false
+        }
+        guard let contents = fileManager.enumerator(atPath: folder.path) else { return true }
+        while contents.nextObject() != nil {
+            if contents.fileAttributes?[.type] as? FileAttributeType != .typeDirectory { return true }
+        }
+        return false
+    }
+
+    // MARK: Handing back
+
     /// Records a finished task's work as one commit and brings it into the
     /// King's working folder.
     ///
     /// The merge is given up, and undone, if it does not go through cleanly:
     /// the King's folder is then exactly as it was and the work stays on its
     /// branch. A worktree whose work was brought in, or that changed
-    /// nothing, is removed along with its branch.
+    /// nothing, is removed along with its branch, unless it holds files that
+    /// could not be committed (`Landing.leftInCopy`).
     func land(_ worktree: TaskWorktree, message: String, git: Git) throws -> Landing {
-        try git.run(["add", "-A"], in: worktree.root)
-        if !(try git.run(["status", "--porcelain"], in: worktree.root)).isEmpty {
+        let apart = try repositoriesWrittenIn(worktree, git: git)
+        let ignored = try repositoriesIgnored(writtenIn: worktree, git: git)
+        // Git passes over files in the folder of a link by itself. One with a
+        // repository in it is left out by name: git would go into it, refuse
+        // it if it has no commit, or record a commit that only this copy has.
+        let leftOut = apart
+            .filter { FileManager.default.fileExists(atPath: worktree.root.appendingPathComponent($0 + "/.git").path) }
+            .map { ":(top,exclude,literal)\($0)" }
+        try git.run(["add", "-A"] + (leftOut.isEmpty ? [] : ["--", "."] + leftOut), in: worktree.root)
+        if !git.succeeds(["diff-index", "--cached", "--quiet", "HEAD", "--"], in: worktree.root) {
             try git.run(identity(git, in: worktree.root) + ["commit", "-m", message], in: worktree.root)
         }
-        guard try git.run(["rev-list", "--count", "HEAD..\(worktree.branch)"], in: url) != "0" else {
-            remove(worktree, git: git)
-            return .unchanged
+        let landing = try bringIn(worktree, git: git)
+        let left = apart + ignored
+        guard left.isEmpty else {
+            return .leftInCopy(folders: left.map { Self.name($0, in: worktree) }, rest: landing)
         }
+        switch landing {
+        case .unchanged, .landed: remove(worktree, git: git)
+        case .kept, .leftInCopy: break
+        }
+        return landing
+    }
+
+    /// What is checked out in the King's folder now.
+    private func checkedOut(git: Git) throws -> CheckedOut {
+        if let branch = try? git.run(["symbolic-ref", "--quiet", "HEAD"], in: url) { return CheckedOut(recorded: branch) }
+        return .commit(try git.run(["rev-parse", "HEAD"], in: url))
+    }
+
+    /// Whether the folder is still where it was when the task began. A
+    /// commit on its own has moved on when other work was added to it, and
+    /// is still the same place.
+    private func isStill(_ start: CheckedOut, now: CheckedOut, git: Git) -> Bool {
+        if case .commit(let first) = start, case .commit(let last) = now {
+            return git.succeeds(["merge-base", "--is-ancestor", first, last], in: url)
+        }
+        return start == now
+    }
+
+    /// Merges what is committed on the task's branch into the King's folder,
+    /// if the folder is still on the branch the task started from. On
+    /// another, the merge would bring that branch's own commits along.
+    private func bringIn(_ worktree: TaskWorktree, git: Git) throws -> Landing {
+        guard try git.run(["rev-list", "--count", "HEAD..\(worktree.branch)"], in: url) != "0" else { return .unchanged }
         let commit = try git.run(["rev-parse", "--short", worktree.branch], in: url)
+        let target = try checkedOut(git: git)
+        let start = worktree.startedFrom
+        // The work belongs where it started, so that is where the King is told to merge it.
+        let merge = "with \((start ?? target).description) checked out, run: git merge \(worktree.branch)"
+        let operation = operationInProgress(git: git)
+        let moved = start.map { !isStill($0, now: target, git: git) } ?? false
+        if operation != nil || moved {
+            // With HEAD elsewhere the branch may be ahead of it with nothing
+            // but the King's own commits.
+            if holdsNothingOfItsOwn(worktree.branch, git: git) { return .unchanged }
+        }
+        // First, since a rebase or a bisect takes the folder off its branch for a while.
+        if let operation {
+            return .kept(
+                commit: commit,
+                reason: "\(operation) is in progress there, and was left exactly as it is; once it is finished, and \(merge)")
+        }
+        if moved, let start {
+            return .kept(
+                commit: commit,
+                reason: "the task started from \(start.description), and \(target.description) is checked out there now; "
+                    + "to bring this work in, \(merge)")
+        }
+        // Git refuses to make a merge commit beside staged changes, whatever
+        // they touch, and puts the folder back together after trying. So it
+        // is not asked to, and what is staged stays exactly as it is.
+        let staged = try git.list(["diff-index", "--cached", "--name-only", "-z", "HEAD", "--"], in: url)
+        if !staged.isEmpty, needsMergeCommit(worktree.branch, git: git) {
+            return .kept(
+                commit: commit,
+                reason: "changes that are not committed are staged there, to \(Self.examples(of: staged)), and git merges "
+                    + "nothing beside staged changes; commit or unstage them, then bring this work in: \(merge)")
+        }
         do {
             try git.run(identity(git, in: url) + ["merge", "--no-edit", worktree.branch], in: url)
         } catch let failure as Git.Failure {
-            _ = try? git.run(["merge", "--abort"], in: url)
+            // Only this merge is undone. One the King began since the check
+            // above made git refuse this one, and is the King's to finish.
+            let tip = try? git.run(["rev-parse", "--verify", "--quiet", worktree.branch], in: url)
+            if let tip, tip == (try? git.run(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], in: url)) {
+                _ = try? git.run(["merge", "--abort"], in: url)
+            }
             return .kept(commit: commit, reason: Self.mergeFailure(from: failure.output))
         }
-        remove(worktree, git: git)
-        return .landed(commit: commit)
+        return .landed(commit: commit, onto: target)
+    }
+
+    /// Whether bringing `branch` in takes a commit of its own, and not only a step forward.
+    private func needsMergeCommit(_ branch: String, git: Git) -> Bool {
+        !git.succeeds(["merge-base", "--is-ancestor", "HEAD", branch], in: url)
+            || (try? git.run(["config", "--type=bool", "--get", "merge.ff"], in: url)) == "false"
+    }
+
+    /// What the King has begun with git in the working folder and not
+    /// finished, if anything. Work merged into the middle of it would be
+    /// mixed up with it or lost with it.
+    ///
+    /// Git keeps these beside `HEAD`, which for a folder that is itself a
+    /// worktree is not in the repository's `.git`.
+    private func operationInProgress(git: Git) -> String? {
+        guard let path = try? git.run(["rev-parse", "--absolute-git-dir"], in: url) else { return nil }
+        func has(_ name: String) -> Bool { FileManager.default.fileExists(atPath: path + "/" + name) }
+        func points(_ name: String) -> Bool { git.succeeds(["rev-parse", "--verify", "--quiet", name], in: url) }
+
+        if points("MERGE_HEAD") { return "a merge" }
+        // Before the cherry-pick: a rebase that stopped on a clash is in the middle of one.
+        if has("rebase-merge") || has("rebase-apply") { return "a rebase" }
+        if points("CHERRY_PICK_HEAD") { return "a cherry-pick" }
+        if points("REVERT_HEAD") { return "a revert" }
+        // Between two commits of a series there is only the list of what is left.
+        if has("sequencer/todo") { return "a cherry-pick or revert of several commits" }
+        if has("BISECT_LOG") { return "a bisect" }
+        return nil
+    }
+
+    /// Whether every commit on `branch` is also on the King's `HEAD` or another branch.
+    private func holdsNothingOfItsOwn(_ branch: String, git: Git) -> Bool {
+        (try? git.run(["rev-list", "--count", branch, "--not", "HEAD", "--exclude=\(branch)", "--branches"], in: url)) == "0"
+    }
+
+    /// `path`, given from the top of the worktree, as the persona's folder sees it.
+    private static func name(_ path: String, in worktree: TaskWorktree) -> String {
+        let below = worktree.url.path.dropFirst(worktree.root.path.count).drop { $0 == "/" }
+        return !below.isEmpty && path.hasPrefix(below + "/") ? String(path.dropFirst(below.count + 1)) : path
     }
 
     /// Why a merge did not go through, in one line, from what git printed.
@@ -227,7 +524,10 @@ extension Workspace {
         let below = worktree.url.path.dropFirst(worktree.root.path.count).drop { $0 == "/" }
         let prefix = below.isEmpty ? "" : below + "/"
         let listing =
-            (try? git.run(["status", "--porcelain", "-z", "--ignored", "--", prefix.isEmpty ? "." : String(below)], in: worktree.root))
+            (try? git.run(
+                // Git is not sent into a repository the persona may have written.
+                ["status", "--porcelain", "-z", "--ignored", "--ignore-submodules=all", "--", prefix.isEmpty ? "." : String(below)],
+                in: worktree.root))
             ?? ""
         return listing.split(separator: "\0")
             .filter { $0.hasPrefix("!! ") }
@@ -238,10 +538,13 @@ extension Workspace {
     }
 
     /// Takes a task's worktree and its branch away. The branch goes only if
-    /// the King's folder already has everything on it, so this never loses work.
+    /// everything on it is on another branch or in the King's folder, so this
+    /// never loses work.
     func remove(_ worktree: TaskWorktree, git: Git) {
         _ = try? git.run(["worktree", "remove", "--force", worktree.root.path], in: url)
-        _ = try? git.run(["branch", "-d", worktree.branch], in: url)
+        if holdsNothingOfItsOwn(worktree.branch, git: git) {
+            _ = try? git.run(["branch", "-D", worktree.branch], in: url)
+        }
     }
 
     /// Takes away a copy no task has worked in, whole or half made, without

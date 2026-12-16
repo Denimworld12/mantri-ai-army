@@ -89,6 +89,14 @@ struct Git: Sendable {
         failure.output.contains(".lock': File exists")
     }
 
+    /// Runs a `git` command that lists things with `-z`, and returns what it listed.
+    ///
+    /// Git's warnings (a folder it may not read, say) are left out, so that
+    /// they are never taken for a part of a name.
+    func list(_ arguments: [String], in folder: URL) throws -> [String] {
+        try output(of: arguments, in: folder).split(separator: "\0").map(String.init)
+    }
+
     private func runOnce(_ arguments: [String], in folder: URL) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")

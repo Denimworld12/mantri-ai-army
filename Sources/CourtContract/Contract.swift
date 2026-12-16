@@ -477,9 +477,10 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     }
 }
 
-/// The folder and branch of a task whose work was not brought into the
-/// King's folder: it was stopped, it failed, or its work clashed. They stay
-/// until the King removes them.
+/// The folder and branch of a task whose work, or some of it, was not
+/// brought into the King's folder: it was stopped, it failed, its work
+/// clashed, or it wrote in a folder that is a repository of its own. They
+/// stay until the King removes them.
 public struct KeptWorktree: Codable, Sendable, Hashable, Identifiable {
     /// The task the folder was made for.
     public var delegationID: String

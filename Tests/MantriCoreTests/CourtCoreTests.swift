@@ -600,6 +600,70 @@ struct CourtFixture {
         #expect(try git.run(["status", "--porcelain"], in: workspace) == "?? draft.txt")
     }
 
+    @Test func workWrittenInARepositoryInsideIsKeptShownAndReported() async throws {
+        let git = Git()
+        let king = ["-c", "user.name=King", "-c", "user.email=king@example.com"]
+        let inside = workspace.appendingPathComponent("alpha")
+        for folder in [inside, workspace] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try fixture.write("x", to: "a.txt", in: folder)
+            try git.run(["init"], in: folder)
+            try git.run(["add", "-A"], in: folder)
+            try git.run(king + ["commit", "-m", "First"], in: folder)
+        }
+
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Change alpha"), saying: "My King, at work."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        backend.script(.mantri, fixture.turn(saying: "My King, some of it is kept aside."))
+        await core.send(.issueOrder(text: "Change alpha"))
+
+        let task = try await log.delegation(.running, persona: .senapati)
+        let folder = URL(fileURLWithPath: try #require(task.folder))
+        // SENAPATI, MANTRI and the King are all told before any work is done.
+        // The task is on record a moment before its session starts.
+        try await TestSupport.eventually { !backend.sessions(of: .senapati).isEmpty }
+        let senapati = try #require(backend.sessions(of: .senapati).first)
+        #expect(senapati.request.message.contains("their files are not in your copy: alpha."))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).first?.answer(to: "c1") != nil }
+        let answer = try #require(backend.sessions(of: .mantri).first?.answer(to: "c1"))
+        #expect(answer.text.contains("Tell the King: The working folder holds git repositories of their own (alpha)."))
+        #expect(await log.activity.contains { $0.text.hasPrefix("The working folder holds git repositories of their own (alpha).") })
+
+        try fixture.write("the task's", to: "alpha/new.txt", in: folder)
+        try fixture.write("the task's", to: "b.txt", in: folder)
+        senapati.push(fixture.reports("Changed alpha."))
+
+        _ = try await log.order(.reported)
+        let snapshot = try await log.snapshot(from: core)
+        let outcome = try #require(snapshot.orders.first?.delegations.first?.outcome)
+        #expect(outcome.contains("is now in the King's working folder, on branch "))
+        #expect(outcome.contains(". But not all of it: Files were written in alpha,"))
+        #expect(outcome.contains(folder.path))
+        #expect(backend.sessions(of: .mantri).last?.request.message.contains(outcome) == true)
+        #expect(snapshot.keptWorktrees.map(\.delegationID) == [task.id])
+        #expect(fixture.read("b.txt", in: workspace) == "the task's")
+        #expect(fixture.read("alpha/new.txt", in: folder) == "the task's")
+    }
+
+    @Test func aFolderOfRepositoriesIsRefusedWhenItIsChosen() async throws {
+        let inside = workspace.appendingPathComponent("alpha")
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        try Git().run(["init"], in: inside)
+
+        let (core, log) = try await fixture.readyCore()
+
+        try await TestSupport.eventually { await !log.folderRefusals.isEmpty }
+        let refusal = try #require(await log.folderRefusals.first)
+        #expect(refusal.hasPrefix("Cannot use \(workspace.path) as the working folder: it is a folder of git repositories (alpha)"))
+        #expect(refusal.hasSuffix("Choose one of them instead."))
+        #expect(try await log.snapshot(from: core).workspacePath == nil)
+        #expect(!FileManager.default.fileExists(atPath: workspace.appendingPathComponent(".git").path))
+        // The repository inside is taken.
+        await core.send(.chooseWorkspace(path: inside.path))
+        #expect(try await log.snapshot(from: core).workspacePath == inside.path)
+    }
+
     // MARK: Orders in turn
 
     @Test func ordersAreHeardOneTurnAtATimeOldestFirst() async throws {
@@ -1182,6 +1246,42 @@ struct CourtFixture {
         #expect(fixture.read("app.py", in: fixture.workspace) == "half")
         #expect(backend.sessions(of: .mantri).last?.request.message.contains("Built app.py after the pause.") == true)
         #expect(fixture.notifier.posted == [.init(title: "Report from MANTRI", body: "My King, app.py is built.")])
+    }
+
+    @Test func theBranchATaskStartedFromIsRememberedAcrossARelaunch() async throws {
+        let (git, workspace) = (Git(), fixture.workspace)
+        try fixture.write("x", to: "a.txt", in: workspace)
+        try git.run(["init"], in: workspace)
+        try git.run(["add", "-A"], in: workspace)
+        try git.run(["-c", "user.name=King", "-c", "user.email=king@example.com", "commit", "-m", "First"], in: workspace)
+        let started = try git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: workspace)
+        var folder = URL(fileURLWithPath: "/")
+        do {
+            let (core, log) = try await fixture.readyCore()
+            backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "My King, building."))
+            backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+            await core.send(.issueOrder(text: "Build it"))
+            folder = URL(fileURLWithPath: try #require(try await log.delegation(.running, persona: .senapati).folder))
+            // Until the court itself has seen the turn end: what a turn cut short was told is told again.
+            try await TestSupport.eventually {
+                try await log.snapshot(from: core).personas.contains { $0.persona == .mantri && $0.status == .waiting }
+            }
+            try fixture.write("built", to: "app.py", in: folder)
+            #expect(await core.shutdown())
+        }
+        // The King switches branch while the app is closed.
+        try git.run(["checkout", "-b", "release"], in: workspace)
+
+        let (core, log) = try await fixture.core()
+        backend.script(.senapati, fixture.work(.senapati, session: "s-1", reporting: "Built app.py."))
+        backend.script(.mantri, fixture.turn(saying: "My King, it is kept aside."))
+        await core.send(.checkBackends)
+
+        _ = try await log.order(.reported)
+        let outcome = try #require(try await log.snapshot(from: core).orders.first?.delegations.first?.outcome)
+        #expect(outcome.contains("the task started from branch \(started), and branch release is checked out there now"))
+        #expect(fixture.read("app.py", in: workspace) == nil)
+        #expect(fixture.read("app.py", in: folder) == "built")
     }
 
     @Test func aResultMantriHadNotHeardWhenTheAppQuitIsToldAfterReopening() async throws {
