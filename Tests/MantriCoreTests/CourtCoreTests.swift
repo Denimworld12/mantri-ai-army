@@ -247,15 +247,17 @@ struct CourtFixture {
 
         await core.send(.issueOrder(text: "Build both halves"))
         try await TestSupport.eventually { backend.sessions(of: .senapati).count == 2 }
-        let (server, client) = (backend.sessions(of: .senapati)[0], backend.sessions(of: .senapati)[1])
         try await TestSupport.eventually { await log.tasksGivenOut.count == 2 }
+        // Each task starts when its own folder is ready, so either may start first:
+        // tell them apart by what they were given, not by order.
         let tasks = await log.tasksGivenOut
-        #expect(tasks.map(\.summary) == ["Build the server", "Build the client"])
+        let serverTask = try #require(tasks.first { $0.summary == "Build the server" })
+        let clientTask = try #require(tasks.first { $0.summary == "Build the client" })
+        let server = try #require(backend.sessions(of: .senapati).first { $0.request.folder.path == serverTask.folder })
+        let client = try #require(backend.sessions(of: .senapati).first { $0.request.folder.path == clientTask.folder })
 
         // Two sessions alive together, confined to different folders.
         #expect(!server.hasEnded && !client.hasEnded)
-        #expect(server.request.folder.path == tasks[0].folder)
-        #expect(client.request.folder.path == tasks[1].folder)
         #expect(server.request.folder != client.request.folder)
         try fixture.write("server", to: "server.js", in: server.request.folder)
         try fixture.write("client", to: "client.js", in: client.request.folder)
