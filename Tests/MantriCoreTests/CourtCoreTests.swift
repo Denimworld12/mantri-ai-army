@@ -760,6 +760,13 @@ struct CourtFixture {
         await core.send(.stopOrder(orderID: order.id))
         await core.send(.stopOrder(orderID: "nothing"))
         #expect(await log.activity.filter { $0.text == "Stopping the order." }.count == 1)
+        // Each task's own line says which task it was that stopped.
+        let stopLines = await log.activity.filter { $0.text.hasPrefix("Stopped before finishing") }
+        let tasks = await log.tasksGivenOut
+        #expect(stopLines.count == 2)
+        for task in tasks {
+            #expect(stopLines.contains { $0.delegationID == task.id && $0.persona == task.persona && $0.text.hasSuffix(": \(task.summary)") })
+        }
 
         // The court is free for the next order.
         backend.script(.mantri, fixture.turn(saying: "My King, yes."))

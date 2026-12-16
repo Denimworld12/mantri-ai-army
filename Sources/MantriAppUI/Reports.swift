@@ -1,3 +1,4 @@
+import AppKit
 import CourtContract
 import SwiftUI
 
@@ -88,12 +89,14 @@ struct OrderDetail: View {
     var delete: (String) -> Void = { _ in }
     /// Opens the folder dialog, for when no working folder is chosen yet.
     var chooseFolder: () -> Void = {}
+    /// The scroll bar style to lay out for. `nil` follows the Mac's setting.
+    var scrollerStyle: NSScroller.Style? = nil
     @State private var confirmsDelete = false
 
     var body: some View {
         if let record = state.selectedRecord {
             ScrollViewReader { proxy in
-                ScrollView {
+                SteadyScrollView(style: scrollerStyle) {
                     VStack(alignment: .leading, spacing: 18) {
                         header(record)
                             .id("start")
@@ -127,9 +130,12 @@ struct OrderDetail: View {
                             section("Activity") {
                                 ProgressView().controlSize(.small)
                             }
-                        } else if !record.activity.isEmpty {
-                            section("Activity") {
-                                ActivityLog(activity: record.activity, state: state)
+                        } else {
+                            let activity = record.shownActivity
+                            if !activity.isEmpty {
+                                section("Activity") {
+                                    ActivityLog(activity: activity, state: state)
+                                }
                             }
                         }
                         Color.clear.frame(height: 1).id("end")
@@ -219,6 +225,57 @@ struct OrderDetail: View {
                 .font(.headline)
             content()
         }
+    }
+}
+
+/// A vertical scroll view whose content keeps one width whether or not it
+/// overflows. Scroll bars that are always visible take their room from the
+/// content only once there is something to scroll, so that room is set aside
+/// from the start. Overlay scroll bars take none.
+struct SteadyScrollView<Content: View>: View {
+    /// The scroll bar style to lay out for. `nil` follows the Mac's setting.
+    var style: NSScroller.Style? = nil
+    @ViewBuilder var content: Content
+    /// Changes when a mouse is plugged in, say, or in System Settings.
+    @State private var preferredStyle = NSScroller.preferredScrollerStyle
+
+    private var gutter: CGFloat {
+        (style ?? preferredStyle) == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+    }
+
+    var body: some View {
+        GeometryReader { pane in
+            ScrollView {
+                content
+                    .frame(width: max(0, pane.size.width - gutter), alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+            preferredStyle = NSScroller.preferredScrollerStyle
+        }
+    }
+}
+
+extension OrderRecord {
+    /// The activity as the order's pane lists it: all of it but the lines the
+    /// pane already shows above the list. Those are MANTRI's last words when
+    /// they are the report itself, and the note that closes a stopped order
+    /// with the reason shown under its heading. The records keep every line.
+    var shownActivity: [Activity] {
+        var shown = activity
+        if let report, let last = shown.lastIndex(where: { $0.persona == .mantri && $0.kind == .said }),
+            shown[last].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                == report.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        {
+            shown.remove(at: last)
+        }
+        if order.status == .stopped, let reason = order.failure,
+            let last = shown.lastIndex(where: { $0.persona == .mantri && $0.kind == .note && $0.text == reason })
+        {
+            shown.remove(at: last)
+        }
+        return shown
     }
 }
 
