@@ -46,7 +46,7 @@ One window. You type an order to MANTRI. MANTRI answers, or gives the work to th
 - **A durable inbox.** A finished task's result waits in the records until MANTRI has heard it. If you quit while a task is at work, nothing is left running; on the next launch the task is taken up again in the same conversation, and its result still reaches MANTRI and you.
 - **A git worktree per task.** SENAPATI works in a worktree the app makes, on a branch named `mantri/task-<id>`. When the task is handed back, the app commits the work and merges it into your working folder. If your folder is not a git repository yet, the app makes it one, with a first commit of what was there.
 
-Every order, task, line of activity and report is saved to SQLite as it happens and is there after a relaunch. A command a persona ran is kept in full, up to 20,000 characters; a longer one is cut there and says so. The window closes a long line of activity to two lines, with **Show all** to open it. The conversation with MANTRI continues across relaunches, one conversation per working folder.
+Every order, task, line of activity and report is saved to SQLite as it happens and is there after a relaunch. A command a persona ran is kept in full, up to 20,000 characters; a longer one is cut there and says so. The window closes a long command to two lines, with **Show all** to open it. The conversation with MANTRI continues across relaunches, one conversation per working folder.
 
 ### Known limits in M2
 
