@@ -575,13 +575,15 @@ import Testing
     private func stopPreparing(with slow: Git, at reached: URL) async throws {
         let stop = GitStop()
         let (workspace, worktrees) = (workspace, worktrees)
-        let making = Task.detached {
+        // As the court runs it: it blocks its thread until it is stopped, and
+        // the tests share too few of Swift concurrency's to hold one that long.
+        async let making = GitLane().run {
             Result { try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: slow, stop: stop) }
         }
         try await TestSupport.eventually { FileManager.default.fileExists(atPath: reached.path) }
         let asked = Date()
         stop.request()
-        let made = await making.value
+        let made = await making
         #expect(throws: GitStop.Stopped.self) { try made.get() }
         // It would have ended by itself only after twenty seconds.
         #expect(Date().timeIntervalSince(asked) < 10)
