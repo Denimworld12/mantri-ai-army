@@ -427,6 +427,7 @@ import Testing
             return
         }
         #expect(reason.contains("a \(operation.rawValue) is in progress"))
+        #expect(reason.hasSuffix("then run: git cherry-pick \(commit)"))
         #expect(try state(of: folder) == before)
         #expect(read("app.txt", in: folder) == "settled by hand")
         #expect(!exists(folder.appendingPathComponent("other.txt")))
@@ -789,12 +790,12 @@ import Testing
         try git.run(["checkout", "release"], in: folder)
         let before = try git.run(["rev-parse", "HEAD"], in: folder)
 
-        guard case .kept(_, let reason) = try workspace.land(worktree, message: "X", git: git) else {
+        guard case .kept(let commit, let reason) = try workspace.land(worktree, message: "X", git: git) else {
             Issue.record("expected the work to be kept")
             return
         }
         #expect(reason.contains("started from branch \(started), and branch release is checked out there now"))
-        #expect(reason.contains("git merge mantri/task-t1"))
+        #expect(reason.hasSuffix("check out branch \(started), then run: git cherry-pick \(commit)"))
         #expect(try git.run(["rev-parse", "HEAD"], in: folder) == before)
         #expect(!exists(folder.appendingPathComponent("new.txt")))
         #expect(read("x.txt", in: worktree.url) == "x")
@@ -803,7 +804,7 @@ import Testing
         #expect(try git.run(["branch", "--list", idle.branch], in: folder).isEmpty)
         // Back on the first branch, what the reason says to do works.
         try git.run(["checkout", started], in: folder)
-        try king("merge", "--no-edit", worktree.branch, in: folder)
+        try king("cherry-pick", commit, in: folder)
         #expect(read("x.txt", in: folder) == "x")
     }
 
@@ -815,15 +816,16 @@ import Testing
         try git.run(["checkout", "--detach"], in: folder)
         let start = try git.run(["rev-parse", "HEAD"], in: folder)
         let trees = try ["t1", "t2", "t3"].map { try workspace.prepareWorktree(taskID: $0, under: worktrees, git: git) }
-        #expect(trees[0].startedFrom == .commit(start))
+        #expect(trees[0].startedFrom == CheckedOut(commit: start, ref: nil))
         for tree in trees { try write("x", to: "\(tree.branch.suffix(2)).txt", in: tree.url) }
 
         // The first moves the commit the folder is on; the second still belongs there.
         for tree in trees.prefix(2) {
-            guard case .landed(_, onto: .commit) = try workspace.land(tree, message: "X", git: git) else {
+            guard case .landed(_, let target) = try workspace.land(tree, message: "X", git: git) else {
                 Issue.record("expected the work to land")
                 return
             }
+            #expect(target.branch == nil)
         }
         try git.run(["checkout", "release"], in: folder)
         guard case .kept(_, let reason) = try workspace.land(trees[2], message: "X", git: git) else {
@@ -878,10 +880,10 @@ import Testing
             return
         }
         #expect(try workspace.land(idle, message: "Nothing", git: git) == .unchanged)
+        #expect(try git.run(["branch", "--list", idle.branch], in: folder).isEmpty)
 
         #expect(reason.contains("started in the middle of a \(detour.rawValue) of branch \(mine)"))
-        #expect(reason.contains("branch \(mine) is checked out"))
-        #expect(reason.hasSuffix("run: git cherry-pick \(commit)"))
+        #expect(reason.hasSuffix("check out branch \(mine), then run: git cherry-pick \(commit)"))
         #expect(!reason.contains("git merge"))
         #expect(reason.contains("is in progress there") == !finished)
         #expect(try git.run(["status"], in: folder) == before.0)
@@ -917,7 +919,94 @@ import Testing
             return
         }
         #expect(reason.contains("started in the middle of a \(detour.rawValue);"))
-        #expect(reason.hasSuffix("once that \(detour.rawValue) is over, run: git cherry-pick \(commit)"))
+        #expect(reason.hasSuffix("finish what is in progress, then run: git cherry-pick \(commit)"))
+    }
+
+    /// How the King can rewrite the branch a task started from.
+    enum Rewrite: CaseIterable, Sendable {
+        case rebase, rebaseStillPaused, amend
+    }
+
+    @Test(arguments: Rewrite.allCases)
+    func workFromABranchRewrittenSinceIsKeptAsideAndNothingDroppedComesBack(rewrite: Rewrite) throws {
+        try git.run(["init"], in: folder)
+        for name in ["one", "dropped", "three"] {
+            try write(name, to: "\(name).txt", in: folder)
+            try commitAll(name)
+        }
+        let mine = try git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: folder)
+        if rewrite == .amend { try git.run(["reset", "--hard", "HEAD~1"], in: folder) }
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        let idle = try workspace.prepareWorktree(taskID: "t2", under: worktrees, git: git)
+        try write("x", to: "x.txt", in: worktree.url)
+        switch rewrite {
+        case .rebase: try king("-c", "sequence.editor=sed -i.bak 1d", "rebase", "-i", "HEAD~2", in: folder)
+        case .rebaseStillPaused:
+            try king("-c", "sequence.editor=sed -i.bak '1d;s/^pick/edit/'", "rebase", "-i", "HEAD~2", in: folder)
+        case .amend:
+            try git.run(["rm", "dropped.txt"], in: folder)
+            try write("better", to: "better.txt", in: folder)
+            try git.run(["add", "better.txt"], in: folder)
+            try king("commit", "--amend", "-m", "Better", in: folder)
+        }
+        let before = try (git.run(["status"], in: folder), git.run(["rev-parse", "HEAD"], in: folder))
+
+        guard case .kept(let commit, let reason) = try workspace.land(worktree, message: "X", git: git) else {
+            Issue.record("expected the work to be kept")
+            return
+        }
+        #expect(try workspace.land(idle, message: "Nothing", git: git) == .unchanged)
+
+        #expect(reason.contains(rewrite == .rebaseStillPaused ? "a rebase is in progress there" : "no longer holds commit"))
+        #expect(reason.hasSuffix("check out branch \(mine), then run: git cherry-pick \(commit)"))
+        #expect(!reason.contains("git merge"))
+        #expect(try git.run(["status"], in: folder) == before.0)
+        #expect(try git.run(["rev-parse", "HEAD"], in: folder) == before.1)
+        #expect(read("x.txt", in: worktree.url) == "x")
+        #expect(!exists(idle.root))
+        #expect(try git.run(["branch", "--list", idle.branch], in: folder).isEmpty)
+        // What the reason says to do adds the task's change and nothing else.
+        if rewrite == .rebaseStillPaused { try king("rebase", "--continue", in: folder) }
+        #expect(try git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: folder) == mine)
+        let tip = try git.run(["rev-parse", "HEAD"], in: folder)
+        try king("cherry-pick", commit, in: folder)
+        #expect(try git.run(["rev-parse", "HEAD~1"], in: folder) == tip)
+        #expect(try git.run(["diff", "--name-only", tip, "HEAD"], in: folder) == "x.txt")
+        #expect(!exists(folder.appendingPathComponent("dropped.txt")))
+    }
+
+    @Test func workStillLandsByItselfWhenTheKingOnlyAddedCommits() throws {
+        try git.run(["init"], in: folder)
+        try write("a", to: "a.txt", in: folder)
+        try commitAll("First")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("x", to: "x.txt", in: worktree.url)
+        try write("b", to: "b.txt", in: folder)
+        try commitAll("Second")
+
+        guard case .landed = try workspace.land(worktree, message: "X", git: git) else {
+            Issue.record("expected the work to land")
+            return
+        }
+        #expect(read("x.txt", in: folder) == "x")
+        #expect(read("b.txt", in: folder) == "b")
+        #expect(try git.run(["branch", "--list", worktree.branch], in: folder).isEmpty)
+    }
+
+    @Test func aTaskThatChangedNothingLeavesNothingWhenItStartedFromACommitOnNoBranch() throws {
+        try git.run(["init"], in: folder)
+        try write("a", to: "a.txt", in: folder)
+        try commitAll("First")
+        let mine = try git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: folder)
+        try git.run(["checkout", "--detach"], in: folder)
+        try write("b", to: "b.txt", in: folder)
+        try commitAll("The King's, on no branch")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try git.run(["checkout", mine], in: folder)
+
+        #expect(try workspace.land(worktree, message: "Nothing", git: git) == .unchanged)
+        #expect(!exists(worktree.root))
+        #expect(try git.run(["branch", "--list", worktree.branch], in: folder).isEmpty)
     }
 
     @Test func aTaskWithNoBranchOnRecordIsBroughtInAsBefore() throws {
@@ -929,10 +1018,11 @@ import Testing
         try write("x", to: "x.txt", in: worktree.url)
         try git.run(["checkout", "-b", "other"], in: folder)
 
-        guard case .landed(_, onto: .branch("other")) = try workspace.land(worktree, message: "X", git: git) else {
+        guard case .landed(_, let target) = try workspace.land(worktree, message: "X", git: git) else {
             Issue.record("expected the work to land")
             return
         }
+        #expect(target.branch == "other")
     }
 
     // MARK: Changes the King has staged

@@ -75,10 +75,10 @@ import Testing
         let task = Delegation(
             id: "t1", orderID: "o", persona: .senapati, summary: "s", brief: "b", status: .running,
             folder: "/trees/t1/app", branch: "mantri/task-t1", startedAt: date(2))
-        try store.save(task, worktreeRoot: "/trees/t1", startedFrom: "refs/heads/main")
+        try store.save(task, worktreeRoot: "/trees/t1", startedFrom: "1234abc refs/heads/main")
         #expect(
             try store.tasksOfRunningOrders() == [
-                .init(delegation: task, sessionID: nil, worktreeRoot: "/trees/t1", startedFrom: "refs/heads/main")
+                .init(delegation: task, sessionID: nil, worktreeRoot: "/trees/t1", startedFrom: "1234abc refs/heads/main")
             ])
 
         try store.saveSessionID("session-9", forDelegation: "t1")
@@ -92,7 +92,7 @@ import Testing
 
         let reopened = try CourtStore(url: databaseURL)
         #expect(try reopened.tasksOfRunningOrders() == [
-            .init(delegation: finished, sessionID: "session-9", worktreeRoot: "/trees/t1", startedFrom: "refs/heads/main")
+            .init(delegation: finished, sessionID: "session-9", worktreeRoot: "/trees/t1", startedFrom: "1234abc refs/heads/main")
         ])
         #expect(try reopened.loadRecords().first?.delegations == [finished])
         #expect(try reopened.delegationExists("t1"))

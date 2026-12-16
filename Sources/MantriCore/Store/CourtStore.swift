@@ -212,8 +212,8 @@ final class CourtStore {
         }
     }
 
-    /// Version 5: the branch, or the commit on no branch, that a task started
-    /// from. Not known for a task from before.
+    /// Version 5: what was checked out, as `CheckedOut.recorded`, when a task
+    /// started. Not known for a task from before.
     private func addStartPoints() throws {
         try database.transaction {
             try database.execute("ALTER TABLE delegations ADD COLUMN started_from TEXT")

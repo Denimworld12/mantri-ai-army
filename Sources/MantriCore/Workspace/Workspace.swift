@@ -120,47 +120,42 @@ struct TaskWorktree: Sendable, Equatable {
     var startedFrom: CheckedOut?
 }
 
-/// What is checked out in a folder: a branch, or a commit on its own.
-enum CheckedOut: Sendable, Equatable {
-    case branch(String)
-    case commit(String)
-    /// A commit in the middle of an operation (`rebase` or `bisect`) that
-    /// takes the folder off its branch for a while. `branch` is the one it
-    /// began on, if it began on one.
-    case midway(operation: String, commit: String, branch: String?)
+/// What is checked out in a folder.
+struct CheckedOut: Sendable, Equatable {
+    var commit: String
+    /// The branch checked out or, in the middle of `operation`, the one it
+    /// began on. `nil` when there is none.
+    var branch: String?
+    /// `rebase` or `bisect`, in the middle of one: they take the folder off
+    /// its branch for a while.
+    var operation: String?
 
     private static let branches = "refs/heads/"
 
-    /// As it is kept in the records: the branch's full name, or the commit's
-    /// id, or the operation, the commit's id and any branch's full name with
-    /// spaces between, which none of them can hold.
+    /// `ref` is a branch by its full name. Anything else is no branch.
+    init(commit: String, ref: String?, operation: String? = nil) {
+        self.commit = commit
+        branch = ref.flatMap { $0.hasPrefix(Self.branches) ? String($0.dropFirst(Self.branches.count)) : nil }
+        self.operation = operation
+    }
+
+    /// As it is kept in the records: the commit's id, then the branch's full
+    /// name and the operation, if any, with spaces between.
     var recorded: String {
-        switch self {
-        case .branch(let name): Self.branches + name
-        case .commit(let id): id
-        case .midway(let operation, let commit, let branch):
-            ([operation, commit] + (branch.map { [Self.branches + $0] } ?? [])).joined(separator: " ")
-        }
+        ([commit] + [branch.map { Self.branches + $0 }, operation].compactMap { $0 }).joined(separator: " ")
     }
 
     init(recorded: String) {
         let parts = recorded.split(separator: " ").map(String.init)
-        if parts.count > 1 {
-            self = .midway(
-                operation: parts[0], commit: parts[1],
-                branch: parts.count > 2 ? String(parts[2].dropFirst(Self.branches.count)) : nil)
-            return
-        }
-        self = recorded.hasPrefix(Self.branches) ? .branch(String(recorded.dropFirst(Self.branches.count))) : .commit(recorded)
+        self.init(
+            commit: parts.first ?? "", ref: parts.dropFirst().first { $0.hasPrefix(Self.branches) },
+            operation: parts.dropFirst().first { !$0.hasPrefix(Self.branches) })
     }
 
     /// For a sentence.
     var description: String {
-        switch self {
-        case .branch(let name): "branch \(name)"
-        case .commit(let id): "commit \(id.prefix(7)), on no branch"
-        case .midway(let operation, _, let branch): "the middle of a \(operation)" + (branch.map { " of branch \($0)" } ?? "")
-        }
+        if let operation { return "the middle of a \(operation)" + (branch.map { " of branch \($0)" } ?? "") }
+        return branch.map { "branch \($0)" } ?? "commit \(commit.prefix(7)), on no branch"
     }
 }
 
@@ -222,13 +217,13 @@ extension Workspace {
             tell(.copying)
         }
 
-        let startedFrom = try startingPoint(git: git)
+       let startedFrom = try checkedOut(git: git)
         let prefix = try prefixInRepository(git: stoppable)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let root = folder.appendingPathComponent(taskID)
         let branch = Self.branch(forTask: taskID)
         do {
-            try stoppable.run(["worktree", "add", "-b", branch, root.path, "HEAD"], in: url)
+            try stoppable.run(["worktree", "add", "-b", branch, root.path, startedFrom.commit], in: url)
             try stop?.check()
         } catch let stopped as GitStop.Stopped {
             abandon(root, branch: branch, git: git)
@@ -437,82 +432,55 @@ extension Workspace {
 
     /// What is checked out in the King's folder now.
     private func checkedOut(git: Git) throws -> CheckedOut {
-        if let branch = try? git.run(["symbolic-ref", "--quiet", "HEAD"], in: url) { return CheckedOut(recorded: branch) }
-        return .commit(try git.run(["rev-parse", "HEAD"], in: url))
-    }
-
-    /// What a task that begins now starts from.
-    private func startingPoint(git: Git) throws -> CheckedOut {
-        let now = try checkedOut(git: git)
-        guard let folder = gitFolder(git: git) else { return now }
-        func state(_ name: String) -> String? {
-            (try? String(contentsOfFile: folder + "/" + name, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
         let commit = try git.run(["rev-parse", "HEAD"], in: url)
-        if let name = state("rebase-merge/head-name") ?? state("rebase-apply/head-name") {
-            let branches = "refs/heads/"
-            return .midway(
-                operation: "rebase", commit: commit,
-                branch: name.hasPrefix(branches) ? String(name.dropFirst(branches.count)) : nil)
-        }
-        if state("BISECT_LOG") != nil {
-            let branch = state("BISECT_START").flatMap {
-                git.succeeds(["show-ref", "--verify", "--quiet", "refs/heads/\($0)"], in: url) ? $0 : nil
+        if let folder = gitFolder(git: git) {
+            func state(_ name: String) -> String? {
+                (try? String(contentsOfFile: folder + "/" + name, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            return .midway(operation: "bisect", commit: commit, branch: branch)
+            if let name = state("rebase-merge/head-name") ?? state("rebase-apply/head-name") {
+                return CheckedOut(commit: commit, ref: name, operation: "rebase")
+            }
+            if state("BISECT_LOG") != nil {
+                let ref = state("BISECT_START").map { "refs/heads/\($0)" }
+                    .flatMap { git.succeeds(["show-ref", "--verify", "--quiet", $0], in: url) ? $0 : nil }
+                return CheckedOut(commit: commit, ref: ref, operation: "bisect")
+            }
         }
-        return now
+        return CheckedOut(commit: commit, ref: try? git.run(["symbolic-ref", "--quiet", "HEAD"], in: url))
     }
 
-    /// Whether the folder is still where it was when the task began. A
-    /// commit on its own has moved on when other work was added to it, and
-    /// is still the same place.
-    private func isStill(_ start: CheckedOut, now: CheckedOut, git: Git) -> Bool {
-        if case .commit(let first) = start, case .commit(let last) = now {
-            return git.succeeds(["merge-base", "--is-ancestor", first, last], in: url)
-        }
-        return start == now
-    }
-
-    /// Merges what is committed on the task's branch into the King's folder,
-    /// if the folder is still on the branch the task started from. On
-    /// another, the merge would bring that branch's own commits along.
+    /// Merges what is committed on the task's branch into the King's folder.
+    ///
+    /// That is done only when the King is in the middle of nothing, what was
+    /// checked out when the task began still is, and it still holds the
+    /// commit the task began from. In any other case a merge could bring
+    /// along commits that are not the task's, so the work is kept aside.
     private func bringIn(_ worktree: TaskWorktree, git: Git) throws -> Landing {
-        guard try git.run(["rev-list", "--count", "HEAD..\(worktree.branch)"], in: url) != "0" else { return .unchanged }
+        let own = try ownCommits(of: worktree, besidesOtherBranches: worktree.startedFrom == nil, git: git)
+        guard !own.isEmpty else { return .unchanged }
         let commit = try git.run(["rev-parse", "--short", worktree.branch], in: url)
         let target = try checkedOut(git: git)
         let start = worktree.startedFrom
         let operation = operationInProgress(git: git)
-        if let start, case .midway(let name, let first, let branch) = start {
-            let own = try git.run(["rev-list", "--reverse", "--abbrev-commit", "\(first)..\(worktree.branch)"], in: url)
-                .split(whereSeparator: \.isNewline).joined(separator: " ")
-            guard !own.isEmpty else { return .unchanged }
+        var causes: [String] = []
+        if let operation { causes.append("\(operation) is in progress there, and was left exactly as it is") }
+        if let start {
+            if start.operation != nil {
+                causes.append("the task started in \(start.description)")
+            } else if operation == nil, start.branch != target.branch {
+                causes.append("the task started from \(start.description), and \(target.description) is checked out there now")
+            } else if operation == nil, !git.succeeds(["merge-base", "--is-ancestor", start.commit, "HEAD"], in: url) {
+                causes.append("what is checked out there no longer holds commit \(start.commit.prefix(7)), which the task started from")
+            }
+        }
+        if !causes.isEmpty {
+            let steps = [operation.map { _ in "finish what is in progress" }, (start ?? target).branch.map { "check out branch \($0)" }]
+                .compactMap { $0 }
             return .kept(
                 commit: commit,
-                reason: (operation.map { "\($0) is in progress there, and was left exactly as it is; " } ?? "")
-                    + "the task started in \(start.description)"
-                    + "; to bring in only the task's own work, once that \(name) is over"
-                    + (branch.map { " and branch \($0) is checked out" } ?? "") + ", run: git cherry-pick \(own)")
-        }
-        // The work belongs where it started, so that is where the King is told to merge it.
-        let merge = "with \((start ?? target).description) checked out, run: git merge \(worktree.branch)"
-        let moved = start.map { !isStill($0, now: target, git: git) } ?? false
-        if operation != nil || moved {
-            // With HEAD elsewhere the branch may be ahead of it with nothing
-            // but the King's own commits.
-            if holdsNothingOfItsOwn(worktree.branch, git: git) { return .unchanged }
-        }
-        // First, since a rebase or a bisect takes the folder off its branch for a while.
-        if let operation {
-            return .kept(
-                commit: commit,
-                reason: "\(operation) is in progress there, and was left exactly as it is; once it is finished, and \(merge)")
-        }
-        if moved, let start {
-            return .kept(
-                commit: commit,
-                reason: "the task started from \(start.description), and \(target.description) is checked out there now; "
-                    + "to bring this work in, \(merge)")
+                reason: causes.joined(separator: "; ") + "; to bring in only the task's own work, "
+                    + (steps.isEmpty ? "" : steps.joined(separator: ", ") + ", then ")
+                    + "run: git cherry-pick \(own.joined(separator: " "))")
         }
         // Git refuses to make a merge commit beside staged changes, whatever
         // they touch, and puts the folder back together after trying. So it
@@ -522,7 +490,8 @@ extension Workspace {
             return .kept(
                 commit: commit,
                 reason: "changes that are not committed are staged there, to \(Self.examples(of: staged)), and git merges "
-                    + "nothing beside staged changes; commit or unstage them, then bring this work in: \(merge)")
+                    + "nothing beside staged changes; commit or unstage them, then bring this work in: "
+                    + "with \(target.description) checked out, run: git merge \(worktree.branch)")
         }
         do {
             try git.run(identity(git, in: url) + ["merge", "--no-edit", worktree.branch], in: url)
@@ -569,9 +538,16 @@ extension Workspace {
         try? git.run(["rev-parse", "--absolute-git-dir"], in: url)
     }
 
-    /// Whether every commit on `branch` is also on the King's `HEAD` or another branch.
-    private func holdsNothingOfItsOwn(_ branch: String, git: Git) -> Bool {
-        (try? git.run(["rev-list", "--count", branch, "--not", "HEAD", "--exclude=\(branch)", "--branches"], in: url)) == "0"
+    /// The commits on the task's branch that are the task's own, oldest
+    /// first: not the one it was given to start from, nor any in the King's
+    /// folder or, if so asked, on another branch.
+    private func ownCommits(of worktree: TaskWorktree, besidesOtherBranches: Bool, git: Git) throws -> [String] {
+        try git.run(
+            ["rev-list", "--reverse", "--abbrev-commit", worktree.branch, "--not", "HEAD"]
+                + (worktree.startedFrom.map { [$0.commit] } ?? [])
+                + (besidesOtherBranches ? ["--exclude=\(worktree.branch)", "--branches"] : []),
+            in: url
+        ).split(whereSeparator: \.isNewline).map(String.init)
     }
 
     /// `path`, given from the top of the worktree, as the persona's folder sees it.
@@ -621,11 +597,11 @@ extension Workspace {
     }
 
     /// Takes a task's worktree and its branch away. The branch goes only if
-    /// everything on it is on another branch or in the King's folder, so this
-    /// never loses work.
+    /// everything the task put on it is on another branch or in the King's
+    /// folder, so this never loses work.
     func remove(_ worktree: TaskWorktree, git: Git) {
         _ = try? git.run(["worktree", "remove", "--force", worktree.root.path], in: url)
-        if holdsNothingOfItsOwn(worktree.branch, git: git) {
+        if (try? ownCommits(of: worktree, besidesOtherBranches: true, git: git))?.isEmpty == true {
             _ = try? git.run(["branch", "-D", worktree.branch], in: url)
         }
     }
