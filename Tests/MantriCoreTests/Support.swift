@@ -217,6 +217,14 @@ final class FakeNotifier: NotificationPosting, @unchecked Sendable {
 struct TimedOut: Error {}
 
 /// A value set from any thread and read in a test.
+/// An awake clock that stands still until a test moves it.
+final class StillClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seconds: TimeInterval = 0
+    func read() -> TimeInterval { lock.withLock { seconds } }
+    func advance(by delta: TimeInterval) { lock.withLock { seconds += delta } }
+}
+
 final class LockedFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var _value: Bool?
@@ -256,13 +264,14 @@ enum TestSupport {
     static func core(
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
         shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git(),
-        turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard
+        turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
+        awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
             backend: backend, notifier: notifier, stallAfter: stallAfter,
             worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, taskLimits: taskLimits, git: git,
-            shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays)
+            shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays, awake: awake)
     }
 
     /// A core over several backends, with its records and its tasks' folders in `folder`.
