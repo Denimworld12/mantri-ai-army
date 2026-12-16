@@ -151,14 +151,14 @@ struct CodexEventParser {
         for prefix in ["/bin/zsh -lc '", "/bin/bash -lc '", "/bin/sh -lc '", "/bin/zsh -c '", "/bin/bash -c '"]
         where command.hasPrefix(prefix) && command.hasSuffix("'") {
             let inner = command.dropFirst(prefix.count).dropLast()
-            return ClaudeStreamParser.shorten(inner.replacingOccurrences(of: "'\\''", with: "'"), to: 200)
+            return ClaudeStreamParser.wholeCommand(inner.replacingOccurrences(of: "'\\''", with: "'"))
         }
         for prefix in ["/bin/zsh -lc \"", "/bin/bash -lc \"", "/bin/sh -lc \"", "/bin/zsh -c \"", "/bin/bash -c \""]
         where command.hasPrefix(prefix) && command.hasSuffix("\"") {
             let inner = command.dropFirst(prefix.count).dropLast()
-            return ClaudeStreamParser.shorten(inner.replacingOccurrences(of: "\\\"", with: "\""), to: 200)
+            return ClaudeStreamParser.wholeCommand(inner.replacingOccurrences(of: "\\\"", with: "\""))
         }
-        return ClaudeStreamParser.shorten(command, to: 200)
+        return ClaudeStreamParser.wholeCommand(command)
     }
 
     /// The account's allowance from one rate-limit snapshot: the tighter of

@@ -40,6 +40,13 @@ import Testing
         #expect(court.persona(.senapati).map(ClaudeCLIBackend.offeredToolNames)?.contains("Bash") == true)
     }
 
+    @Test func senapatiIsToldWhatDoesNotWorkInItsCopyAndToSayWhatIsUntested() throws {
+        let prompt = try #require(TestSupport.court().persona(.senapati)?.prompt)
+        for words in ["node_modules", ".env", "no network", "npm install", "swift build", "untested"] {
+            #expect(prompt.contains(words), "SENAPATI is not told of \(words)")
+        }
+    }
+
     @Test func acharyaCannotChangeAnything() throws {
         let tools = ClaudeCLIBackend.tools(for: try #require(TestSupport.court().persona(.acharya)))
         for forbidden in ["Write", "Edit", "Bash", "NotebookEdit", "Agent"] {

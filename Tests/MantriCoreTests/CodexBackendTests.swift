@@ -343,6 +343,13 @@ struct CodexEventParserTests {
         #expect(CodexEventParser.command("git status") == "git status")
     }
 
+    @Test func aCommandIsKeptWhole() {
+        let script = "cat > a.sh <<EOF\necho " + String(repeating: "word ", count: 100) + "end\nEOF"
+        #expect(CodexEventParser.command("/bin/zsh -lc '\(script)'") == script)
+        #expect(CodexEventParser.command("/bin/zsh -lc \"\(script)\"") == script)
+        #expect(CodexEventParser.command(script) == script)
+    }
+
     @Test func aFailedTurnCarriesCodexsError() {
         var parser = CodexEventParser()
         _ = parser.parse(method: "error", params: ["error": ["message": "usage limit reached"], "willRetry": false])

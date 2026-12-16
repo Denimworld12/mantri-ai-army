@@ -304,6 +304,37 @@ struct CourtFixture {
         #expect(snapshot.runningOrderIDs.isEmpty)
     }
 
+    @Test func aCommandIsStoredWholeWhileTheStatusLineStaysShort() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "My King, it is being built."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        backend.script(.mantri, fixture.turn(saying: "My King, it is built."))
+        await core.send(.issueOrder(text: "Build it"))
+        _ = try await log.delegation(.running, persona: .senapati)
+
+        // As `claude` reports them.
+        let script = "cat > deploy.sh <<'EOF'\necho one\necho two\nEOF"
+        let long = "echo " + String(repeating: "word ", count: 100) + "end"
+        var parser = ClaudeStreamParser()
+        let used = [script, long].flatMap { command in
+            parser.parse(event: [
+                "type": "assistant",
+                "message": ["content": [["type": "tool_use", "id": "t", "name": "Bash", "input": ["command": command]]]],
+            ])
+        }
+        try #require(backend.sessions(of: .senapati).first).push(used + fixture.reports("Built."))
+
+        let order = try await log.order(.reported)
+        let record = try await log.record(of: order.id, from: core)
+        #expect(record.activity.filter { $0.kind == .tool }.map(\.text) == ["Bash: \(script)", "Bash: \(long)"])
+        let details = await log.events.compactMap { event -> String? in
+            if case .personaChanged(let state) = event, state.persona == .senapati { state.detail } else { nil }
+        }
+        #expect(details.contains("Bash: cat > deploy.sh <<'EOF'"))
+        #expect(details.contains { $0.hasPrefix("Bash: echo word") && $0.hasSuffix("…") })
+        #expect(details.allSatisfy { $0.count <= 200 && !$0.contains("\n") })
+    }
+
     @Test func personasGoIdleWhenTheWorkIsDone() async throws {
         let (core, log) = try await fixture.readyCore()
         backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "My King, a plan is coming."))

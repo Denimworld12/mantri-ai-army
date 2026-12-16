@@ -114,10 +114,25 @@ import Testing
     }
 
     @Test func toolCallsAreDescribedByWhatTheyTouch() {
-        #expect(ClaudeStreamParser.describe(tool: "Bash", input: ["command": "ls -la\necho two"]) == "ls -la")
+        #expect(ClaudeStreamParser.describe(tool: "Bash", input: ["command": "ls -la"]) == "ls -la")
         #expect(ClaudeStreamParser.describe(tool: "Write", input: ["file_path": "/a/b.txt", "content": "x"]) == "/a/b.txt")
         #expect(ClaudeStreamParser.describe(tool: "Grep", input: ["pattern": "TODO"]) == "TODO")
         #expect(ClaudeStreamParser.describe(tool: "Mystery", input: [:]) == "")
         #expect(ClaudeStreamParser.shorten(String(repeating: "a", count: 50), to: 10).count == 10)
+    }
+
+    @Test func aCommandIsKeptWhole() {
+        let script = "cat > deploy.sh <<'EOF'\n" + (1...40).map { "  echo step \($0)" }.joined(separator: "\n") + "\nEOF"
+        #expect(ClaudeStreamParser.describe(tool: "Bash", input: ["command": script + "\n"]) == script)
+        let long = "echo " + String(repeating: "word ", count: 200) + "end"
+        #expect(ClaudeStreamParser.describe(tool: "Bash", input: ["command": long]) == long)
+    }
+
+    @Test func aCommandPastTheLimitSaysItIsCut() {
+        let limit = ClaudeStreamParser.commandLimit
+        let atLimit = String(repeating: "a", count: limit)
+        #expect(ClaudeStreamParser.wholeCommand(atLimit) == atLimit)
+        let cut = ClaudeStreamParser.wholeCommand(atLimit + "bcd")
+        #expect(cut == atLimit + "\n… (cut here: the first \(limit) of the command's \(limit + 3) characters are kept)")
     }
 }

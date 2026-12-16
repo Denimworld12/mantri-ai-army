@@ -197,7 +197,8 @@ extension CourtCore {
             let named = tool == ContextMode.searchTool ? ContextMode.searchToolShortName : tool
             let text = shown.isEmpty ? named : "\(named): \(shown)"
             record(delegation.persona, .tool, text, orderID: orderID, delegationID: id)
-            latestLine[id] = text
+            // The status line stays one short line, however long the command is.
+            latestLine[id] = ClaudeStreamParser.shorten(text, to: 200)
             lastActiveTask[delegation.persona] = id
             refreshCourt()
 

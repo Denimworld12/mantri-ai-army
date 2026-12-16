@@ -9,7 +9,14 @@ public struct CourtState: Equatable, Sendable {
     public var court: [PersonaInfo] = []
     public var personas: [PersonaID: PersonaState] = [:]
     /// Whether the tool MANTRI runs on is ready.
-    public var readiness: BackendReadiness = .unknown
+    public var readiness: BackendReadiness = .unknown {
+        didSet { if readiness != .checking { lastKnownReadiness = readiness } }
+    }
+    /// What the last finished check found: `readiness`, except while a check runs.
+    public private(set) var lastKnownReadiness: BackendReadiness = .unknown
+    /// The window shows the court, not the setup screen. A later check leaves
+    /// the court on show, and what is open in it, unless it finds the tool unusable.
+    public var showsCourt: Bool { lastKnownReadiness.isReady }
     /// Every tool the app knows, with its accounts.
     public var backends: [BackendStatus] = []
     /// Which tool each persona runs on.
@@ -126,6 +133,7 @@ public struct CourtState: Equatable, Sendable {
     /// Why an order cannot be given right now, or `nil` if it can. Work
     /// already under way does not stand in the way: MANTRI hears orders in turn.
     public var orderBlocker: String? {
+        if readiness == .checking { return "Checking \(toolName(for: .mantri))…" }
         if !readiness.isReady { return "\(toolName(for: .mantri)) is not ready." }
         if workspacePath == nil { return "Choose a working folder first." }
         if let freeAt = everyAccountResting(on: backend(for: .mantri)) {
