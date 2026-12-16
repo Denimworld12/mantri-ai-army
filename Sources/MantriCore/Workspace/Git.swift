@@ -28,6 +28,7 @@ import Foundation
 struct Git: Sendable {
     struct Failure: Error, CustomStringConvertible, Equatable {
         var command: String
+        /// All that git said: what it printed, then its warnings and errors.
         var output: String
 
         var description: String {
@@ -38,6 +39,8 @@ struct Git: Sendable {
     private let environment: [String: String]
     /// How long a command waits, all told, for another git process's lock.
     var lockPatience: TimeInterval = 3
+    /// Calls this `Git`'s commands off, for the few that may be cut short.
+    private var stop: GitStop?
 
     /// `searchPath` is where to look for `git`; `nil` keeps the environment's own `PATH`.
     init(environment: [String: String] = ProcessInfo.processInfo.environment, searchPath: String? = nil) {
@@ -50,6 +53,13 @@ struct Git: Sendable {
         self.environment = cleaned
     }
 
+    /// The same git, with commands that `stop` can end. See `GitStop` for which may be.
+    func stoppable(by stop: GitStop?) -> Git {
+        var git = self
+        git.stop = stop
+        return git
+    }
+
     private static let safetyArguments = [
         "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit", "-c", "commit.gpgsign=false",
     ]
@@ -57,8 +67,15 @@ struct Git: Sendable {
     /// Runs `git <arguments>` in `folder` and returns what it printed, trimmed.
     @discardableResult
     func run(_ arguments: [String], in folder: URL) throws -> String {
+        try output(of: arguments, in: folder).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Runs `git <arguments>` in `folder` and returns what it printed, as it
+    /// is, for names that may begin or end with a space. Warnings are not in it.
+    func output(of arguments: [String], in folder: URL) throws -> String {
         let giveUp = Date().addingTimeInterval(lockPatience)
         while true {
+            try stop?.check()
             do {
                 return try runOnce(arguments, in: folder)
             } catch let failure as Failure where Self.isHeldByAnotherProcess(failure) && Date() < giveUp {
@@ -78,22 +95,38 @@ struct Git: Sendable {
         process.arguments = ["git"] + Self.safetyArguments + ["-C", folder.path] + arguments
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
-        // One pipe for both, read to the end before waiting, so a chatty
-        // command can never fill a pipe nobody is reading.
-        let output = Pipe()
+        // Apart, so a warning is never taken for what was asked for. Both are
+        // read to the end at once and before waiting, so a chatty command can
+        // never fill a pipe nobody is reading.
+        let (output, errors) = (Pipe(), Pipe())
         process.standardOutput = output
-        process.standardError = output
+        process.standardError = errors
 
         let command = arguments.first ?? ""
+        let start = Date()
         do {
             try process.run()
         } catch {
             throw Failure(command: command, output: "git could not be started (\(error.localizedDescription))")
         }
+        stop?.began(process.processIdentifier)
+        let errorHandle = errors.fileHandleForReading
+        let errorsRead = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var errorData = Data()
+        Thread.detachNewThread {
+            errorData = errorHandle.readDataToEndOfFile()
+            errorsRead.signal()
+        }
         let data = output.fileHandleForReading.readDataToEndOfFile()
+        errorsRead.wait()
         process.waitUntilExit()
-        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard process.terminationStatus == 0 else { throw Failure(command: command, output: text) }
+        stop?.ended()
+        let text = String(decoding: data, as: UTF8.self)
+        if process.terminationStatus != 0, stop?.isRequested == true { throw GitStop.Stopped(commandStart: start) }
+        guard process.terminationStatus == 0 else {
+            let said = (text + String(decoding: errorData, as: UTF8.self)).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw Failure(command: command, output: said)
+        }
         return text
     }
 

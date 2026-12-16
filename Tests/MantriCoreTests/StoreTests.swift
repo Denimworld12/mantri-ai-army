@@ -474,7 +474,7 @@ import Testing
         init(_ url: URL) throws { database = try SQLiteDatabase(url: url) }
     }
 
-    @Test func aWriteThatMeetsAnotherConnectionsLockWaitsForIt() async throws {
+    @Test func aWriteThatMeetsAnotherConnectionsLockWaitsForIt() throws {
         let url = try TestSupport.temporaryFolder().appendingPathComponent("court.sqlite")
         let first = try Connection(url)
         let second = try Connection(url)
@@ -483,13 +483,15 @@ import Testing
         // As when the app and `mantri-court` write at the same moment.
         try first.database.execute("BEGIN IMMEDIATE")
         try first.database.execute("INSERT INTO notes (text) VALUES ('first')")
-        let released = Task {
-            try await Task.sleep(for: .milliseconds(300))
-            try first.database.execute("COMMIT")
-        }
+        // A thread of its own: the write below blocks one of Swift concurrency's
+        // few threads, and other tests may be holding the rest. If the release
+        // fails, the lock stays and the write fails.
+        Thread {
+            Thread.sleep(forTimeInterval: 0.3)
+            try? first.database.execute("COMMIT")
+        }.start()
 
         try second.database.execute("INSERT INTO notes (text) VALUES ('second')")
-        try await released.value
         #expect(try second.database.query("SELECT text FROM notes ORDER BY rowid").map { $0.first?.string } == ["first", "second"])
     }
 }

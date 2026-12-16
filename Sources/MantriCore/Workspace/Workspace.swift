@@ -63,7 +63,7 @@ struct Workspace: Sendable, Equatable {
     /// Refuses a folder that is one of the court's own (`courtFolders`: the
     /// records and the tasks' folders), lies inside one, or holds one. The
     /// court makes a folder that is not yet a repository into one and
-    /// commits all of it, and git work in a task's folder belongs to the
+    /// commits what is in it, and git work in a task's folder belongs to the
     /// court alone, so either way the court would be working on its own
     /// records.
     func checkApart(from courtFolders: [URL]) throws {
@@ -129,31 +129,48 @@ extension Workspace {
     /// repository as far as its work goes: nothing written there could be
     /// committed to it. Such a folder becomes a repository of its own, and
     /// the one around it is not touched.
-    func prepareWorktree(taskID: String, under folder: URL, git: Git) throws -> TaskWorktree {
-        if try !git.isInsideWorkTree(url) || git.succeeds(["check-ignore", "--quiet", "."], in: url) {
-            try git.run(["init"], in: url)
-        }
+    ///
+    /// `stop` can call all of it off at any point, and then nothing of the
+    /// task's copy is left. `tell` hears of the first commit, and of the copy
+    /// that follows it; see `makeFirstCommit`.
+    func prepareWorktree(
+        taskID: String, under folder: URL, git: Git, stop: GitStop? = nil, tell: (FirstCommitNews) -> Void = { _ in }
+    ) throws -> TaskWorktree {
+        let stoppable = git.stoppable(by: stop)
+        let needsRepository =
+            try !stoppable.isInsideWorkTree(url) || stoppable.succeeds(["check-ignore", "--quiet", "."], in: url)
         var uncommitted = false
-        if git.succeeds(["rev-parse", "--verify", "--quiet", "HEAD"], in: url) {
-            uncommitted = !(try git.run(["status", "--porcelain", "."], in: url)).isEmpty
+        if !needsRepository, stoppable.succeeds(["rev-parse", "--verify", "--quiet", "HEAD"], in: url) {
+            // Without the lock it would take to note what it saw, which it could leave behind if killed.
+            uncommitted = !(try stoppable.run(["--no-optional-locks", "status", "--porcelain", "."], in: url)).isEmpty
         } else {
-            try git.run(["add", "-A", "."], in: url)
-            try git.run(
-                identity(git, in: url) + ["commit", "--allow-empty", "-m", "The working folder as the court found it"],
-                in: url)
+            try makeFirstCommit(makingRepository: needsRepository, git: git, stop: stop, tell: tell)
+            try stop?.check()
+            tell(.copying)
         }
 
-        // Empty when the working folder is the top of its repository.
-        let prefix = try git.run(["rev-parse", "--show-prefix"], in: url)
+        let prefix = try prefixInRepository(git: stoppable)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let root = folder.appendingPathComponent(taskID)
         let branch = Self.branch(forTask: taskID)
-        try git.run(["worktree", "add", "-b", branch, root.path, "HEAD"], in: url)
+        do {
+            try stoppable.run(["worktree", "add", "-b", branch, root.path, "HEAD"], in: url)
+            try stop?.check()
+        } catch let stopped as GitStop.Stopped {
+            abandon(root, branch: branch, git: git)
+            throw stopped
+        }
 
         let workFolder = prefix.isEmpty ? root : root.appendingPathComponent(prefix)
         try FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true)
         return TaskWorktree(
             url: workFolder, root: root, branch: branch, leftUncommittedChangesBehind: uncommitted)
+    }
+
+    /// The working folder's path from the top of its repository, with a slash
+    /// at its end. Empty when it is the top.
+    func prefixInRepository(git: Git) throws -> String {
+        String(try git.output(of: ["rev-parse", "--show-prefix"], in: url).dropLast())
     }
 
     /// Records a finished task's work as one commit and brings it into the
@@ -199,9 +216,10 @@ extension Workspace {
         return ClaudeStreamParser.shorten(reason, to: 300)
     }
 
-    /// Files in a task's folder that the King's ignore rules leave out of
-    /// every commit, so they are not brought in with the rest. Ask before
-    /// `land`, which removes the worktree.
+    /// Files in a task's folder that ignore rules, the King's or those of
+    /// `makeFirstCommit`, leave out of every commit, so they are not
+    /// brought in with the rest. Ask before `land`, which removes the
+    /// worktree.
     ///
     /// Asked from the top of the worktree, which is a repository by its own
     /// `.git`, and named as the persona's folder sees them.
@@ -224,6 +242,20 @@ extension Workspace {
     func remove(_ worktree: TaskWorktree, git: Git) {
         _ = try? git.run(["worktree", "remove", "--force", worktree.root.path], in: url)
         _ = try? git.run(["branch", "-d", worktree.branch], in: url)
+    }
+
+    /// Takes away a copy no task has worked in, whole or half made, without
+    /// waiting for its files to be deleted: in a large folder that takes long.
+    func abandon(_ root: URL, branch: String, git: Git) {
+        if let aside = try? FileManager.default.url(
+            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: root.deletingLastPathComponent(), create: true)
+        {
+            try? FileManager.default.moveItem(at: root, to: aside.appendingPathComponent(root.lastPathComponent))
+            Thread.detachNewThread { try? FileManager.default.removeItem(at: aside) }
+        }
+        // Forced twice: git keeps a copy locked while it makes it.
+        _ = try? git.run(["worktree", "remove", "--force", "--force", root.path], in: url)
+        _ = try? git.run(["branch", "-d", branch], in: url)
     }
 
     /// Takes a kept task's folder and branch away for good, at the King's
@@ -256,7 +288,7 @@ extension Workspace {
 
     /// A commit needs an author. The King's own git identity is used when
     /// there is one; otherwise the court signs for itself.
-    private func identity(_ git: Git, in folder: URL) -> [String] {
+    func identity(_ git: Git, in folder: URL) -> [String] {
         if git.succeeds(["config", "user.email"], in: folder), git.succeeds(["config", "user.name"], in: folder) {
             return []
         }

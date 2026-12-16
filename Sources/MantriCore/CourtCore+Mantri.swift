@@ -426,10 +426,11 @@ extension CourtCore {
         }
         // Git makes the folder off the actor, so the court carries on
         // meanwhile and MANTRI is answered when the folder is there.
+        let stop = GitStop()
         let work = Task {
-            await self.giveOwnCopy(to: delegation, with: persona, of: order, turn: token, answer: answer)
+            await self.giveOwnCopy(to: delegation, with: persona, of: order, turn: token, stop: stop, answer: answer)
         }
-        preparing[id] = Preparation(orderID: orderID, turn: token, work: work)
+        preparing[id] = Preparation(orderID: orderID, turn: token, work: work, stop: stop)
     }
 
     /// Why no more work may be given out now, if a task limit says so.
@@ -476,20 +477,29 @@ extension CourtCore {
     /// Makes the task's own copy of the King's folder, then starts the task in it.
     private func giveOwnCopy(
         to delegation: Delegation, with persona: CourtDefinition.Persona, of order: Order, turn token: UUID,
-        answer: ToolAnswer
+        stop: GitStop, answer: ToolAnswer
     ) async {
         let (id, orderID) = (delegation.id, delegation.orderID)
         let workspace = Workspace(url: URL(fileURLWithPath: order.workspacePath))
         let (folder, git) = (worktreesFolder, git)
-        let made = await offActor {
-            Result { try workspace.prepareWorktree(taskID: id, under: folder, git: git) }
+        // Told as it happens, and in order: the first commit of a large folder takes long.
+        let (news, teller) = AsyncStream<Workspace.FirstCommitNews>.makeStream()
+        async let making = offActor {
+            defer { teller.finish() }
+            return Result {
+                try workspace.prepareWorktree(taskID: id, under: folder, git: git, stop: stop) { teller.yield($0) }
+            }
         }
+        for await item in news { note(.sarathi, Self.words(for: item), orderID: orderID) }
+        let made = await making
         // Still this task's until the function returns: see `Preparation`.
         defer { preparing[id] = nil }
 
         let worktree: TaskWorktree
         do {
             worktree = try made.get()
+        } catch is GitStop.Stopped {
+            return answer(Self.orderStoppedAnswer, true)
         } catch {
             // An order that ended meanwhile has its last word already.
             if orders[orderID] != nil {
@@ -501,7 +511,7 @@ extension CourtCore {
         // have begun to close. Then the task is not started, and the copy,
         // which nothing has been written to, is taken away again.
         guard turn?.token == token, orders[orderID] != nil, endings[orderID] == nil, !shuttingDown else {
-            await offActor { workspace.remove(worktree, git: git) }
+            await offActor { workspace.abandon(worktree.root, branch: worktree.branch, git: git) }
             return answer(Self.orderStoppedAnswer, true)
         }
 
@@ -510,6 +520,29 @@ extension CourtCore {
         delegation.branch = worktree.branch
         let (text, isError) = begin(delegation, in: worktree, with: persona)
         answer(text, isError)
+    }
+
+    /// What the King is told of the first use of the working folder.
+    private static func words(for news: Workspace.FirstCommitNews) -> String {
+        switch news {
+        case .began(let makingRepository):
+            return (makingRepository
+                ? "The working folder is not a git repository, so it is being made one, with a first commit of what is in it."
+                : "The working folder's git repository has no commit yet, so a first one is being made of what is in it.")
+                + " This can take a while for a large folder."
+        case .made(let madeRepository, let leftOut):
+            let made =
+                madeRepository
+                ? "The working folder is now a git repository, with a first commit of what was in it."
+                : "The working folder's git repository now has a first commit of what was in it."
+            guard !leftOut.isEmpty else { return made }
+            let names = leftOut.prefix(8).joined(separator: ", ") + (leftOut.count > 8 ? ", and \(leftOut.count - 8) more" : "")
+            return made
+                + " Left out, as commonly secret or generated: \(names). They are still in the folder, but tasks do not see "
+                + "them. The repository's .git/info/exclude holds the rules."
+        case .copying:
+            return "The task's own copy of the working folder is being made. This too can take a while for a large folder."
+        }
     }
 
     /// Puts a task on record and starts its session. Returns what MANTRI is told.
