@@ -194,6 +194,37 @@ import Testing
         #expect(backend.sessions(of: .mantri).count == 1)
     }
 
+    @Test func anOrderWithTasksAtWorkIsNotToldAsWaitingWhenItsFailedTurnIsDueAgain() async throws {
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [0.2])
+        let failed: [SessionEvent] = [.turnResult(text: "API Error", isError: true), .ended(exitCode: 1, errorOutput: "")]
+        backend.script(.mantri, [fixture.mantriStarts] + fixture.delegates("c1", to: "acharya", "Plan it"))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "First"))
+        try await TestSupport.eventually { backend.sessions(of: .acharya).count == 1 }
+        backend.sessions(of: .mantri)[0].push(failed)
+        try await TestSupport.eventually { await log.activity.contains { $0.text.hasPrefix("This turn ended with an error") } }
+        await core.send(.issueOrder(text: "Second"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 2 }
+        await core.send(.issueOrder(text: "Third"))
+
+        // The first order's pause ends while MANTRI is busy with the second.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(backend.sessions(of: .mantri).count == 2)
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.orders.first { $0.order.text == "First" }?.delegations.map(\.status) == [.running])
+        #expect(snapshot.waitingOrderIDs == snapshot.orders.filter { $0.order.text == "Third" }.map(\.id))
+    }
+
+    @Test func anOrderTriedAgainByAFreeMantriIsNeverToldAsWaiting() async throws {
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [0.02])
+        backend.script(.mantri, [fixture.mantriStarts, .turnResult(text: "API Error", isError: true), .ended(exitCode: 1, errorOutput: "")])
+        backend.script(.mantri, fixture.turn(saying: "My King, done."))
+        await core.send(.issueOrder(text: "Think"))
+        _ = try await log.order(.reported)
+        #expect(!(await log.events.contains { if case .waitingOrdersChanged(let ids) = $0 { !ids.isEmpty } else { false } }))
+    }
+
     // MARK: - Task limits
 
     @Test func anOrderCanGiveOutOnlySoManyTasks() async throws {

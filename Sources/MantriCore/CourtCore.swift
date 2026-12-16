@@ -864,7 +864,8 @@ public actor CourtCore: CourtClient {
 
     /// The running orders MANTRI has not taken up yet: the order itself is
     /// still unheard in the inbox, and MANTRI's turn, if any, is on another
-    /// order. An order whose turn waits to be tried again is not among them.
+    /// order. An order whose turn waits to be tried again is not among them,
+    /// nor is one MANTRI has already given out work for.
     private func ordersWaitingForMantri() -> [String] {
         var inbox: [CourtStore.InboxItem] = []
         persist { inbox = try store.waitingInbox() }
@@ -872,7 +873,7 @@ public actor CourtCore: CourtClient {
         for item in inbox where item.delegationID == nil {
             let id = item.orderID
             guard orders[id] != nil, endings[id] == nil, retryWaits[id] == nil, turn?.orderID != id,
-                !waiting.contains(id)
+                !delegations.values.contains(where: { $0.orderID == id }), !waiting.contains(id)
             else { continue }
             waiting.append(id)
         }

@@ -82,7 +82,7 @@ struct SetupView: View {
                             Text("\(index + 1).")
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
-                            Text(MarkdownText.inline(step))
+                            InlineText(MarkdownText.inline(step))
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                         }

@@ -53,8 +53,7 @@ struct ReportRow: View {
                 .font(.body.weight(.medium))
                 .lineLimit(2)
             if let summary {
-                Text(summary)
-                    .font(.callout)
+                InlineText(summary, style: .callout, isSecondary: true, isSelectable: false)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
@@ -426,9 +425,12 @@ struct ActivityLine: View {
         }
     }
 
-    private var text: Text {
-        Text(Self.displayed(entry))
-            .font(entry.kind == .tool ? .callout.monospaced() : .callout)
+    @ViewBuilder private var text: some View {
+        if entry.kind == .tool {
+            Text(Self.displayed(entry)).font(.callout.monospaced())
+        } else {
+            InlineText(Self.displayed(entry), style: .callout)
+        }
     }
 
     /// A line's text as drawn: what a persona wrote keeps its inline

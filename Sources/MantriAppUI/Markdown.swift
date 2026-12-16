@@ -27,43 +27,25 @@ struct MarkdownText: View {
     }
 
     /// Inline code is drawn in a monospaced face, whose hyphen fills a whole
-    /// cell and reads as a minus sign: `--help` looks like "−−help". And a
-    /// line may break after any hyphen, parting `--` from `help`.
-    ///
-    /// So a hyphen in inline code is drawn in the face of the text around
-    /// it, and a hyphen that starts a word of code (`--help`, `-v`) is a
-    /// non-breaking hyphen (U+2011), which looks the same but holds the
-    /// word together. A hyphen inside a word (`claude-501`) stays as written.
+    /// cell and reads as a minus sign: `--help` looks like "−−help". So a
+    /// hyphen in inline code is drawn in the face of the text around it, and
+    /// each flag (`--dry-run`, `-v`) is marked to be kept on one line. The
+    /// characters stay as written, so what is copied still runs.
     static func hyphensInCodeDrawnPlain(_ text: AttributedString) -> AttributedString {
-        var result = AttributedString()
+        var result = text
         for run in text.runs {
-            let piece = text[run.range]
-            guard let intent = run.inlinePresentationIntent, intent.contains(.code) else {
-                result.append(piece)
-                continue
+            guard let intent = run.inlinePresentationIntent, intent.contains(.code) else { continue }
+            let plain = intent.subtracting(.code)
+            for index in text[run.range].characters.indices where text.characters[index] == "-" {
+                result[index..<text.characters.index(after: index)].inlinePresentationIntent = plain.isEmpty ? nil : plain
             }
-            var plain = intent
-            plain.remove(.code)
-            var hyphenAttributes = run.attributes
-            hyphenAttributes.inlinePresentationIntent = plain.isEmpty ? nil : plain
-
-            let characters = Array(piece.characters)
-            var code = ""
-            for (index, character) in characters.enumerated() {
-                guard character == "-" else {
-                    code.append(character)
-                    continue
-                }
-                if !code.isEmpty {
-                    result.append(AttributedString(code, attributes: run.attributes))
-                    code = ""
-                }
-                let before = index > 0 ? characters[index - 1] : nil
-                let after = index + 1 < characters.count ? characters[index + 1] : nil
-                let startsWord = (before == nil || before!.isWhitespace || before == "-") && after.map { !$0.isWhitespace } == true
-                result.append(AttributedString(startsWord ? "\u{2011}" : "-", attributes: hyphenAttributes))
+            let code = text[run.range]
+            for flag in String(code.characters).matches(of: /(?:^|[^\p{L}\p{N}_\-])(-+[\p{L}\p{N}][\p{L}\p{N}_\-]*)/) {
+                let source = flag.output.1
+                let start = code.characters.index(code.startIndex, offsetBy: source.base.distance(from: source.base.startIndex, to: source.startIndex))
+                let end = code.characters.index(start, offsetBy: source.count)
+                result[start..<end][KeptOnOneLine.self] = true
             }
-            if !code.isEmpty { result.append(AttributedString(code, attributes: run.attributes)) }
         }
         return result
     }
@@ -428,11 +410,12 @@ private extension StringProtocol {
 struct MarkdownBlocks: View {
     var blocks: [MarkdownBlock]
     var depth = 0
+    var isQuoted = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                MarkdownBlockView(block: block, depth: depth)
+                MarkdownBlockView(block: block, depth: depth, isQuoted: isQuoted)
             }
         }
     }
@@ -441,15 +424,16 @@ struct MarkdownBlocks: View {
 private struct MarkdownBlockView: View {
     var block: MarkdownBlock
     var depth: Int
+    var isQuoted: Bool
 
     var body: some View {
         switch block {
         case .paragraph(let text):
-            Text(MarkdownText.inline(text))
+            InlineText(MarkdownText.inline(text), isSecondary: isQuoted)
                 .fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let text):
-            Text(MarkdownText.inline(text))
-                .font(Self.font(level))
+            InlineText(
+                MarkdownText.inline(text), style: Self.style(level), isSemibold: level != 2, isSecondary: isQuoted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, level <= 2 ? 4 : 0)
                 .accessibilityAddTraits(.isHeader)
@@ -461,7 +445,7 @@ private struct MarkdownBlockView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .frame(minWidth: 12, alignment: .trailing)
-                        MarkdownBlocks(blocks: item.blocks, depth: depth + 1)
+                        MarkdownBlocks(blocks: item.blocks, depth: depth + 1, isQuoted: isQuoted)
                     }
                 }
             }
@@ -473,7 +457,7 @@ private struct MarkdownBlockView: View {
                 .padding(10)
                 .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
         case .quote(let blocks):
-            MarkdownBlocks(blocks: blocks, depth: depth)
+            MarkdownBlocks(blocks: blocks, depth: depth, isQuoted: true)
                 .foregroundStyle(.secondary)
                 .padding(.leading, 10)
                 .overlay(alignment: .leading) {
@@ -483,14 +467,14 @@ private struct MarkdownBlockView: View {
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
                 GridRow {
                     ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
-                        Text(MarkdownText.inline(cell)).fontWeight(.semibold)
+                        InlineText(MarkdownText.inline(cell), isSemibold: true, isSecondary: isQuoted)
                     }
                 }
                 Divider()
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     GridRow {
                         ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                            Text(MarkdownText.inline(cell))
+                            InlineText(MarkdownText.inline(cell), isSecondary: isQuoted)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -501,11 +485,11 @@ private struct MarkdownBlockView: View {
         }
     }
 
-    private static func font(_ level: Int) -> Font {
+    private static func style(_ level: Int) -> NSFont.TextStyle {
         switch level {
-        case 1: .title3.weight(.semibold)
+        case 1: .title3
         case 2: .headline
-        default: .subheadline.weight(.semibold)
+        default: .subheadline
         }
     }
 }

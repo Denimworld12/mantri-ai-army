@@ -408,13 +408,6 @@ extension CourtCore {
         if tellMantri { pump() }
     }
 
-    /// Told with a task's end when no other task of the order is at work:
-    /// if MANTRI reports now, only this turn's words are shown as the report.
-    static let lastResultReminder =
-        "[Court note] No other task of this order is at work. If you report to the King now, only what you say in this "
-        + "turn is shown as your report. Give in it what the King asked for, in full, instead of pointing to an earlier "
-        + "message or to a court member's words."
-
     /// What MANTRI is told when a task ends.
     private func inboxMessage(for delegation: Delegation, under order: Order) -> String {
         let who = name(delegation.persona)
@@ -439,10 +432,6 @@ extension CourtCore {
             parts.append(
                 "\(who) worked in a copy of the King's folder at \(folder), which the court has now removed. "
                     + "A path under it in \(who)'s words is the same path under \(order.workspacePath).")
-        }
-        // Only the words of the turn that closes the order become its report.
-        if tasksAtWork(on: order.id).isEmpty {
-            parts.append(Self.lastResultReminder)
         }
         return parts.joined(separator: "\n\n")
     }

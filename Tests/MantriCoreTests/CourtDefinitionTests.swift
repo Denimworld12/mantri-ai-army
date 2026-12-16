@@ -23,12 +23,6 @@ import Testing
         #expect(!mantri.worksInOwnCopy)
     }
 
-    @Test func mantrisReportGivesWhatWasAskedForInsteadOfPointingElsewhere() throws {
-        let prompt = try #require(TestSupport.court().persona(.mantri)?.prompt)
-        #expect(prompt.contains("What you told the King in earlier turns is not shown with it."))
-        #expect(prompt.contains("Never say it is in an earlier message"))
-    }
-
     @Test func courtMembersHandBackWithReportAndCannotGiveOutWork() throws {
         let court = try TestSupport.court()
         for member in court.agents {

@@ -105,18 +105,71 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
         #expect(NoticeList(notices: ["One", "Two"], dismiss: { _ in }).showsDismissAll)
     }
 
-    @Test func hyphensInInlineCodeAreNarrowAndAFlagIsNotBrokenAfterItsDashes() {
+    @Test func hyphensInInlineCodeAreNarrowAndStayAsWritten() {
         let text = MarkdownText.inline("Run `tides.py --help` or `ls -la` in `/tmp/claude-501`.")
-        // A flag's leading dashes hold on to its word; a hyphen inside a word stays as written.
-        #expect(String(text.characters) == "Run tides.py \u{2011}\u{2011}help or ls \u{2011}la in /tmp/claude-501.")
+        #expect(String(text.characters) == "Run tides.py --help or ls -la in /tmp/claude-501.")
         // No hyphen is drawn in the monospaced face, where it reads as a minus sign.
-        for run in text.runs where text[run.range].characters.contains(where: { $0 == "-" || $0 == "\u{2011}" }) {
+        for run in text.runs where text[run.range].characters.contains("-") {
             #expect(run.inlinePresentationIntent?.contains(.code) != true)
         }
         // The rest of the code is still code.
         #expect(text.runs.contains { String(text[$0.range].characters) == "help" && $0.inlinePresentationIntent?.contains(.code) == true })
         // Hyphens outside code are left alone.
         #expect(String(MarkdownText.inline("a well-known --flag").characters) == "a well-known --flag")
+    }
+
+    @Test(arguments: [
+        ("Then run `git commit --no-verify` to finish", "--no-verify"),
+        ("Usage is `tool [--dry-run]` and more", "--dry-run"),
+        ("Usage is `tool (--help)` and more", "--help"),
+        ("Run `curl -fsSL https://claude.ai/install.sh | bash` now", "-fsSL"),
+    ])
+    func aFlagIsNeverSplitBetweenLinesAndIsCopiedAsWritten(markdown: String, flag: String) throws {
+        let plain = markdown.replacingOccurrences(of: "`", with: "")
+        var wrapped = false
+        for width in stride(from: 90.0, through: 400, by: 5) {
+            let view = InlineText(MarkdownText.inline(markdown)).fixedSize(horizontal: false, vertical: true)
+            let drawn = try #require(textView(in: render(view, size: CGSize(width: width, height: 300)).hosting))
+            let lines = lines(of: drawn)
+            #expect(lines.joined() == plain)
+            #expect(lines.contains { $0.contains(flag) }, "\(flag) is split at width \(width): \(lines)")
+            wrapped = wrapped || lines.count > 1
+            // All of the lines are inside the space the view asked for.
+            let used = try #require(drawn.textLayoutManager).usageBoundsForTextContainer
+            #expect(used.height <= drawn.frame.height + 1)
+
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            drawn.selectAll(nil)
+            #expect(drawn.writeSelection(to: pasteboard, types: drawn.writablePasteboardTypes))
+            #expect(pasteboard.string(forType: .string) == plain)
+        }
+        #expect(wrapped)
+    }
+
+    @Test func aLongLineWithAFlagIsStillCutToItsLineLimit() throws {
+        let text = MarkdownText.inline("Ran `tool --dry-run` " + String(repeating: "and then some more ", count: 20))
+        let drawn = try #require(
+            textView(in: render(InlineText(text).lineLimit(2).fixedSize(horizontal: false, vertical: true), size: CGSize(width: 200, height: 400)).hosting))
+        let whole = try #require(
+            textView(in: render(InlineText(text).fixedSize(horizontal: false, vertical: true), size: CGSize(width: 200, height: 400)).hosting))
+        #expect(lines(of: drawn).count == 2)
+        #expect(drawn.frame.height < whole.frame.height / 2)
+    }
+
+    private func textView(in view: NSView) -> NSTextView? {
+        (view as? NSTextView) ?? view.subviews.lazy.compactMap { textView(in: $0) }.first
+    }
+
+    private func lines(of view: NSTextView) -> [String] {
+        var lines: [String] = []
+        view.textLayoutManager?.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
+            for line in fragment.textLineFragments {
+                lines.append((line.attributedString.string as NSString).substring(with: line.characterRange))
+            }
+            return true
+        }
+        return lines
     }
 
     @Test func aToolsVersionIsShownWithoutTheNameBesideIt() {

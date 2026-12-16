@@ -287,8 +287,6 @@ struct CourtFixture {
         let hearing = backend.sessions(of: .mantri)[1]
         #expect(hearing.request.message.contains("The client is built."))
         #expect(!hearing.request.message.contains("The server is built."))
-        // The server is still at work, so this turn's words are not the report yet.
-        #expect(!hearing.request.message.contains(CourtCore.lastResultReminder))
         server.push(fixture.reports("The server is built."))
         _ = try await log.delegation(.completed, persona: .senapati, after: 0)
         try await TestSupport.eventually { await log.tasksGivenOut.count == 2 && fixture.read("server.js", in: workspace) != nil }
@@ -298,8 +296,6 @@ struct CourtFixture {
         _ = try await log.order(.reported)
         let last = backend.sessions(of: .mantri)[2]
         #expect(last.request.message.contains("The server is built."))
-        // Nothing else is at work: MANTRI is reminded its report must stand on its own.
-        #expect(last.request.message.contains(CourtCore.lastResultReminder))
         snapshot = try await log.snapshot(from: core)
         #expect(snapshot.orders.first?.report?.text == "My King, the server and the client are built.")
         #expect(snapshot.orders.first?.delegations.map(\.status) == [.completed, .completed])
@@ -1148,9 +1144,7 @@ struct CourtFixture {
         #expect(backend.sessions(of: .acharya).count == 1)
         let retold = try #require(backend.sessions(of: .mantri).last)
         #expect(retold.request.message.contains("The answer is 42."))
-        // Not told that its turn was cut short: the turn heard nothing that stands.
-        #expect(!retold.request.message.contains("The court was closed"))
-        #expect(!retold.request.message.contains("Your last turn on this ended with an error"))
+        #expect(!retold.request.message.contains("[Court note]"))
         #expect(retold.request.resumeSessionID == "mantri-1")
         #expect(try await log.snapshot(from: core).orders.first?.report?.text == "My King, the answer is 42.")
     }
