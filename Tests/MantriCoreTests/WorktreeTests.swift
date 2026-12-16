@@ -446,16 +446,30 @@ import Testing
     /// How a zip file begins, which is what a Keynote presentation in one file is.
     private let keynote = Data([0x50, 0x4B, 0x03, 0x04, 0x00, 0x00])
 
-    @Test func aKeyIsLeftOutByItsPathAndAKeynotePresentationIsCommitted() throws {
+    /// How `openssl pkcs12 -nodes` writes a key: its header is not the first line.
+    private let keyWithLinesBefore = Data(
+        "Bag Attributes\n    friendlyName: x\nKey Attributes: <No Attributes>\n-----BEGIN PRIVATE KEY-----\nx\n".utf8)
+    /// How a key in DER begins: a sequence, then the version number.
+    private let der = Data([0x30, 0x82, 0x04, 0xBE, 0x02, 0x01, 0x00])
+
+    @Test func everyKeyFileIsLeftOutByItsPathButAKeynotePresentationIsCommitted() throws {
         try write(pem, to: "tls/server[1].key")
+        try write(keyWithLinesBefore, to: "bag.key")
+        try write(der, to: "der.key")
+        try write(pem, to: "unreadable.key")
+        let unreadable = folder.appendingPathComponent("unreadable.key").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadable)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: unreadable) }
         try write(keynote, to: "pitch.key")
-        try write("deck.key/Index/Document.iwa")
+        try write("deck.key/Index/Document.iwa", "deck.key/.env")
         var news: [Workspace.FirstCommitNews] = []
         _ = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git) { news.append($0) }
 
         #expect(try committed() == ["deck.key/Index/Document.iwa", "pitch.key"])
-        #expect(news.contains(.made(madeRepository: true, leftOut: ["tls/server[1].key"])))
-        // A presentation made later is still taken in, and the key still is not.
+        #expect(
+            news.contains(
+                .made(madeRepository: true, leftOut: ["bag.key", "deck.key/.env", "der.key", "tls/server[1].key", "unreadable.key"])))
+        // A presentation made later is still taken in, and the keys still are not.
         try write(keynote, to: "tls/later.key")
         #expect(try git.run(["status", "--porcelain", "-uall"], in: folder) == "?? tls/later.key")
     }
@@ -490,6 +504,7 @@ import Testing
     @Test func secretsStagedAboveTheWorkingFolderStayOutOfTheFirstCommit() throws {
         try write(".env", "node_modules/p/i.js", "node_modules/q/i.js", "kept.pem", "top.txt", "app/.env", "app/main.txt")
         try write(pem, to: "gone.key")
+        try write(der, to: "other/der.key")
         try write(pem, to: "app/server.key")
         try write(keynote, to: "pitch.key")
         try "!kept.pem\n".write(to: folder.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
@@ -504,7 +519,7 @@ import Testing
         #expect(try committed() == [".gitignore", "app/main.txt", "kept.pem", "pitch.key", "top.txt"])
         #expect(
             news.contains(
-                .made(madeRepository: false, leftOut: [".env", "server.key", "../.env", "../gone.key", "../node_modules"])))
+                .made(madeRepository: false, leftOut: [".env", "server.key", "../.env", "../gone.key", "../other/der.key", "../node_modules"])))
     }
 
     @Test func aPreparationCalledOffBeforeItsTurnDoesNothing() throws {

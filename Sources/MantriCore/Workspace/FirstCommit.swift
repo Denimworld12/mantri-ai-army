@@ -19,16 +19,13 @@ extension Workspace {
     /// patterns: files that are commonly secret, then folders that are made
     /// again from the rest. Kept short: only names that hardly ever mean
     /// anything else. A `.key` file may be a Keynote presentation, so those
-    /// are told apart by what is in them; see `excludeFromFirstCommit`.
+    /// are told apart by what is in them; see `keyRules`.
     static let firstCommitExclusions = [
         ".env", ".env.*", "!.env*.example", "!.env*.sample", "!.env*.template",
         "*.pem", "*.p8", "*.p12", "*.pfx", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
     ] + generatedFolders
 
     private static let exclusionsHeading = "# Left out by MANTRI AI Army when it made this repository's first commit."
-
-    /// How a key in a text file begins.
-    private static let keyHeader = "-----BEGIN"
 
     /// Makes the folder a repository if `makingRepository`, and commits what
     /// is in it but for `firstCommitExclusions` and key files.
@@ -95,24 +92,17 @@ extension Workspace {
         return (exclusions, staged.filter { $0.hasPrefix("../") })
     }
 
-    /// A rule for each `.key` file that is a key and not a Keynote
-    /// presentation, by its own path from the top of the repository.
+    /// A rule for each `.key` file that is not a Keynote presentation, by its
+    /// own path from the top of the repository: those in the working folder,
+    /// and those staged anywhere, because the commit takes those in too.
     private func keyRules(git: Git) throws -> [String] {
-        let prefix = try prefixInRepository(git: git)
-        let here = try paths(
-            ["ls-files", "-z", "--cached", "--others"] + Self.arguments(for: Self.firstCommitExclusions)
-                + ["--", ":(icase)*.key"], git: git
-        ).filter { beginsAsKey(url.appendingPathComponent($0)) }.map { prefix + $0 }
-        // What is staged is asked of the index: the commit takes it from there, not from the folder.
-        var staged: [String] = []
-        do {
-            staged = try paths(
-                ["grep", "--cached", "--full-name", "--no-color", "-l", "-z", "-I", "-G", "-e", "^" + Self.keyHeader,
-                 "--", ":(top,icase)*.key"], git: git)
-        } catch let failure as Git.Failure where failure.status == 1 {
-            // How git says that it found none.
-        }
-        return Set(here + staged).sorted().map { path in
+        let toTop = try git.run(["rev-parse", "--show-cdup"], in: url)
+        let inFolder = try paths(
+            ["ls-files", "-z", "--full-name", "--others"] + Self.arguments(for: Self.firstCommitExclusions)
+                + ["--", ":(icase)*.key"], git: git)
+        let staged = try paths(["ls-files", "-z", "--full-name", "--cached", "--", ":(top,icase)*.key"], git: git)
+        let keys = Set(inFolder + staged).filter { !isKeynotePresentation(url.appendingPathComponent(toTop + $0)) }
+        return keys.sorted().map { path in
             "/" + path.unicodeScalars.map { scalar in
                 switch scalar {
                 case "\\", "*", "?", "[": "\\\(scalar)"
@@ -124,11 +114,15 @@ extension Workspace {
         }
     }
 
-    private func beginsAsKey(_ file: URL) -> Bool {
+    /// Whether a `.key` file is a Keynote presentation: a zip archive, or a
+    /// folder. One that cannot be read is not taken for one.
+    private func isKeynotePresentation(_ file: URL) -> Bool {
+        var isFolder: ObjCBool = false
+        if FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder), isFolder.boolValue { return true }
         guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
         defer { try? handle.close() }
-        let header = Data(Self.keyHeader.utf8)
-        return (try? handle.read(upToCount: header.count)) == header
+        let zipHeader = Data([0x50, 0x4B, 0x03, 0x04])
+        return (try? handle.read(upToCount: zipHeader.count)) == zipHeader
     }
 
     private func paths(_ arguments: [String], git: Git) throws -> [String] {

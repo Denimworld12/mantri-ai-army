@@ -30,8 +30,6 @@ struct Git: Sendable {
         var command: String
         /// All that git said: what it printed, then its warnings and errors.
         var output: String
-        /// What git exited with; `nil` if it could not be started.
-        var status: Int32?
 
         var description: String {
             output.isEmpty ? "git \(command) failed." : "git \(command) failed: \(output)"
@@ -127,7 +125,7 @@ struct Git: Sendable {
         if process.terminationStatus != 0, stop?.isRequested == true { throw GitStop.Stopped(commandStart: start) }
         guard process.terminationStatus == 0 else {
             let said = (text + String(decoding: errorData, as: UTF8.self)).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Failure(command: command, output: said, status: process.terminationStatus)
+            throw Failure(command: command, output: said)
         }
         return text
     }
