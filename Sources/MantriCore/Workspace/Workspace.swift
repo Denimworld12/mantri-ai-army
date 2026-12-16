@@ -307,11 +307,22 @@ extension Workspace {
     /// Folders of a task's copy with files in them that no commit can hold,
     /// because the folder is a repository of its own: one the King's
     /// repository links to, one that is only in the King's folder, or one the
-    /// task made. Named from the top of the copy.
+    /// task made. Also whatever the task put in place of such a repository of
+    /// the King's, or of a folder around one. Named from the top of the copy.
     private func repositoriesWrittenIn(_ worktree: TaskWorktree, git: Git) throws -> [String] {
         let top = try top(git: git)
-        let linked = try links(in: worktree.root, git: git)
-            .filter { Self.holdsFiles(worktree.root.appendingPathComponent($0)) }
+        func isReplaced(_ path: String) -> Bool {
+            Self.isFolder(worktree.root.appendingPathComponent(path).path) == false
+        }
+        let links = Set(try links(in: worktree.root, git: git))
+        let linked = try links.union(self.links(in: top, git: git)).compactMap { link -> String? in
+            if let path = Self.pathAndFoldersAbove(link).first(where: isReplaced) {
+                let isChanged = try links.contains(link)
+                    || !git.run(["status", "--porcelain", "--ignore-submodules=all", "--", ":(top,literal)\(path)"], in: worktree.root).isEmpty
+                return isChanged ? path : nil
+            }
+            return links.contains(link) && Self.holdsFiles(worktree.root.appendingPathComponent(link)) ? link : nil
+        }
         var known: [String: Bool] = [:]
         func isTheKingsRepository(_ path: String) throws -> Bool {
             if let answer = known[path] { return answer }
@@ -322,14 +333,18 @@ extension Workspace {
         }
         let written = try git.list(["ls-files", "--others", "--exclude-standard", "-z"], in: worktree.root)
             .compactMap { path -> String? in
-                var folder = ""
-                for part in path.split(separator: "/") {
-                    folder += (folder.isEmpty ? "" : "/") + part
-                    if try isTheKingsRepository(folder) { return folder }
-                }
-                return path.hasSuffix("/") ? folder : nil
+                let folders = Self.pathAndFoldersAbove(path)
+                if let repository = try folders.first(where: isTheKingsRepository) { return repository }
+                let isApart = path.hasSuffix("/") || isReplaced(path) && Self.holdsRepository(top.appendingPathComponent(path).path)
+                return isApart ? folders.last : nil
             }
         return Set(linked + written).sorted()
+    }
+
+    /// The folders `path` is in, outermost first, and then `path` itself.
+    private static func pathAndFoldersAbove(_ path: String) -> [String] {
+        let parts = path.split(separator: "/")
+        return parts.indices.map { parts[...$0].joined(separator: "/") }
     }
 
     /// The top of the King's repository.
@@ -338,16 +353,21 @@ extension Workspace {
     }
 
     /// Folders among those the copy ignores that have files in them and are
-    /// repositories in the King's folder. Being ignored, they are in no commit either.
+    /// repositories in the King's folder, and ignored files in place of a
+    /// folder that is or holds one there. Being ignored, they are in no commit either.
     ///
     /// One that is a repository in the copy too was fetched there by a tool
     /// (a package a build needs, say), and goes with the other ignored files.
     private func repositoriesIgnored(writtenIn worktree: TaskWorktree, git: Git) throws -> [String] {
         let top = try top(git: git)
-        var found: [String] = []
-        var waiting = try git.list(
-            ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], in: worktree.root
-        ).filter { $0.hasSuffix("/") }.map { String($0.dropLast()) }
+        func replacesARepository(_ path: String) -> Bool {
+            Self.isFolder(worktree.root.appendingPathComponent(path).path) == false
+                && Self.holdsRepository(top.appendingPathComponent(path).path)
+        }
+        let ignored = try git.list(
+            ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], in: worktree.root)
+        var found = ignored.filter { !$0.hasSuffix("/") && replacesARepository($0) }
+        var waiting = ignored.filter { $0.hasSuffix("/") }.map { String($0.dropLast()) }
         while let path = waiting.popLast() {
             let (theirs, copy) = (top.appendingPathComponent(path).path, worktree.root.appendingPathComponent(path).path)
             // What the King's folder does not have holds no repository of the King's.
@@ -356,6 +376,7 @@ extension Workspace {
                 if Self.holdsFiles(worktree.root.appendingPathComponent(path)) { found.append(path) }
             } else {
                 waiting += Self.subfolders(of: copy).map { path + "/" + $0 }
+                found += Self.subfolders(of: theirs).map { path + "/" + $0 }.filter(replacesARepository)
             }
         }
         return found
@@ -375,6 +396,18 @@ extension Workspace {
             if name != ".", name != ".." { names.append(name) }
         }
         return names
+    }
+
+    /// Whether `path` is a folder and not a file or a link; `nil` when nothing is there.
+    private static func isFolder(_ path: String) -> Bool? {
+        var info = stat()
+        return lstat(path, &info) == 0 ? info.st_mode & S_IFMT == S_IFDIR : nil
+    }
+
+    /// Whether `path` is a folder that is a repository or has one anywhere below it.
+    private static func holdsRepository(_ path: String) -> Bool {
+        isFolder(path) == true
+            && (access(path + "/.git", F_OK) == 0 || subfolders(of: path).contains { holdsRepository(path + "/" + $0) })
     }
 
     /// Whether there is anything but folders in `folder`. Links are not followed.
@@ -408,18 +441,23 @@ extension Workspace {
         // it if it has no commit, or record a commit that only this copy has.
         // So is one with no link, whose files git would take for ordinary ones.
         let linked = Set(try links(in: worktree.root, git: git))
+        let replacements = apart.filter { Self.isFolder(worktree.root.appendingPathComponent($0).path) == false }
         let leftOut = apart
+            .filter { !replacements.contains($0) }
             .filter {
                 !linked.contains($0)
                     || FileManager.default.fileExists(atPath: worktree.root.appendingPathComponent($0 + "/.git").path)
             }
             .map { ":(top,exclude,literal)\($0)" }
         try git.run(["add", "-A"] + (leftOut.isEmpty ? [] : ["--", "."] + leftOut), in: worktree.root)
+        if !replacements.isEmpty {
+            try git.run(["reset", "--quiet", "HEAD", "--"] + replacements.map { ":(top,literal)\($0)" }, in: worktree.root)
+        }
         if !git.succeeds(["diff-index", "--cached", "--quiet", "HEAD", "--"], in: worktree.root) {
             try git.run(identity(git, in: worktree.root) + ["commit", "-m", message], in: worktree.root)
         }
         let landing = try bringIn(worktree, git: git)
-        let left = apart + ignored
+        let left = apart + ignored.filter { !apart.contains($0) }
         guard left.isEmpty else {
             return .leftInCopy(folders: left.map { Self.name($0, in: worktree) }, rest: landing)
         }

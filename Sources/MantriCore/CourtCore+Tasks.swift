@@ -452,7 +452,7 @@ extension CourtCore {
                 + "the King's working folder (\(reason)). It is kept in \(worktree.root.path)."
         case .leftInCopy(let folders, let rest):
             let apart =
-                "Files were written in \(Workspace.examples(of: folders)), which git treats as a separate repository, so they "
+                "Files were written in \(Workspace.examples(of: folders)), which is or holds a separate git repository, so they "
                 + "could not be recorded or brought in. They are kept only in the task's copy, \(worktree.url.path): "
                 + "copy them from there by hand if they are wanted."
             switch rest {

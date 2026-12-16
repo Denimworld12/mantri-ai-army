@@ -706,6 +706,76 @@ import Testing
         #expect(read("alpha", in: worktree.url) == "the task's")
     }
 
+    /// How the King's repository stands to the one at `vendor/lib` inside it.
+    enum Standing: CaseIterable, Sendable {
+        case linked, linkedInAnIgnoredFolder, unknown, ignored
+    }
+
+    @Test(arguments: Standing.allCases, [("vendor/lib", true), ("vendor/lib", false), ("vendor", true), ("vendor", false)])
+    func whatATaskPutsInPlaceOfAKingsRepositoryStaysInTheCopy(standing: Standing, place: (path: String, asLink: Bool)) throws {
+        try git.run(["init"], in: folder)
+        try write("x", to: "a.txt", in: folder)
+        try makeRepository("vendor/lib", in: folder)
+        if standing == .linked || standing == .linkedInAnIgnoredFolder { try commitAll("Link") }
+        if standing == .ignored || standing == .linkedInAnIgnoredFolder { try write("vendor/\n", to: ".gitignore", in: folder) }
+        try git.run(["add", "a.txt"] + (exists(folder.appendingPathComponent(".gitignore")) ? [".gitignore"] : []), in: folder)
+        try king("commit", "--allow-empty", "-m", "First", in: folder)
+        let lib = folder.appendingPathComponent("vendor/lib")
+        try write("not committed", to: "vendor/lib/draft.txt", in: folder)
+        let head = try git.run(["rev-parse", "HEAD"], in: lib)
+        let before = try git.run(["ls-files", "--stage", "vendor"], in: folder)
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        let put = worktree.url.appendingPathComponent(place.path)
+        try? FileManager.default.removeItem(at: put)
+        if place.asLink {
+            try FileManager.default.createDirectory(at: put.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(at: put, withDestinationURL: folder.appendingPathComponent(place.path))
+        } else {
+            try write("the task's", to: place.path, in: worktree.url)
+        }
+        try write("print('hi')", to: "app.py", in: worktree.url)
+
+        let (folders, rest) = split(try workspace.land(worktree, message: "Build", git: git))
+
+        #expect(folders == [place.path])
+        guard case .landed = rest else {
+            Issue.record("expected the rest to land, got \(rest)")
+            return
+        }
+        #expect(read("app.py", in: folder) == "print('hi')")
+        #expect(exists(lib.appendingPathComponent(".git/HEAD")))
+        #expect(try git.run(["rev-parse", "HEAD"], in: lib) == head)
+        #expect(read("vendor/lib/draft.txt", in: folder) == "not committed")
+        #expect(try git.run(["ls-files", "--stage", "vendor"], in: folder) == before)
+        let kept = try FileManager.default.attributesOfItem(atPath: put.path)[.type] as? FileAttributeType
+        #expect(kept == (place.asLink ? .typeSymbolicLink : .typeRegular))
+    }
+
+    @Test(arguments: [true, false])
+    func aFileTheKingHasSincePutARepositoryInPlaceOfIsKeptOnlyIfTheTaskChangedIt(changed: Bool) throws {
+        try git.run(["init"], in: folder)
+        try write("x", to: "lib", in: folder)
+        try commitAll("First")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        if changed { try write("the task's", to: "lib", in: worktree.url) }
+        try write("print('hi')", to: "app.py", in: worktree.url)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("lib"))
+        try makeRepository("lib", in: folder)
+        try commitAll("A repository instead")
+
+        let (folders, rest) = split(try workspace.land(worktree, message: "Build", git: git))
+
+        #expect(folders == (changed ? ["lib"] : []))
+        guard case .landed = rest else {
+            Issue.record("expected the rest to land, got \(rest)")
+            return
+        }
+        #expect(exists(folder.appendingPathComponent("lib/.git/HEAD")))
+        #expect(read("lib/README", in: folder) == "its own")
+        #expect(read("app.py", in: folder) == "print('hi')")
+        #expect(exists(worktree.root) == changed)
+    }
+
     @Test func aFolderWithFilesOnRecordIsAnOrdinaryOneEvenWithARepositoryInIt() throws {
         try write("x", to: "app/a.txt", in: folder)
         try git.run(["init"], in: folder)
