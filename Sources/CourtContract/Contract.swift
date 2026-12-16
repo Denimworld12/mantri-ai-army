@@ -192,7 +192,7 @@ public enum ActivityKind: String, Codable, Sendable {
     case note
 }
 
-/// One line of live activity, attributed to the persona it belongs to.
+/// One entry of live activity, attributed to the persona it belongs to.
 public struct Activity: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var orderID: String
@@ -201,6 +201,8 @@ public struct Activity: Codable, Sendable, Hashable, Identifiable {
     /// two tasks the same persona is working on at once.
     public var delegationID: String?
     public var kind: ActivityKind
+    /// May run to many lines: a command a persona ran is not shortened for
+    /// display, and one too long to keep in full says where it was cut.
     public var text: String
     public var at: Date
 
