@@ -62,7 +62,7 @@ private final class Page<Content: View> {
             guard let element = element as? NSObject else { return [] }
             let children = element.value(forKey: "accessibilityChildren") as? [Any] ?? []
             // A button drawn as a link, as "Show all" is, is read as a link.
-            let isButton = ["AXButton", "AXLink"].contains(element.value(forKey: "accessibilityRole") as? String)
+            let isButton = ["AXButton", "AXLink", "AXDisclosureTriangle"].contains(element.value(forKey: "accessibilityRole") as? String)
             return (isButton ? [element] : []) + children.flatMap(all)
         }
         return all(hosting)
@@ -88,13 +88,18 @@ private let at = Date(timeIntervalSince1970: 1000)
 @Suite(.serialized) @MainActor struct OrderPageScrollingTests {
     private let size = CGSize(width: 600, height: 600)
 
-    private func page(lines: Int, status: OrderStatus = .running, report: String? = nil) -> OrderDetail {
+    private func page(
+        lines: Int, status: OrderStatus = .running, report: String? = nil, longLine: Int? = nil, brief: String = "Build it"
+    ) -> OrderDetail {
         let activity = (0..<lines).map {
-            Activity(id: "\($0)", orderID: "a", persona: .senapati, kind: .note, text: "Line \($0) of the work.", at: at)
+            Activity(
+                id: "\($0)", orderID: "a", persona: .senapati, kind: .note,
+                text: "Line \($0) of the work." + ($0 == longLine ? String(repeating: " And then some more.", count: 150) : ""),
+                at: at)
         }
         // A code block scrolls sideways in a scroll view of its own, inside the page's.
         let task = Delegation(
-            id: "d", orderID: "a", persona: .senapati, summary: "Build it", brief: "Build it", status: .completed,
+            id: "d", orderID: "a", persona: .senapati, summary: "Build it", brief: brief, status: .completed,
             result: "```\nswift build\n```", startedAt: at)
         let record = OrderRecord(
             order: Order(id: "a", text: "Build it", workspacePath: "/work", status: status, createdAt: at),
@@ -164,6 +169,63 @@ private let at = Date(timeIntervalSince1970: 1000)
             shown.show(page(lines: 61, status: .reported, report: "My King, it is done."))
             try await shown.settle()
             #expect(reading ? abs(shown.offset - 200) < 2 : shown.isAtTop)
+        }
+    }
+
+    @Test func openingALineAtTheBottomStopsFollowingUntilTheUserIsBackThere() async throws {
+        let shown = Page(page(lines: 60, longLine: 59), size: size)
+        defer { shown.window.close() }
+        try await shown.settle()
+        // The list learns its full height only once its last lines are in view.
+        for _ in 0..<2 {
+            shown.scroll(to: shown.bottom)
+            try await shown.settle()
+        }
+        #expect(shown.isAtBottom)
+        try shown.press(try #require(shown.buttonLabels.first { $0.hasPrefix("Show all") }))
+        try await shown.settle()
+        let reading = shown.offset
+        #expect(!shown.isAtBottom)
+        for lines in [61, 62] {
+            shown.show(page(lines: lines, longLine: 59))
+            try await shown.settle()
+            #expect(abs(shown.offset - reading) < 2, "the opened line stays where it is")
+        }
+
+        shown.scroll(to: shown.bottom)
+        try await shown.settle()
+        shown.show(page(lines: 72, longLine: 59))
+        try await shown.settle()
+        #expect(shown.isAtBottom, "back at the bottom, the page follows again")
+    }
+
+    @Test func whenTheOrderEndsAnOpenedLineStaysInView() async throws {
+        let shown = Page(page(lines: 60, longLine: 59), size: size)
+        defer { shown.window.close() }
+        try await shown.settle()
+        shown.scroll(to: shown.bottom)
+        try await shown.settle()
+        try shown.press(try #require(shown.buttonLabels.first { $0.hasPrefix("Show all") }))
+        try await shown.settle()
+        let reading = shown.offset
+        shown.show(page(lines: 60, status: .reported, longLine: 59))
+        try await shown.settle()
+        #expect(reading > 200 && !shown.isAtTop)
+    }
+
+    @Test func openingABriefStopsFollowingOnlyWhenItRunsPastTheBottom() async throws {
+        for isLong in [false, true] {
+            let brief = isLong ? String(repeating: "Build it well. ", count: 400) : "Build it"
+            let shown = Page(page(lines: 1, brief: brief), size: size)
+            defer { shown.window.close() }
+            try await shown.settle()
+            #expect(shown.bottom <= 0)
+            try shown.press(try #require(shown.buttonLabels.first { $0.contains("The brief") }))
+            try await shown.settle()
+            #expect((shown.bottom > 0) == isLong)
+            shown.show(page(lines: 40, brief: brief))
+            try await shown.settle()
+            #expect(isLong ? shown.isAtTop : shown.bottom > 0 && shown.isAtBottom)
         }
     }
 }

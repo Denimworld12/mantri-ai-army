@@ -358,6 +358,7 @@ struct DelegationCard: View {
     /// Stops this task alone, when it can be stopped.
     var stop: (() -> Void)? = nil
     @State private var showsBrief = false
+    @Environment(\.hasOpenedText) private var hasOpenedText
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -395,7 +396,15 @@ struct DelegationCard: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
-            DisclosureGroup("The brief \(name) was given", isExpanded: $showsBrief) {
+            DisclosureGroup(
+                "The brief \(name) was given",
+                isExpanded: Binding {
+                    showsBrief
+                } set: {
+                    showsBrief = $0
+                    if $0 { hasOpenedText.wrappedValue = true }
+                }
+            ) {
                 Text(delegation.brief)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -434,6 +443,7 @@ struct ActivityLine: View {
     var entry: Activity
     var name: String
     @State private var isExpanded: Bool
+    @Environment(\.hasOpenedText) private var hasOpenedText
     @State private var shownHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
 
@@ -481,12 +491,15 @@ struct ActivityLine: View {
                             .onGeometryChange(for: CGFloat.self, of: \.size.height) { fullHeight = $0 }
                     }
                 if isExpanded || isCut {
-                    Button(isExpanded ? "Show less" : "Show all") { isExpanded.toggle() }
-                        .buttonStyle(.link)
-                        .font(.caption)
-                        .accessibilityLabel(
-                            "\(isExpanded ? "Show less" : "Show all") of \(name)'s line: \(String(Self.displayed(entry).characters.prefix(80)))")
-                        .accessibilityIdentifier("activityLineToggle")
+                    Button(isExpanded ? "Show less" : "Show all") {
+                        isExpanded.toggle()
+                        if isExpanded { hasOpenedText.wrappedValue = true }
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .accessibilityLabel(
+                        "\(isExpanded ? "Show less" : "Show all") of \(name)'s line: \(String(Self.displayed(entry).characters.prefix(80)))")
+                    .accessibilityIdentifier("activityLineToggle")
                 }
             }
         }
@@ -523,33 +536,43 @@ extension ActivityKind {
 
 /// Follows the activity while the order runs, and when it ends goes back up to
 /// the report, which is what the King came for. Scrolling up to read stops
-/// both, and scrolling back to the bottom starts them again.
+/// both, as does opening a text that runs past the bottom, and scrolling back
+/// to the bottom starts them again.
 private struct FollowsOrder: ViewModifier {
     var record: OrderRecord
     var isRunning: Bool
     var proxy: ScrollViewProxy
     @State private var isFollowing = false
+    /// The user has opened a text since the order last changed.
+    @State private var hasOpenedText = false
 
     private struct Position: Equatable {
+        /// The order as it was then, to tell its own growth from a text the user opened.
+        var record: OrderRecord
         var offset: CGFloat
+        var height: CGFloat
         var isAtBottom: Bool
     }
 
     func body(content: Content) -> some View {
         content
-            .onScrollGeometryChange(for: Position.self) { page in
+            .environment(\.hasOpenedText, $hasOpenedText)
+            .onScrollGeometryChange(for: Position.self) { [record] page in
                 // "end" stands above the page's margin, so the bottom is a little short of the page's end.
                 Position(
+                    record: record,
                     offset: page.contentOffset.y,
+                    height: page.contentSize.height,
                     isAtBottom: page.visibleRect.maxY >= page.contentSize.height - 40)
             } action: { old, new in
-                // A page that grows is no longer at its bottom, but only moving up means the user has left it.
+                // A page that grows is no longer at its bottom, but the user has left it only by moving up or opening a text.
                 if new.isAtBottom {
                     isFollowing = true
-                } else if new.offset < old.offset {
+                } else if new.offset < old.offset || (hasOpenedText && new.record == old.record) {
                     isFollowing = false
                 }
             }
+            .onChange(of: record) { hasOpenedText = false }
             .onChange(of: record.activity.count) {
                 if isRunning, isFollowing { proxy.scrollTo("end", anchor: .bottom) }
             }
@@ -585,6 +608,8 @@ struct CopyButton: View {
 }
 
 extension EnvironmentValues {
+    /// Set when the user opens a line or a brief on an order's page.
+    @Entry var hasOpenedText: Binding<Bool> = .constant(false)
     /// Puts text on the clipboard. Tests put it elsewhere.
     @Entry var copyText: @MainActor @Sendable (String) -> Void = { text in
         NSPasteboard.general.clearContents()
