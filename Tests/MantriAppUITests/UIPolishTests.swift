@@ -180,7 +180,7 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
         #expect(drawn.frame.height < whole.frame.height / 2)
     }
 
-    @Test func aCutLineWithAFlagLeavesClicksToTheLineAndAnOpenOneCanBeSelected() async throws {
+    @Test func aLineWithAFlagCanBeSelectedWhetherCutOrOpen() async throws {
         func line(expanded: Bool) -> ActivityLine {
             let text = "Ran `tool --dry-run` " + String(repeating: "and then some more ", count: 40)
             let entry = Activity(id: "1", orderID: "a", persona: .mantri, kind: .said, text: text, at: at)
@@ -198,7 +198,7 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
             let drawn = try #require(textView(in: hosting))
             let point = drawn.convert(CGPoint(x: 20, y: 8), to: hosting.superview)
             let hit = try #require(hosting.hitTest(point))
-            #expect((hit is NSTextView) == expanded)
+            #expect(hit is NSTextView)
         }
     }
 
