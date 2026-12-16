@@ -539,10 +539,29 @@ extension CourtCore {
             let names = leftOut.prefix(8).joined(separator: ", ") + (leftOut.count > 8 ? ", and \(leftOut.count - 8) more" : "")
             return made
                 + " Left out, as commonly secret or generated: \(names). They are still in the folder, but tasks do not see "
-                + "them. The repository's .git/info/exclude holds the rules."
+                + "them, except for installed dependencies. The repository's .git/info/exclude holds the rules."
         case .copying:
             return "The task's own copy of the working folder is being made. This too can take a while for a large folder."
         }
+    }
+
+    /// What the King is told of the installed dependencies in a task's copy; `nil` if there are none to tell of.
+    static func words(for dependencies: CopiedDependencies) -> String? {
+        func list(_ names: [String]) -> String {
+            names.prefix(8).joined(separator: ", ") + (names.count > 8 ? ", and \(names.count - 8) more" : "")
+        }
+        var sentences: [String] = []
+        if !dependencies.copied.isEmpty {
+            sentences.append("Installed dependencies made available in the task's copy: \(list(dependencies.copied)).")
+        }
+        if !dependencies.secrets.isEmpty {
+            sentences.append("Left out of them, as commonly secret: \(list(dependencies.secrets)).")
+        }
+        if !dependencies.leftOut.isEmpty {
+            sentences.append(
+                "Not available in the task's copy: \(list(dependencies.leftOut.map { "\($0.folder), because \($0.reason)" })).")
+        }
+        return sentences.isEmpty ? nil : sentences.joined(separator: " ")
     }
 
     /// Puts a task on record and starts its session. Returns what MANTRI is told.
@@ -557,6 +576,7 @@ extension CourtCore {
         worktreeRoots[id] = worktree?.root.path
         startPoints[id] = worktree?.startedFrom
         if let empty = worktree?.repositoriesLeftEmpty, !empty.isEmpty { repositoriesLeftEmpty[id] = empty }
+        dependencies[id] = worktree?.dependencies
         emit(.delegationChanged(delegation))
         record(personaID, .assigned, delegation.summary, orderID: orderID, delegationID: id)
 
@@ -580,6 +600,9 @@ extension CourtCore {
                 + "the task's copy, so this task cannot see or change them. To work on one, choose it as the working folder."
             note(personaID, warning, orderID: orderID, delegationID: id)
             answer += " Tell the King: \(warning)"
+        }
+        if let words = dependencies[id].flatMap(Self.words(for:)) {
+            note(personaID, words, orderID: orderID, delegationID: id)
         }
         return (answer, false)
     }

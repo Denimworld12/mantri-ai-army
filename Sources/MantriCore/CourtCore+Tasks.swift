@@ -140,7 +140,8 @@ extension CourtCore {
             made for this task. Where the brief names a file in the King's folder, use the same file in your copy. \
             When you hand back, the court moves your changes into the King's folder and removes the copy, so in your \
             answer name files by their path inside the folder, not by the copy's full path.\
-            \(repositoriesLeftEmpty[delegation.id].map { " " + Self.emptyRepositoriesNote($0) } ?? "")
+            \(repositoriesLeftEmpty[delegation.id].map { " " + Self.emptyRepositoriesNote($0) } ?? "")\
+            \(dependencies[delegation.id].flatMap(Self.words(for:)).map { " " + $0 } ?? "")
 
             \(delegation.brief)
             """

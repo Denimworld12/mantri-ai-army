@@ -15,15 +15,18 @@ extension Workspace {
 
     private static let generatedFolders = ["node_modules", ".venv", "venv", "__pycache__", ".build", "DerivedData"]
 
-    /// What the court keeps out of a first commit by name, as git's ignore
-    /// patterns: files that are commonly secret, then folders that are made
-    /// again from the rest. Kept short: only names that hardly ever mean
-    /// anything else. A `.key` file may be a Keynote presentation, so those
-    /// are told apart by what is in them; see `keyRules`.
-    static let firstCommitExclusions = [
+    /// Files that are commonly secret, as git's ignore patterns. Kept short:
+    /// only names that hardly ever mean anything else. A `.key` file may be a
+    /// Keynote presentation, so it is not among them.
+    static let secretFiles = [
         ".env", ".env.*", "!.env*.example", "!.env*.sample", "!.env*.template",
         "*.pem", "*.p8", "*.p12", "*.pfx", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
-    ] + generatedFolders
+    ]
+
+    /// What the court keeps out of a first commit by name: secrets, then
+    /// folders that are made again from the rest. `.key` files are told apart
+    /// by what is in them; see `keyRules`.
+    static let firstCommitExclusions = secretFiles + generatedFolders
 
     private static let exclusionsHeading = "# Left out by MANTRI AI Army when it made this repository's first commit."
 
