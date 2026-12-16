@@ -280,6 +280,15 @@ import Testing
         #expect(read("node_modules/x/i.js", in: folder) == "1")
     }
 
+    @Test func anIgnoredFileNamedLikeTheStartOfACopiedFolderIsStillNamed() throws {
+        try write("node_modules\nnode\n", to: ".gitignore", in: folder)
+        try commitAll()
+        try write("1", to: "node_modules/x/i.js", in: folder)
+        let worktree = try prepare()
+        try write("1", to: "node", in: worktree.url)
+        #expect(workspace.filesLeftOut(of: worktree, git: git) == ["node"])
+    }
+
     @Test func aTaskThatOnlyChangedItsPackagesChangedNothing() throws {
         try write("node_modules\n", to: ".gitignore", in: folder)
         try commitAll()

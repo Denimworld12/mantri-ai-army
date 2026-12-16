@@ -649,10 +649,10 @@ extension Workspace {
             .filter { $0.hasPrefix("!! ") }
             .map { String($0.dropFirst(3)) }
             .flatMap { name -> [String] in
-                guard copied.contains(where: { $0.hasPrefix(name) }) else { return [name] }
+                guard name.hasSuffix("/"), copied.contains(where: { $0.hasPrefix(name) }) else { return [name] }
                 // It is a copied folder, or one that holds it: what else is in there is named.
                 let inside = (try? Self.ignored(in: worktree.root, below: [name], git: git)) ?? []
-                return inside.filter { item in !copied.contains { $0.hasPrefix(item) || item.hasPrefix($0) } }
+                return inside.filter { item in !copied.contains { ($0.hasPrefix(item) && item.hasSuffix("/")) || item.hasPrefix($0) } }
             }
             .map { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : $0 }
             // The session's own housekeeping is not the task's work.
