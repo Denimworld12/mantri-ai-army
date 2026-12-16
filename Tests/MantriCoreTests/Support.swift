@@ -476,6 +476,8 @@ final class GitGate: Sendable {
         try """
             #!/bin/sh
             while [ -e '\(gate.path)' ]; do
+                held=$(cat '\(gate.path)' 2>/dev/null)
+                case " $* " in *"$held"*) ;; *) break ;; esac
                 : > '\(waiting.path)'
                 sleep 0.02
             done
@@ -492,9 +494,10 @@ final class GitGate: Sendable {
     /// a run then fails instead of hanging.
     static let longestHold: TimeInterval = 20
 
-    func shut() {
+    /// With `words`, only a command whose arguments hold them waits.
+    func shut(on words: String = "") {
         try? FileManager.default.removeItem(at: waiting)
-        FileManager.default.createFile(atPath: gate.path, contents: nil)
+        FileManager.default.createFile(atPath: gate.path, contents: Data(words.utf8))
         DispatchQueue.global().asyncAfter(deadline: .now() + Self.longestHold) { self.open() }
     }
 

@@ -362,3 +362,125 @@ import Testing
         #expect(!exists(elsewhere.appendingPathComponent(".git")))
     }
 }
+
+/// What the court's first commit leaves out, and cutting it short.
+@Suite struct FirstCommitFolderTests {
+    private let folder: URL
+    private let worktrees: URL
+    private let workspace: Workspace
+    private let git = Git()
+
+    init() throws {
+        folder = try TestSupport.temporaryFolder()
+        worktrees = try TestSupport.temporaryFolder()
+        workspace = try Workspace.validated(path: folder.path)
+    }
+
+    private func write(_ names: String...) throws {
+        for name in names {
+            let url = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "x".write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func committed() throws -> [String] {
+        try git.run(["ls-tree", "-r", "--name-only", "HEAD"], in: folder).split(separator: "\n").map(String.init)
+    }
+
+    private var exclude: URL { folder.appendingPathComponent(".git/info/exclude") }
+
+    @Test func everyKindOfExclusionIsLeftOutAndNamedOnceAtAnyDepth() throws {
+        try write(
+            ".env", "config/.env.local", "config/.env.local.example", ".env.sample", "keys/server.pem", "id_ed25519", "id_ed25519.pub",
+            "web/node_modules/a/i.js", "web/node_modules/b/.env", ".venv/bin/python", ".build/debug/app", "DerivedData/x/y", "src/main.swift")
+        var news: [Workspace.FirstCommitNews] = []
+        _ = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git) { news.append($0) }
+
+        #expect(try committed() == [".env.sample", "config/.env.local.example", "id_ed25519.pub", "src/main.swift"])
+        #expect(
+            news == [
+                .began(makingRepository: true),
+                .made(
+                    madeRepository: true,
+                    leftOut: [".env", "config/.env.local", "id_ed25519", "keys/server.pem", ".build", ".venv", "DerivedData", "web/node_modules"]),
+            ])
+        #expect(try git.run(["status", "--porcelain"], in: folder).isEmpty)
+        // Said once: the next task finds the commit there.
+        news = []
+        _ = try workspace.prepareWorktree(taskID: "t2", under: worktrees, git: git) { news.append($0) }
+        #expect(news.isEmpty)
+    }
+
+    @Test func aRepositoryThatHasCommitsIsLeftAsItIs() throws {
+        try write(".env")
+        try git.run(["init"], in: folder)
+        try git.run(["add", "-A"], in: folder)
+        try git.run(["-c", "user.name=King", "-c", "user.email=king@example.com", "commit", "-m", "The King's"], in: folder)
+        let before = try? Data(contentsOf: exclude)
+        _ = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git) { _ in Issue.record("nothing to tell") }
+        #expect((try? Data(contentsOf: exclude)) == before)
+        #expect(try committed() == [".env"])
+    }
+
+    @Test func aRepositoryWithoutACommitKeepsItsOwnRulesAndLosesOnlyStagedSecrets() throws {
+        try write(".env", "node_modules/p/i.js", "a.pem", "b.pem", "kept.txt")
+        try git.run(["init"], in: folder)
+        try FileManager.default.createDirectory(at: exclude.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "!a.pem\n".write(to: exclude, atomically: true, encoding: .utf8)
+        try "!b.pem\n".write(to: folder.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try git.run(["add", "-A"], in: folder)
+        _ = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        // The King's own rules un-ignore both keys; nothing does so for the rest.
+        #expect(try committed() == [".gitignore", "a.pem", "b.pem", "kept.txt"])
+        #expect(try String(contentsOf: exclude, encoding: .utf8).hasSuffix("!a.pem\n"))
+    }
+
+    /// A `git` that, at `words`, leaves the lock files of a git that was
+    /// killed and does not heed a polite stop. Everything else is real.
+    private func stubborn(at words: String, leaving locks: [String]) throws -> (git: Git, reached: URL) {
+        let bin = try TestSupport.temporaryFolder()
+        let reached = bin.appendingPathComponent("reached")
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
+        let real = try #require(path.split(separator: ":").map { "\($0)/git" }.first { FileManager.default.isExecutableFile(atPath: $0) })
+        let script = bin.appendingPathComponent("git")
+        let touches = locks.map { "mkdir -p \"$(dirname '\(folder.path)/.git/\($0)')\"; : > '\(folder.path)/.git/\($0)'" }
+        try """
+            #!/bin/sh
+            case " $* " in *' \(words) '*)
+                trap '' TERM
+                \(touches.joined(separator: "\n"))
+                : > '\(reached.path)'
+                i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done
+                exit 1 ;;
+            esac
+            exec '\(real)' "$@"
+            """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return (Git(searchPath: "\(bin.path):\(path)"), reached)
+    }
+
+    @Test(arguments: [
+        ("init", ["config.lock"]), ("add -A", ["index.lock"]), ("commit --allow-empty", ["index.lock", "HEAD.lock", "refs/heads/main.lock"]),
+    ])
+    func aGitThatHadToBeKilledDoesNotBlockTheNextTask(words: String, locks: [String]) async throws {
+        try write("m.txt")
+        let (slow, reached) = try stubborn(at: words, leaving: locks)
+        let stop = GitStop()
+        let (workspace, worktrees) = (workspace, worktrees)
+        let making = Task.detached {
+            Result { try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: slow, stop: stop) }
+        }
+        try await TestSupport.eventually { FileManager.default.fileExists(atPath: reached.path) }
+        let asked = Date()
+        stop.request()
+        let made = await making.value
+        #expect(throws: GitStop.Stopped.self) { try made.get() }
+        // It would have ended by itself only after twenty seconds.
+        #expect(Date().timeIntervalSince(asked) < 10)
+        for lock in locks { #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git/\(lock)").path)) }
+
+        _ = try workspace.prepareWorktree(taskID: "t2", under: worktrees, git: git)
+        #expect(try committed() == ["m.txt"])
+    }
+}

@@ -278,6 +278,8 @@ public actor CourtCore: CourtClient {
         var turn: UUID
         /// Ends when the task has been started, or given up and its folder taken away.
         var work: Task<Void, Never>
+        /// Calls off making the King's folder a repository, if that is what the wait is for.
+        var stop: GitStop
     }
 
     /// How an order that is being wound up will be recorded.
@@ -599,6 +601,7 @@ public actor CourtCore: CourtClient {
         for session in tasks.values where delegations[session.delegationID]?.orderID == orderID {
             session.run.stop()
         }
+        for preparation in preparing.values where preparation.orderID == orderID { preparation.stop.request() }
         settleEnding(of: orderID)
     }
 

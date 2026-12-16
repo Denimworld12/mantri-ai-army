@@ -129,19 +129,20 @@ extension Workspace {
     /// repository as far as its work goes: nothing written there could be
     /// committed to it. Such a folder becomes a repository of its own, and
     /// the one around it is not touched.
-    func prepareWorktree(taskID: String, under folder: URL, git: Git) throws -> TaskWorktree {
-        if try !git.isInsideWorkTree(url) || git.succeeds(["check-ignore", "--quiet", "."], in: url) {
-            try git.run(["init"], in: url)
-        }
+    ///
+    /// `stop` can call off the making of the repository and its first
+    /// commit, which `tell` hears about; see `makeFirstCommit`.
+    func prepareWorktree(
+        taskID: String, under folder: URL, git: Git, stop: GitStop? = nil, tell: (FirstCommitNews) -> Void = { _ in }
+    ) throws -> TaskWorktree {
+        let needsRepository = try !git.isInsideWorkTree(url) || git.succeeds(["check-ignore", "--quiet", "."], in: url)
         var uncommitted = false
-        if git.succeeds(["rev-parse", "--verify", "--quiet", "HEAD"], in: url) {
+        if !needsRepository, git.succeeds(["rev-parse", "--verify", "--quiet", "HEAD"], in: url) {
             uncommitted = !(try git.run(["status", "--porcelain", "."], in: url)).isEmpty
         } else {
-            try git.run(["add", "-A", "."], in: url)
-            try git.run(
-                identity(git, in: url) + ["commit", "--allow-empty", "-m", "The working folder as the court found it"],
-                in: url)
+            try makeFirstCommit(makingRepository: needsRepository, git: git, stop: stop, tell: tell)
         }
+        if stop?.isRequested == true { throw GitStop.Stopped() }
 
         // Empty when the working folder is the top of its repository.
         let prefix = try git.run(["rev-parse", "--show-prefix"], in: url)
@@ -256,7 +257,7 @@ extension Workspace {
 
     /// A commit needs an author. The King's own git identity is used when
     /// there is one; otherwise the court signs for itself.
-    private func identity(_ git: Git, in folder: URL) -> [String] {
+    func identity(_ git: Git, in folder: URL) -> [String] {
         if git.succeeds(["config", "user.email"], in: folder), git.succeeds(["config", "user.name"], in: folder) {
             return []
         }

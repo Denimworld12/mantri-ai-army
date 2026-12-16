@@ -146,9 +146,13 @@ import Testing
     }
 
     @Test func anOrderStoppedWhileATaskFolderIsMadeStartsNoTaskAndLeavesNoFolder() async throws {
+        // A repository with a commit: only making one can be cut short, not the task's folder.
+        try Git().run(["init"], in: workspace)
+        try Git().run(
+            ["-c", "user.name=King", "-c", "user.email=king@example.com", "commit", "--allow-empty", "-m", "The King's"], in: workspace)
         let (core, log) = try await fixture.readyCore(git: gate.git)
         backend.script(.mantri, [fixture.mantriStarts] + fixture.delegates("c1", to: "senapati", "Build it"))
-        gate.shut()
+        gate.shut(on: " worktree add ")
         await core.send(.issueOrder(text: "Build it"))
         try await gate.holdsACommand()
         let order = try await log.order(.running)

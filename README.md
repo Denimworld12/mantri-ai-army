@@ -44,9 +44,19 @@ One window. You type an order to MANTRI. MANTRI answers, or gives the work to th
 - **Parallel work.** Each task is a separate supervised session, so several run at once, including several of SENAPATI's.
 - **Steering.** Tell MANTRI to change what a running task is doing. The instruction goes into the session that is already running; nothing is stopped or restarted.
 - **A durable inbox.** A finished task's result waits in the records until MANTRI has heard it. If you quit while a task is at work, nothing is left running; on the next launch the task is taken up again in the same conversation, and its result still reaches MANTRI and you.
-- **A git worktree per task.** SENAPATI works in a worktree the app makes, on a branch named `mantri/task-<id>`. When the task is handed back, the app commits the work and merges it into your working folder. If your folder is not a git repository yet, the app makes it one, with a first commit of what was there.
+- **A git worktree per task.** SENAPATI works in a worktree the app makes, on a branch named `mantri/task-<id>`. When the task is handed back, the app commits the work and merges it into your working folder. If your folder is not a git repository yet, the app makes it one, with a first commit of what was there, [secrets and generated folders left out](#the-first-commit-in-a-plain-folder).
 
 Every order, task, line of activity and report is saved to SQLite as it happens and is there after a relaunch. The conversation with MANTRI continues across relaunches, one conversation per working folder.
+
+### The first commit in a plain folder
+
+A worktree needs a commit to start from. So the first time SENAPATI is given work in a folder that is not a git repository, or is one with no commit yet, the app makes the first commit itself.
+
+- **What is left out.** Files that are commonly secret (`.env` and `.env.*`, but not samples such as `.env.example`; `*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`; `id_rsa` and the like) and generated folders (`node_modules`, `.venv`, `venv`, `__pycache__`, `.build`, `DerivedData`). It goes by name only, so a secret in a file with another name is committed.
+- **How.** The rules go into the repository's own `.git/info/exclude`. Nothing is moved, deleted or added among your files, and a `.gitignore` of yours has the last word. A repository that already has commits is left as it is.
+- **What it means for tasks.** Files left out stay in your folder but are not in a task's worktree, so a task cannot read your `.env` there and has to install packages again if it needs them. The rules stay in force for later commits; edit `.git/info/exclude` to change them.
+- **What you see.** The order's activity says that the commit is being made, which can take a minute or more in a large folder, and then that the folder is a repository and what was left out.
+- **Stop** ends it within a second or two. The folder may then be a repository without a commit; the next order carries on from there.
 
 ### Known limits in M2
 
@@ -164,7 +174,7 @@ Every session is one headless `claude` process (`ClaudeCLIBackend.arguments` has
 - ACHARYA's tool list has no write, edit or command tool. It runs in your working folder.
 - SENAPATI runs in its task's worktree, not in your folder. File edits are accepted only inside it; anything that would need a person's approval is refused, because a headless session has nobody to ask.
 - Commands run in Claude Code's sandbox, with the way out of it switched off. A command that writes outside the session's folder fails.
-- The sandbox refuses writes to `.git`, and the court leaves that as it is. All git work (making the worktree, committing, merging) is done by the app's own code, outside any model session, with repository hooks and commit signing switched off for those commands. It runs one command at a time, away from the core's own work, so other git work waits its turn; sessions at work, the stall check and quitting carry on. Quitting waits longer for git work under way than for sessions, so a landing can finish and be recorded.
+- The sandbox refuses writes to `.git`, and the court leaves that as it is. All git work (making the worktree, committing, merging) is done by the app's own code, outside any model session, with repository hooks and commit signing switched off for those commands. It runs one command at a time, away from the core's own work, so other git work waits its turn; sessions at work, the stall check and quitting carry on. Quitting waits longer for git work under way than for sessions, so a landing can finish and be recorded. Stopping an order cuts git short only while it makes your folder a repository with a first commit, which can be begun again; a merge under way is always finished.
 - When a session starts, the core checks what it was actually given. If a persona was offered any tool beyond its own list, or the sandbox is off, the session is stopped. The same happens if a persona uses a tool it was not given.
 - Your own Claude Code settings, MCP servers and skills are not loaded into the court. The one exception is Context Mode, if you have installed it, and only the part of it described below.
 

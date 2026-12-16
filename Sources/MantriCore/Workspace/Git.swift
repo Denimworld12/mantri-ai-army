@@ -38,6 +38,8 @@ struct Git: Sendable {
     private let environment: [String: String]
     /// How long a command waits, all told, for another git process's lock.
     var lockPatience: TimeInterval = 3
+    /// Calls this `Git`'s commands off, for the few that may be cut short.
+    private var stop: GitStop?
 
     /// `searchPath` is where to look for `git`; `nil` keeps the environment's own `PATH`.
     init(environment: [String: String] = ProcessInfo.processInfo.environment, searchPath: String? = nil) {
@@ -50,6 +52,13 @@ struct Git: Sendable {
         self.environment = cleaned
     }
 
+    /// The same git, with commands that `stop` can end. See `GitStop` for which may be.
+    func stoppable(by stop: GitStop?) -> Git {
+        var git = self
+        git.stop = stop
+        return git
+    }
+
     private static let safetyArguments = [
         "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit", "-c", "commit.gpgsign=false",
     ]
@@ -59,6 +68,7 @@ struct Git: Sendable {
     func run(_ arguments: [String], in folder: URL) throws -> String {
         let giveUp = Date().addingTimeInterval(lockPatience)
         while true {
+            if stop?.isRequested == true { throw GitStop.Stopped() }
             do {
                 return try runOnce(arguments, in: folder)
             } catch let failure as Failure where Self.isHeldByAnotherProcess(failure) && Date() < giveUp {
@@ -85,14 +95,18 @@ struct Git: Sendable {
         process.standardError = output
 
         let command = arguments.first ?? ""
+        let start = Date()
         do {
             try process.run()
         } catch {
             throw Failure(command: command, output: "git could not be started (\(error.localizedDescription))")
         }
+        stop?.began(process.processIdentifier)
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        stop?.ended()
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if process.terminationStatus != 0, stop?.isRequested == true { throw GitStop.Stopped(commandStart: start) }
         guard process.terminationStatus == 0 else { throw Failure(command: command, output: text) }
         return text
     }
