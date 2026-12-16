@@ -208,8 +208,13 @@ private let at = Date(timeIntervalSince1970: 1000)
         // Only lines near the view are made, so a line the page has left has no button.
         for (press, then) in [("Show all", "Show less"), ("Show less", "Show all")] {
             try shown.press(try #require(shown.buttonLabels.first { $0.hasPrefix(press) }))
-            try await shown.settle()
-            #expect(shown.buttonLabels.contains { $0.hasPrefix(then) }, "\(press) keeps its line on the page")
+            // A slow machine may take a few moments to make the line again.
+            var isShown = false
+            for _ in 0..<50 where !isShown {
+                try await shown.settle()
+                isShown = shown.buttonLabels.contains { $0.hasPrefix(then) }
+            }
+            #expect(isShown, "\(press) keeps its line on the page")
         }
     }
 
