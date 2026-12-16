@@ -389,7 +389,7 @@ extension CourtCore {
         switch status {
         case .completed: record(persona, .finished, "Handed the work back to \(name(.mantri)).", orderID: orderID, delegationID: id)
         case .failed: record(persona, .refused, result ?? "The work did not finish.", orderID: orderID, delegationID: id)
-        case .stopped: note(persona, "Stopped before finishing.", orderID: orderID, delegationID: id)
+        case .stopped: note(persona, "Stopped before finishing: \(delegation.summary)", orderID: orderID, delegationID: id)
         case .running: break
         }
         if let outcome = delegation.outcome {

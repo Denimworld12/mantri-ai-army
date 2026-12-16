@@ -715,14 +715,16 @@ struct CourtFixture {
     }
 
     /// An order with ACHARYA and SENAPATI both at work and MANTRI's turn over.
-    private func orderWithTwoAtWork(_ core: CourtCore, _ log: EventLog) async throws -> Order {
+    /// `senapatiBegins` is what SENAPATI does as soon as its session starts. A command that must be running before
+    /// SARATHI first looks belongs here: pushed in later, it can come after the session has already been flagged.
+    private func orderWithTwoAtWork(_ core: CourtCore, _ log: EventLog, senapatiBegins: [SessionEvent] = []) async throws -> Order {
         backend.script(
             .mantri,
             fixture.turn(
                 fixture.delegates("c1", to: "acharya", "Plan it") + fixture.delegates("c2", to: "senapati", "Build it"),
                 saying: "My King, both are at work."))
         backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
-        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")] + senapatiBegins)
         await core.send(.issueOrder(text: "Plan and build"))
         try await TestSupport.eventually { backend.sessions.count == 3 && backend.sessions[0].hasEnded }
         // The log hears of things a moment after they happen.
@@ -760,6 +762,13 @@ struct CourtFixture {
         await core.send(.stopOrder(orderID: order.id))
         await core.send(.stopOrder(orderID: "nothing"))
         #expect(await log.activity.filter { $0.text == "Stopping the order." }.count == 1)
+        // Each task's own line says which task it was that stopped.
+        let stopLines = await log.activity.filter { $0.text.hasPrefix("Stopped before finishing") }
+        let tasks = await log.tasksGivenOut
+        #expect(stopLines.count == 2)
+        for task in tasks {
+            #expect(stopLines.contains { $0.delegationID == task.id && $0.persona == task.persona && $0.text.hasSuffix(": \(task.summary)") })
+        }
 
         // The court is free for the next order.
         backend.script(.mantri, fixture.turn(saying: "My King, yes."))
@@ -841,13 +850,18 @@ struct CourtFixture {
     }
 
     @Test func sarathiLetsALongCommandRunButStillFlagsASessionThatIsSilent() async throws {
-        // A stall after 0.2 seconds; a command may run for 3.
-        let (core, log) = try await fixture.readyCore(stallAfter: 0.2)
-        let order = try await orderWithTwoAtWork(core, log)
+        // A stall after 0.2 seconds; a command may run for longer than this test ever takes.
+        let core = try CourtCore(
+            court: TestSupport.court(), store: CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")),
+            backend: backend, notifier: nil, stallAfter: 0.2, toolStallAfter: 600, worktreesFolder: fixture.worktrees)
+        let log = await EventLog(core)
+        await core.send(.checkBackends)
+        await core.send(.chooseWorkspace(path: fixture.workspace.path))
+        // SENAPATI starts a long build. ACHARYA says nothing at all.
+        let order = try await orderWithTwoAtWork(
+            core, log, senapatiBegins: [.toolUsed(.orchestrator, tool: "Bash", detail: "swift build"), .toolStarted(callID: "build")])
         let senapati = backend.sessions(of: .senapati)[0]
         let senapatiTask = try #require(await log.tasksGivenOut.first { $0.persona == .senapati })
-        // SENAPATI starts a long build. ACHARYA says nothing at all.
-        senapati.push([.toolUsed(.orchestrator, tool: "Bash", detail: "swift build"), .toolStarted(callID: "build")])
 
         _ = try await log.first(within: 5) { event -> StallFlag? in
             if case .stallsChanged(let flags) = event { return flags.first { $0.persona == .acharya } }
@@ -861,7 +875,7 @@ struct CourtFixture {
 
         // The build returns. Silence after it is flagged at the ordinary limit.
         senapati.push([.toolReturned(callID: "build")])
-        let flag = try await log.first(within: 2) { event -> StallFlag? in
+        let flag = try await log.first { event -> StallFlag? in
             if case .stallsChanged(let flags) = event { return flags.first { $0.persona == .senapati } }
             return nil
         }
@@ -882,10 +896,9 @@ struct CourtFixture {
         let log = await EventLog(core)
         await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: fixture.workspace.path))
-        _ = try await orderWithTwoAtWork(core, log)
-        let senapati = backend.sessions(of: .senapati)[0]
+        _ = try await orderWithTwoAtWork(
+            core, log, senapatiBegins: [.toolUsed(.orchestrator, tool: "Bash", detail: "npm install"), .toolStarted(callID: "install")])
         let senapatiTask = try #require(await log.tasksGivenOut.first { $0.persona == .senapati })
-        senapati.push([.toolUsed(.orchestrator, tool: "Bash", detail: "npm install"), .toolStarted(callID: "install")])
 
         let note = try await log.first(within: 5) { event -> Activity? in
             if case .activity(let activity) = event, activity.persona == .sarathi, activity.delegationID == senapatiTask.id {

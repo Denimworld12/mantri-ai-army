@@ -230,6 +230,115 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
         return lines
     }
 
+    private func line(_ id: String, _ persona: PersonaID, _ kind: ActivityKind, _ text: String) -> Activity {
+        Activity(id: id, orderID: "a", persona: persona, kind: kind, text: text, at: at)
+    }
+
+    @Test func theReportIsNotRepeatedAsALineOfActivity() {
+        var answered = record("a", .reported)
+        answered.report = Report(id: "r", orderID: "a", text: "My King, it is done.\n", createdAt: at)
+        answered.activity = [
+            // The same words in an earlier turn were not the report.
+            line("1", .mantri, .said, "My King, it is done."),
+            line("2", .acharya, .said, "My King, it is done."),
+            line("3", .mantri, .said, "My King, it is done."),
+            line("4", .doot, .note, "Posted a notification for the report."),
+        ]
+        #expect(answered.shownActivity.map(\.id) == ["1", "2", "4"])
+        // The records themselves are left whole.
+        #expect(answered.activity.count == 4)
+
+        // A last line that differs from the report is shown, and so is everything while there is no report.
+        answered.activity[2].text = "My King, it is done. One thing more."
+        #expect(answered.shownActivity == answered.activity)
+        answered.report = nil
+        answered.activity[2].text = "My King, it is done."
+        #expect(answered.shownActivity == answered.activity)
+    }
+
+    @Test func aStoppedOrFailedOrderSaysSoOnceAndKeepsALineForEachTask() {
+        var stopped = record("a", .stopped)
+        stopped.order.failure = "Stopped before it finished."
+        stopped.activity = [
+            line("1", .mantri, .said, "My King, both are at work."),
+            line("2", .sarathi, .note, "Stopping the order."),
+            line("3", .acharya, .note, "Stopped before finishing: Plan it"),
+            line("4", .senapati, .note, "Stopped before finishing: Build it"),
+            line("5", .mantri, .note, "Stopped before it finished."),
+        ]
+        #expect(stopped.shownActivity.map(\.id) == ["1", "2", "3", "4"])
+
+        // With one task stopped and the order going on, every line stands.
+        stopped.order.status = .running
+        stopped.order.failure = nil
+        stopped.activity = [
+            line("1", .sarathi, .note, "Stopping the task."), line("2", .senapati, .note, "Stopped before finishing: Build it"),
+        ]
+        #expect(stopped.shownActivity == stopped.activity)
+
+        // A failed order gives its reason once too, and only MANTRI's closing note is left out.
+        let reason = "The app closed while this order was running."
+        var failed = record("a", .failed)
+        failed.order.failure = reason
+        failed.activity = [
+            line("1", .mantri, .said, reason),
+            line("2", .acharya, .note, reason),
+            line("3", .mantri, .note, "The app closed."),
+            line("4", .mantri, .note, reason),
+        ]
+        #expect(failed.shownActivity.map(\.id) == ["1", "2", "3"])
+    }
+
+    @Test(arguments: [NSScroller.Style.legacy, .overlay])
+    func theOrderKeepsItsWidthWhenItBeginsToScroll(style: NSScroller.Style) async throws {
+        let size = CGSize(width: 600, height: 400)
+        let gutter = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        /// The right edge of the order's content, in points from the left of the pane.
+        func rightEdge(paragraphs: Int) async throws -> CGFloat {
+            var record = record("a", .reported)
+            let text = Array(repeating: "A line of the report.", count: paragraphs).joined(separator: "\n\n")
+            record.report = Report(id: "r", orderID: "a", text: text, createdAt: at)
+            let hosting = layOut(OrderDetail(state: state(orders: [record]), stop: { _ in }, scrollerStyle: style), size: size)
+            let scroll = try #require(scrollView(in: hosting))
+            // The style under test, whatever this Mac is set to. AppKit puts
+            // the Mac's own style back when it first learns of it, which can
+            // come at any moment early on, so the style is set until it holds.
+            let overflows = paragraphs > 1
+            let expectedWidth = overflows && style == .legacy ? size.width - gutter : size.width
+            for _ in 0..<50 {
+                scroll.scrollerStyle = style
+                try await Task.sleep(for: .milliseconds(20))
+                hosting.layoutSubtreeIfNeeded()
+                if scroll.scrollerStyle == style, scroll.contentSize.width == expectedWidth { break }
+            }
+            #expect(scroll.scrollerStyle == style)
+            #expect(scroll.contentSize.width == expectedWidth)
+            #expect(((scroll.documentView?.frame.height ?? 0) > scroll.contentSize.height) == overflows)
+
+            let bitmap = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsWide) / size.width
+            // The heading's row, with its badge and button, short of where a scroll bar is drawn.
+            for x in stride(from: Int((size.width - gutter) * scale) - 1, through: 0, by: -1) {
+                for y in 0..<Int(45 * scale) {
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                    if color.redComponent < 0.95 { return CGFloat(x) / scale }
+                }
+            }
+            return 0
+        }
+        let short = try await rightEdge(paragraphs: 1)
+        let long = try await rightEdge(paragraphs: 60)
+        #expect(short > size.width / 2)
+        #expect(short == long)
+        // Room is set aside only for a scroll bar that takes it.
+        #expect(abs(short - (size.width - 20 - (style == .legacy ? gutter : 0))) <= 2)
+    }
+
+    private func scrollView(in view: NSView) -> NSScrollView? {
+        (view as? NSScrollView) ?? view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+    }
+
     @Test func aToolsVersionIsShownWithoutTheNameBesideIt() {
         #expect(BackendReadiness.ready(version: "2.1.348 (Claude Code)", path: "/c").shortDescription == "ready (2.1.348)")
         #expect(BackendReadiness.ready(version: "codex-cli 0.46.0", path: "/c").shortDescription == "ready (codex-cli 0.46.0)")
