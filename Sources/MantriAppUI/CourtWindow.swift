@@ -211,6 +211,7 @@ struct WorkspaceBar: View {
         HStack(spacing: 10) {
             Image(systemName: "folder")
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Working folder")
                     .font(.caption)

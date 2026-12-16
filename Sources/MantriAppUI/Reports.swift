@@ -110,7 +110,15 @@ struct OrderDetail: View {
                                 .textSelection(.enabled)
                         }
                         if let report = record.report {
-                            section("\(state.name(.mantri))'s report") {
+                            let title = "\(state.name(.mantri))'s report"
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(title)
+                                        .font(.headline)
+                                    Spacer()
+                                    CopyButton(text: report.text, what: title)
+                                        .accessibilityIdentifier("copyReport")
+                                }
                                 MarkdownText(report.text)
                                     .accessibilityIdentifier("reportText")
                             }
@@ -144,14 +152,7 @@ struct OrderDetail: View {
                     .padding(20)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                // Follow the activity while the order runs; when it ends, go
-                // back up to the report, which is what the King came for.
-                .onChange(of: record.activity.count) {
-                    if state.isRunning(record.id) { proxy.scrollTo("end", anchor: .bottom) }
-                }
-                .onChange(of: record.order.status) {
-                    if record.order.status != .running { proxy.scrollTo("start", anchor: .top) }
-                }
+                .modifier(FollowsOrder(record: record, isRunning: state.isRunning(record.id), proxy: proxy))
                 .id(record.id)
             }
             .accessibilityIdentifier("orderDetail")
@@ -327,6 +328,7 @@ struct RunningBar: View {
             }
             Spacer()
             Button("Stop", role: .destructive, action: stop)
+                .accessibilityLabel("Stop the order")
                 .accessibilityIdentifier("stopOrder")
         }
         .padding(12)
@@ -356,6 +358,7 @@ struct DelegationCard: View {
     /// Stops this task alone, when it can be stopped.
     var stop: (() -> Void)? = nil
     @State private var showsBrief = false
+    @Environment(\.hasOpenedText) private var hasOpenedText
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -369,7 +372,12 @@ struct DelegationCard: View {
                 if let stop {
                     Button("Stop", role: .destructive, action: stop)
                         .controlSize(.small)
+                        .accessibilityLabel("Stop \(name)'s task: \(delegation.summary)")
                         .accessibilityIdentifier("stopTask")
+                }
+                if let result = delegation.result, !result.isEmpty {
+                    CopyButton(text: result, what: "\(name)'s result: \(delegation.summary)")
+                        .accessibilityIdentifier("copyResult")
                 }
                 StatusBadge(text: delegation.status.label, tint: delegation.status.tint)
             }
@@ -388,7 +396,15 @@ struct DelegationCard: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
-            DisclosureGroup("The brief \(name) was given", isExpanded: $showsBrief) {
+            DisclosureGroup(
+                "The brief \(name) was given",
+                isExpanded: Binding {
+                    showsBrief
+                } set: {
+                    showsBrief = $0
+                    if $0 { hasOpenedText.wrappedValue = true }
+                }
+            ) {
                 Text(delegation.brief)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -421,12 +437,14 @@ struct ActivityLog: View {
     }
 }
 
-/// One line of activity. A long line is cut short; clicking it, or its
-/// "Show all", opens it to its full text.
+/// One line of activity. A long line is cut short, and its "Show all" opens it
+/// to its full text. Its words are for selecting, so a click on them is left alone.
 struct ActivityLine: View {
     var entry: Activity
     var name: String
     @State private var isExpanded: Bool
+    @Environment(\.hasOpenedText) private var hasOpenedText
+    @Environment(\.showLine) private var showLine
     @State private var shownHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
 
@@ -473,23 +491,29 @@ struct ActivityLine: View {
                             .hidden()
                             .onGeometryChange(for: CGFloat.self, of: \.size.height) { fullHeight = $0 }
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { if isCut { isExpanded = true } }
                 if isExpanded || isCut {
-                    Button(isExpanded ? "Show less" : "Show all") { isExpanded.toggle() }
-                        .buttonStyle(.link)
-                        .font(.caption)
-                        .accessibilityIdentifier("activityLineToggle")
+                    Button(isExpanded ? "Show less" : "Show all") {
+                        isExpanded.toggle()
+                        if isExpanded { hasOpenedText.wrappedValue = true }
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .accessibilityLabel(
+                        "\(isExpanded ? "Show less" : "Show all") of \(name)'s line: \(String(Self.displayed(entry).characters.prefix(80)))")
+                    .accessibilityIdentifier("activityLineToggle")
                 }
             }
         }
+        // The list guesses the height of lines it has not made from those it has, so a line
+        // that changes height can move the page far away from itself.
+        .onChange(of: isExpanded) { showLine(entry.id) }
     }
 
     @ViewBuilder private var text: some View {
         if entry.kind == .tool {
             Text(Self.displayed(entry)).font(.callout.monospaced())
         } else {
-            InlineText(Self.displayed(entry), style: .callout, isSelectable: !isCut)
+            InlineText(Self.displayed(entry), style: .callout)
         }
     }
 
@@ -511,5 +535,91 @@ extension ActivityKind {
         case .refused: "xmark.octagon"
         case .note: "info.circle"
         }
+    }
+}
+
+/// Follows the activity while the order runs, and when it ends goes back up to
+/// the report, which is what the King came for. Scrolling up to read stops
+/// both, as does opening a text that runs past the bottom, and scrolling back
+/// to the bottom starts them again.
+private struct FollowsOrder: ViewModifier {
+    var record: OrderRecord
+    var isRunning: Bool
+    var proxy: ScrollViewProxy
+    @State private var isFollowing = false
+    /// The user has opened a text since the order last changed.
+    @State private var hasOpenedText = false
+
+    private struct Position: Equatable {
+        /// The order as it was then, to tell its own growth from a text the user opened.
+        var record: OrderRecord
+        var offset: CGFloat
+        var height: CGFloat
+        var isAtBottom: Bool
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.hasOpenedText, $hasOpenedText)
+            .environment(\.showLine) { proxy.scrollTo($0, anchor: .top) }
+            .onScrollGeometryChange(for: Position.self) { [record] page in
+                // "end" stands above the page's margin, so the bottom is a little short of the page's end.
+                Position(
+                    record: record,
+                    offset: page.contentOffset.y,
+                    height: page.contentSize.height,
+                    isAtBottom: page.visibleRect.maxY >= page.contentSize.height - 40)
+            } action: { old, new in
+                // A page that grows is no longer at its bottom, but the user has left it only by moving up or opening a text.
+                if new.isAtBottom {
+                    isFollowing = true
+                } else if new.offset < old.offset || (hasOpenedText && new.record == old.record) {
+                    isFollowing = false
+                }
+            }
+            .onChange(of: record) { hasOpenedText = false }
+            .onChange(of: record.activity.count) {
+                if isRunning, isFollowing { proxy.scrollTo("end", anchor: .bottom) }
+            }
+            .onChange(of: record.order.status) {
+                if record.order.status != .running, isFollowing { proxy.scrollTo("start", anchor: .top) }
+            }
+    }
+}
+
+/// Copies a text as it was written, markdown and all, and says that it has.
+struct CopyButton: View {
+    var text: String
+    /// What is copied, for VoiceOver and the button's help.
+    var what: String
+    @Environment(\.copyText) private var copyText
+    @State private var copies = 0
+    @State private var hasCopied = false
+
+    var body: some View {
+        Button(hasCopied ? "Copied" : "Copy") {
+            copyText(text)
+            hasCopied = true
+            copies += 1
+        }
+        .controlSize(.small)
+        .help("Copy \(what)")
+        .accessibilityLabel(hasCopied ? "Copied \(what)" : "Copy \(what)")
+        .task(id: copies) {
+            guard hasCopied, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            hasCopied = false
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Set when the user opens a line or a brief on an order's page.
+    @Entry var hasOpenedText: Binding<Bool> = .constant(false)
+    /// Scrolls an order's page to a line of activity, by its id.
+    @Entry var showLine: @MainActor @Sendable (String) -> Void = { _ in }
+    /// Puts text on the clipboard. Tests put it elsewhere.
+    @Entry var copyText: @MainActor @Sendable (String) -> Void = { text in
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 }

@@ -464,7 +464,7 @@ struct FakeClaude {
         #expect(sessions.map(\.account.id) == ["claude:ordinary", second])
         #expect(sessions[1].message.hasPrefix(HandoffBrief.marker))
         #expect(sessions[1].message.hasSuffix("Plan the thing."))
-        #expect(fixture.notifier.posted.map(\.title) == ["Report from MANTRI"])
+        try await TestSupport.eventually { fixture.notifier.posted.map(\.title) == ["Report from MANTRI"] }
     }
 
     @Test func aTaskWhoseSignInEndsWithNoOtherAccountFailsItsOrderWithTheWayToSignIn() async throws {
