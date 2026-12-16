@@ -1401,7 +1401,7 @@ import Testing
         let touches = locks.map { "mkdir -p \"$(dirname '\(folder.path)/.git/\($0)')\"; : > '\(folder.path)/.git/\($0)'" }
         try """
             #!/bin/sh
-            case " $* " in *' \(words) '*)
+            case " $* " in *mantri-look-*) ;; *' \(words) '*)
                 trap '' TERM
                 \(havingRun ? "'\(real)' \"$@\"" : ":")
                 \(touches.joined(separator: "\n"))
