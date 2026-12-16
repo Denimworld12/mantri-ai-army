@@ -261,7 +261,8 @@ extension OrderRecord {
     /// The activity as the order's pane lists it: all of it but the lines the
     /// pane already shows above the list. Those are MANTRI's last words when
     /// they are the report itself, and the note that closes a stopped or
-    /// failed order with the reason shown under its heading. The records keep every line.
+    /// failed order with the reason shown under its heading. The records keep
+    /// every line.
     var shownActivity: [Activity] {
         var shown = activity
         if let report, let last = shown.lastIndex(where: { $0.persona == .mantri && $0.kind == .said }),
@@ -403,7 +404,7 @@ struct DelegationCard: View {
     }
 }
 
-/// Every line of activity under an order, each under the name it belongs to.
+/// The lines of activity it is given, each under the name it belongs to.
 /// Lines are made only as they scroll into view: an order can have thousands.
 struct ActivityLog: View {
     var activity: [Activity]
