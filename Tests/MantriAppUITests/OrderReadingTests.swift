@@ -14,10 +14,10 @@ private final class Page<Content: View> {
     let hosting: NSHostingView<AnyView>
     private let size: CGSize
 
-    init(_ view: Content, size: CGSize) {
-        // SwiftUI builds what VoiceOver reads only once something asks for it, as this does.
-        NSApplication.shared.perform(
-            NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true, with: "AXEnhancedUserInterface")
+    /// `reads` is for a test that reads or presses the page's buttons: SwiftUI builds what
+    /// VoiceOver reads only once something asks for it, which makes every layout heavier.
+    init(_ view: Content, size: CGSize, reads: Bool = true) {
+        Self.setAccessibility(reads)
         self.size = size
         hosting = NSHostingView(rootView: AnyView(EmptyView()))
         hosting.frame = CGRect(origin: .zero, size: size)
@@ -28,16 +28,33 @@ private final class Page<Content: View> {
         show(view)
     }
 
+    private static func setAccessibility(_ on: Bool) {
+        NSApplication.shared.perform(
+            NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: on, with: "AXEnhancedUserInterface")
+    }
+
+    /// Ends the page, and the heavier layout it asked for.
+    func close() {
+        window.close()
+        Self.setAccessibility(false)
+    }
+
     func show(_ view: Content) {
         hosting.rootView = AnyView(view.frame(width: size.width, height: size.height, alignment: .topLeading).background(Color.white))
         hosting.layoutSubtreeIfNeeded()
     }
 
     /// Lets the page take in what has just happened to it.
+    /// It is taken in once the page has stopped moving for a few rounds.
     func settle() async throws {
-        for _ in 0..<15 {
+        var still = 0
+        var last = (CGFloat(-1), CGFloat(-1))
+        for _ in 0..<50 where still < 5 {
             try await Task.sleep(for: .milliseconds(20))
             hosting.layoutSubtreeIfNeeded()
+            let now = (offset, scroll?.documentView?.frame.height ?? 0)
+            still = now == last ? still + 1 : 0
+            last = now
         }
     }
 
@@ -69,8 +86,22 @@ private final class Page<Content: View> {
     }
     var buttonLabels: [String] { buttons.map(Self.label) }
 
-    func press(_ label: String) throws {
-        let button = try #require(buttons.first { Self.label($0) == label }, "no button \(label) in \(buttonLabels)")
+    /// Presses the button once the page has made it, which may take a few moments.
+    func press(_ label: String) async throws {
+        try await press(where: { $0 == label })
+    }
+
+    func waitForButton(_ matches: @escaping (String) -> Bool) async throws {
+        for _ in 0..<750 where !buttonLabels.contains(where: matches) {
+            try await Task.sleep(for: .milliseconds(20))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        #expect(buttonLabels.contains(where: matches), "no such button in \(buttonLabels)")
+    }
+
+    func press(where matches: @escaping (String) -> Bool) async throws {
+        try await waitForButton(matches)
+        let button = try #require(buttons.first { matches(Self.label($0)) }, "no such button in \(buttonLabels)")
         _ = button.perform(NSSelectorFromString("accessibilityPerformPress"))
     }
 
@@ -117,8 +148,8 @@ private let at = Date(timeIntervalSince1970: 1000)
     }
 
     @Test func theViewStaysWhereTheUserIsReadingAndFollowsAgainFromTheBottom() async throws {
-        let shown = Page(page(lines: 60), size: size)
-        defer { shown.window.close() }
+        let shown = Page(page(lines: 60), size: size, reads: false)
+        defer { shown.close() }
         try await shown.settle()
         shown.scroll(to: shown.bottom)
         try await shown.settle()
@@ -144,8 +175,8 @@ private let at = Date(timeIntervalSince1970: 1000)
     }
 
     @Test func aPageThatFillsUpIsFollowedFromTheStart() async throws {
-        let shown = Page(page(lines: 1), size: size)
-        defer { shown.window.close() }
+        let shown = Page(page(lines: 1), size: size, reads: false)
+        defer { shown.close() }
         try await shown.settle()
         #expect(shown.bottom <= 0)
         for lines in [30, 31] {
@@ -157,8 +188,8 @@ private let at = Date(timeIntervalSince1970: 1000)
 
     @Test func whenTheOrderEndsThePageGoesToTheReportUnlessTheUserIsReading() async throws {
         for reading in [false, true] {
-            let shown = Page(page(lines: 60), size: size)
-            defer { shown.window.close() }
+            let shown = Page(page(lines: 60), size: size, reads: false)
+            defer { shown.close() }
             try await shown.settle()
             shown.scroll(to: shown.bottom)
             try await shown.settle()
@@ -174,7 +205,7 @@ private let at = Date(timeIntervalSince1970: 1000)
 
     @Test func openingALineAtTheBottomStopsFollowingUntilTheUserIsBackThere() async throws {
         let shown = Page(page(lines: 60, longLine: 59), size: size)
-        defer { shown.window.close() }
+        defer { shown.close() }
         try await shown.settle()
         // The list learns its full height only once its last lines are in view.
         for _ in 0..<2 {
@@ -182,7 +213,7 @@ private let at = Date(timeIntervalSince1970: 1000)
             try await shown.settle()
         }
         #expect(shown.isAtBottom)
-        try shown.press(try #require(shown.buttonLabels.first { $0.hasPrefix("Show all") }))
+        try await shown.press(where: { $0.hasPrefix("Show all") })
         try await shown.settle()
         let reading = shown.offset
         #expect(!shown.isAtBottom)
@@ -201,13 +232,13 @@ private let at = Date(timeIntervalSince1970: 1000)
 
     @Test func aLineStaysOnThePageWhenItIsOpenedAndClosed() async throws {
         let shown = Page(page(lines: 200, longLine: 199), size: size)
-        defer { shown.window.close() }
+        defer { shown.close() }
         try await shown.settle()
         shown.scroll(to: shown.bottom)
         try await shown.settle()
         // Only lines near the view are made, so a line the page has left has no button.
         for (press, then) in [("Show all", "Show less"), ("Show less", "Show all")] {
-            try shown.press(try #require(shown.buttonLabels.first { $0.hasPrefix(press) }))
+            try await shown.press(where: { $0.hasPrefix(press) })
             // A slow machine may take a few moments to make the line again.
             var isShown = false
             for _ in 0..<50 where !isShown {
@@ -220,11 +251,11 @@ private let at = Date(timeIntervalSince1970: 1000)
 
     @Test func whenTheOrderEndsAnOpenedLineStaysInView() async throws {
         let shown = Page(page(lines: 60, longLine: 59), size: size)
-        defer { shown.window.close() }
+        defer { shown.close() }
         try await shown.settle()
         shown.scroll(to: shown.bottom)
         try await shown.settle()
-        try shown.press(try #require(shown.buttonLabels.first { $0.hasPrefix("Show all") }))
+        try await shown.press(where: { $0.hasPrefix("Show all") })
         try await shown.settle()
         let reading = shown.offset
         shown.show(page(lines: 60, status: .reported, longLine: 59))
@@ -236,10 +267,10 @@ private let at = Date(timeIntervalSince1970: 1000)
         for isLong in [false, true] {
             let brief = isLong ? String(repeating: "Build it well. ", count: 400) : "Build it"
             let shown = Page(page(lines: 1, brief: brief), size: size)
-            defer { shown.window.close() }
+            defer { shown.close() }
             try await shown.settle()
             #expect(shown.bottom <= 0)
-            try shown.press(try #require(shown.buttonLabels.first { $0.contains("The brief") }))
+            try await shown.press(where: { $0.contains("The brief") })
             try await shown.settle()
             #expect((shown.bottom > 0) == isLong)
             shown.show(page(lines: 40, brief: brief))
@@ -269,13 +300,12 @@ private let at = Date(timeIntervalSince1970: 1000)
         state.selectedOrderID = "a"
         var copied: [String] = []
         let shown = Page(OrderDetail(state: state, stop: { _ in }).environment(\.copyText) { copied.append($0) }, size: size)
-        defer { shown.window.close() }
+        defer { shown.close() }
         try await shown.settle()
-        try shown.press("Copy MANTRI's report")
-        try shown.press("Copy SENAPATI's result: Build it")
+        try await shown.press("Copy MANTRI's report")
+        try await shown.press("Copy SENAPATI's result: Build it")
         #expect(copied == [written, "`swift build` **passes**.\n"])
-        try await shown.settle()
-        #expect(shown.buttonLabels.contains("Copied MANTRI's report"))
+        try await shown.waitForButton { $0 == "Copied MANTRI's report" }
     }
 
     @Test func showAllOpensACutLine() async throws {
@@ -283,11 +313,11 @@ private let at = Date(timeIntervalSince1970: 1000)
         for kind in [ActivityKind.said, .note, .tool] {
             let entry = Activity(id: "1", orderID: "a", persona: .mantri, kind: kind, text: text, at: at)
             let shown = Page(ActivityLine(entry: entry, name: "MANTRI"), size: size)
-            defer { shown.window.close() }
+            defer { shown.close() }
             try await shown.settle()
             let line = " of MANTRI's line: and then some more"
             let label = try #require(shown.buttonLabels.first { $0.hasPrefix("Show all" + line) })
-            try shown.press(label)
+            try await shown.press(label)
             try await shown.settle()
             #expect(shown.buttonLabels.contains { $0.hasPrefix("Show less" + line) })
         }
@@ -309,7 +339,7 @@ private let at = Date(timeIntervalSince1970: 1000)
         state.loadedOrderIDs = ["a"]
         state.selectedOrderID = "a"
         let shown = Page(OrderDetail(state: state, stop: { _ in }), size: size)
-        defer { shown.window.close() }
+        defer { shown.close() }
         try await shown.settle()
         let labels = shown.buttonLabels
         #expect(labels.contains("Stop the order"))
