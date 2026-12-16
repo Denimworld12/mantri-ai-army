@@ -6,7 +6,7 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
-    public static let version = 4
+    public static let version = 5
 }
 
 // MARK: - The court
@@ -254,6 +254,10 @@ public enum BackendReadiness: Codable, Sendable, Hashable {
     case notSignedIn(version: String, path: String)
     /// Found, but it could not be asked (it crashed, timed out, ...).
     case unusable(reason: String)
+    /// An environment setting names the program to use, and there is no
+    /// program at that path that can be run. Installing the tool elsewhere
+    /// does not mend it: the setting has to be corrected or removed.
+    case badProgramSetting(variable: String, path: String)
 
     public var isReady: Bool {
         if case .ready = self { return true }
@@ -441,6 +445,9 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var orders: [OrderRecord]
     /// The orders the court is working on now, oldest first.
     public var runningOrderIDs: [String]
+    /// The running orders MANTRI has not taken up yet, because it is busy
+    /// with another order's turn, oldest first.
+    public var waitingOrderIDs: [String]
     /// Every session SARATHI has flagged as gone quiet, oldest flag first.
     public var stalls: [StallFlag]
     /// Task folders kept aside because their work was not brought in, oldest first.
@@ -450,7 +457,8 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
         readiness: BackendReadiness, backends: [BackendStatus] = [], backendChoice: BackendChoice = BackendChoice(),
         workspacePath: String?, orders: [OrderRecord],
-        runningOrderIDs: [String], stalls: [StallFlag], keptWorktrees: [KeptWorktree] = []
+        runningOrderIDs: [String], waitingOrderIDs: [String] = [], stalls: [StallFlag],
+        keptWorktrees: [KeptWorktree] = []
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -461,6 +469,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.workspacePath = workspacePath
         self.orders = orders
         self.runningOrderIDs = runningOrderIDs
+        self.waitingOrderIDs = waitingOrderIDs
         self.stalls = stalls
         self.keptWorktrees = keptWorktrees
     }
@@ -577,6 +586,8 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case reportArrived(Report)
     /// The full list of flagged sessions, whenever it changes. Empty when none are.
     case stallsChanged([StallFlag])
+    /// The full list of running orders MANTRI has not taken up yet, whenever it changes.
+    case waitingOrdersChanged([String])
     /// One order's whole record, activity included, as `loadOrder` asked.
     case orderLoaded(OrderRecord)
     /// An order was removed from the records.
@@ -585,6 +596,8 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case keptWorktreesChanged([KeptWorktree])
     /// Something the King should be told that belongs to no order.
     case notice(String)
+    /// The working folder the King chose was refused, and why.
+    case folderRefused(String)
 }
 
 /// The one seam between a client and the core: commands in, events out.

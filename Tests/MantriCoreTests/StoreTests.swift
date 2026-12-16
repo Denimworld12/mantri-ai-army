@@ -530,6 +530,7 @@ import Testing
             .stallsChanged([StallFlag(orderID: "o", delegationID: "t1", persona: .senapati, quietSeconds: 120, flaggedAt: at)]),
             .stallsChanged([]),
             .notice("n"),
+            .folderRefused("f"),
             .orderLoaded(
                 OrderRecord(
                     order: Order(id: "o", text: "t", workspacePath: "/w", status: .reported, createdAt: at),

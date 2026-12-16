@@ -5,6 +5,9 @@ import SwiftUI
 /// selected order on the right, and the order box along the bottom.
 public struct CourtWindow: View {
     @Bindable private var model: CourtViewModel
+    /// The folder dialog is open. Both the working-folder bar and the empty
+    /// order pane can open it.
+    @State private var isChoosingFolder = false
 
     public init(model: CourtViewModel) {
         self.model = model
@@ -32,17 +35,19 @@ public struct CourtWindow: View {
             Divider()
             VStack(spacing: 0) {
                 WorkspaceBar(
-                    model: model, chose: { model.folderChoiceEnded($0) },
+                    model: model, isChoosing: $isChoosingFolder, chose: { model.folderChoiceEnded($0) },
                     removeKept: { model.removeKeptWorktree($0) })
                 Divider()
-                NoticeList(notices: model.state.notices) { model.dismissNotice(at: $0) }
+                NoticeList(
+                    notices: model.state.notices, dismiss: { model.dismissNotice(at: $0) },
+                    dismissAll: { model.dismissAllNotices() })
                 HStack(spacing: 0) {
                     ReportList(state: model.state, selection: $model.selectedOrderID)
                         .frame(width: 300)
                     Divider()
                     OrderDetail(
                         state: model.state, stop: { model.stopOrder($0) }, stopTask: { model.stopTask($0) },
-                        delete: { model.deleteOrder($0) })
+                        delete: { model.deleteOrder($0) }, chooseFolder: { isChoosingFolder = true })
                 }
                 Divider()
                 OrderBox(model: model)
@@ -77,7 +82,7 @@ struct SetupView: View {
                             Text("\(index + 1).")
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
-                            Text(step)
+                            InlineText(MarkdownText.inline(step))
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -115,17 +120,18 @@ struct SetupView: View {
         .accessibilityIdentifier("setup")
     }
 
-    private var title: String {
+    var title: String {
         switch readiness {
         case .unknown, .checking: "Looking for \(toolName)…"
         case .notInstalled: "\(toolName) is not installed"
         case .notSignedIn: "\(toolName) is not signed in"
         case .unusable: "\(toolName) could not be used"
+        case .badProgramSetting(let variable, _): "\(variable) does not point to \(toolName)"
         case .ready: "\(toolName) is ready"
         }
     }
 
-    private var explanation: String {
+    var explanation: String {
         switch readiness {
         case .unknown, .checking:
             "The court works through the \(toolName) program on this Mac."
@@ -134,15 +140,19 @@ struct SetupView: View {
                 ? "\(toolName) is set to run the court, through Codex, OpenAI's command-line program, using your own account. It was not found on this Mac."
                 : "The court works through Claude Code, Anthropic's command-line program, using your own account. It was not found on this Mac."
         case .notSignedIn(let version, let path):
-            "\(toolName) \(version) was found at \(path), but nobody is signed in. The court uses your sign-in; this app never sees it."
+            "\(toolName) \(BackendReadiness.shortVersion(version)) was found at \(path), but nobody is signed in. The court uses your sign-in; this app never sees it."
         case .unusable(let reason):
             reason
+        case .badProgramSetting(let variable, let path):
+            "The \(variable) setting tells the app to run \(toolName) from \(path), but there is no program there that can be "
+                + "run. While the setting is there, the app looks nowhere else, so installing \(toolName) again will not help."
         case .ready:
             ""
         }
     }
 
-    private var steps: [LocalizedStringKey] {
+    /// Each step is inline markdown, so a command is drawn as code.
+    var steps: [String] {
         switch readiness {
         case .notInstalled where program == "codex":
             [
@@ -175,6 +185,12 @@ struct SetupView: View {
                 "Open the Terminal app and run `\(program) --version` to see what is wrong.",
                 "Once it answers, come back here and choose Check again.",
             ]
+        case .badProgramSetting(let variable, _):
+            [
+                "Find where `\(variable)` is set: in your shell's startup file, such as `~/.zshrc`, or with `launchctl setenv`.",
+                "Set it to the full path of the `\(program)` program, which `which \(program)` prints in the Terminal, or remove it so the app finds \(toolName) itself.",
+                "Quit the app and open it again: the setting is read only when the app starts.",
+            ]
         case .unknown, .checking, .ready:
             []
         }
@@ -185,11 +201,12 @@ struct SetupView: View {
 struct WorkspaceBar: View {
     @Bindable var model: CourtViewModel
     private var state: CourtState { model.state }
+    /// The folder dialog is open.
+    @Binding var isChoosing: Bool
     /// Gets the folder dialog's outcome, a failure included, so it can be shown.
     var chose: (Result<URL, any Error>) -> Void
     /// Removes the kept task folder of the task with this id.
     var removeKept: (String) -> Void = { _ in }
-    @State private var isChoosing = false
     @State private var showsKept = false
     @State private var showsSettings = false
 
@@ -230,14 +247,28 @@ struct WorkspaceBar: View {
     }
 }
 
-/// Things the King should be told that belong to no order.
+/// Things the King should be told that belong to no order. With more
+/// than one, all can be dismissed at once.
 struct NoticeList: View {
     var notices: [String]
     var dismiss: (Int) -> Void
+    var dismissAll: () -> Void = {}
+
+    var showsDismissAll: Bool { notices.count > 1 }
 
     var body: some View {
         if !notices.isEmpty {
             VStack(spacing: 0) {
+                if showsDismissAll {
+                    HStack {
+                        Spacer()
+                        Button("Dismiss All", action: dismissAll)
+                            .buttonStyle(.link)
+                            .accessibilityIdentifier("dismissAllNotices")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                }
                 ForEach(Array(notices.enumerated()), id: \.offset) { index, notice in
                     HStack(alignment: .firstTextBaseline) {
                         Image(systemName: "exclamationmark.circle")

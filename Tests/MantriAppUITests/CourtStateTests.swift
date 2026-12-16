@@ -101,6 +101,59 @@ import Testing
         #expect(state.stalls == [flags[1]])
     }
 
+    @Test func anOrderWaitingForMantriIsToldApartFromOneAtWork() {
+        var state = CourtState()
+        var first = snapshot(
+            orders: [OrderRecord(order: order("a", .running)), OrderRecord(order: order("b", .running))], running: ["a", "b"])
+        first.waitingOrderIDs = ["b"]
+        state.apply(.snapshot(first))
+        #expect(state.isRunning("b") && state.isWaiting("b"))
+        #expect(!state.isWaiting("a"))
+
+        // MANTRI takes it up.
+        state.apply(.waitingOrdersChanged([]))
+        #expect(!state.isWaiting("b"))
+
+        // An order that ends is no longer waiting, whatever was last heard.
+        state.apply(.orderChanged(order("c", .running)))
+        state.apply(.waitingOrdersChanged(["c"]))
+        state.apply(.orderChanged(order("c", .stopped)))
+        #expect(state.waitingOrderIDs.isEmpty)
+        state.apply(.orderChanged(order("d", .running)))
+        state.apply(.waitingOrdersChanged(["d"]))
+        state.apply(.orderDeleted(orderID: "d"))
+        #expect(state.waitingOrderIDs.isEmpty)
+    }
+
+    @Test func onlyTheNewestFolderRefusalsStandAndAllNoticesCanBeDismissed() {
+        func refusal(_ index: Int) -> String { "Cannot use /folder-\(index) as the working folder: it does not exist." }
+        var state = CourtState()
+        state.apply(.snapshot(snapshot()))
+        for index in 1...5 { state.apply(.folderRefused(refusal(index))) }
+        #expect(state.notices == [refusal(3), refusal(4), refusal(5)])
+        // The same refusal again is not stacked twice.
+        state.apply(.folderRefused(refusal(5)))
+        #expect(state.notices == [refusal(3), refusal(4), refusal(5)])
+
+        state.dismissAllNotices()
+        #expect(state.notices.isEmpty)
+    }
+
+    @Test func folderRefusalsNeverPushOutOtherNotices() {
+        var state = CourtState()
+        state.apply(.snapshot(snapshot()))
+        let others = ["A change outside the folder may not be stopped.", "Nobody is signed in yet.", "The order was not deleted.", "One more."]
+        state.apply(.notice(others[0]))
+        state.apply(.folderRefused("Refused 1"))
+        for other in others[1...] { state.apply(.notice(other)) }
+        for index in 2...5 { state.apply(.folderRefused("Refused \(index)")) }
+        #expect(state.notices == others + ["Refused 3", "Refused 4", "Refused 5"])
+
+        // Each stands until the King dismisses it.
+        state.dismissNotice(at: 0)
+        #expect(state.notices == others[1...] + ["Refused 3", "Refused 4", "Refused 5"])
+    }
+
     @Test func theOrderBoxExplainsWhyItIsClosed() {
         var state = CourtState()
         state.apply(.snapshot(snapshot()))
@@ -136,7 +189,7 @@ import Testing
         #expect(state.notices == ["The court's records could not be used: disk full", "Something else"])
 
         // Once dismissed, the same thing happening again is told again.
-        state.notices.removeFirst()
+        state.dismissNotice(at: 0)
         state.apply(.notice("The court's records could not be used: disk full"))
         #expect(state.notices == ["Something else", "The court's records could not be used: disk full"])
     }

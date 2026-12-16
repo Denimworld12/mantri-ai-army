@@ -93,7 +93,7 @@ public final class CourtViewModel {
         case .success(let url):
             chooseWorkspace(path: url.path)
         case .failure(let error):
-            state.notices.append("The folder could not be chosen: \(error.localizedDescription)")
+            state.addNotice("The folder could not be chosen: \(error.localizedDescription)")
         }
     }
 
@@ -127,8 +127,11 @@ public final class CourtViewModel {
     }
 
     public func dismissNotice(at index: Int) {
-        guard state.notices.indices.contains(index) else { return }
-        state.notices.remove(at: index)
+        state.dismissNotice(at: index)
+    }
+
+    public func dismissAllNotices() {
+        state.dismissAllNotices()
     }
 
     private func send(_ command: CourtCommand) {

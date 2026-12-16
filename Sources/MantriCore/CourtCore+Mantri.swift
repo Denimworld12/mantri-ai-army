@@ -325,8 +325,8 @@ extension CourtCore {
 
     private func retryWaitEnded(_ orderID: String) {
         guard retryWaits.removeValue(forKey: orderID) != nil else { return }
-        refreshCourt()
         pump()
+        refreshCourt()
     }
 
     // MARK: - The court's tools

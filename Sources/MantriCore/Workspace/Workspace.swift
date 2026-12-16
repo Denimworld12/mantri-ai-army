@@ -16,17 +16,26 @@ struct Workspace: Sendable, Equatable {
         /// The folder holds the court's own folder.
         case holdsCourtFolder(path: String, courtFolder: String)
 
+        /// Every refusal is told the same way: what was chosen, then why it cannot be used.
         var description: String {
             switch self {
-            case .missing(let path): "The folder \(path) does not exist."
-            case .notAFolder(let path): "\(path) is a file, not a folder."
-            case .notWritable(let path): "The folder \(path) cannot be written to."
+            case .missing(let path): Self.refusal(path, "it does not exist.")
+            case .notAFolder(let path): Self.refusal(path, "it is a file, not a folder.")
+            case .notWritable(let path): Self.refusal(path, "it cannot be written to.")
+            case .insideCourtFolder(let path, let courtFolder) where path == courtFolder:
+                Self.refusal(path, "it is the court's own records folder.")
             case .insideCourtFolder(let path, let courtFolder):
-                "The folder \(path) is part of the court's own records in \(courtFolder), so it cannot be the working folder."
+                Self.refusal(path, "it is inside the court's own records, in \(courtFolder).")
             case .holdsCourtFolder(let path, let courtFolder):
-                "The folder \(path) holds the court's own records in \(courtFolder), so it cannot be the working folder: "
-                    + "the court's work there would take its own records into the folder's history."
+                Self.refusal(
+                    path,
+                    "it holds the court's own records, in \(courtFolder), and the court's work there would take its own "
+                        + "records into the folder's history.")
             }
+        }
+
+        private static func refusal(_ path: String, _ reason: String) -> String {
+            "Cannot use \(path) as the working folder: \(reason)"
         }
     }
 

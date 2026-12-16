@@ -103,6 +103,7 @@ func describe(_ readiness: BackendReadiness) -> String {
     case .notInstalled: "not installed"
     case .notSignedIn(let version, let path): "not signed in: \(version) at \(path)"
     case .unusable(let reason): "unusable: \(reason)"
+    case .badProgramSetting(let variable, let path): "unusable: \(variable) is set to \(path), which is not a program that can be run"
     }
 }
 
@@ -244,7 +245,7 @@ case "folder":
         case .workspaceChanged(let path):
             print(path ?? "none chosen")
             exit(0)
-        case .notice(let text):
+        case .notice(let text), .folderRefused(let text):
             fail(text)
         default:
             break
@@ -308,7 +309,7 @@ case "order":
         case .reportArrived(let report):
             line("REPORT", "")
             print(report.text)
-        case .notice(let text):
+        case .notice(let text), .folderRefused(let text):
             line("NOTICE", text)
             // A notice before the order is on record is the court refusing it
             // (every account at its limit, say): nothing will follow.
@@ -320,6 +321,8 @@ case "order":
             accepted = path
         case .keptWorktreesChanged(let kept):
             if !kept.isEmpty { line("KEPT", "\(kept.count) task folder(s) kept aside") }
+        case .waitingOrdersChanged(let orderIDs):
+            if let orderID, orderIDs.contains(orderID) { line("ORDER", "waiting for \(names[.mantri] ?? "MANTRI")") }
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted:
             break
         }

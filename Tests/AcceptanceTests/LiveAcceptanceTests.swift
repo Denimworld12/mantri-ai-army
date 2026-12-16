@@ -546,8 +546,10 @@ struct WindowOverCoreTests {
         return (model, core)
     }
 
+    /// The limit is long because every window test shares the main actor with
+    /// this one, and the others' drawing can hold it for seconds at a time.
     private func wait(_ what: String, until condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(20))
@@ -561,7 +563,7 @@ struct WindowOverCoreTests {
         let missing = "/no/such/folder-\(UUID().uuidString)"
         model.folderChoiceEnded(.success(URL(fileURLWithPath: missing)))
         try await wait("the refusal to be shown") { !model.state.notices.isEmpty }
-        #expect(model.state.notices == ["The folder \(missing) does not exist."])
+        #expect(model.state.notices == ["Cannot use \(missing) as the working folder: it does not exist."])
         #expect(model.state.workspacePath == nil)
     }
 
@@ -571,7 +573,7 @@ struct WindowOverCoreTests {
         try "x".write(to: file, atomically: true, encoding: .utf8)
         model.folderChoiceEnded(.success(file))
         try await wait("the refusal to be shown") { !model.state.notices.isEmpty }
-        #expect(model.state.notices.first?.hasSuffix("is a file, not a folder.") == true)
+        #expect(model.state.notices.first?.hasSuffix("as the working folder: it is a file, not a folder.") == true)
         #expect(model.state.workspacePath == nil)
     }
 

@@ -19,9 +19,20 @@ public struct CourtState: Equatable, Sendable {
     public var records: [OrderRecord] = []
     /// The orders the court is working on, oldest first.
     public var runningOrderIDs: [String] = []
+    /// The running orders MANTRI has not taken up yet, oldest first.
+    public var waitingOrderIDs: [String] = []
     /// Every session SARATHI has flagged as gone quiet.
     public var stalls: [StallFlag] = []
-    public var notices: [String] = []
+    private struct Notice: Equatable {
+        var text: String
+        var isFolderRefusal: Bool
+    }
+    private var standingNotices: [Notice] = []
+    /// Newest last, each told once.
+    public var notices: [String] { standingNotices.map(\.text) }
+    /// How many refused folders are told of at once. An older one gives way to
+    /// a newer. Every other notice stands until it is dismissed.
+    public static let folderRefusalLimit = 3
     /// Task folders kept aside because their work was not brought in.
     public var keptWorktrees: [KeptWorktree] = []
     /// The order shown in the detail pane. Moving away from an order lets
@@ -68,6 +79,43 @@ public struct CourtState: Equatable, Sendable {
 
     public func isRunning(_ orderID: String) -> Bool {
         runningOrderIDs.contains(orderID)
+    }
+
+    /// The order is running, but MANTRI has not taken it up yet: it is busy
+    /// with another order's turn, and hears orders one at a time.
+    public func isWaiting(_ orderID: String) -> Bool {
+        waitingOrderIDs.contains(orderID)
+    }
+
+    /// Shows a notice. One failure can be told many times over (every write
+    /// to records that cannot be written, say), so a notice is shown once while it stands.
+    public mutating func addNotice(_ text: String) {
+        add(Notice(text: text, isFolderRefusal: false))
+    }
+
+    /// Shows why a chosen folder was refused. The King can choose one refused
+    /// folder after another, so only the newest few refusals are kept.
+    private mutating func addFolderRefusal(_ text: String) {
+        add(Notice(text: text, isFolderRefusal: true))
+        if standingNotices.count(where: \.isFolderRefusal) > Self.folderRefusalLimit,
+            let oldest = standingNotices.firstIndex(where: \.isFolderRefusal)
+        {
+            standingNotices.remove(at: oldest)
+        }
+    }
+
+    private mutating func add(_ notice: Notice) {
+        guard !notices.contains(notice.text) else { return }
+        standingNotices.append(notice)
+    }
+
+    public mutating func dismissNotice(at index: Int) {
+        guard standingNotices.indices.contains(index) else { return }
+        standingNotices.remove(at: index)
+    }
+
+    public mutating func dismissAllNotices() {
+        standingNotices = []
     }
 
     /// The sessions SARATHI has flagged under one order.
@@ -130,6 +178,7 @@ public struct CourtState: Equatable, Sendable {
             records = snapshot.orders
             loadedOrderIDs = []
             runningOrderIDs = snapshot.runningOrderIDs
+            waitingOrderIDs = snapshot.waitingOrderIDs
             stalls = snapshot.stalls
             keptWorktrees = snapshot.keptWorktrees
             if selectedRecord == nil {
@@ -163,6 +212,7 @@ public struct CourtState: Equatable, Sendable {
                 if !isRunning(order.id) { runningOrderIDs.append(order.id) }
             } else {
                 runningOrderIDs.removeAll { $0 == order.id }
+                waitingOrderIDs.removeAll { $0 == order.id }
                 stalls.removeAll { $0.orderID == order.id }
             }
 
@@ -187,6 +237,9 @@ public struct CourtState: Equatable, Sendable {
         case .stallsChanged(let flags):
             stalls = flags
 
+        case .waitingOrdersChanged(let orderIDs):
+            waitingOrderIDs = orderIDs
+
         case .orderLoaded(let record):
             guard let index = records.firstIndex(where: { $0.id == record.id }) else { return }
             // Only the order on show holds its activity.
@@ -197,6 +250,7 @@ public struct CourtState: Equatable, Sendable {
         case .orderDeleted(let orderID):
             records.removeAll { $0.id == orderID }
             runningOrderIDs.removeAll { $0 == orderID }
+            waitingOrderIDs.removeAll { $0 == orderID }
             stalls.removeAll { $0.orderID == orderID }
             keptWorktrees.removeAll { $0.orderID == orderID }
             loadedOrderIDs.remove(orderID)
@@ -206,9 +260,10 @@ public struct CourtState: Equatable, Sendable {
             keptWorktrees = kept
 
         case .notice(let text):
-            // One failure can be told many times over (every write to records
-            // that cannot be written, say). It is shown once while it stands.
-            if !notices.contains(text) { notices.append(text) }
+            addNotice(text)
+
+        case .folderRefused(let text):
+            addFolderRefusal(text)
         }
     }
 }
