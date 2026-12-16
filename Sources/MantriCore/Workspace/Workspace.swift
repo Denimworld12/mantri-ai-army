@@ -304,41 +304,50 @@ extension Workspace {
             .map { String($0.dropLast()) }
     }
 
-    /// Folders of a task's copy with files in them that no commit can hold,
-    /// because the folder is a repository of its own: one the King's
-    /// repository links to, one that is only in the King's folder, or one the
-    /// task made. Also whatever the task put in place of such a repository of
-    /// the King's, or of a folder around one. Named from the top of the copy.
+    /// Folders of a task's copy with files in them that git does not offer
+    /// to commit as files, because the folder is a repository of its own: one
+    /// the King's repository links to, or one the task made. Named from the
+    /// top of the copy.
     private func repositoriesWrittenIn(_ worktree: TaskWorktree, git: Git) throws -> [String] {
+        func path(_ name: String) -> URL { worktree.root.appendingPathComponent(name) }
+        let linked = try links(in: worktree.root, git: git).filter { link in
+            Self.pathAndFoldersAbove(link).allSatisfy { Self.isFolder(path($0).path) == true } && Self.holdsFiles(path(link))
+        }
+        return try linked + repositoriesNotRecorded(in: worktree.root, git: git)
+    }
+
+    /// What is staged in a task's copy that would write into a repository of
+    /// the King's, or take the place of a folder that is or holds one, as the
+    /// King's folder is now. Named from the top, by the repository or by what
+    /// would take its place.
+    ///
+    /// A folder whose files the King's repository has on record is an
+    /// ordinary one to git, even with a repository in it.
+    private func stagedOverRepositories(in worktree: TaskWorktree, git: Git) throws -> [String] {
         let top = try top(git: git)
-        func isReplaced(_ path: String) -> Bool {
-            Self.isFolder(worktree.root.appendingPathComponent(path).path) == false
-        }
-        let links = Set(try links(in: worktree.root, git: git))
-        let linked = try links.union(self.links(in: top, git: git)).compactMap { link -> String? in
-            if let path = Self.pathAndFoldersAbove(link).first(where: isReplaced) {
-                let isChanged = try links.contains(link)
-                    || !git.run(["status", "--porcelain", "--ignore-submodules=all", "--", ":(top,literal)\(path)"], in: worktree.root).isEmpty
-                return isChanged ? path : nil
-            }
-            return links.contains(link) && Self.holdsFiles(worktree.root.appendingPathComponent(link)) ? link : nil
-        }
         var known: [String: Bool] = [:]
         func isTheKingsRepository(_ path: String) throws -> Bool {
             if let answer = known[path] { return answer }
-            let answer = try access(top.appendingPathComponent(path + "/.git").path, F_OK) == 0
-                && git.list(["ls-files", "-z", "--", ":(top,literal)\(path)"], in: worktree.root).isEmpty
+            let folder = top.appendingPathComponent(path).path
+            let answer = try Self.isFolder(folder) == true && Self.isFolder(folder + "/.git") != nil
+                && git.list(["ls-files", "--stage", "-z", "--", ":(top,literal)\(path)"], in: top)
+                    .allSatisfy { $0.hasPrefix("160000 ") }
             known[path] = answer
             return answer
         }
-        let written = try git.list(["ls-files", "--others", "--exclude-standard", "-z"], in: worktree.root)
-            .compactMap { path -> String? in
-                let folders = Self.pathAndFoldersAbove(path)
-                if let repository = try folders.first(where: isTheKingsRepository) { return repository }
-                let isApart = path.hasSuffix("/") || isReplaced(path) && Self.holdsRepository(top.appendingPathComponent(path).path)
-                return isApart ? folders.last : nil
-            }
-        return Set(linked + written).sorted()
+        let links = try links(in: top, git: git)
+        // "<status>", then "<path>", for each.
+        let staged = try git.list(
+            ["diff-index", "--cached", "--no-renames", "--ignore-submodules=none", "--name-status", "-z", "HEAD", "--"],
+            in: worktree.root)
+        return try stride(from: 0, to: staged.count - 1, by: 2).compactMap { index in
+            let (status, path) = (staged[index], staged[index + 1])
+            if let repository = try Self.pathAndFoldersAbove(path).first(where: isTheKingsRepository) { return repository }
+            let takesThePlace = status != "D"
+                && (links.contains { $0 == path || $0.hasPrefix(path + "/") }
+                    || Self.holdsRepository(top.appendingPathComponent(path).path))
+            return takesThePlace ? path : nil
+        }
     }
 
     /// The folders `path` is in, outermost first, and then `path` itself.
@@ -434,30 +443,25 @@ extension Workspace {
     /// nothing, is removed along with its branch, unless it holds files that
     /// could not be committed (`Landing.leftInCopy`).
     func land(_ worktree: TaskWorktree, message: String, git: Git) throws -> Landing {
-        let apart = try repositoriesWrittenIn(worktree, git: git)
+        let written = try repositoriesWrittenIn(worktree, git: git)
         let ignored = try repositoriesIgnored(writtenIn: worktree, git: git)
         // Git passes over files in the folder of a link by itself. One with a
         // repository in it is left out by name: git would go into it, refuse
         // it if it has no commit, or record a commit that only this copy has.
-        // So is one with no link, whose files git would take for ordinary ones.
-        let linked = Set(try links(in: worktree.root, git: git))
-        let replacements = apart.filter { Self.isFolder(worktree.root.appendingPathComponent($0).path) == false }
-        let leftOut = apart
-            .filter { !replacements.contains($0) }
-            .filter {
-                !linked.contains($0)
-                    || FileManager.default.fileExists(atPath: worktree.root.appendingPathComponent($0 + "/.git").path)
-            }
+        let leftOut = written
+            .filter { FileManager.default.fileExists(atPath: worktree.root.appendingPathComponent($0 + "/.git").path) }
             .map { ":(top,exclude,literal)\($0)" }
         try git.run(["add", "-A"] + (leftOut.isEmpty ? [] : ["--", "."] + leftOut), in: worktree.root)
-        if !replacements.isEmpty {
-            try git.run(["reset", "--quiet", "HEAD", "--"] + replacements.map { ":(top,literal)\($0)" }, in: worktree.root)
+        let held = Set(try stagedOverRepositories(in: worktree, git: git))
+        if !held.isEmpty {
+            try git.run(["reset", "--quiet", "HEAD", "--"] + held.map { ":(top,literal)\($0)" }, in: worktree.root)
         }
         if !git.succeeds(["diff-index", "--cached", "--quiet", "HEAD", "--"], in: worktree.root) {
             try git.run(identity(git, in: worktree.root) + ["commit", "-m", message], in: worktree.root)
         }
         let landing = try bringIn(worktree, git: git)
-        let left = apart + ignored.filter { !apart.contains($0) }
+        let apart = held.union(written).union(ignored)
+        let left = apart.filter { !Self.pathAndFoldersAbove($0).dropLast().contains(where: apart.contains) }.sorted()
         guard left.isEmpty else {
             return .leftInCopy(folders: left.map { Self.name($0, in: worktree) }, rest: landing)
         }

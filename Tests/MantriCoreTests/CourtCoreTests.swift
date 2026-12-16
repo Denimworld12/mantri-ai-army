@@ -638,7 +638,7 @@ struct CourtFixture {
         let snapshot = try await log.snapshot(from: core)
         let outcome = try #require(snapshot.orders.first?.delegations.first?.outcome)
         #expect(outcome.contains("is now in the King's working folder, on branch "))
-        #expect(outcome.contains(". But not all of it: Files were written in alpha,"))
+        #expect(outcome.contains(". But not all of it: Changes were made in alpha,"))
         #expect(outcome.contains(folder.path))
         #expect(backend.sessions(of: .mantri).last?.request.message.contains(outcome) == true)
         #expect(snapshot.keptWorktrees.map(\.delegationID) == [task.id])

@@ -776,6 +776,75 @@ import Testing
         #expect(exists(worktree.root) == changed)
     }
 
+    /// What the task does in or at `lib`, which was on record as it began and
+    /// which the King has made a repository of its own since.
+    enum Since: CaseIterable, Sendable {
+        case fileChanged, folderFileChanged, folderFileAdded, folderFileDeleted
+    }
+
+    @Test(arguments: Since.allCases, [true, false])
+    func aRepositoryTheKingMadeOfWhatWasOnRecordIsNotTouched(since: Since, ignored: Bool) throws {
+        try git.run(["init"], in: folder)
+        try write("x", to: since == .fileChanged ? "lib" : "lib/a.txt", in: folder)
+        try commitAll("First")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        switch since {
+        case .fileChanged: try write("the task's", to: "lib", in: worktree.url)
+        case .folderFileChanged: try write("the task's", to: "lib/a.txt", in: worktree.url)
+        case .folderFileAdded: try write("the task's", to: "lib/b.txt", in: worktree.url)
+        case .folderFileDeleted: try FileManager.default.removeItem(at: worktree.url.appendingPathComponent("lib/a.txt"))
+        }
+        try write("print('hi')", to: "app.py", in: worktree.url)
+        try git.run(["rm", "-r", "--cached", "lib"], in: folder)
+        if ignored {
+            try write("lib/\n", to: ".gitignore", in: folder)
+            try git.run(["add", ".gitignore"], in: folder)
+        }
+        try king("commit", "-m", "Split off", in: folder)
+        if since == .fileChanged { try FileManager.default.removeItem(at: folder.appendingPathComponent("lib")) }
+        try makeRepository("lib", in: folder)
+        try write("the King's draft", to: "lib/a.txt", in: folder)
+        let lib = folder.appendingPathComponent("lib")
+        let before = try (git.run(["status", "--porcelain"], in: lib), git.run(["rev-parse", "HEAD"], in: lib))
+
+        let (folders, rest) = split(try workspace.land(worktree, message: "Build", git: git))
+
+        #expect(folders == ["lib"])
+        guard case .landed = rest else {
+            Issue.record("expected the rest to land, got \(rest)")
+            return
+        }
+        #expect(read("app.py", in: folder) == "print('hi')")
+        #expect(exists(lib.appendingPathComponent(".git/HEAD")))
+        #expect(read("lib/a.txt", in: folder) == "the King's draft")
+        #expect(!exists(lib.appendingPathComponent("b.txt")))
+        #expect(try git.run(["status", "--porcelain"], in: lib) == before.0)
+        #expect(try git.run(["rev-parse", "HEAD"], in: lib) == before.1)
+        #expect(try git.run(["ls-files", "lib"], in: folder).isEmpty)
+        #expect(exists(worktree.root))
+        if since == .fileChanged { #expect(read("lib", in: worktree.url) == "the task's") }
+        if since == .folderFileAdded { #expect(read("lib/b.txt", in: worktree.url) == "the task's") }
+    }
+
+    @Test func removingTheEmptyFolderOfALinkDoesNotDropTheKingsRecordOfIt() throws {
+        try makeRepositoryWithASubmodule()
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        let before = try git.run(["ls-files", "--stage", "vendor"], in: folder)
+        try FileManager.default.removeItem(at: worktree.url.appendingPathComponent("vendor"))
+        try write("print('hi')", to: "app.py", in: worktree.url)
+
+        let (folders, rest) = split(try workspace.land(worktree, message: "Build", git: git))
+
+        #expect(folders == ["vendor/lib"])
+        guard case .landed = rest else {
+            Issue.record("expected the rest to land, got \(rest)")
+            return
+        }
+        #expect(read("app.py", in: folder) == "print('hi')")
+        #expect(read("vendor/lib/README", in: folder) == "its own")
+        #expect(try git.run(["ls-files", "--stage", "vendor"], in: folder) == before)
+    }
+
     @Test func aFolderWithFilesOnRecordIsAnOrdinaryOneEvenWithARepositoryInIt() throws {
         try write("x", to: "app/a.txt", in: folder)
         try git.run(["init"], in: folder)
