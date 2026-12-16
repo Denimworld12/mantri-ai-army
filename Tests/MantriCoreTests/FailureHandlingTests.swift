@@ -201,6 +201,39 @@ struct FakeClaude {
         #expect(try await ended("Second", log).status == .reported)
     }
 
+    @Test func theOrderCommandEndsWhenTheSignInEndsJustAfterATaskHandsBack() async throws {
+        try claude.plan(.mantri, [["delegate": ["senapati"], "say": "At work."]])
+        try claude.plan(
+            .senapati,
+            [["report": "Built.", "error": "Not logged in · Please run /login", "as": ["authentication_failed", "no_credential"]]])
+
+        let errors = claude.folder.appendingPathComponent("errors.txt")
+        FileManager.default.createFile(atPath: errors.path, contents: nil)
+        let process = Process()
+        process.executableURL = Bundle(for: FakeBackend.self).bundleURL.deletingLastPathComponent().appendingPathComponent("mantri-court")
+        process.arguments = ["order", "--workspace", fixture.workspace.path, "Build"]
+        process.environment = [
+            "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin",
+            "HOME": claude.folder.path,
+            "MANTRI_DATA_DIR": fixture.records.path,
+            "MANTRI_CLAUDE_PATH": claude.folder.appendingPathComponent("claude").path,
+            "MANTRI_CODEX_PATH": claude.folder.appendingPathComponent("no-codex").path,
+            "MANTRI_CONTEXT_MODE": "off",
+        ]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = try FileHandle(forWritingTo: errors)
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        try await TestSupport.eventually { !process.isRunning }
+
+        #expect(process.terminationStatus == 2)
+        #expect(try String(contentsOf: errors, encoding: .utf8).contains("The order is on record and is taken up once you have signed in."))
+        let order = try #require(try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")).loadRecords().first)
+        #expect(order.order.status == .running)
+        #expect(order.delegations.map(\.status) == [.completed])
+    }
+
     // MARK: #57
 
     @Test func anOrderInAFolderThatWasMovedIsRefusedAtOnce() async throws {
@@ -476,6 +509,40 @@ struct FakeClaude {
         _ = try await log.order(.reported)
         #expect(backend.sessions(of: .mantri).last?.request.message.contains("run “codex login” in the Terminal") == true)
         #expect(try await log.snapshot(from: core).readiness.isReady)
+    }
+
+    /// A court on an added Claude Code account only, with Codex signed out.
+    private func coreOnAnAddedAccount() async throws -> (CourtCore, EventLog) {
+        let codex = FakeBackend(id: .codex, displayName: "Codex")
+        codex.readiness = .notSignedIn(version: "test", path: "/fake/codex")
+        let core = try TestSupport.core(in: fixture.records, registry: BackendRegistry([backend, codex]), turnRetryDelays: [1])
+        let log = await EventLog(core)
+        backend.setReadiness(.notSignedIn(version: "test", path: "/fake/claude"), of: "claude:ordinary")
+        _ = try await withSecondAccount(core)
+        await core.send(.chooseWorkspace(path: fixture.workspace.path))
+        return (core, log)
+    }
+
+    @Test func aTaskMovedToASignedOutToolDuringAWaitIsToldThatToolsOwnSignIn() async throws {
+        let (core, log) = try await coreOnAnAddedAccount()
+        _ = try await orderBetweenTries(core, log)
+        backend.script(.mantri, fixture.turn(saying: "My King, Codex is signed out."))
+        await core.send(.chooseBackend(persona: .acharya, backend: .codex))
+        let failed = try await log.delegation(.failed, persona: .acharya)
+        #expect(failed.result?.contains("No Codex account is signed in. To sign in, run “codex login”") == true)
+    }
+
+    @Test(arguments: [false, true])
+    func anOrderWhoseSignInEndsNamesTheFolderOnlyOfTheToolToSignInTo(moved: Bool) async throws {
+        let (core, log) = try await coreOnAnAddedAccount()
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "Think"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 1 }
+        if moved { await core.send(.chooseBackend(persona: .mantri, backend: .codex)) }
+        backend.sessions(of: .mantri)[0].push(signedOut)
+        let failure = try #require(try await log.order(.failed).failure)
+        #expect(failure.contains(moved ? "run “codex login”" : "run “CONFIG='"))
+        #expect(failure.contains("/second' claude login”") == !moved)
     }
 
     /// Read off CLI 2.1.348: nobody signed in, a sign-in that ran out, one

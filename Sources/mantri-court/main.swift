@@ -311,6 +311,7 @@ case "order":
                 "TASK \(delegation.id)",
                 "\(names[delegation.persona] ?? "?") \(delegation.status.rawValue): \(delegation.summary)"
                     + (delegation.outcome.map { " (\($0))" } ?? ""))
+            if delegation.orderID == orderID, delegation.status != .running { await core.send(.refresh) }
         case .stallsChanged(let flags):
             line(
                 "STALL",

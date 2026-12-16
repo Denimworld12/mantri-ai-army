@@ -247,7 +247,7 @@ extension CourtCore {
     /// Why work cannot go on with no account of `backend` signed in, and
     /// what to do about it. `accountID` is the one it last ran on, if any.
     func nobodySignedIn(on backend: any SessionBackend, accountID: String? = nil) -> String {
-        let folder = accountID.flatMap { account(id: $0) }?.configDirectory?.path
+        let folder = accounts(of: backend.id).first { $0.id == accountID }?.configDirectory?.path
         return "No \(backend.displayName) account is signed in. To sign in, run “\(backend.signInCommand(folder: folder))” in the "
             + "Terminal. Then choose Check Again and give the order again."
     }
