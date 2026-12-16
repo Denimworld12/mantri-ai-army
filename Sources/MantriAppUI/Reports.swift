@@ -444,6 +444,7 @@ struct ActivityLine: View {
     var name: String
     @State private var isExpanded: Bool
     @Environment(\.hasOpenedText) private var hasOpenedText
+    @Environment(\.showLine) private var showLine
     @State private var shownHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
 
@@ -503,6 +504,9 @@ struct ActivityLine: View {
                 }
             }
         }
+        // The list guesses the height of lines it has not made from those it has, so a line
+        // that changes height can move the page far away from itself.
+        .onChange(of: isExpanded) { showLine(entry.id) }
     }
 
     @ViewBuilder private var text: some View {
@@ -557,6 +561,7 @@ private struct FollowsOrder: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.hasOpenedText, $hasOpenedText)
+            .environment(\.showLine) { proxy.scrollTo($0, anchor: .top) }
             .onScrollGeometryChange(for: Position.self) { [record] page in
                 // "end" stands above the page's margin, so the bottom is a little short of the page's end.
                 Position(
@@ -610,6 +615,8 @@ struct CopyButton: View {
 extension EnvironmentValues {
     /// Set when the user opens a line or a brief on an order's page.
     @Entry var hasOpenedText: Binding<Bool> = .constant(false)
+    /// Scrolls an order's page to a line of activity, by its id.
+    @Entry var showLine: @MainActor @Sendable (String) -> Void = { _ in }
     /// Puts text on the clipboard. Tests put it elsewhere.
     @Entry var copyText: @MainActor @Sendable (String) -> Void = { text in
         NSPasteboard.general.clearContents()

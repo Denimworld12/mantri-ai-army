@@ -199,6 +199,20 @@ private let at = Date(timeIntervalSince1970: 1000)
         #expect(shown.isAtBottom, "back at the bottom, the page follows again")
     }
 
+    @Test func aLineStaysOnThePageWhenItIsOpenedAndClosed() async throws {
+        let shown = Page(page(lines: 200, longLine: 199), size: size)
+        defer { shown.window.close() }
+        try await shown.settle()
+        shown.scroll(to: shown.bottom)
+        try await shown.settle()
+        // Only lines near the view are made, so a line the page has left has no button.
+        for (press, then) in [("Show all", "Show less"), ("Show less", "Show all")] {
+            try shown.press(try #require(shown.buttonLabels.first { $0.hasPrefix(press) }))
+            try await shown.settle()
+            #expect(shown.buttonLabels.contains { $0.hasPrefix(then) }, "\(press) keeps its line on the page")
+        }
+    }
+
     @Test func whenTheOrderEndsAnOpenedLineStaysInView() async throws {
         let shown = Page(page(lines: 60, longLine: 59), size: size)
         defer { shown.window.close() }
