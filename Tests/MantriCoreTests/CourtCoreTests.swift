@@ -355,6 +355,8 @@ struct CourtFixture {
         let building = try await log.delegation(.running, persona: .senapati)
         let folder = URL(fileURLWithPath: try #require(building.folder))
         try fixture.write("half", to: "app.py", in: folder)
+        // The task is announced just before its session is started.
+        try await TestSupport.eventually { !backend.sessions(of: .senapati).isEmpty }
         let senapati = try #require(backend.sessions(of: .senapati).first)
         senapati.push(
             [
