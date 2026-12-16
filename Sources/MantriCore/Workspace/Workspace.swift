@@ -149,8 +149,7 @@ extension Workspace {
             tell(.copying)
         }
 
-        // Empty when the working folder is the top of its repository.
-        let prefix = try stoppable.run(["rev-parse", "--show-prefix"], in: url)
+        let prefix = try prefixInRepository(git: stoppable)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let root = folder.appendingPathComponent(taskID)
         let branch = Self.branch(forTask: taskID)
@@ -166,6 +165,12 @@ extension Workspace {
         try FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true)
         return TaskWorktree(
             url: workFolder, root: root, branch: branch, leftUncommittedChangesBehind: uncommitted)
+    }
+
+    /// The working folder's path from the top of its repository, with a slash
+    /// at its end. Empty when it is the top.
+    func prefixInRepository(git: Git) throws -> String {
+        String(try git.output(of: ["rev-parse", "--show-prefix"], in: url).dropLast())
     }
 
     /// Records a finished task's work as one commit and brings it into the

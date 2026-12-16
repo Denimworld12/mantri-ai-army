@@ -460,6 +460,33 @@ import Testing
         #expect(try git.run(["status", "--porcelain", "-uall"], in: folder) == "?? tls/later.key")
     }
 
+    @Test func aFolderGitCannotReadDoesNotLetAKeyIntoTheFirstCommit() throws {
+        try write("m.txt", "pgdata/base")
+        try write(pem, to: " first.key")
+        try write(pem, to: "server.key")
+        let closed = folder.appendingPathComponent("pgdata").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: closed)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: closed) }
+        var news: [Workspace.FirstCommitNews] = []
+        _ = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git) { news.append($0) }
+
+        #expect(try committed() == ["m.txt"])
+        #expect(news.contains(.made(madeRepository: true, leftOut: [" first.key", "server.key"])))
+        // Git's warning about the folder is not a change the King has yet to commit.
+        let next = try workspace.prepareWorktree(taskID: "t2", under: worktrees, git: git)
+        #expect(!next.leftUncommittedChangesBehind)
+    }
+
+    @Test func aKeyInAWorkingFolderWhoseNameBeginsWithASpaceIsLeftOut() throws {
+        try write(" app/m.txt")
+        try write(pem, to: " app/server.key")
+        try git.run(["init"], in: folder)
+        let inner = try Workspace.validated(path: folder.appendingPathComponent(" app").path)
+        let worktree = try inner.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        #expect(try git.output(of: ["ls-tree", "-r", "--name-only", "HEAD"], in: folder) == " app/m.txt\n")
+        #expect(FileManager.default.fileExists(atPath: worktree.url.appendingPathComponent("m.txt").path))
+    }
+
     @Test func secretsStagedAboveTheWorkingFolderStayOutOfTheFirstCommit() throws {
         try write(".env", "node_modules/p/i.js", "node_modules/q/i.js", "kept.pem", "top.txt", "app/.env", "app/main.txt")
         try write(pem, to: "gone.key")

@@ -98,7 +98,7 @@ extension Workspace {
     /// A rule for each `.key` file that is a key and not a Keynote
     /// presentation, by its own path from the top of the repository.
     private func keyRules(git: Git) throws -> [String] {
-        let prefix = try git.run(["rev-parse", "--show-prefix"], in: url)
+        let prefix = try prefixInRepository(git: git)
         let here = try paths(
             ["ls-files", "-z", "--cached", "--others"] + Self.arguments(for: Self.firstCommitExclusions)
                 + ["--", ":(icase)*.key"], git: git
@@ -109,7 +109,7 @@ extension Workspace {
             staged = try paths(
                 ["grep", "--cached", "--full-name", "--no-color", "-l", "-z", "-I", "-G", "-e", "^" + Self.keyHeader,
                  "--", ":(top,icase)*.key"], git: git)
-        } catch let failure as Git.Failure where failure.output.isEmpty {
+        } catch let failure as Git.Failure where failure.status == 1 {
             // How git says that it found none.
         }
         return Set(here + staged).sorted().map { path in
@@ -132,7 +132,7 @@ extension Workspace {
     }
 
     private func paths(_ arguments: [String], git: Git) throws -> [String] {
-        try git.run(arguments, in: url).split(separator: "\0").map(String.init)
+        try git.output(of: arguments, in: url).split(separator: "\0").map(String.init)
     }
 
     private static func arguments(for exclusions: [String]) -> [String] {
