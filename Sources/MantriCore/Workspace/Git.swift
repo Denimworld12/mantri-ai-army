@@ -68,7 +68,7 @@ struct Git: Sendable {
     func run(_ arguments: [String], in folder: URL) throws -> String {
         let giveUp = Date().addingTimeInterval(lockPatience)
         while true {
-            if stop?.isRequested == true { throw GitStop.Stopped() }
+            try stop?.check()
             do {
                 return try runOnce(arguments, in: folder)
             } catch let failure as Failure where Self.isHeldByAnotherProcess(failure) && Date() < giveUp {

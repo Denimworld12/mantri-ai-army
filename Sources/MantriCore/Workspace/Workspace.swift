@@ -130,26 +130,37 @@ extension Workspace {
     /// committed to it. Such a folder becomes a repository of its own, and
     /// the one around it is not touched.
     ///
-    /// `stop` can call off the making of the repository and its first
-    /// commit, which `tell` hears about; see `makeFirstCommit`.
+    /// `stop` can call all of it off at any point, and then nothing of the
+    /// task's copy is left. `tell` hears of the first commit, and of the copy
+    /// that follows it; see `makeFirstCommit`.
     func prepareWorktree(
         taskID: String, under folder: URL, git: Git, stop: GitStop? = nil, tell: (FirstCommitNews) -> Void = { _ in }
     ) throws -> TaskWorktree {
-        let needsRepository = try !git.isInsideWorkTree(url) || git.succeeds(["check-ignore", "--quiet", "."], in: url)
+        let stoppable = git.stoppable(by: stop)
+        let needsRepository =
+            try !stoppable.isInsideWorkTree(url) || stoppable.succeeds(["check-ignore", "--quiet", "."], in: url)
         var uncommitted = false
-        if !needsRepository, git.succeeds(["rev-parse", "--verify", "--quiet", "HEAD"], in: url) {
-            uncommitted = !(try git.run(["status", "--porcelain", "."], in: url)).isEmpty
+        if !needsRepository, stoppable.succeeds(["rev-parse", "--verify", "--quiet", "HEAD"], in: url) {
+            // Without the lock it would take to note what it saw, which it could leave behind if killed.
+            uncommitted = !(try stoppable.run(["--no-optional-locks", "status", "--porcelain", "."], in: url)).isEmpty
         } else {
             try makeFirstCommit(makingRepository: needsRepository, git: git, stop: stop, tell: tell)
+            try stop?.check()
+            tell(.copying)
         }
-        if stop?.isRequested == true { throw GitStop.Stopped() }
 
         // Empty when the working folder is the top of its repository.
-        let prefix = try git.run(["rev-parse", "--show-prefix"], in: url)
+        let prefix = try stoppable.run(["rev-parse", "--show-prefix"], in: url)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let root = folder.appendingPathComponent(taskID)
         let branch = Self.branch(forTask: taskID)
-        try git.run(["worktree", "add", "-b", branch, root.path, "HEAD"], in: url)
+        do {
+            try stoppable.run(["worktree", "add", "-b", branch, root.path, "HEAD"], in: url)
+            try stop?.check()
+        } catch let stopped as GitStop.Stopped {
+            abandon(root, branch: branch, git: git)
+            throw stopped
+        }
 
         let workFolder = prefix.isEmpty ? root : root.appendingPathComponent(prefix)
         try FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true)
@@ -225,6 +236,20 @@ extension Workspace {
     func remove(_ worktree: TaskWorktree, git: Git) {
         _ = try? git.run(["worktree", "remove", "--force", worktree.root.path], in: url)
         _ = try? git.run(["branch", "-d", worktree.branch], in: url)
+    }
+
+    /// Takes away a copy no task has worked in, whole or half made, without
+    /// waiting for its files to be deleted: in a large folder that takes long.
+    func abandon(_ root: URL, branch: String, git: Git) {
+        if let aside = try? FileManager.default.url(
+            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: root.deletingLastPathComponent(), create: true)
+        {
+            try? FileManager.default.moveItem(at: root, to: aside.appendingPathComponent(root.lastPathComponent))
+            Thread.detachNewThread { try? FileManager.default.removeItem(at: aside) }
+        }
+        // Forced twice: git keeps a copy locked while it makes it.
+        _ = try? git.run(["worktree", "remove", "--force", "--force", root.path], in: url)
+        _ = try? git.run(["branch", "-d", branch], in: url)
     }
 
     /// Takes a kept task's folder and branch away for good, at the King's

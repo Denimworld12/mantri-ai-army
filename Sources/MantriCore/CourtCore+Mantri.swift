@@ -475,7 +475,7 @@ extension CourtCore {
         // have begun to close. Then the task is not started, and the copy,
         // which nothing has been written to, is taken away again.
         guard turn?.token == token, orders[orderID] != nil, endings[orderID] == nil, !shuttingDown else {
-            await offActor { workspace.remove(worktree, git: git) }
+            await offActor { workspace.abandon(worktree.root, branch: worktree.branch, git: git) }
             return answer(Self.orderStoppedAnswer, true)
         }
 
@@ -486,7 +486,7 @@ extension CourtCore {
         answer(text, isError)
     }
 
-    /// What the King is told of the first commit of the working folder.
+    /// What the King is told of the first use of the working folder.
     private static func words(for news: Workspace.FirstCommitNews) -> String {
         switch news {
         case .began(let makingRepository):
@@ -504,6 +504,8 @@ extension CourtCore {
             return made
                 + " Left out, as commonly secret or generated: \(names). They are still in the folder, but tasks do not see "
                 + "them. The repository's .git/info/exclude holds the rules."
+        case .copying:
+            return "The task's own copy of the working folder is being made. This too can take a while for a large folder."
         }
     }
 

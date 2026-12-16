@@ -278,7 +278,7 @@ public actor CourtCore: CourtClient {
         var turn: UUID
         /// Ends when the task has been started, or given up and its folder taken away.
         var work: Task<Void, Never>
-        /// Calls off making the King's folder a repository, if that is what the wait is for.
+        /// Calls off the git work the wait is for.
         var stop: GitStop
     }
 

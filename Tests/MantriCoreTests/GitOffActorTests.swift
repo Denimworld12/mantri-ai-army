@@ -146,7 +146,6 @@ import Testing
     }
 
     @Test func anOrderStoppedWhileATaskFolderIsMadeStartsNoTaskAndLeavesNoFolder() async throws {
-        // A repository with a commit: only making one can be cut short, not the task's folder.
         try Git().run(["init"], in: workspace)
         try Git().run(
             ["-c", "user.name=King", "-c", "user.email=king@example.com", "commit", "--allow-empty", "-m", "The King's"], in: workspace)
@@ -157,14 +156,12 @@ import Testing
         try await gate.holdsACommand()
         let order = try await log.order(.running)
 
-        // The stop is taken at once, though git is held up.
         await core.send(.stopOrder(orderID: order.id))
         let mantri = try #require(backend.sessions(of: .mantri).first)
-        try await TestSupport.eventually { mantri.hasEnded }
+        // Well before the gate would open by itself.
+        _ = try await log.order(.stopped, within: 10)
         #expect(gate.isHoldingACommand)
-
-        gate.open()
-        _ = try await log.order(.stopped)
+        #expect(mantri.hasEnded)
         #expect(mantri.answer(to: "c1")?.isError == true)
         #expect(backend.sessions(of: .senapati).isEmpty)
         #expect(await log.tasksGivenOut.isEmpty)

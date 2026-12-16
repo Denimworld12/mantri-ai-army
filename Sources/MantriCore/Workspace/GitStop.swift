@@ -4,8 +4,8 @@ import Foundation
 /// ends the command that is running and refuses every later one.
 ///
 /// Only for work that can be begun again from wherever it was cut short:
-/// making a repository and its first commit. Bringing a task's work in is
-/// never given one.
+/// making a repository and its first commit, and a task's copy of the
+/// folder. Bringing a task's work in is never given one.
 final class GitStop: @unchecked Sendable {
     /// Thrown by a command that was called off.
     struct Stopped: Error, CustomStringConvertible {
@@ -23,6 +23,10 @@ final class GitStop: @unchecked Sendable {
     private var running: (pid: pid_t, startTime: TimeInterval)?
 
     var isRequested: Bool { lock.withLock { requested } }
+
+    func check() throws {
+        if isRequested { throw Stopped() }
+    }
 
     /// Returns at once; the running command ends within `grace` or soon after.
     func request() {
