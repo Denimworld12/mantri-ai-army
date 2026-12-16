@@ -125,20 +125,33 @@ import Testing
         #expect(state.waitingOrderIDs.isEmpty)
     }
 
-    @Test func noticesStackNoHigherThanTheLimitAndCanAllBeDismissed() {
+    @Test func onlyTheNewestFolderRefusalsStandAndAllNoticesCanBeDismissed() {
+        func refusal(_ index: Int) -> String { "Cannot use /folder-\(index) as the working folder: it does not exist." }
         var state = CourtState()
         state.apply(.snapshot(snapshot()))
-        for index in 1...5 { state.apply(.notice("Cannot use /folder-\(index) as the working folder: it does not exist.")) }
-        // Only the newest are kept, oldest first.
-        #expect(state.notices.count == CourtState.noticeLimit)
-        #expect(state.notices.last == "Cannot use /folder-5 as the working folder: it does not exist.")
-        #expect(state.notices.first == "Cannot use /folder-\(6 - CourtState.noticeLimit) as the working folder: it does not exist.")
+        for index in 1...5 { state.apply(.folderRefused(refusal(index))) }
+        #expect(state.notices == [refusal(3), refusal(4), refusal(5)])
         // The same refusal again is not stacked twice.
-        state.apply(.notice("Cannot use /folder-5 as the working folder: it does not exist."))
-        #expect(state.notices.count == CourtState.noticeLimit)
+        state.apply(.folderRefused(refusal(5)))
+        #expect(state.notices == [refusal(3), refusal(4), refusal(5)])
 
         state.dismissAllNotices()
         #expect(state.notices.isEmpty)
+    }
+
+    @Test func folderRefusalsNeverPushOutOtherNotices() {
+        var state = CourtState()
+        state.apply(.snapshot(snapshot()))
+        let others = ["A change outside the folder may not be stopped.", "Nobody is signed in yet.", "The order was not deleted.", "One more."]
+        state.apply(.notice(others[0]))
+        state.apply(.folderRefused("Refused 1"))
+        for other in others[1...] { state.apply(.notice(other)) }
+        for index in 2...5 { state.apply(.folderRefused("Refused \(index)")) }
+        #expect(state.notices == others + ["Refused 3", "Refused 4", "Refused 5"])
+
+        // Each stands until the King dismisses it.
+        state.dismissNotice(at: 0)
+        #expect(state.notices == others[1...] + ["Refused 3", "Refused 4", "Refused 5"])
     }
 
     @Test func theOrderBoxExplainsWhyItIsClosed() {

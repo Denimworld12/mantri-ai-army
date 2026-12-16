@@ -577,14 +577,14 @@ struct CourtFixture {
         #expect(await log.events.contains(.waitingOrdersChanged([second])))
         #expect(!(await log.events.contains { if case .waitingOrdersChanged(let ids) = $0 { ids.contains(first) } else { false } }))
         // The working folder is locked while anything is running.
-        #expect(await log.notices == ["The working folder cannot change while an order is running."])
+        #expect(await log.folderRefusals == ["The working folder cannot change while an order is running."])
         #expect(snapshot.workspacePath == workspace.path)
         // Choosing the folder it already has changes nothing, so it is accepted.
         await core.send(.chooseWorkspace(path: workspace.path))
         try await TestSupport.eventually {
             await log.events.filter { $0 == .workspaceChanged(path: workspace.path) }.count == 2
         }
-        #expect(await log.notices.count == 1)
+        #expect(await log.folderRefusals.count == 1)
 
         backend.sessions[0].push([.turnResult(text: "My King, first answer.", isError: false), fixture.ends])
         // Taken up once the first turn ends.
@@ -610,7 +610,7 @@ struct CourtFixture {
         try await TestSupport.eventually { await log.notices.last == "Choose a working folder before giving an order." }
 
         await core.send(.chooseWorkspace(path: "/no/such/folder"))
-        try await TestSupport.eventually { await log.notices.last == "Cannot use /no/such/folder as the working folder: it does not exist." }
+        try await TestSupport.eventually { await log.folderRefusals == ["Cannot use /no/such/folder as the working folder: it does not exist."] }
         await core.send(.issueOrder(text: "   "))
         #expect(backend.sessions.isEmpty)
         #expect(try await log.snapshot(from: core).orders.isEmpty)
@@ -626,12 +626,12 @@ struct CourtFixture {
         await core.send(.chooseWorkspace(path: records))
         await core.send(.chooseWorkspace(path: fixture.worktrees.appendingPathComponent("abc").path))
         await core.send(.chooseWorkspace(path: fixture.records.deletingLastPathComponent().path))
-        try await TestSupport.eventually { await log.notices.count == 3 }
-        let notices = await log.notices
+        try await TestSupport.eventually { await log.folderRefusals.count == 3 }
+        let refusals = await log.folderRefusals
         // Each names the chosen folder once, then why it cannot be used.
-        #expect(notices[0] == "Cannot use \(records) as the working folder: it is the court's own records folder.")
-        #expect(notices[1].hasPrefix("Cannot use \(fixture.worktrees.path)/abc as the working folder: it is inside the court's own records, in "))
-        #expect(notices[2].hasPrefix("Cannot use \(fixture.records.deletingLastPathComponent().path) as the working folder: it holds the court's own records"))
+        #expect(refusals[0] == "Cannot use \(records) as the working folder: it is the court's own records folder.")
+        #expect(refusals[1].hasPrefix("Cannot use \(fixture.worktrees.path)/abc as the working folder: it is inside the court's own records, in "))
+        #expect(refusals[2].hasPrefix("Cannot use \(fixture.records.deletingLastPathComponent().path) as the working folder: it holds the court's own records"))
         #expect(try await log.snapshot(from: core).workspacePath == nil)
         // Nothing was made a repository, so the records were not committed anywhere.
         #expect(!FileManager.default.fileExists(atPath: fixture.records.appendingPathComponent(".git").path))

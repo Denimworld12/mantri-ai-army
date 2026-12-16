@@ -247,8 +247,8 @@ struct WorkspaceBar: View {
     }
 }
 
-/// Things the King should be told that belong to no order. The state keeps
-/// only the newest few, each once; with more than one, all can be dismissed at once.
+/// Things the King should be told that belong to no order. With more
+/// than one, all can be dismissed at once.
 struct NoticeList: View {
     var notices: [String]
     var dismiss: (Int) -> Void

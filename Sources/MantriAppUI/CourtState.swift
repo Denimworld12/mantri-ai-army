@@ -23,10 +23,16 @@ public struct CourtState: Equatable, Sendable {
     public var waitingOrderIDs: [String] = []
     /// Every session SARATHI has flagged as gone quiet.
     public var stalls: [StallFlag] = []
-    /// Newest last, each told once, and never more than `noticeLimit` of them.
-    public private(set) var notices: [String] = []
-    /// How many notices are shown at once. An older one gives way to a newer.
-    public static let noticeLimit = 3
+    private struct Notice: Equatable {
+        var text: String
+        var isFolderRefusal: Bool
+    }
+    private var standingNotices: [Notice] = []
+    /// Newest last, each told once.
+    public var notices: [String] { standingNotices.map(\.text) }
+    /// How many refused folders are told of at once. An older one gives way to
+    /// a newer. Every other notice stands until it is dismissed.
+    public static let folderRefusalLimit = 3
     /// Task folders kept aside because their work was not brought in.
     public var keptWorktrees: [KeptWorktree] = []
     /// The order shown in the detail pane. Moving away from an order lets
@@ -82,22 +88,34 @@ public struct CourtState: Equatable, Sendable {
     }
 
     /// Shows a notice. One failure can be told many times over (every write
-    /// to records that cannot be written, say), and the King can choose one
-    /// refused folder after another: a notice is shown once while it stands,
-    /// and only the newest few are kept.
+    /// to records that cannot be written, say), so a notice is shown once while it stands.
     public mutating func addNotice(_ text: String) {
-        guard !notices.contains(text) else { return }
-        notices.append(text)
-        if notices.count > Self.noticeLimit { notices.removeFirst(notices.count - Self.noticeLimit) }
+        add(Notice(text: text, isFolderRefusal: false))
+    }
+
+    /// Shows why a chosen folder was refused. The King can choose one refused
+    /// folder after another, so only the newest few refusals are kept.
+    private mutating func addFolderRefusal(_ text: String) {
+        add(Notice(text: text, isFolderRefusal: true))
+        if standingNotices.count(where: \.isFolderRefusal) > Self.folderRefusalLimit,
+            let oldest = standingNotices.firstIndex(where: \.isFolderRefusal)
+        {
+            standingNotices.remove(at: oldest)
+        }
+    }
+
+    private mutating func add(_ notice: Notice) {
+        guard !notices.contains(notice.text) else { return }
+        standingNotices.append(notice)
     }
 
     public mutating func dismissNotice(at index: Int) {
-        guard notices.indices.contains(index) else { return }
-        notices.remove(at: index)
+        guard standingNotices.indices.contains(index) else { return }
+        standingNotices.remove(at: index)
     }
 
     public mutating func dismissAllNotices() {
-        notices = []
+        standingNotices = []
     }
 
     /// The sessions SARATHI has flagged under one order.
@@ -243,6 +261,9 @@ public struct CourtState: Equatable, Sendable {
 
         case .notice(let text):
             addNotice(text)
+
+        case .folderRefused(let text):
+            addFolderRefusal(text)
         }
     }
 }

@@ -330,6 +330,13 @@ actor EventLog {
         }
     }
 
+    var folderRefusals: [String] {
+        events.compactMap {
+            if case .folderRefused(let text) = $0 { return text }
+            return nil
+        }
+    }
+
     /// Waits for a task to reach `status` and returns it as it was then.
     func delegation(
         _ status: DelegationStatus, persona: PersonaID? = nil, after seen: Int = 0, within seconds: TimeInterval = TestSupport.timeout

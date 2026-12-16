@@ -525,7 +525,7 @@ public actor CourtCore: CourtClient {
         do {
             let chosen = try Workspace.validated(path: path)
             guard orders.isEmpty || chosen == workspace else {
-                emit(.notice("The working folder cannot change while an order is running."))
+                emit(.folderRefused("The working folder cannot change while an order is running."))
                 return
             }
             try chosen.checkApart(from: [store.url.deletingLastPathComponent(), worktreesFolder])
@@ -533,7 +533,7 @@ public actor CourtCore: CourtClient {
             persist { try store.setWorkspacePath(chosen.path) }
             emit(.workspaceChanged(path: chosen.path))
         } catch {
-            emit(.notice("\(error)"))
+            emit(.folderRefused("\(error)"))
         }
     }
 

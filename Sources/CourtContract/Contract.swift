@@ -596,6 +596,8 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case keptWorktreesChanged([KeptWorktree])
     /// Something the King should be told that belongs to no order.
     case notice(String)
+    /// The working folder the King chose was refused, and why.
+    case folderRefused(String)
 }
 
 /// The one seam between a client and the core: commands in, events out.

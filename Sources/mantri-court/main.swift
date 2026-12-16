@@ -245,7 +245,7 @@ case "folder":
         case .workspaceChanged(let path):
             print(path ?? "none chosen")
             exit(0)
-        case .notice(let text):
+        case .notice(let text), .folderRefused(let text):
             fail(text)
         default:
             break
@@ -309,7 +309,7 @@ case "order":
         case .reportArrived(let report):
             line("REPORT", "")
             print(report.text)
-        case .notice(let text):
+        case .notice(let text), .folderRefused(let text):
             line("NOTICE", text)
             // A notice before the order is on record is the court refusing it
             // (every account at its limit, say): nothing will follow.
