@@ -19,7 +19,7 @@ final class CourtStore {
     let url: URL
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
-    private static let schemaVersion: Int64 = 4
+    private static let schemaVersion: Int64 = 5
 
     init(url: URL) throws {
         self.url = url
@@ -36,6 +36,7 @@ final class CourtStore {
         if current < 2 { try addSessionsAndInbox() }
         if current < 3 { try addSessionProcesses() }
         if current < 4 { try addBackendsAndAccounts() }
+        if current < 5 { try addStartPoints() }
     }
 
     private func createFirstSchema() throws {
@@ -211,6 +212,15 @@ final class CourtStore {
         }
     }
 
+    /// Version 5: what was checked out, as `CheckedOut.recorded`, when a task
+    /// started. Not known for a task from before.
+    private func addStartPoints() throws {
+        try database.transaction {
+            try database.execute("ALTER TABLE delegations ADD COLUMN started_from TEXT")
+            try database.execute("PRAGMA user_version = 5")
+        }
+    }
+
     // MARK: Settings
 
     var workspacePath: String? {
@@ -335,14 +345,16 @@ final class CourtStore {
     }
 
     /// `worktreeRoot` is the top of the task's own copy of the working
-    /// folder, when it has one. It is written when the task is first saved
-    /// and kept from then on.
-    func save(_ delegation: Delegation, worktreeRoot: String? = nil) throws {
+    /// folder, when it has one, and `startedFrom` what was checked out when it
+    /// was made. Both are written when the task is first saved and kept from
+    /// then on.
+    func save(_ delegation: Delegation, worktreeRoot: String? = nil, startedFrom: String? = nil) throws {
         try database.execute(
             """
             INSERT INTO delegations
-                (id, order_id, persona, summary, brief, status, result, started_at, ended_at, folder, branch, outcome, worktree_root)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, order_id, persona, summary, brief, status, result, started_at, ended_at, folder, branch, outcome, worktree_root,
+                started_from)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 status = excluded.status, result = excluded.result, ended_at = excluded.ended_at,
                 outcome = excluded.outcome
@@ -352,7 +364,7 @@ final class CourtStore {
                 .text(delegation.summary), .text(delegation.brief), .text(delegation.status.rawValue),
                 Self.value(delegation.result), .real(delegation.startedAt.timeIntervalSinceReferenceDate),
                 Self.value(delegation.endedAt), Self.value(delegation.folder), Self.value(delegation.branch),
-                Self.value(delegation.outcome), Self.value(worktreeRoot),
+                Self.value(delegation.outcome), Self.value(worktreeRoot), Self.value(startedFrom),
             ])
     }
 
@@ -452,6 +464,8 @@ final class CourtStore {
         /// The tool and account its session ran on, once one started.
         var backend: BackendID? = nil
         var accountID: String? = nil
+        /// What was checked out when its copy was made, if that is on record.
+        var startedFrom: String? = nil
     }
 
     /// One order, without what happened under it.
@@ -469,7 +483,7 @@ final class CourtStore {
         try database.query(
             """
             SELECT \(Self.delegationColumns), delegations.session_id, delegations.worktree_root,
-                delegations.backend, delegations.account_id
+                delegations.backend, delegations.account_id, delegations.started_from
             FROM delegations JOIN orders ON orders.id = delegations.order_id
             WHERE orders.status = 'running'
             ORDER BY delegations.started_at, delegations.rowid
@@ -478,7 +492,8 @@ final class CourtStore {
             Self.delegation(from: row).map {
                 TaskRecord(
                     delegation: $0, sessionID: row[12].string, worktreeRoot: row[13].string,
-                    backend: row[14].string.map(BackendID.init(rawValue:)), accountID: row[15].string)
+                    backend: row[14].string.map(BackendID.init(rawValue:)), accountID: row[15].string,
+                    startedFrom: row[16].string)
             }
         }
     }

@@ -452,7 +452,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var waitingOrderIDs: [String]
     /// Every session SARATHI has flagged as gone quiet, oldest flag first.
     public var stalls: [StallFlag]
-    /// Task folders kept aside because their work was not brought in, oldest first.
+    /// Task folders kept aside (`KeptWorktree` says why), oldest first.
     public var keptWorktrees: [KeptWorktree]
 
     public init(
@@ -477,9 +477,10 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     }
 }
 
-/// The folder and branch of a task whose work was not brought into the
-/// King's folder: it was stopped, it failed, or its work clashed. They stay
-/// until the King removes them.
+/// The folder and branch of a task whose work, or some of it, was not
+/// brought into the King's folder: it was stopped, it failed, its work
+/// clashed, or it wrote in a folder that is a repository of its own. They
+/// stay until the King removes them.
 public struct KeptWorktree: Codable, Sendable, Hashable, Identifiable {
     /// The task the folder was made for.
     public var delegationID: String

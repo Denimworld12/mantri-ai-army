@@ -3,7 +3,9 @@ import Testing
 
 @testable import MantriCore
 
-@Suite struct WorktreeTests {
+/// One at a time: each test blocks its thread while git runs, and there are
+/// enough of them to leave the suites beside this one without any.
+@Suite(.serialized) struct WorktreeTests {
     private let folder: URL
     private let worktrees: URL
     private let workspace: Workspace
@@ -56,7 +58,7 @@ import Testing
 
         let landing = try workspace.land(worktree, message: "Build the app", git: git)
 
-        guard case .landed(let commit) = landing else {
+        guard case .landed(let commit, _) = landing else {
             Issue.record("expected the work to land, got \(landing)")
             return
         }
@@ -239,7 +241,11 @@ import Testing
         #expect(worktree.url == worktree.root)
         #expect(read(".gitignore", in: worktree.url) == nil)
         try write("built", to: "app.txt", in: worktree.url)
-        #expect(try inner.land(worktree, message: "Build", git: git) == .landed(commit: try git.run(["rev-parse", "--short", "HEAD"], in: scratch)))
+        guard case .landed(let commit, _) = try inner.land(worktree, message: "Build", git: git) else {
+            Issue.record("expected the work to land")
+            return
+        }
+        #expect(try git.run(["rev-parse", "--short", "HEAD"], in: scratch) == commit)
         #expect(read("app.txt", in: scratch) == "built")
 
         // The project around it has no new branch, worktree or commit.
@@ -360,6 +366,857 @@ import Testing
 
         #expect(exists(folder.appendingPathComponent(".git")))
         #expect(!exists(elsewhere.appendingPathComponent(".git")))
+    }
+
+    // MARK: The King's own work in progress
+
+    /// What the King can be in the middle of when a task hands back.
+    enum Operation: String, CaseIterable, Sendable {
+        case merge, rebase, cherryPick = "cherry-pick", revert
+    }
+
+    private func king(_ arguments: String..., in folder: URL) throws {
+        try git.run(["-c", "user.name=King", "-c", "user.email=king@example.com"] + arguments, in: folder)
+    }
+
+    /// A repository whose branch `feature` clashes with the branch it is on, over `app.txt`.
+    private func makeRepositoryWithAClash() throws {
+        try git.run(["init"], in: folder)
+        for text in ["first", "second"] {
+            try write(text, to: "app.txt", in: folder)
+            try commitAll(text)
+        }
+        try git.run(["branch", "feature"], in: folder)
+        try write("the King's line", to: "app.txt", in: folder)
+        try commitAll("The King's line")
+        let mine = try git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: folder)
+        try git.run(["checkout", "feature"], in: folder)
+        try write("the feature's line", to: "app.txt", in: folder)
+        try commitAll("The feature's line")
+        try git.run(["checkout", mine], in: folder)
+    }
+
+    /// Starts `operation` in `folder`, which stops on the clash, and settles the clash by hand.
+    private func begin(_ operation: Operation, staged: Bool, in folder: URL) throws {
+        let other = operation == .revert ? "HEAD~1" : "feature"
+        #expect(throws: Git.Failure.self) { try king(operation.rawValue, other, in: folder) }
+        try write("settled by hand", to: "app.txt", in: folder)
+        if staged { try git.run(["add", "app.txt"], in: folder) }
+    }
+
+    /// Everything about `folder` that a hand-back could disturb.
+    private func state(of folder: URL) throws -> [String] {
+        try [
+            git.run(["status"], in: folder), git.run(["rev-parse", "HEAD"], in: folder),
+            git.run(["ls-files", "--stage"], in: folder), read("app.txt", in: folder) ?? "gone",
+        ]
+    }
+
+    @Test(arguments: Operation.allCases, [true, false])
+    func workHandedBackDuringTheKingsOwnOperationLeavesItAlone(operation: Operation, staged: Bool) throws {
+        try makeRepositoryWithAClash()
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("the task's", to: "other.txt", in: worktree.url)
+        try begin(operation, staged: staged, in: folder)
+        let before = try state(of: folder)
+
+        let landing = try workspace.land(worktree, message: "Other", git: git)
+
+        guard case .kept(let commit, let reason) = landing else {
+            Issue.record("expected the work to be kept, got \(landing)")
+            return
+        }
+        #expect(reason.contains("a \(operation.rawValue) is in progress"))
+        #expect(reason.hasSuffix("then run: git cherry-pick \(commit)"))
+        #expect(try state(of: folder) == before)
+        #expect(read("app.txt", in: folder) == "settled by hand")
+        #expect(!exists(folder.appendingPathComponent("other.txt")))
+        #expect(read("other.txt", in: worktree.url) == "the task's")
+        #expect(try git.run(["rev-parse", "--short", worktree.branch], in: folder) == commit)
+        // The King can still finish what they began.
+        try git.run(["add", "app.txt"], in: folder)
+        if operation == .merge { try king("commit", "--no-edit", in: folder) } else { try king(operation.rawValue, "--continue", in: folder) }
+        #expect(read("app.txt", in: folder) == "settled by hand")
+    }
+
+    @Test(arguments: Operation.allCases)
+    func theKingsOwnOperationIsSeenWhenTheirFolderIsItselfAWorktree(operation: Operation) throws {
+        try makeRepositoryWithAClash()
+        // Here `.git` is a file, and the operation is recorded elsewhere.
+        let linked = try TestSupport.temporaryFolder().appendingPathComponent("linked")
+        try git.run(["worktree", "add", "-b", "elsewhere", linked.path, "HEAD"], in: folder)
+        try FileManager.default.createDirectory(at: linked.appendingPathComponent("below"), withIntermediateDirectories: true)
+        let inner = try Workspace.validated(path: linked.appendingPathComponent("below").path)
+        let worktree = try inner.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("the task's", to: "other.txt", in: worktree.url)
+        try begin(operation, staged: true, in: linked)
+        let before = try state(of: linked)
+
+        guard case .kept(_, let reason) = try inner.land(worktree, message: "Other", git: git) else {
+            Issue.record("expected the work to be kept")
+            return
+        }
+        #expect(reason.contains("a \(operation.rawValue) is in progress"))
+        #expect(try state(of: linked) == before)
+    }
+
+    @Test func anOperationInAnotherWorktreeOfTheRepositoryDoesNotHoldWorkBack() throws {
+        try makeRepositoryWithAClash()
+        let linked = try TestSupport.temporaryFolder().appendingPathComponent("linked")
+        try git.run(["worktree", "add", "-b", "elsewhere", linked.path, "HEAD"], in: folder)
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("the task's", to: "other.txt", in: worktree.url)
+        try begin(.merge, staged: false, in: linked)
+        let before = try state(of: linked)
+
+        guard case .landed = try workspace.land(worktree, message: "Other", git: git) else {
+            Issue.record("expected the work to land")
+            return
+        }
+        #expect(read("other.txt", in: folder) == "the task's")
+        #expect(try state(of: linked) == before)
+    }
+
+    @Test func workIsNotPutIntoARebaseThatIsPausedWithNothingToSettle() throws {
+        try makeRepositoryWithAClash()
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("the task's", to: "other.txt", in: worktree.url)
+        let idle = try workspace.prepareWorktree(taskID: "t2", under: worktrees, git: git)
+        // Stopped to edit an older commit: the folder is clean, so git itself would merge here.
+        try king("-c", "sequence.editor=sed -i.bak 's/^pick/edit/'", "rebase", "-i", "HEAD~2", in: folder)
+        let before = try state(of: folder)
+
+        guard case .kept = try workspace.land(worktree, message: "Other", git: git) else {
+            Issue.record("expected the work to be kept")
+            return
+        }
+        // A task that changed nothing has nothing to keep, whatever the King is doing.
+        #expect(try workspace.land(idle, message: "Nothing", git: git) == .unchanged)
+        #expect(!exists(idle.root))
+        #expect(try git.run(["branch", "--list", idle.branch], in: folder).isEmpty)
+        #expect(try state(of: folder) == before)
+    }
+
+    // MARK: Repositories inside the working folder
+
+    /// A repository of its own at `name`, with one commit unless told otherwise.
+    private func makeRepository(_ name: String, in folder: URL, committed: Bool = true) throws {
+        let url = folder.appendingPathComponent(name)
+        try write("its own", to: "\(name)/README", in: folder)
+        try git.run(["init"], in: url)
+        guard committed else { return }
+        try git.run(["add", "-A"], in: url)
+        try king("commit", "-m", "First", in: url)
+    }
+
+    @Test(arguments: [true, false])
+    func aFolderOfRepositoriesIsRefusedAndLeftAsItWas(committed: Bool) throws {
+        try makeRepository("alpha", in: folder, committed: committed)
+        try makeRepository("group/beta", in: folder, committed: committed)
+
+        #expect {
+            try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        } throws: { error in
+            error is Workspace.Problem && "\(error)".contains("alpha") && "\(error)".contains("group/beta")
+                && "\(error)".contains("Choose one of them instead")
+        }
+        #expect(!exists(folder.appendingPathComponent(".git")))
+        #expect(!exists(worktrees.appendingPathComponent("t1")))
+    }
+
+    @Test(arguments: [true, false])
+    func aRepositoryWithNoCommitThatHoldsRepositoriesIsRefusedAndNotCommittedTo(staged: Bool) throws {
+        try git.run(["init"], in: folder)
+        try makeRepository("alpha", in: folder)
+        if staged { try git.run(["add", "alpha"], in: folder) }
+
+        #expect(throws: Workspace.Problem.self) {
+            try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        }
+        #expect(!git.succeeds(["rev-parse", "--verify", "--quiet", "HEAD"], in: folder))
+        #expect(!exists(worktrees.appendingPathComponent("t1")))
+    }
+
+    @Test func linksAndIgnoredFoldersDoNotMakeAFolderOneOfRepositories() throws {
+        let elsewhere = try TestSupport.temporaryFolder()
+        try makeRepository("alpha", in: elsewhere)
+        try FileManager.default.createSymbolicLink(
+            at: folder.appendingPathComponent("link"), withDestinationURL: elsewhere)
+        // What a build fetched is often a repository, in a folder that is ignored.
+        try write(".build/\n", to: ".gitignore", in: folder)
+        try makeRepository(".build/checkouts/package", in: folder)
+
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+
+        #expect(try workspace.land(worktree, message: "Nothing", git: git) == .unchanged)
+        #expect(!exists(worktree.root))
+    }
+
+    /// A repository with a submodule at `vendor/lib`.
+    private func makeRepositoryWithASubmodule() throws {
+        let elsewhere = try TestSupport.temporaryFolder()
+        try makeRepository("lib", in: elsewhere)
+        try git.run(["init"], in: folder)
+        try king(
+            "-c", "protocol.file.allow=always", "submodule", "add", elsewhere.appendingPathComponent("lib").path, "vendor/lib",
+            in: folder)
+        try commitAll("First")
+    }
+
+    /// What became of the work in `landing` apart from what was left in the copy, and the folders left.
+    private func split(_ landing: Landing) -> (folders: [String], rest: Landing) {
+        if case .leftInCopy(let folders, let rest) = landing { return (folders, rest) }
+        return ([], landing)
+    }
+
+    @Test func filesWrittenInASubmodulesFolderAreNotThrownAway() throws {
+        try makeRepositoryWithASubmodule()
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        #expect(worktree.repositoriesLeftEmpty == ["vendor/lib"])
+        try write("the task's", to: "vendor/lib/new.txt", in: worktree.url)
+        let before = try git.run(["rev-parse", "HEAD"], in: folder)
+
+        let landing = try workspace.land(worktree, message: "Change the library", git: git)
+
+        #expect(landing == .leftInCopy(folders: ["vendor/lib"], rest: .unchanged))
+        #expect(read("vendor/lib/new.txt", in: worktree.url) == "the task's")
+        #expect(try git.run(["rev-parse", "HEAD"], in: folder) == before)
+    }
+
+    @Test func theRestOfTheWorkStillLandsWhenSomeIsLeftInARepository() throws {
+        try makeRepositoryWithASubmodule()
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("the task's", to: "vendor/lib/deep/new.txt", in: worktree.url)
+        try write("print('hi')", to: "app.py", in: worktree.url)
+
+        let (folders, rest) = split(try workspace.land(worktree, message: "Build", git: git))
+
+        #expect(folders == ["vendor/lib"])
+        guard case .landed = rest else {
+            Issue.record("expected the rest to land, got \(rest)")
+            return
+        }
+        #expect(read("app.py", in: folder) == "print('hi')")
+        #expect(read("vendor/lib/README", in: folder) == "its own")
+        #expect(read("vendor/lib/deep/new.txt", in: worktree.url) == "the task's")
+        // Removed like any kept copy, at the King's word.
+        #expect(workspace.discard(worktree, git: git) == nil)
+        #expect(!exists(worktree.root))
+    }
+
+    @Test func aTaskThatLeavesTheSubmodulesAloneLeavesNoCopyBehind() throws {
+        try makeRepositoryWithASubmodule()
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("print('hi')", to: "app.py", in: worktree.url)
+
+        guard case .landed = try workspace.land(worktree, message: "Build", git: git) else {
+            Issue.record("expected the work to land")
+            return
+        }
+        #expect(!exists(worktree.root))
+        #expect(try git.run(["branch", "--list", worktree.branch], in: folder).isEmpty)
+        #expect(try git.run(["status", "--porcelain"], in: folder).isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func aRepositoryTheTaskMadeIsKeptAndNotRecordedAsALink(committed: Bool) throws {
+        try write("x", to: "app/a.txt", in: folder)
+        try git.run(["init"], in: folder)
+        try commitAll("First")
+        let inner = try Workspace.validated(path: folder.appendingPathComponent("app").path)
+        let worktree = try inner.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        // A name git would otherwise read as a pattern.
+        try makeRepository("made [1]*", in: worktree.url, committed: committed)
+        try write("print('hi')", to: "app.py", in: worktree.url)
+
+        let (folders, rest) = split(try inner.land(worktree, message: "Build", git: git))
+
+        #expect(folders == ["made [1]*"])
+        guard case .landed = rest else {
+            Issue.record("expected the rest to land, got \(rest)")
+            return
+        }
+        #expect(read("app/app.py", in: folder) == "print('hi')")
+        #expect(!exists(folder.appendingPathComponent("app/made [1]*")))
+        #expect(read("made [1]*/README", in: worktree.url) == "its own")
+    }
+
+    @Test func aRepositoryTheKingHasNotRecordedIsNamedAndTheTaskCanStart() throws {
+        try write("x", to: "a.txt", in: folder)
+        try git.run(["init"], in: folder)
+        try commitAll("First")
+        try makeRepository("alpha", in: folder)
+        try makeRepository("empty", in: folder, committed: false)
+
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+
+        #expect(worktree.repositoriesLeftEmpty == ["alpha", "empty"])
+        #expect(try workspace.land(worktree, message: "Nothing", git: git) == .unchanged)
+    }
+
+    /// How git comes to have no word of a repository in the King's folder in a task's copy.
+    enum Unrecorded: CaseIterable, Sendable {
+        case unknown, ignoredByAnUncommittedRule, stagedOnly
+    }
+
+    @Test(arguments: Unrecorded.allCases, ["new.txt", "README"])
+    func filesWrittenInARepositoryGitHasNoRecordOfStayInTheCopy(how: Unrecorded, name: String) throws {
+        try write("x", to: "a.txt", in: folder)
+        try git.run(["init"], in: folder)
+        try commitAll("First")
+        try makeRepository("group/alpha", in: folder)
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        switch how {
+        case .unknown: break
+        case .ignoredByAnUncommittedRule: try write("alpha/\n", to: ".gitignore", in: folder)
+        case .stagedOnly: try git.run(["add", "group/alpha"], in: folder)
+        }
+        let alpha = folder.appendingPathComponent("group/alpha")
+        let before = try git.run(["status", "--porcelain"], in: folder)
+        try write("the task's", to: "group/alpha/\(name)", in: worktree.url)
+        try write("print('hi')", to: "group/app.py", in: worktree.url)
+
+        let (folders, rest) = split(try workspace.land(worktree, message: "Build", git: git))
+
+        #expect(folders == ["group/alpha"])
+        guard case .landed = rest else {
+            Issue.record("expected the rest to land, got \(rest)")
+            return
+        }
+        #expect(read("group/app.py", in: folder) == "print('hi')")
+        #expect(read("group/alpha/\(name)", in: worktree.url) == "the task's")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: alpha.path).sorted() == [".git", "README"])
+        #expect(read("group/alpha/README", in: folder) == "its own")
+        #expect(try git.run(["status", "--porcelain"], in: alpha).isEmpty)
+        #expect(try git.run(["ls-tree", "-r", "--name-only", "HEAD"], in: folder) == "a.txt\ngroup/app.py")
+        if how != .unknown { #expect(try git.run(["status", "--porcelain"], in: folder) == before) }
+    }
+
+    @Test func aFileWrittenWhereTheKingHasAnIgnoredRepositoryDoesNotReplaceIt() throws {
+        try write("x", to: "a.txt", in: folder)
+        try git.run(["init"], in: folder)
+        try commitAll("First")
+        try makeRepository("alpha", in: folder)
+        try write("alpha/\n", to: ".gitignore", in: folder)
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("the task's", to: "alpha", in: worktree.url)
+
+        #expect(try workspace.land(worktree, message: "Build", git: git) == .leftInCopy(folders: ["alpha"], rest: .unchanged))
+        #expect(read("alpha/README", in: folder) == "its own")
+        #expect(read("alpha", in: worktree.url) == "the task's")
+    }
+
+    /// How the King's repository stands to the one at `vendor/lib` inside it.
+    enum Standing: CaseIterable, Sendable {
+        case linked, linkedInAnIgnoredFolder, unknown, ignored
+    }
+
+    @Test(arguments: Standing.allCases, [("vendor/lib", true), ("vendor/lib", false), ("vendor", true), ("vendor", false)])
+    func whatATaskPutsInPlaceOfAKingsRepositoryStaysInTheCopy(standing: Standing, place: (path: String, asLink: Bool)) throws {
+        try git.run(["init"], in: folder)
+        try write("x", to: "a.txt", in: folder)
+        try makeRepository("vendor/lib", in: folder)
+        if standing == .linked || standing == .linkedInAnIgnoredFolder { try commitAll("Link") }
+        if standing == .ignored || standing == .linkedInAnIgnoredFolder { try write("vendor/\n", to: ".gitignore", in: folder) }
+        try git.run(["add", "a.txt"] + (exists(folder.appendingPathComponent(".gitignore")) ? [".gitignore"] : []), in: folder)
+        try king("commit", "--allow-empty", "-m", "First", in: folder)
+        let lib = folder.appendingPathComponent("vendor/lib")
+        try write("not committed", to: "vendor/lib/draft.txt", in: folder)
+        let head = try git.run(["rev-parse", "HEAD"], in: lib)
+        let before = try git.run(["ls-files", "--stage", "vendor"], in: folder)
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        let put = worktree.url.appendingPathComponent(place.path)
+        try? FileManager.default.removeItem(at: put)
+        if place.asLink {
+            try FileManager.default.createDirectory(at: put.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(at: put, withDestinationURL: folder.appendingPathComponent(place.path))
+        } else {
+            try write("the task's", to: place.path, in: worktree.url)
+        }
+        try write("print('hi')", to: "app.py", in: worktree.url)
+
+        let (folders, rest) = split(try workspace.land(worktree, message: "Build", git: git))
+
+        #expect(folders == [place.path])
+        guard case .landed = rest else {
+            Issue.record("expected the rest to land, got \(rest)")
+            return
+        }
+        #expect(read("app.py", in: folder) == "print('hi')")
+        #expect(exists(lib.appendingPathComponent(".git/HEAD")))
+        #expect(try git.run(["rev-parse", "HEAD"], in: lib) == head)
+        #expect(read("vendor/lib/draft.txt", in: folder) == "not committed")
+        #expect(try git.run(["ls-files", "--stage", "vendor"], in: folder) == before)
+        let kept = try FileManager.default.attributesOfItem(atPath: put.path)[.type] as? FileAttributeType
+        #expect(kept == (place.asLink ? .typeSymbolicLink : .typeRegular))
+    }
+
+    @Test(arguments: [true, false])
+    func aFileTheKingHasSincePutARepositoryInPlaceOfIsKeptOnlyIfTheTaskChangedIt(changed: Bool) throws {
+        try git.run(["init"], in: folder)
+        try write("x", to: "lib", in: folder)
+        try commitAll("First")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        if changed { try write("the task's", to: "lib", in: worktree.url) }
+        try write("print('hi')", to: "app.py", in: worktree.url)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("lib"))
+        try makeRepository("lib", in: folder)
+        try commitAll("A repository instead")
+
+        let (folders, rest) = split(try workspace.land(worktree, message: "Build", git: git))
+
+        #expect(folders == (changed ? ["lib"] : []))
+        guard case .landed = rest else {
+            Issue.record("expected the rest to land, got \(rest)")
+            return
+        }
+        #expect(exists(folder.appendingPathComponent("lib/.git/HEAD")))
+        #expect(read("lib/README", in: folder) == "its own")
+        #expect(read("app.py", in: folder) == "print('hi')")
+        #expect(exists(worktree.root) == changed)
+    }
+
+    /// What the task does in or at `lib`, which was on record as it began and
+    /// which the King has made a repository of its own since.
+    enum Since: CaseIterable, Sendable {
+        case fileChanged, folderFileChanged, folderFileAdded, folderFileDeleted
+    }
+
+    @Test(arguments: Since.allCases, [true, false])
+    func aRepositoryTheKingMadeOfWhatWasOnRecordIsNotTouched(since: Since, ignored: Bool) throws {
+        try git.run(["init"], in: folder)
+        try write("x", to: since == .fileChanged ? "lib" : "lib/a.txt", in: folder)
+        try commitAll("First")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        switch since {
+        case .fileChanged: try write("the task's", to: "lib", in: worktree.url)
+        case .folderFileChanged: try write("the task's", to: "lib/a.txt", in: worktree.url)
+        case .folderFileAdded: try write("the task's", to: "lib/b.txt", in: worktree.url)
+        case .folderFileDeleted: try FileManager.default.removeItem(at: worktree.url.appendingPathComponent("lib/a.txt"))
+        }
+        try write("print('hi')", to: "app.py", in: worktree.url)
+        try git.run(["rm", "-r", "--cached", "lib"], in: folder)
+        if ignored {
+            try write("lib/\n", to: ".gitignore", in: folder)
+            try git.run(["add", ".gitignore"], in: folder)
+        }
+        try king("commit", "-m", "Split off", in: folder)
+        if since == .fileChanged { try FileManager.default.removeItem(at: folder.appendingPathComponent("lib")) }
+        try makeRepository("lib", in: folder)
+        try write("the King's draft", to: "lib/a.txt", in: folder)
+        let lib = folder.appendingPathComponent("lib")
+        let before = try (git.run(["status", "--porcelain"], in: lib), git.run(["rev-parse", "HEAD"], in: lib))
+
+        let (folders, rest) = split(try workspace.land(worktree, message: "Build", git: git))
+
+        #expect(folders == ["lib"])
+        guard case .landed = rest else {
+            Issue.record("expected the rest to land, got \(rest)")
+            return
+        }
+        #expect(read("app.py", in: folder) == "print('hi')")
+        #expect(exists(lib.appendingPathComponent(".git/HEAD")))
+        #expect(read("lib/a.txt", in: folder) == "the King's draft")
+        #expect(!exists(lib.appendingPathComponent("b.txt")))
+        #expect(try git.run(["status", "--porcelain"], in: lib) == before.0)
+        #expect(try git.run(["rev-parse", "HEAD"], in: lib) == before.1)
+        #expect(try git.run(["ls-files", "lib"], in: folder).isEmpty)
+        #expect(exists(worktree.root))
+        if since == .fileChanged { #expect(read("lib", in: worktree.url) == "the task's") }
+        if since == .folderFileAdded { #expect(read("lib/b.txt", in: worktree.url) == "the task's") }
+    }
+
+    @Test func removingTheEmptyFolderOfALinkDoesNotDropTheKingsRecordOfIt() throws {
+        try makeRepositoryWithASubmodule()
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        let before = try git.run(["ls-files", "--stage", "vendor"], in: folder)
+        try FileManager.default.removeItem(at: worktree.url.appendingPathComponent("vendor"))
+        try write("print('hi')", to: "app.py", in: worktree.url)
+
+        let (folders, rest) = split(try workspace.land(worktree, message: "Build", git: git))
+
+        #expect(folders == ["vendor/lib"])
+        guard case .landed = rest else {
+            Issue.record("expected the rest to land, got \(rest)")
+            return
+        }
+        #expect(read("app.py", in: folder) == "print('hi')")
+        #expect(read("vendor/lib/README", in: folder) == "its own")
+        #expect(try git.run(["ls-files", "--stage", "vendor"], in: folder) == before)
+    }
+
+    @Test func aFolderWithFilesOnRecordIsAnOrdinaryOneEvenWithARepositoryInIt() throws {
+        try write("x", to: "app/a.txt", in: folder)
+        try git.run(["init"], in: folder)
+        try commitAll("First")
+        try git.run(["init"], in: folder.appendingPathComponent("app"))
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("y", to: "app/b.txt", in: worktree.url)
+
+        guard case .landed = try workspace.land(worktree, message: "B", git: git) else {
+            Issue.record("expected the work to land")
+            return
+        }
+        #expect(read("app/b.txt", in: folder) == "y")
+    }
+
+    @Test func filesWrittenInARepositoryThatIsIgnoredAreKeptButFetchedPackagesAreNot() throws {
+        try git.run(["init"], in: folder)
+        try write("projects/\n.build/\n", to: ".gitignore", in: folder)
+        try commitAll("First")
+        try makeRepository("projects/alpha", in: folder)
+        try makeRepository(".build/checkouts/package", in: folder)
+
+        let built = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try makeRepository(".build/checkouts/package", in: built.url)
+        #expect(try workspace.land(built, message: "Build", git: git) == .unchanged)
+        #expect(!exists(built.root))
+
+        let worktree = try workspace.prepareWorktree(taskID: "t2", under: worktrees, git: git)
+        try write("the task's", to: "projects/alpha/new.txt", in: worktree.url)
+        let landing = try workspace.land(worktree, message: "Change alpha", git: git)
+        #expect(landing == .leftInCopy(folders: ["projects/alpha"], rest: .unchanged))
+        #expect(read("projects/alpha/new.txt", in: worktree.url) == "the task's")
+    }
+
+    @Test func aSubmoduleInAFolderThatIsIgnoredIsHandledLikeAnyOther() throws {
+        try makeRepositoryWithASubmodule()
+        try write("vendor/\n", to: ".gitignore", in: folder)
+        try commitAll("Ignore the folder around it")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        #expect(worktree.repositoriesLeftEmpty == ["vendor/lib"])
+        try write("the task's", to: "vendor/lib/new.txt", in: worktree.url)
+        try write("print('hi')", to: "app.py", in: worktree.url)
+
+        let (folders, rest) = split(try workspace.land(worktree, message: "Build", git: git))
+
+        #expect(folders == ["vendor/lib"])
+        guard case .landed = rest else {
+            Issue.record("expected the rest to land, got \(rest)")
+            return
+        }
+        #expect(read("vendor/lib/new.txt", in: worktree.url) == "the task's")
+    }
+
+    @Test func aRepositoryPlantedInASubmodulesFolderIsNeverUsed() throws {
+        try makeRepositoryWithASubmodule()
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        let marker = worktrees.appendingPathComponent("command-ran")
+        let command = worktrees.appendingPathComponent("command.sh")
+        try "#!/bin/sh\ntouch '\(marker.path)'\n".write(to: command, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
+        try makeRepository("vendor/lib", in: worktree.url)
+        try git.run(["config", "core.fsmonitor", command.path], in: worktree.url.appendingPathComponent("vendor/lib"))
+
+        _ = workspace.filesLeftOut(of: worktree, git: git)
+        #expect(split(try workspace.land(worktree, message: "Plant", git: git)).folders == ["vendor/lib"])
+        #expect(!exists(marker))
+    }
+
+    // MARK: The branch a task started from
+
+    @Test func workIsNotMergedIntoAnotherBranchThanTheOneItStartedFrom() throws {
+        try write("a", to: "a.txt", in: folder)
+        try git.run(["init"], in: folder)
+        try commitAll("First")
+        let started = try git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: folder)
+        try git.run(["branch", "release"], in: folder)
+        try write("unreleased", to: "new.txt", in: folder)
+        try commitAll("Unreleased")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        let idle = try workspace.prepareWorktree(taskID: "t2", under: worktrees, git: git)
+        try write("x", to: "x.txt", in: worktree.url)
+        try git.run(["checkout", "release"], in: folder)
+        let before = try git.run(["rev-parse", "HEAD"], in: folder)
+
+        guard case .kept(let commit, let reason) = try workspace.land(worktree, message: "X", git: git) else {
+            Issue.record("expected the work to be kept")
+            return
+        }
+        #expect(reason.contains("started from branch \(started), and branch release is checked out there now"))
+        #expect(reason.hasSuffix("check out branch \(started), then run: git cherry-pick \(commit)"))
+        #expect(try git.run(["rev-parse", "HEAD"], in: folder) == before)
+        #expect(!exists(folder.appendingPathComponent("new.txt")))
+        #expect(read("x.txt", in: worktree.url) == "x")
+        // A task that changed nothing has nothing to keep.
+        #expect(try workspace.land(idle, message: "Nothing", git: git) == .unchanged)
+        #expect(try git.run(["branch", "--list", idle.branch], in: folder).isEmpty)
+        // Back on the first branch, what the reason says to do works.
+        try git.run(["checkout", started], in: folder)
+        try king("cherry-pick", commit, in: folder)
+        #expect(read("x.txt", in: folder) == "x")
+    }
+
+    @Test func workStartedOnNoBranchLandsThereButNotOnABranchCheckedOutSince() throws {
+        try write("a", to: "a.txt", in: folder)
+        try git.run(["init"], in: folder)
+        try commitAll("First")
+        try git.run(["branch", "release"], in: folder)
+        try git.run(["checkout", "--detach"], in: folder)
+        let start = try git.run(["rev-parse", "HEAD"], in: folder)
+        let trees = try ["t1", "t2", "t3"].map { try workspace.prepareWorktree(taskID: $0, under: worktrees, git: git) }
+        #expect(trees[0].startedFrom == CheckedOut(commit: start, ref: nil))
+        for tree in trees { try write("x", to: "\(tree.branch.suffix(2)).txt", in: tree.url) }
+
+        // The first moves the commit the folder is on; the second still belongs there.
+        for tree in trees.prefix(2) {
+            guard case .landed(_, let target) = try workspace.land(tree, message: "X", git: git) else {
+                Issue.record("expected the work to land")
+                return
+            }
+            #expect(target.branch == nil)
+        }
+        try git.run(["checkout", "release"], in: folder)
+        guard case .kept(_, let reason) = try workspace.land(trees[2], message: "X", git: git) else {
+            Issue.record("expected the work to be kept")
+            return
+        }
+        #expect(reason.contains("started from commit \(start.prefix(7)), on no branch, and branch release is checked out there now"))
+    }
+
+    /// The two operations that take the folder off its branch for a while.
+    enum Detour: String, CaseIterable, Sendable {
+        case rebase, bisect
+    }
+
+    @Test(arguments: Detour.allCases, [true, false])
+    func workStartedInTheMiddleOfARebaseOrBisectIsKeptAsideAndCanBePickedAlone(detour: Detour, finished: Bool) throws {
+        try git.run(["init"], in: folder)
+        for name in ["one", "two", "three", "four"] {
+            try write(name, to: "\(name).txt", in: folder)
+            try commitAll(name)
+        }
+        let mine = try git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: folder)
+        switch detour {
+        case .rebase:
+            try king("-c", "sequence.editor=sed -i.bak 's/^pick/edit/'", "rebase", "-i", "HEAD~2", in: folder)
+            // A commit of the rebase's own, on no branch, which is changed again before it is over.
+            try king("commit", "--amend", "-m", "for now", in: folder)
+        case .bisect:
+            try git.run(["bisect", "start", "HEAD", "HEAD~3"], in: folder)
+        }
+        var worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        let idle = try workspace.prepareWorktree(taskID: "t2", under: worktrees, git: git)
+        // As after a relaunch.
+        worktree.startedFrom = CheckedOut(recorded: try #require(worktree.startedFrom).recorded)
+        #expect(worktree.startedFrom == idle.startedFrom)
+        try write("x", to: "x.txt", in: worktree.url)
+        func finish() throws {
+            switch detour {
+            case .rebase:
+                try king("commit", "--amend", "-m", "for good", in: folder)
+                try king("rebase", "--continue", in: folder)
+                try king("rebase", "--continue", in: folder)
+            case .bisect: try git.run(["bisect", "reset"], in: folder)
+            }
+            #expect(try git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: folder) == mine)
+        }
+        if finished { try finish() }
+        let before = try (git.run(["status"], in: folder), git.run(["rev-parse", "HEAD"], in: folder))
+
+        guard case .kept(let commit, let reason) = try workspace.land(worktree, message: "X", git: git) else {
+            Issue.record("expected the work to be kept")
+            return
+        }
+        #expect(try workspace.land(idle, message: "Nothing", git: git) == .unchanged)
+        #expect(try git.run(["branch", "--list", idle.branch], in: folder).isEmpty)
+
+        #expect(reason.contains("started in the middle of a \(detour.rawValue) of branch \(mine)"))
+        #expect(reason.hasSuffix("check out branch \(mine), then run: git cherry-pick \(commit)"))
+        #expect(!reason.contains("git merge"))
+        #expect(reason.contains("is in progress there") == !finished)
+        #expect(try git.run(["status"], in: folder) == before.0)
+        #expect(try git.run(["rev-parse", "HEAD"], in: folder) == before.1)
+        #expect(read("x.txt", in: worktree.url) == "x")
+        // What the reason says to do works, and brings nothing else.
+        if !finished { try finish() }
+        let tip = try git.run(["rev-parse", "HEAD"], in: folder)
+        try king("cherry-pick", commit, in: folder)
+        #expect(try git.run(["rev-parse", "HEAD~1"], in: folder) == tip)
+        #expect(try git.run(["diff", "--name-only", tip, "HEAD"], in: folder) == "x.txt")
+    }
+
+    @Test(arguments: Detour.allCases)
+    func aRebaseOrBisectThatBeganOnNoBranchNamesNone(detour: Detour) throws {
+        try git.run(["init"], in: folder)
+        for name in ["one", "two", "three"] {
+            try write(name, to: "\(name).txt", in: folder)
+            try commitAll(name)
+        }
+        try git.run(["checkout", "--detach"], in: folder)
+        if detour == .rebase {
+            try king("-c", "sequence.editor=sed -i.bak 's/^pick/edit/'", "rebase", "-i", "HEAD~1", in: folder)
+        } else {
+            try git.run(["bisect", "start", "HEAD", "HEAD~2"], in: folder)
+        }
+        var worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        worktree.startedFrom = CheckedOut(recorded: try #require(worktree.startedFrom).recorded)
+        try write("x", to: "x.txt", in: worktree.url)
+
+        guard case .kept(let commit, let reason) = try workspace.land(worktree, message: "X", git: git) else {
+            Issue.record("expected the work to be kept")
+            return
+        }
+        #expect(reason.contains("started in the middle of a \(detour.rawValue);"))
+        #expect(reason.hasSuffix("finish what is in progress, then run: git cherry-pick \(commit)"))
+    }
+
+    /// How the King can rewrite the branch a task started from.
+    enum Rewrite: CaseIterable, Sendable {
+        case rebase, rebaseStillPaused, amend
+    }
+
+    @Test(arguments: Rewrite.allCases)
+    func workFromABranchRewrittenSinceIsKeptAsideAndNothingDroppedComesBack(rewrite: Rewrite) throws {
+        try git.run(["init"], in: folder)
+        for name in ["one", "dropped", "three"] {
+            try write(name, to: "\(name).txt", in: folder)
+            try commitAll(name)
+        }
+        let mine = try git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: folder)
+        if rewrite == .amend { try git.run(["reset", "--hard", "HEAD~1"], in: folder) }
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        let idle = try workspace.prepareWorktree(taskID: "t2", under: worktrees, git: git)
+        try write("x", to: "x.txt", in: worktree.url)
+        switch rewrite {
+        case .rebase: try king("-c", "sequence.editor=sed -i.bak 1d", "rebase", "-i", "HEAD~2", in: folder)
+        case .rebaseStillPaused:
+            try king("-c", "sequence.editor=sed -i.bak '1d;s/^pick/edit/'", "rebase", "-i", "HEAD~2", in: folder)
+        case .amend:
+            try git.run(["rm", "dropped.txt"], in: folder)
+            try write("better", to: "better.txt", in: folder)
+            try git.run(["add", "better.txt"], in: folder)
+            try king("commit", "--amend", "-m", "Better", in: folder)
+        }
+        let before = try (git.run(["status"], in: folder), git.run(["rev-parse", "HEAD"], in: folder))
+
+        guard case .kept(let commit, let reason) = try workspace.land(worktree, message: "X", git: git) else {
+            Issue.record("expected the work to be kept")
+            return
+        }
+        #expect(try workspace.land(idle, message: "Nothing", git: git) == .unchanged)
+
+        #expect(reason.contains(rewrite == .rebaseStillPaused ? "a rebase is in progress there" : "no longer holds commit"))
+        #expect(reason.hasSuffix("check out branch \(mine), then run: git cherry-pick \(commit)"))
+        #expect(!reason.contains("git merge"))
+        #expect(try git.run(["status"], in: folder) == before.0)
+        #expect(try git.run(["rev-parse", "HEAD"], in: folder) == before.1)
+        #expect(read("x.txt", in: worktree.url) == "x")
+        #expect(!exists(idle.root))
+        #expect(try git.run(["branch", "--list", idle.branch], in: folder).isEmpty)
+        // What the reason says to do adds the task's change and nothing else.
+        if rewrite == .rebaseStillPaused { try king("rebase", "--continue", in: folder) }
+        #expect(try git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: folder) == mine)
+        let tip = try git.run(["rev-parse", "HEAD"], in: folder)
+        try king("cherry-pick", commit, in: folder)
+        #expect(try git.run(["rev-parse", "HEAD~1"], in: folder) == tip)
+        #expect(try git.run(["diff", "--name-only", tip, "HEAD"], in: folder) == "x.txt")
+        #expect(!exists(folder.appendingPathComponent("dropped.txt")))
+    }
+
+    @Test func workStillLandsByItselfWhenTheKingOnlyAddedCommits() throws {
+        try git.run(["init"], in: folder)
+        try write("a", to: "a.txt", in: folder)
+        try commitAll("First")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("x", to: "x.txt", in: worktree.url)
+        try write("b", to: "b.txt", in: folder)
+        try commitAll("Second")
+
+        guard case .landed = try workspace.land(worktree, message: "X", git: git) else {
+            Issue.record("expected the work to land")
+            return
+        }
+        #expect(read("x.txt", in: folder) == "x")
+        #expect(read("b.txt", in: folder) == "b")
+        #expect(try git.run(["branch", "--list", worktree.branch], in: folder).isEmpty)
+    }
+
+    @Test func aTaskThatChangedNothingLeavesNothingWhenItStartedFromACommitOnNoBranch() throws {
+        try git.run(["init"], in: folder)
+        try write("a", to: "a.txt", in: folder)
+        try commitAll("First")
+        let mine = try git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: folder)
+        try git.run(["checkout", "--detach"], in: folder)
+        try write("b", to: "b.txt", in: folder)
+        try commitAll("The King's, on no branch")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try git.run(["checkout", mine], in: folder)
+
+        #expect(try workspace.land(worktree, message: "Nothing", git: git) == .unchanged)
+        #expect(!exists(worktree.root))
+        #expect(try git.run(["branch", "--list", worktree.branch], in: folder).isEmpty)
+    }
+
+    @Test func aTaskWithNoBranchOnRecordIsBroughtInAsBefore() throws {
+        try write("a", to: "a.txt", in: folder)
+        try git.run(["init"], in: folder)
+        try commitAll("First")
+        var worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        worktree.startedFrom = nil
+        try write("x", to: "x.txt", in: worktree.url)
+        try git.run(["checkout", "-b", "other"], in: folder)
+
+        guard case .landed(_, let target) = try workspace.land(worktree, message: "X", git: git) else {
+            Issue.record("expected the work to land")
+            return
+        }
+        #expect(target.branch == "other")
+    }
+
+    // MARK: Changes the King has staged
+
+    @Test(arguments: [false, true])
+    func stagedChangesKeepWorkAsideUntouchedAndTheReasonSaysWhatToDo(neverFastForward: Bool) throws {
+        try git.run(["init"], in: folder)
+        try write("b", to: "b.txt", in: folder)
+        try commitAll("First")
+        if neverFastForward { try git.run(["config", "merge.ff", "false"], in: folder) }
+        let first = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        let second = try workspace.prepareWorktree(taskID: "t2", under: worktrees, git: git)
+        try write("x", to: "x.txt", in: first.url)
+        try write("y", to: "y.txt", in: second.url)
+        if !neverFastForward { _ = try workspace.land(first, message: "X", git: git) }
+        try write("staged", to: "b.txt", in: folder)
+        try git.run(["add", "b.txt"], in: folder)
+        try write("staged, then changed again", to: "b.txt", in: folder)
+        let index = folder.appendingPathComponent(".git/index")
+        let before = try (git.run(["status", "--porcelain=v2", "--branch"], in: folder), Data(contentsOf: index))
+
+        guard case .kept(_, let reason) = try workspace.land(second, message: "Y", git: git) else {
+            Issue.record("expected the work to be kept")
+            return
+        }
+
+        #expect(reason.contains("b.txt"))
+        #expect(reason.contains("commit or unstage them, then bring this work in: with branch "))
+        #expect(reason.hasSuffix("git merge mantri/task-t2"))
+        #expect(try Data(contentsOf: index) == before.1)
+        #expect(try git.run(["status", "--porcelain=v2", "--branch"], in: folder) == before.0)
+        #expect(read("b.txt", in: folder) == "staged, then changed again")
+        #expect(try git.run(["show", ":b.txt"], in: folder) == "staged")
+        // What the reason says to do works.
+        try king("commit", "-m", "Mine", in: folder)
+        try king("merge", "--no-edit", second.branch, in: folder)
+        #expect(read("y.txt", in: folder) == "y")
+        #expect(read("b.txt", in: folder) == "staged, then changed again")
+    }
+
+    @Test func stagedChangesDoNotHoldBackWorkThatNeedsNoMergeCommit() throws {
+        try git.run(["init"], in: folder)
+        try write("b", to: "b.txt", in: folder)
+        try commitAll("First")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("x", to: "x.txt", in: worktree.url)
+        try write("staged", to: "b.txt", in: folder)
+        try git.run(["add", "b.txt"], in: folder)
+
+        guard case .landed = try workspace.land(worktree, message: "X", git: git) else {
+            Issue.record("expected the work to land")
+            return
+        }
+        #expect(read("x.txt", in: folder) == "x")
+        #expect(try git.run(["status", "--porcelain"], in: folder) == "M  b.txt")
     }
 }
 
@@ -544,7 +1401,7 @@ import Testing
         let touches = locks.map { "mkdir -p \"$(dirname '\(folder.path)/.git/\($0)')\"; : > '\(folder.path)/.git/\($0)'" }
         try """
             #!/bin/sh
-            case " $* " in *' \(words) '*)
+            case " $* " in *mantri-look-*) ;; *' \(words) '*)
                 trap '' TERM
                 \(havingRun ? "'\(real)' \"$@\"" : ":")
                 \(touches.joined(separator: "\n"))

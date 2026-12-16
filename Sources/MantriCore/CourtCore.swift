@@ -163,6 +163,7 @@ public actor CourtCore: CourtClient {
     /// What is known of each account's allowance, by account id.
     var accountUsage: [String: CourtStore.AccountUsage] = [:]
     private var workspace: Workspace?
+    private var workspaceChoices = 0
     private var ticker: Task<Void, Never>?
     private var listeners: [UUID: AsyncStream<CourtEvent>.Continuation] = [:]
 
@@ -172,6 +173,10 @@ public actor CourtCore: CourtClient {
     var delegations: [String: Delegation] = [:]
     /// The top of a task's own copy of the working folder, by task id.
     var worktreeRoots: [String: String] = [:]
+    /// What was checked out in the King's folder when a task began, by task id.
+    var startPoints: [String: CheckedOut] = [:]
+    /// Folders a task's copy has no files for, because each is a repository of its own, by task id.
+    var repositoriesLeftEmpty: [String: [String]] = [:]
     /// Where a task from the last launch can be taken up again, by task id.
     var resumable: [String: ResumePoint] = [:]
     /// MANTRI's turn, while there is one. There is never more than one.
@@ -393,6 +398,7 @@ public actor CourtCore: CourtClient {
         for record in try store.tasksOfRunningOrders() {
             delegations[record.delegation.id] = record.delegation
             worktreeRoots[record.delegation.id] = record.worktreeRoot
+            startPoints[record.delegation.id] = record.startedFrom.map(CheckedOut.init(recorded:))
             resumable[record.delegation.id] = ResumePoint(
                 sessionID: record.sessionID, backend: record.backend, accountID: record.accountID)
         }
@@ -437,7 +443,7 @@ public actor CourtCore: CourtClient {
         case .removeAccount(let accountID):
             removeAccount(accountID)
         case .chooseWorkspace(let path):
-            chooseWorkspace(path: path)
+            await chooseWorkspace(path: path)
         case .issueOrder(let text):
             issueOrder(text: text)
         case .stopOrder(let orderID):
@@ -535,14 +541,23 @@ public actor CourtCore: CourtClient {
 
     // MARK: - Commands
 
-    private func chooseWorkspace(path: String) {
+    private func chooseWorkspace(path: String) async {
+        workspaceChoices += 1
+        let choice = workspaceChoices
         do {
             let chosen = try Workspace.validated(path: path)
-            guard orders.isEmpty || chosen == workspace else {
-                emit(.folderRefused("The working folder cannot change while an order is running."))
-                return
-            }
+            guard canChange(to: chosen) else { return }
             try chosen.checkApart(from: [store.url.deletingLastPathComponent(), worktreesFolder])
+            // Git looks through the folder off the actor: it may be a large one.
+            let git = git
+            let problem = await offActor { () -> Workspace.Problem? in
+                do { try chosen.checkIsNotAFolderOfRepositories(git: git) } catch { return error as? Workspace.Problem }
+                return nil
+            }
+            guard choice == workspaceChoices else { return }
+            if let problem { throw problem }
+            // An order may have been given meanwhile.
+            guard canChange(to: chosen) else { return }
             workspace = chosen
             persist { try store.setWorkspacePath(chosen.path) }
             emit(.workspaceChanged(path: chosen.path))
@@ -563,6 +578,15 @@ public actor CourtCore: CourtClient {
             emit(.workspaceChanged(path: nil))
         }
         return "The working folder is no longer at \(path)."
+    }
+
+    /// Whether the working folder may be `chosen` now. Says so when it may not.
+    private func canChange(to chosen: Workspace) -> Bool {
+        guard orders.isEmpty || chosen == workspace else {
+            emit(.folderRefused("The working folder cannot change while an order is running."))
+            return false
+        }
+        return true
     }
 
     private func issueOrder(text: String) {
@@ -668,6 +692,8 @@ public actor CourtCore: CourtClient {
             movedForLimit.remove(id)
             delegations[id] = nil
             worktreeRoots[id] = nil
+            startPoints[id] = nil
+            repositoriesLeftEmpty[id] = nil
             resumable[id] = nil
             latestLine[id] = nil
         }

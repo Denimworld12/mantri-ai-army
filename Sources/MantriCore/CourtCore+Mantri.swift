@@ -550,11 +550,13 @@ extension CourtCore {
         _ delegation: Delegation, in worktree: TaskWorktree?, with persona: CourtDefinition.Persona
     ) -> (String, isError: Bool) {
         let (id, orderID, personaID) = (delegation.id, delegation.orderID, delegation.persona)
-        guard persist({ try store.save(delegation, worktreeRoot: worktree?.root.path) }) else {
+        guard persist({ try store.save(delegation, worktreeRoot: worktree?.root.path, startedFrom: worktree?.startedFrom?.recorded) }) else {
             return ("The task could not be written to the court's records, so it was not started.", true)
         }
         delegations[id] = delegation
         worktreeRoots[id] = worktree?.root.path
+        startPoints[id] = worktree?.startedFrom
+        if let empty = worktree?.repositoriesLeftEmpty, !empty.isEmpty { repositoriesLeftEmpty[id] = empty }
         emit(.delegationChanged(delegation))
         record(personaID, .assigned, delegation.summary, orderID: orderID, delegationID: id)
 
@@ -569,6 +571,13 @@ extension CourtCore {
         if worktree?.leftUncommittedChangesBehind == true {
             let warning =
                 "The working folder has changes that are not committed. This task starts from the last commit and does not see them."
+            note(personaID, warning, orderID: orderID, delegationID: id)
+            answer += " Tell the King: \(warning)"
+        }
+        if let empty = repositoriesLeftEmpty[id] {
+            let warning =
+                "The working folder holds git repositories of their own (\(Workspace.examples(of: empty))). Their files are not in "
+                + "the task's copy, so this task cannot see or change them. To work on one, choose it as the working folder."
             note(personaID, warning, orderID: orderID, delegationID: id)
             answer += " Tell the King: \(warning)"
         }

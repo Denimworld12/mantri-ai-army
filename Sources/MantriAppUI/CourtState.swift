@@ -40,7 +40,7 @@ public struct CourtState: Equatable, Sendable {
     /// How many refused folders are told of at once. An older one gives way to
     /// a newer. Every other notice stands until it is dismissed.
     public static let folderRefusalLimit = 3
-    /// Task folders kept aside because their work was not brought in.
+    /// Task folders kept aside (`KeptWorktree` says why).
     public var keptWorktrees: [KeptWorktree] = []
     /// The order shown in the detail pane. Moving away from an order lets
     /// go of its activity, so only the order being looked at holds it.
