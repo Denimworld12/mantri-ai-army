@@ -952,7 +952,7 @@ public actor CourtCore: CourtClient {
         emit(.personaChanged(state))
     }
 
-    /// Saves one line of activity and tells the clients.
+    /// Saves one entry of activity and tells the clients.
     func record(
         _ persona: PersonaID, _ kind: ActivityKind, _ text: String, orderID: String, delegationID: String? = nil
     ) {
