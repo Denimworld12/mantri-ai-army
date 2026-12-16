@@ -111,6 +111,50 @@ import Testing
         #expect(try store.tasksOfRunningOrders().map(\.delegation.id) == ["t-open"])
     }
 
+    @Test func whatATaskHandedBackAndWhatBecameOfItsFilesAreKeptAcrossReopening() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
+            for id in ["t1", "t2", "t3"] {
+                try store.save(
+                    Delegation(id: id, orderID: "o", persona: .senapati, summary: "s", brief: "b", status: .running, startedAt: date(2)))
+            }
+            try store.saveHandedBack("Wrote x.", forDelegation: "t2")
+            try store.saveHandedBack("Wrote y.", forDelegation: "t3")
+            try store.saveBroughtIn("The work is recorded as commit abc.", forDelegation: "t3")
+        }
+        let tasks = try CourtStore(url: databaseURL).tasksOfRunningOrders()
+        #expect(tasks.map(\.handedBack) == [nil, "Wrote x.", "Wrote y."])
+        #expect(tasks.map(\.broughtIn) == [nil, nil, "The work is recorded as commit abc."])
+    }
+
+    @Test func tasksFromVersionFiveAreBroughtForwardAsNotHandedBack() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
+            try store.save(
+                Delegation(id: "t", orderID: "o", persona: .senapati, summary: "s", brief: "b", status: .running, startedAt: date(2)),
+                worktreeRoot: "/trees/t", startedFrom: "abc refs/heads/main")
+        }
+        do {
+            // As version 5 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in [
+                "ALTER TABLE delegations DROP COLUMN handed_back", "ALTER TABLE delegations DROP COLUMN brought_in",
+                "PRAGMA user_version = 5",
+            ] { try old.execute(sql) }
+        }
+        let store = try CourtStore(url: databaseURL)
+        let task = try #require(try store.tasksOfRunningOrders().first)
+        #expect(task.delegation.id == "t")
+        #expect(task.worktreeRoot == "/trees/t")
+        #expect(task.startedFrom == "abc refs/heads/main")
+        #expect(task.handedBack == nil)
+        #expect(task.broughtIn == nil)
+        try store.saveHandedBack("Wrote x.", forDelegation: "t")
+        #expect(try store.tasksOfRunningOrders().first?.handedBack == "Wrote x.")
+    }
+
     @Test func theInboxHoldsWhatMantriHasNotHeardOldestFirstAcrossReopening() throws {
         do {
             let store = try CourtStore(url: databaseURL)

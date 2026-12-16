@@ -172,6 +172,15 @@ enum Landing: Sendable, Equatable {
     /// `folders`, which are repositories of their own, and a commit cannot
     /// hold those files. The worktree, the only place they are, is kept.
     indirect case leftInCopy(folders: [String], rest: Landing)
+
+    /// Whether the task's copy has nothing left in it that is not elsewhere,
+    /// so that it goes, with its branch, once its work is in.
+    var removesCopy: Bool {
+        switch self {
+        case .unchanged, .landed: true
+        case .kept, .leftInCopy: false
+        }
+    }
 }
 
 extension Workspace {
@@ -441,8 +450,9 @@ extension Workspace {
     /// the King's folder is then exactly as it was and the work stays on its
     /// branch. A worktree whose work was brought in, or that changed
     /// nothing, is removed along with its branch, unless it holds files that
-    /// could not be committed (`Landing.leftInCopy`).
-    func land(_ worktree: TaskWorktree, message: String, git: Git) throws -> Landing {
+    /// could not be committed (`Landing.leftInCopy`). Without `removing`
+    /// that is left for the caller to do, with `remove`.
+    func land(_ worktree: TaskWorktree, message: String, git: Git, removing: Bool = true) throws -> Landing {
         let written = try repositoriesWrittenIn(worktree, git: git)
         let ignored = try repositoriesIgnored(writtenIn: worktree, git: git)
         // Git passes over files in the folder of a link by itself. One with a
@@ -465,11 +475,61 @@ extension Workspace {
         guard left.isEmpty else {
             return .leftInCopy(folders: left.map { Self.name($0, in: worktree) }, rest: landing)
         }
-        switch landing {
-        case .unchanged, .landed: remove(worktree, git: git)
-        case .kept, .leftInCopy: break
-        }
+        if removing, landing.removesCopy { remove(worktree, git: git) }
         return landing
+    }
+
+    /// The task's copy is gone and its work is not in the King's folder.
+    struct CopyGone: Error, CustomStringConvertible, Equatable {
+        var worktree: TaskWorktree
+        /// The task's branch is still there, with commits of its own.
+        var branchKept: Bool
+
+        var description: String {
+            "The task's folder, \(worktree.root.path), was gone and its work is not in the King's working folder, so "
+                + "nothing could be brought in."
+                + (branchKept ? " What it had committed is on branch \(worktree.branch)." : "")
+        }
+    }
+
+    /// `land`, for a task that handed its work back while the app was at
+    /// work on it before, and was killed part way through. Git did what it
+    /// did then; this goes on from there. Its copy is never removed here:
+    /// see `land`'s `removing`.
+    ///
+    /// Work that is already in the King's folder is not brought in again, or
+    /// taken for no change: it is told as brought in, as it was. Otherwise
+    /// it is brought in as `land` does. A copy that is gone with its work
+    /// not in the King's folder is `CopyGone`.
+    func landAgain(_ worktree: TaskWorktree, message: String, git: Git) throws -> Landing {
+        if let commit = try alreadyBroughtIn(worktree, git: git) {
+            return .landed(commit: commit, onto: try checkedOut(git: git))
+        }
+        guard FileManager.default.fileExists(atPath: worktree.root.path) else {
+            let kept =
+                branchExists(worktree, git: git)
+                && (try? ownCommits(of: worktree, besidesOtherBranches: false, git: git))?.isEmpty == false
+            throw CopyGone(worktree: worktree, branchKept: kept)
+        }
+        return try land(worktree, message: message, git: git, removing: false)
+    }
+
+    /// The tip of the task's branch, shortened, if the branch has commits
+    /// of the task's own and is wholly in what is checked out in the King's
+    /// folder: the work was brought in. Only the court commits to the
+    /// branch, and only just before it is brought in, so the copy holds
+    /// nothing since that is not in the King's folder too.
+    ///
+    /// Not known for a task recorded before its start was.
+    private func alreadyBroughtIn(_ worktree: TaskWorktree, git: Git) throws -> String? {
+        guard let start = worktree.startedFrom, branchExists(worktree, git: git) else { return nil }
+        let own = try git.run(["rev-list", "--max-count=1", worktree.branch, "--not", start.commit], in: url)
+        guard !own.isEmpty, git.succeeds(["merge-base", "--is-ancestor", worktree.branch, "HEAD"], in: url) else { return nil }
+        return try git.run(["rev-parse", "--short", worktree.branch], in: url)
+    }
+
+    private func branchExists(_ worktree: TaskWorktree, git: Git) -> Bool {
+        git.succeeds(["rev-parse", "--verify", "--quiet", "refs/heads/\(worktree.branch)"], in: url)
     }
 
     /// What is checked out in the King's folder now.
@@ -646,6 +706,21 @@ extension Workspace {
         if (try? ownCommits(of: worktree, besidesOtherBranches: true, git: git))?.isEmpty == true {
             _ = try? git.run(["branch", "-D", worktree.branch], in: url)
         }
+    }
+
+    /// `remove`, for a copy whose work is in and whose removal the app may
+    /// have been killed in the middle of: what is left of it goes, and its
+    /// branch as `remove` says. Git will not remove a copy that has lost
+    /// its own `.git` file, so such a copy is deleted here first.
+    ///
+    /// Only for a copy whose work is known to be in the King's folder.
+    func removeWhatIsLeft(of worktree: TaskWorktree, git: Git) {
+        if FileManager.default.fileExists(atPath: worktree.root.path),
+            !git.succeeds(["worktree", "remove", "--force", worktree.root.path], in: url)
+        {
+            try? FileManager.default.removeItem(at: worktree.root)
+        }
+        remove(worktree, git: git)
     }
 
     /// Takes away a copy no task has worked in, whole or half made, without

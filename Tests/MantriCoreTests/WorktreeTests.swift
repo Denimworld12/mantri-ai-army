@@ -1218,6 +1218,87 @@ import Testing
         #expect(read("x.txt", in: folder) == "x")
         #expect(try git.run(["status", "--porcelain"], in: folder) == "M  b.txt")
     }
+
+    // MARK: After a crash while handing back
+
+    /// A task whose work was committed and merged, as `land` leaves it when
+    /// the app is killed just after the merge.
+    private func mergedButNotRemoved() throws -> TaskWorktree {
+        try write("b", to: "b.txt", in: folder)
+        try git.run(["init"], in: folder)
+        try commitAll("First")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("x", to: "x.txt", in: worktree.url)
+        try git.run(["add", "-A"], in: worktree.root)
+        try git.run(["-c", "user.name=Court", "-c", "user.email=c@example.com", "commit", "-m", "X"], in: worktree.root)
+        try git.run(["merge", "--no-edit", worktree.branch], in: folder)
+        return worktree
+    }
+
+    @Test func workAlreadyBroughtInIsToldAsBroughtInAndNotAsNoChange() throws {
+        let worktree = try mergedButNotRemoved()
+        let commit = try git.run(["rev-parse", "--short", worktree.branch], in: folder)
+
+        guard case .landed(let landed, let target) = try workspace.landAgain(worktree, message: "X", git: git) else {
+            Issue.record("expected the work to be told as brought in")
+            return
+        }
+        #expect(landed == commit)
+        #expect(target.branch == (try git.run(["symbolic-ref", "--short", "HEAD"], in: folder)))
+        // Brought in once only, and the copy left for the caller.
+        #expect(try git.run(["rev-list", "--count", "HEAD"], in: folder) == "2")
+        #expect(exists(worktree.root))
+        workspace.remove(worktree, git: git)
+        #expect(!exists(worktree.root))
+        #expect(try git.run(["branch", "--list", "mantri/*"], in: folder).isEmpty)
+    }
+
+    @Test func workNotYetBroughtInIsBroughtInAsBefore() throws {
+        try write("b", to: "b.txt", in: folder)
+        try git.run(["init"], in: folder)
+        try commitAll("First")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("x", to: "x.txt", in: worktree.url)
+
+        guard case .landed = try workspace.landAgain(worktree, message: "X", git: git) else {
+            Issue.record("expected the work to land")
+            return
+        }
+        #expect(read("x.txt", in: folder) == "x")
+        #expect(exists(worktree.root))
+    }
+
+    @Test func aCopyGoneWithItsWorkNotBroughtInSaysWhereTheWorkIs() throws {
+        try write("b", to: "b.txt", in: folder)
+        try git.run(["init"], in: folder)
+        try commitAll("First")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("x", to: "x.txt", in: worktree.url)
+        try git.run(["add", "-A"], in: worktree.root)
+        try git.run(["-c", "user.name=Court", "-c", "user.email=c@example.com", "commit", "-m", "X"], in: worktree.root)
+        try FileManager.default.removeItem(at: worktree.root)
+
+        #expect(throws: Workspace.CopyGone(worktree: worktree, branchKept: true)) {
+            try workspace.landAgain(worktree, message: "X", git: git)
+        }
+        // The branch, with the only copy of the work, stays.
+        #expect(try git.run(["branch", "--list", worktree.branch], in: folder).hasSuffix(worktree.branch))
+        #expect(read("x.txt", in: folder) == nil)
+    }
+
+    @Test func aCopyCutShortWhileItWasRemovedIsRemovedWithItsBranch() throws {
+        let worktree = try mergedButNotRemoved()
+        // Git deletes the copy's files first, its own `.git` among them.
+        try FileManager.default.removeItem(at: worktree.root.appendingPathComponent(".git"))
+        try FileManager.default.removeItem(at: worktree.root.appendingPathComponent("b.txt"))
+
+        workspace.removeWhatIsLeft(of: worktree, git: git)
+        #expect(!exists(worktree.root))
+        #expect(try git.run(["branch", "--list", "mantri/*"], in: folder).isEmpty)
+        #expect(try git.run(["worktree", "list", "--porcelain"], in: folder).components(separatedBy: "worktree ").count == 2)
+        #expect(read("x.txt", in: folder) == "x")
+        #expect(read("b.txt", in: folder) == "b")
+    }
 }
 
 /// What the court's first commit leaves out, and cutting it short.
@@ -1392,7 +1473,14 @@ import Testing
     /// A `git` that, at `words`, leaves the lock files of a git that was
     /// killed and does not heed a polite stop. Everything else is real, and
     /// so is that command if `havingRun`: it is then only slow to end.
-    private func stubborn(at words: String, leaving locks: [String], havingRun: Bool = false) throws -> (git: Git, reached: URL) {
+    ///
+    /// Only the King's folder's own commands are held, unless `lookingInside`:
+    /// then only those of the look for repositories inside a plain folder,
+    /// which git makes with files of its own kept elsewhere. `reached` then
+    /// holds the command's arguments.
+    private func stubborn(
+        at words: String, leaving locks: [String], havingRun: Bool = false, lookingInside: Bool = false
+    ) throws -> (git: Git, reached: URL) {
         let bin = try TestSupport.temporaryFolder()
         let reached = bin.appendingPathComponent("reached")
         let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
@@ -1401,11 +1489,11 @@ import Testing
         let touches = locks.map { "mkdir -p \"$(dirname '\(folder.path)/.git/\($0)')\"; : > '\(folder.path)/.git/\($0)'" }
         try """
             #!/bin/sh
-            case " $* " in *mantri-look-*) ;; *' \(words) '*)
+            case " $* " in \(lookingInside ? "*mantri-look-*' \(words) '*" : "*mantri-look-*) ;; *' \(words) '*"))
                 trap '' TERM
                 \(havingRun ? "'\(real)' \"$@\"" : ":")
                 \(touches.joined(separator: "\n"))
-                : > '\(reached.path)'
+                echo "$*" > '\(reached.path)'
                 i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done
                 exit 1 ;;
             esac
@@ -1444,6 +1532,21 @@ import Testing
         #expect(throws: GitStop.Stopped.self) { try made.get() }
         // It would have ended by itself only after twenty seconds.
         #expect(Date().timeIntervalSince(asked) < 10)
+    }
+
+    @Test(arguments: ["init", "ls-files --others --exclude-standard -z"])
+    func theLookForRepositoriesInsideAPlainFolderCanBeCutShort(words: String) async throws {
+        try write("m.txt")
+        let (slow, reached) = try stubborn(at: words, leaving: [], lookingInside: true)
+        try await stopPreparing(with: slow, at: reached)
+        // Git's own files for the look are gone with it, and the King's folder was not touched.
+        let arguments = try String(contentsOf: reached, encoding: .utf8)
+        let look = try #require(arguments.firstMatch(of: try Regex("mantri-look-[0-9A-F-]+")))
+        #expect(!FileManager.default.fileExists(atPath: FileManager.default.temporaryDirectory.appendingPathComponent(String(look.0)).path))
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path))
+
+        _ = try workspace.prepareWorktree(taskID: "t2", under: worktrees, git: git)
+        #expect(try committed() == ["m.txt"])
     }
 
     @Test func aCopyCutShortLeavesNoFolderNoBranchAndNoRegistration() async throws {

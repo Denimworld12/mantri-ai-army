@@ -179,6 +179,10 @@ public actor CourtCore: CourtClient {
     var repositoriesLeftEmpty: [String: [String]] = [:]
     /// Where a task from the last launch can be taken up again, by task id.
     var resumable: [String: ResumePoint] = [:]
+    /// Tasks of the last launch that had handed their work back, with how
+    /// far bringing it in had gone, by task id. They are finished from
+    /// there, not run again.
+    var handedBack: [String: HandBack] = [:]
     /// MANTRI's turn, while there is one. There is never more than one.
     var turn: MantriTurn?
     /// The running orders MANTRI has not taken up yet, as last told to the clients.
@@ -235,6 +239,14 @@ public actor CourtCore: CourtClient {
         var sessionID: String?
         var backend: BackendID?
         var accountID: String?
+    }
+
+    /// What a task had handed back, as the records keep it until the task is recorded as ended.
+    struct HandBack {
+        var result: String
+        /// What became of its files, once they were in the King's folder
+        /// and its copy was to be removed.
+        var broughtIn: String?
     }
 
     /// One of MANTRI's turns: a session that hears what the inbox holds for one order.
@@ -401,6 +413,9 @@ public actor CourtCore: CourtClient {
             startPoints[record.delegation.id] = record.startedFrom.map(CheckedOut.init(recorded:))
             resumable[record.delegation.id] = ResumePoint(
                 sessionID: record.sessionID, backend: record.backend, accountID: record.accountID)
+            if record.delegation.status == .running, let result = record.handedBack {
+                handedBack[record.delegation.id] = HandBack(result: result, broughtIn: record.broughtIn)
+            }
         }
         choice = try store.backendChoice(fallback: registry.fallback)
         addedAccounts = try store.addedAccounts()
@@ -695,6 +710,7 @@ public actor CourtCore: CourtClient {
             startPoints[id] = nil
             repositoriesLeftEmpty[id] = nil
             resumable[id] = nil
+            handedBack[id] = nil
             latestLine[id] = nil
         }
         emit(.orderChanged(order))
