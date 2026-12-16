@@ -155,6 +155,7 @@ struct OrderDetail: View {
                 if offersFolderChoice {
                     Button("Choose Folder…", action: chooseFolder)
                         .controlSize(.large)
+                        .disabled(!state.runningOrderIDs.isEmpty)
                         .accessibilityIdentifier("chooseFolderToBegin")
                 }
             }
@@ -429,7 +430,7 @@ struct ActivityLine: View {
         if entry.kind == .tool {
             Text(Self.displayed(entry)).font(.callout.monospaced())
         } else {
-            InlineText(Self.displayed(entry), style: .callout)
+            InlineText(Self.displayed(entry), style: .callout, isSelectable: !isCut)
         }
     }
 

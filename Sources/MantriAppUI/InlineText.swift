@@ -20,6 +20,7 @@ struct InlineText: View {
     /// TextKit cannot see the foreground style around this view, so it is told here.
     var isSecondary: Bool
     var isSelectable: Bool
+    @Environment(\.backgroundProminence) private var backgroundProminence
 
     init(
         _ text: AttributedString, style: NSFont.TextStyle = .body, isSemibold: Bool = false, isSecondary: Bool = false,
@@ -55,6 +56,13 @@ struct InlineText: View {
         }
     }
 
+    private var color: NSColor {
+        if backgroundProminence == .increased {
+            return .alternateSelectedControlTextColor.withAlphaComponent(isSecondary ? 0.75 : 1)
+        }
+        return isSecondary ? .secondaryLabelColor : .labelColor
+    }
+
     private var drawnText: NSAttributedString {
         let base = NSFont.preferredFont(forTextStyle: style)
         let weight: NSFont.Weight = style == .headline ? .bold : isSemibold ? .semibold : .regular
@@ -67,9 +75,7 @@ struct InlineText: View {
                 ? NSFont.monospacedSystemFont(ofSize: base.pointSize, weight: runWeight)
                 : NSFont.systemFont(ofSize: base.pointSize, weight: runWeight)
             if intent.contains(.emphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
-            var attributes: [NSAttributedString.Key: Any] = [
-                .font: font, .foregroundColor: isSecondary ? NSColor.secondaryLabelColor : NSColor.labelColor,
-            ]
+            var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if let link = run.link { attributes[.link] = link }
             if run[KeptOnOneLine.self] == true { attributes[.keptOnOneLine] = true }

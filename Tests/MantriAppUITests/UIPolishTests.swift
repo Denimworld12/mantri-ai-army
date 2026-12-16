@@ -85,6 +85,18 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
         #expect(drawn.tiffRepresentation != wordsOnly.tiffRepresentation)
     }
 
+    @Test func theEmptyPanesFolderButtonIsDisabledWhileAnOrderRuns() {
+        // The court refuses a folder change then, so the button must not invite one.
+        let size = CGSize(width: 600, height: 400)
+        func pane(running: [String]) -> Data? {
+            var state = state(folder: nil, orders: [record("a", .running)], running: running)
+            state.selectedOrderID = nil
+            return render(OrderDetail(state: state, stop: { _ in }), size: size).bitmap.tiffRepresentation
+        }
+        #expect(pane(running: []) == pane(running: []))
+        #expect(pane(running: ["a"]) != pane(running: []))
+    }
+
     @Test func aQueuedOrderShowsWaitingForMantriNotRunning() {
         #expect(OrderBadge(status: .running, waitingFor: "MANTRI").text == "Waiting for MANTRI")
         #expect(OrderBadge(status: .running, waitingFor: nil).text == "Running")
@@ -155,6 +167,44 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
             textView(in: render(InlineText(text).fixedSize(horizontal: false, vertical: true), size: CGSize(width: 200, height: 400)).hosting))
         #expect(lines(of: drawn).count == 2)
         #expect(drawn.frame.height < whole.frame.height / 2)
+    }
+
+    @Test func aCutLineWithAFlagLeavesClicksToTheLineAndAnOpenOneCanBeSelected() async throws {
+        func line(expanded: Bool) -> ActivityLine {
+            let text = "Ran `tool --dry-run` " + String(repeating: "and then some more ", count: 40)
+            let entry = Activity(id: "1", orderID: "a", persona: .mantri, kind: .said, text: text, at: at)
+            return ActivityLine(entry: entry, name: "MANTRI", expanded: expanded)
+        }
+        for expanded in [false, true] {
+            let hosting = render(line(expanded: expanded), size: CGSize(width: 420, height: 400)).hosting
+            let window = NSWindow(contentRect: hosting.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = hosting
+            defer { window.close() }
+            // The line learns that it is cut once it has been laid out.
+            try await Task.sleep(for: .milliseconds(100))
+            hosting.layoutSubtreeIfNeeded()
+            let drawn = try #require(textView(in: hosting))
+            let point = drawn.convert(CGPoint(x: 20, y: 8), to: hosting.superview)
+            let hit = try #require(hosting.hitTest(point))
+            #expect((hit is NSTextView) == expanded)
+        }
+    }
+
+    @Test func textWithAFlagIsLightOnASelectedRow() throws {
+        func brightness(_ prominence: BackgroundProminence) throws -> CGFloat {
+            let view = InlineText(MarkdownText.inline("Ran `tool --dry-run`"), isSecondary: true, isSelectable: false)
+                .environment(\.backgroundProminence, prominence)
+            let drawn = try #require(textView(in: render(view, size: CGSize(width: 300, height: 60)).hosting))
+            let color = try #require(drawn.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+            var brightness: CGFloat = 0
+            drawn.effectiveAppearance.performAsCurrentDrawingAppearance {
+                brightness = color.usingColorSpace(.deviceRGB)?.brightnessComponent ?? 0
+            }
+            return brightness
+        }
+        #expect(try brightness(.increased) > 0.9)
+        #expect(try brightness(.standard) < 0.5)
     }
 
     private func textView(in view: NSView) -> NSTextView? {
