@@ -127,6 +127,7 @@ import Testing
         gate.open()
         let building = try await log.delegation(.running, persona: .senapati)
         try await TestSupport.eventually { backend.sessions(of: .senapati).count == 1 }
+        try await TestSupport.eventually { mantri.answer(to: "c2") != nil }
         #expect(mantri.answer(to: "c2")?.isError == false)
         #expect(building.branch == "mantri/task-\(building.id)")
         #expect(FileManager.default.fileExists(atPath: try folder(of: building).path))
@@ -267,7 +268,7 @@ import Testing
         second.session.push([.heartbeat])
         try await TestSupport.eventually {
             await log.events.dropFirst(seen).contains {
-                if case .stallsChanged(let flags) = $0 { return flags.isEmpty }
+                if case .stallsChanged(let flags) = $0 { return !flags.contains { $0.delegationID == second.task.id } }
                 return false
             }
         }

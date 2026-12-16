@@ -19,7 +19,7 @@ final class CourtStore {
     let url: URL
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
-    private static let schemaVersion: Int64 = 5
+    private static let schemaVersion: Int64 = 6
 
     init(url: URL) throws {
         self.url = url
@@ -37,6 +37,7 @@ final class CourtStore {
         if current < 3 { try addSessionProcesses() }
         if current < 4 { try addBackendsAndAccounts() }
         if current < 5 { try addStartPoints() }
+        if current < 6 { try addHandBacks() }
     }
 
     private func createFirstSchema() throws {
@@ -221,6 +222,19 @@ final class CourtStore {
         }
     }
 
+    /// Version 6: what a court member handed back, written as it arrives,
+    /// and what became of the files once they are brought in, written
+    /// before the task's copy is removed. A task that has handed back is
+    /// finished from there after a crash, and not run again. Nothing
+    /// before this version had either.
+    private func addHandBacks() throws {
+        try database.transaction {
+            try database.execute("ALTER TABLE delegations ADD COLUMN handed_back TEXT")
+            try database.execute("ALTER TABLE delegations ADD COLUMN brought_in TEXT")
+            try database.execute("PRAGMA user_version = 6")
+        }
+    }
+
     // MARK: Settings
 
     var workspacePath: String? {
@@ -382,6 +396,18 @@ final class CourtStore {
             [.text(backend.rawValue), .text(accountID), .text(id)])
     }
 
+    /// Records what a court member handed back with `report`, as soon as it
+    /// arrives and before any of its files are brought in.
+    func saveHandedBack(_ result: String, forDelegation id: String) throws {
+        try database.execute("UPDATE delegations SET handed_back = ? WHERE id = ?", [.text(result), .text(id)])
+    }
+
+    /// Records what became of a task's files once they are in the King's
+    /// folder, before its copy is removed.
+    func saveBroughtIn(_ outcome: String, forDelegation id: String) throws {
+        try database.execute("UPDATE delegations SET brought_in = ? WHERE id = ?", [.text(outcome), .text(id)])
+    }
+
     func delegationExists(_ id: String) throws -> Bool {
         try !database.query("SELECT 1 FROM delegations WHERE id = ?", [.text(id)]).isEmpty
     }
@@ -466,6 +492,10 @@ final class CourtStore {
         var accountID: String? = nil
         /// What was checked out when its copy was made, if that is on record.
         var startedFrom: String? = nil
+        /// What the member handed back, once it has.
+        var handedBack: String? = nil
+        /// What became of its files, once they were brought in and before its copy was removed.
+        var broughtIn: String? = nil
     }
 
     /// One order, without what happened under it.
@@ -483,7 +513,8 @@ final class CourtStore {
         try database.query(
             """
             SELECT \(Self.delegationColumns), delegations.session_id, delegations.worktree_root,
-                delegations.backend, delegations.account_id, delegations.started_from
+                delegations.backend, delegations.account_id, delegations.started_from, delegations.handed_back,
+                delegations.brought_in
             FROM delegations JOIN orders ON orders.id = delegations.order_id
             WHERE orders.status = 'running'
             ORDER BY delegations.started_at, delegations.rowid
@@ -493,7 +524,7 @@ final class CourtStore {
                 TaskRecord(
                     delegation: $0, sessionID: row[12].string, worktreeRoot: row[13].string,
                     backend: row[14].string.map(BackendID.init(rawValue:)), accountID: row[15].string,
-                    startedFrom: row[16].string)
+                    startedFrom: row[16].string, handedBack: row[17].string, broughtIn: row[18].string)
             }
         }
     }

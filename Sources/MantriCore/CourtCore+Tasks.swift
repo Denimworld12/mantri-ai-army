@@ -189,6 +189,9 @@ extension CourtCore {
                 session.run.answer(callID, "The result is empty. Say what you found or did.", true)
             } else {
                 session.reported = result
+                // Written at once: from here the task is finished, and a crash
+                // before its work is brought in must not lose what it said.
+                persist { try store.saveHandedBack(result, forDelegation: id) }
                 session.run.answer(callID, "Received. Your work is handed back. End your turn now.", false)
             }
 
@@ -331,12 +334,19 @@ extension CourtCore {
             return
         }
 
+        await bringInAndClose(delegation, of: order, result: result)
+    }
+
+    /// Brings a task's work in and records the task as ended with what it
+    /// handed back. `again` is for a task that had handed back when the
+    /// last launch ended: see `recover`.
+    private func bringInAndClose(_ delegation: Delegation, of order: Order, result: String, again: HandBack? = nil) async {
         // Git does this off the actor, so the court carries on meanwhile.
         // Until it is done the task is neither at work nor ended: `landing`
         // keeps its order from being closed underneath it.
-        landing.insert(id)
-        let outcome = await bringIn(delegation, for: order)
-        landing.remove(id)
+        landing.insert(delegation.id)
+        let outcome = await bringIn(delegation, for: order, again: again)
+        landing.remove(delegation.id)
         // The King may have stopped the order while git was at work. The
         // work is where git left it all the same, so the task is recorded
         // as it ended; only MANTRI is no longer told.
@@ -414,24 +424,52 @@ extension CourtCore {
     /// working folder. Returns what happened, in words; `nil` for a task
     /// that works in the folder itself and has nothing to bring in.
     ///
+    /// What became of the files is written to the records before the
+    /// task's copy is removed, so that a crash while git removes it leaves
+    /// the task to be recorded as it was brought in. `again` goes on from
+    /// how far the last launch got: see `Workspace.landAgain`.
+    ///
     /// The git work runs off the actor. Nothing here reads the court's
     /// state after the wait; the caller does.
-    private func bringIn(_ delegation: Delegation, for order: Order) async -> String? {
+    private func bringIn(_ delegation: Delegation, for order: Order, again: HandBack? = nil) async -> String? {
         guard let worktree = worktree(of: delegation) else { return nil }
-        let message =
-            "\(delegation.summary)\n\nTask \(delegation.id), carried out by \(name(delegation.persona)) for the order:\n\(order.text)"
         let workspace = Workspace(url: URL(fileURLWithPath: order.workspacePath))
         let git = git
+        if let broughtIn = again?.broughtIn {
+            // Only a folder the court made is ever deleted by hand.
+            let ours = worktree.root.standardizedFileURL.path.hasPrefix(worktreesFolder.standardizedFileURL.path + "/")
+            await offActor { ours ? workspace.removeWhatIsLeft(of: worktree, git: git) : workspace.remove(worktree, git: git) }
+            return broughtIn
+        }
+        let message =
+            "\(delegation.summary)\n\nTask \(delegation.id), carried out by \(name(delegation.persona)) for the order:\n\(order.text)"
+        let resuming = again != nil
         let (leftOut, landed) = await offActor {
             // Asked first: bringing the work in removes the copy these are in.
             let leftOut = workspace.filesLeftOut(of: worktree, git: git)
-            return (leftOut, Result { try workspace.land(worktree, message: message, git: git) })
+            return (
+                leftOut,
+                Result {
+                    resuming
+                        ? try workspace.landAgain(worktree, message: message, git: git)
+                        : try workspace.land(worktree, message: message, git: git, removing: false)
+                }
+            )
         }
+        let landing: Landing
         do {
-            return Self.describe(try landed.get(), of: worktree, leftOut: leftOut)
+            landing = try landed.get()
+        } catch let gone as Workspace.CopyGone {
+            return gone.description
         } catch {
             return "The work could not be recorded (\(error)). The files are kept in \(worktree.root.path)."
         }
+        let outcome = Self.describe(landing, of: worktree, leftOut: leftOut)
+        if landing.removesCopy {
+            persist { try store.saveBroughtIn(outcome, forDelegation: delegation.id) }
+            await offActor { workspace.remove(worktree, git: git) }
+        }
+        return outcome
     }
 
     /// What became of a task's files, in words. `leftOut` are those the
@@ -497,6 +535,7 @@ extension CourtCore {
             delegation.outcome = "Whatever was written is kept in \(worktree.root.path), on branch \(worktree.branch)."
         }
         delegations[delegation.id] = delegation
+        handedBack[delegation.id] = nil
         taskRetries[delegation.id] = nil
         taskRetryWaits.removeValue(forKey: delegation.id)?.cancel()
         persist { try store.save(delegation) }
@@ -560,7 +599,9 @@ extension CourtCore {
     /// Claude Code is first known to be ready.
     ///
     /// A task that was at work is continued in the conversation it was in.
-    /// What MANTRI had not heard is still in the inbox and is told by `pump`.
+    /// One that had handed its work back is not run again: bringing its work
+    /// in is finished from where it stopped. What MANTRI had not heard is
+    /// still in the inbox and is told by `pump`.
     func recover() {
         guard !recovered, readiness.isReady else { return }
         recovered = true
@@ -572,6 +613,17 @@ extension CourtCore {
             guard delegations[delegation.id]?.status == .running, orders[delegation.orderID] != nil,
                 endings[delegation.orderID] == nil
             else { continue }
+            if let handBack = handedBack[delegation.id], let order = orders[delegation.orderID] {
+                note(
+                    delegation.persona,
+                    "The work had been handed back when the app closed, so the task is not run again. Bringing it in is "
+                        + "finished from where it stopped.",
+                    orderID: order.id, delegationID: delegation.id)
+                // At once, so that nothing takes the task for one at work meanwhile.
+                landing.insert(delegation.id)
+                Task { await bringInAndClose(delegation, of: order, result: handBack.result, again: handBack) }
+                continue
+            }
             guard let folder = delegation.folder, FileManager.default.fileExists(atPath: folder) else {
                 closeDelegation(delegation, as: .failed, result: Self.taskFolderGone, tellMantri: true)
                 continue
