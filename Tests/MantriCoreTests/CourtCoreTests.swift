@@ -261,10 +261,20 @@ struct CourtFixture {
         try fixture.write("client", to: "client.js", in: client.request.folder)
         #expect(fixture.read("server.js", in: client.request.folder) == nil)
 
+        // The core hears the two sessions independently, so the client's tool use is
+        // sent only once the server's has been heard: it is then the latest for good.
         server.push([fixture.starts(.senapati, session: "s-server"), .toolUsed(.orchestrator, tool: "Write", detail: "server.js")])
+        _ = try await log.first { event -> Bool? in
+            if case .activity(let activity) = event, activity.text == "Write: server.js" { return true }
+            return nil
+        }
         client.push([fixture.starts(.senapati, session: "s-client"), .toolUsed(.orchestrator, tool: "Write", detail: "client.js")])
         _ = try await log.first { event -> Bool? in
-            if case .activity(let activity) = event, activity.text == "Write: client.js" { return true }
+            if case .personaChanged(let state) = event, state.persona == .senapati,
+                state.detail == "2 tasks at work. Latest: Write: client.js"
+            {
+                return true
+            }
             return nil
         }
         _ = try await log.first { event -> Bool? in
@@ -1478,7 +1488,13 @@ struct CourtFixture {
             await core.send(.issueOrder(text: "Build it"))
             let task = try await log.delegation(.running, persona: .senapati)
             (taskID, orderID) = (task.id, task.orderID)
-            try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+            // Wait until the core has heard MANTRI's turn end, not only until the session has
+            // sent its end. A quit in between leaves the order unheard, so the next launch
+            // rightly tells MANTRI of it again, in a turn this test has no script for.
+            _ = try await log.first { event -> Bool? in
+                if case .personaChanged(let state) = event, state.persona == .mantri, state.status == .waiting { return true }
+                return nil
+            }
             #expect(await core.shutdown())
         }
 
