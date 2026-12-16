@@ -624,4 +624,35 @@ struct FakeClaude {
         #expect(backend.sessions(of: .acharya).count == 1)
         #expect(backend.sessions(of: .mantri).count == 1)
     }
+
+    @Test func aFolderDeletedWhileTheAppWasClosedEndsTheOrderAndStartsNoneOfItsTasks() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "acharya", "Plan it") + fixture.delegates("c2", to: "senapati", "Build it"),
+                saying: "At work."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        await core.send(.issueOrder(text: "Plan and build"))
+        _ = try await log.delegation(.running, persona: .acharya)
+        let building = try await log.delegation(.running, persona: .senapati)
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 1 }
+        #expect(await core.shutdown())
+        try FileManager.default.removeItem(at: fixture.workspace)
+        #expect(FileManager.default.fileExists(atPath: try #require(building.folder)))
+
+        let (reopened, reopenedLog) = try await fixture.core()
+        await reopened.send(.checkBackends)
+        let failed = try await reopenedLog.order(.failed)
+        #expect(
+            failed.failure
+                == "The working folder is no longer at \(fixture.workspace.path). Choose it again, then give the order again.")
+        let tasks = try #require(try await reopenedLog.snapshot(from: reopened).orders.first?.delegations)
+        #expect(tasks.first { $0.persona == .acharya }?.status == .failed)
+        #expect(tasks.first { $0.persona == .senapati }?.status == .stopped)
+        #expect(backend.sessions(of: .acharya).count == 1)
+        #expect(backend.sessions(of: .senapati).count == 1)
+        #expect(backend.sessions(of: .mantri).count == 1)
+    }
 }

@@ -539,6 +539,9 @@ extension CourtCore {
             .filter { $0.status == .running && tasks[$0.id] == nil }
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         for delegation in unfinished {
+            guard delegations[delegation.id]?.status == .running, orders[delegation.orderID] != nil,
+                endings[delegation.orderID] == nil
+            else { continue }
             guard let folder = delegation.folder, FileManager.default.fileExists(atPath: folder) else {
                 closeDelegation(delegation, as: .failed, result: Self.taskFolderGone, tellMantri: true)
                 continue
