@@ -6,10 +6,10 @@ import Testing
 
 @testable import MantriAppUI
 
-/// Draws a view offscreen, as the acceptance tests do: no screen and no
-/// screen-recording permission is needed.
+/// Lays a view out in an offscreen window, as the acceptance tests do: no
+/// screen and no screen-recording permission is needed.
 @MainActor
-private func render(_ view: some View, size: CGSize) -> (hosting: NSView, bitmap: NSBitmapImageRep) {
+private func layOut(_ view: some View, size: CGSize) -> NSView {
     _ = NSApplication.shared
     let hosting = NSHostingView(rootView: view.frame(width: size.width, height: size.height).background(Color.white))
     hosting.frame = CGRect(origin: .zero, size: size)
@@ -18,9 +18,16 @@ private func render(_ view: some View, size: CGSize) -> (hosting: NSView, bitmap
     window.appearance = NSAppearance(named: .aqua)
     window.contentView = hosting
     hosting.layoutSubtreeIfNeeded()
+    return hosting
+}
+
+/// Draws a view offscreen.
+@MainActor
+private func render(_ view: some View, size: CGSize) -> NSBitmapImageRep {
+    let hosting = layOut(view, size: size)
     let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds)!
     hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
-    return (hosting, bitmap)
+    return bitmap
 }
 
 /// The leftmost column in the top `rows` pixel rows that is not white, if any.
@@ -56,12 +63,13 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
 
     @Test func theReportsHeadingStaysPutWhenTheFirstOrderArrives() {
         let size = CGSize(width: 300, height: 200)
-        // The heading's row only, above the list or its empty line.
-        let rows = 2 * 34
-        let empty = render(ReportList(state: state(), selection: .constant(nil)), size: size).bitmap
+        let empty = render(ReportList(state: state(), selection: .constant(nil)), size: size)
         let withOrder = render(
             ReportList(state: state(orders: [record("a", .reported)]), selection: .constant(nil)), size: size
-        ).bitmap
+        )
+        // The heading's row only, above the list or its empty line: 34 points,
+        // however many pixels this machine draws to a point.
+        let rows = 34 * empty.pixelsHigh / Int(size.height)
         let emptyLeft = leftmostInk(empty, rows: rows)
         let orderLeft = leftmostInk(withOrder, rows: rows)
         #expect(emptyLeft != nil && emptyLeft == orderLeft)
@@ -80,8 +88,8 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
 
         // The button is drawn: the pane differs from one with the same words and no button.
         let size = CGSize(width: 600, height: 400)
-        let drawn = render(noFolder, size: size).bitmap
-        let wordsOnly = render(Text(noFolder.emptyMessage).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity), size: size).bitmap
+        let drawn = render(noFolder, size: size)
+        let wordsOnly = render(Text(noFolder.emptyMessage).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity), size: size)
         #expect(drawn.tiffRepresentation != wordsOnly.tiffRepresentation)
     }
 
@@ -91,7 +99,7 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
         func pane(running: [String]) -> Data? {
             var state = state(folder: nil, orders: [record("a", .running)], running: running)
             state.selectedOrderID = nil
-            return render(OrderDetail(state: state, stop: { _ in }), size: size).bitmap.tiffRepresentation
+            return render(OrderDetail(state: state, stop: { _ in }), size: size).tiffRepresentation
         }
         #expect(pane(running: []) == pane(running: []))
         #expect(pane(running: ["a"]) != pane(running: []))
@@ -107,8 +115,8 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
         var queued = state(orders: [record("a", .running), record("b", .running)], running: ["a", "b"], waiting: ["b"])
         let size = CGSize(width: 700, height: 300)
         queued.selectedOrderID = "b"
-        let waiting = render(RunningBar(state: queued, record: record("b", .running), stop: {}), size: size).bitmap
-        let atWork = render(RunningBar(state: queued, record: record("a", .running), stop: {}), size: size).bitmap
+        let waiting = render(RunningBar(state: queued, record: record("b", .running), stop: {}), size: size)
+        let atWork = render(RunningBar(state: queued, record: record("a", .running), stop: {}), size: size)
         #expect(waiting.tiffRepresentation != atWork.tiffRepresentation)
     }
 
@@ -141,7 +149,7 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
         var wrapped = false
         for width in stride(from: 90.0, through: 400, by: 5) {
             let view = InlineText(MarkdownText.inline(markdown)).fixedSize(horizontal: false, vertical: true)
-            let drawn = try #require(textView(in: render(view, size: CGSize(width: width, height: 300)).hosting))
+            let drawn = try #require(textView(in: layOut(view, size: CGSize(width: width, height: 300))))
             let lines = lines(of: drawn)
             #expect(lines.joined() == plain)
             #expect(lines.contains { $0.contains(flag) }, "\(flag) is split at width \(width): \(lines)")
@@ -162,9 +170,9 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
     @Test func aLongLineWithAFlagIsStillCutToItsLineLimit() throws {
         let text = MarkdownText.inline("Ran `tool --dry-run` " + String(repeating: "and then some more ", count: 20))
         let drawn = try #require(
-            textView(in: render(InlineText(text).lineLimit(2).fixedSize(horizontal: false, vertical: true), size: CGSize(width: 200, height: 400)).hosting))
+            textView(in: layOut(InlineText(text).lineLimit(2).fixedSize(horizontal: false, vertical: true), size: CGSize(width: 200, height: 400))))
         let whole = try #require(
-            textView(in: render(InlineText(text).fixedSize(horizontal: false, vertical: true), size: CGSize(width: 200, height: 400)).hosting))
+            textView(in: layOut(InlineText(text).fixedSize(horizontal: false, vertical: true), size: CGSize(width: 200, height: 400))))
         #expect(lines(of: drawn).count == 2)
         #expect(drawn.frame.height < whole.frame.height / 2)
     }
@@ -176,7 +184,7 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
             return ActivityLine(entry: entry, name: "MANTRI", expanded: expanded)
         }
         for expanded in [false, true] {
-            let hosting = render(line(expanded: expanded), size: CGSize(width: 420, height: 400)).hosting
+            let hosting = layOut(line(expanded: expanded), size: CGSize(width: 420, height: 400))
             let window = NSWindow(contentRect: hosting.frame, styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = hosting
@@ -195,7 +203,7 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
         func brightness(_ prominence: BackgroundProminence) throws -> CGFloat {
             let view = InlineText(MarkdownText.inline("Ran `tool --dry-run`"), isSecondary: true, isSelectable: false)
                 .environment(\.backgroundProminence, prominence)
-            let drawn = try #require(textView(in: render(view, size: CGSize(width: 300, height: 60)).hosting))
+            let drawn = try #require(textView(in: layOut(view, size: CGSize(width: 300, height: 60))))
             let color = try #require(drawn.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
             var brightness: CGFloat = 0
             drawn.effectiveAppearance.performAsCurrentDrawingAppearance {

@@ -546,8 +546,10 @@ struct WindowOverCoreTests {
         return (model, core)
     }
 
+    /// The limit is long because every window test shares the main actor with
+    /// this one, and the others' drawing can hold it for seconds at a time.
     private func wait(_ what: String, until condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(20))

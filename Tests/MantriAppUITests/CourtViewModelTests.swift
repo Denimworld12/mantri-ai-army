@@ -24,7 +24,7 @@ private actor RecordingClient: CourtClient {
     /// The commands once `count` have come, or whatever came within the
     /// time allowed. Sending is asynchronous, and a loaded machine running
     /// every suite at once can take far longer than a fixed pause.
-    func commands(count: Int, within limit: Duration = .seconds(10)) async -> [CourtCommand] {
+    func commands(count: Int, within limit: Duration = .seconds(30)) async -> [CourtCommand] {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: limit)
         while commands.count < count, clock.now < deadline {
