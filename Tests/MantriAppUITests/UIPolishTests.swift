@@ -256,7 +256,7 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
         #expect(answered.shownActivity == answered.activity)
     }
 
-    @Test func aStoppedOrderSaysSoOnceAndKeepsALineForEachTask() {
+    @Test func aStoppedOrFailedOrderSaysSoOnceAndKeepsALineForEachTask() {
         var stopped = record("a", .stopped)
         stopped.order.failure = "Stopped before it finished."
         stopped.activity = [
@@ -275,6 +275,18 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
             line("1", .sarathi, .note, "Stopping the task."), line("2", .senapati, .note, "Stopped before finishing: Build it"),
         ]
         #expect(stopped.shownActivity == stopped.activity)
+
+        // A failed order gives its reason once too, and only MANTRI's closing note is left out.
+        let reason = "The app closed while this order was running."
+        var failed = record("a", .failed)
+        failed.order.failure = reason
+        failed.activity = [
+            line("1", .mantri, .said, reason),
+            line("2", .acharya, .note, reason),
+            line("3", .mantri, .note, "The app closed."),
+            line("4", .mantri, .note, reason),
+        ]
+        #expect(failed.shownActivity.map(\.id) == ["1", "2", "3"])
     }
 
     @Test(arguments: [NSScroller.Style.legacy, .overlay])

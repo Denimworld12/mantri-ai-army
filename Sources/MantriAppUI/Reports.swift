@@ -260,8 +260,8 @@ struct SteadyScrollView<Content: View>: View {
 extension OrderRecord {
     /// The activity as the order's pane lists it: all of it but the lines the
     /// pane already shows above the list. Those are MANTRI's last words when
-    /// they are the report itself, and the note that closes a stopped order
-    /// with the reason shown under its heading. The records keep every line.
+    /// they are the report itself, and the note that closes a stopped or
+    /// failed order with the reason shown under its heading. The records keep every line.
     var shownActivity: [Activity] {
         var shown = activity
         if let report, let last = shown.lastIndex(where: { $0.persona == .mantri && $0.kind == .said }),
@@ -270,7 +270,7 @@ extension OrderRecord {
         {
             shown.remove(at: last)
         }
-        if order.status == .stopped, let reason = order.failure,
+        if let reason = order.failure,
             let last = shown.lastIndex(where: { $0.persona == .mantri && $0.kind == .note && $0.text == reason })
         {
             shown.remove(at: last)
