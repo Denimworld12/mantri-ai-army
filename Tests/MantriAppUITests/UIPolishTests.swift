@@ -147,6 +147,10 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
     func aFlagIsNeverSplitBetweenLinesAndIsCopiedAsWritten(markdown: String, flag: String) throws {
         let plain = markdown.replacingOccurrences(of: "`", with: "")
         var wrapped = false
+        // `withUniqueName()` can give two processes the same pasteboard, and
+        // another test run then clears the text copied here.
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("MantriAppUITests-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
         for width in stride(from: 90.0, through: 400, by: 5) {
             let view = InlineText(MarkdownText.inline(markdown)).fixedSize(horizontal: false, vertical: true)
             let drawn = try #require(textView(in: layOut(view, size: CGSize(width: width, height: 300))))
@@ -158,8 +162,7 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
             let used = try #require(drawn.textLayoutManager).usageBoundsForTextContainer
             #expect(used.height <= drawn.frame.height + 1)
 
-            let pasteboard = NSPasteboard.withUniqueName()
-            defer { pasteboard.releaseGlobally() }
+            pasteboard.clearContents()
             drawn.selectAll(nil)
             #expect(drawn.writeSelection(to: pasteboard, types: drawn.writablePasteboardTypes))
             #expect(pasteboard.string(forType: .string) == plain)
