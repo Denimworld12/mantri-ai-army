@@ -267,7 +267,17 @@ case "order":
         switch event {
         case .snapshot(let snapshot):
             names = Dictionary(uniqueKeysWithValues: snapshot.court.map { ($0.id, $0.name) })
-            guard !sent else { break }
+            guard !sent else {
+                // The tool was signed out under another order's work, so
+                // nothing will take this one up while this command waits.
+                if case .notSignedIn = snapshot.readiness, let orderID, snapshot.runningOrderIDs.contains(orderID),
+                    snapshot.orders.first(where: { $0.id == orderID })?.delegations.contains(where: { $0.status == .running }) == false
+                {
+                    await core.shutdown()
+                    fail("\(describe(snapshot.readiness)). The order is on record and is taken up once you have signed in.")
+                }
+                break
+            }
             guard snapshot.readiness.isReady else { fail(describe(snapshot.readiness)) }
             guard let accepted, snapshot.workspacePath == accepted else {
                 // Work left by an earlier launch may already have been taken up
@@ -286,6 +296,7 @@ case "order":
                 orderID = order.id
             }
             line("ORDER", "\(order.status.rawValue): \(order.text)")
+            if let failure = order.failure { line("ORDER", failure) }
             if order.id == orderID, order.status != .running, order.status != .reported {
                 // Stops whatever else is still at work, so nothing outlives this command.
                 await core.shutdown()
@@ -300,6 +311,7 @@ case "order":
                 "TASK \(delegation.id)",
                 "\(names[delegation.persona] ?? "?") \(delegation.status.rawValue): \(delegation.summary)"
                     + (delegation.outcome.map { " (\($0))" } ?? ""))
+            if delegation.orderID == orderID, delegation.status != .running { await core.send(.refresh) }
         case .stallsChanged(let flags):
             line(
                 "STALL",
@@ -309,7 +321,7 @@ case "order":
         case .reportArrived(let report):
             line("REPORT", "")
             print(report.text)
-        case .notice(let text), .folderRefused(let text):
+        case .notice(let text), .folderRefused(let text), .orderRefused(_, let text):
             line("NOTICE", text)
             // A notice before the order is on record is the court refusing it
             // (every account at its limit, say): nothing will follow.
@@ -323,6 +335,8 @@ case "order":
             if !kept.isEmpty { line("KEPT", "\(kept.count) task folder(s) kept aside") }
         case .waitingOrdersChanged(let orderIDs):
             if let orderID, orderIDs.contains(orderID) { line("ORDER", "waiting for \(names[.mantri] ?? "MANTRI")") }
+        case .readinessChanged(.notSignedIn) where orderID != nil:
+            await core.send(.refresh)
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted:
             break
         }

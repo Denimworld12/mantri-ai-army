@@ -125,6 +125,10 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
 
     func ordinarySignInFolder() -> URL? { ordinaryFolder }
 
+    func signInCommand(folder: String?) -> String {
+        (folder.map { "CONFIG='\($0)' " } ?? "") + "\(id.rawValue) login"
+    }
+
     /// Called with each request, before its session starts.
     var onRun: (@Sendable (SessionRequest) -> Void)? {
         get { lock.withLock { _onRun } }
@@ -264,12 +268,12 @@ enum TestSupport {
     /// A core over several backends, with its records and its tasks' folders in `folder`.
     static func core(
         in folder: URL, registry: BackendRegistry, backendOverride: BackendID? = nil, shutdownTimeout: TimeInterval = 10,
-        now: @escaping @Sendable () -> Date = { Date() }
+        turnRetryDelays: [TimeInterval] = [], now: @escaping @Sendable () -> Date = { Date() }
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")), registry: registry,
             backendOverride: backendOverride, notifier: nil, stallAfter: 60, worktreesFolder: folder.appendingPathComponent("worktrees"),
-            shutdownTimeout: shutdownTimeout, turnRetryDelays: [], now: now)
+            shutdownTimeout: shutdownTimeout, turnRetryDelays: turnRetryDelays, now: now)
     }
 
     /// Waits until `condition` holds.
@@ -325,8 +329,10 @@ actor EventLog {
 
     var notices: [String] {
         events.compactMap {
-            if case .notice(let text) = $0 { return text }
-            return nil
+            switch $0 {
+            case .notice(let text), .orderRefused(_, let text): return text
+            default: return nil
+            }
         }
     }
 

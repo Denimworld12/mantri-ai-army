@@ -33,7 +33,7 @@ let package = Package(
         .testTarget(name: "AcceptanceTests", dependencies: ["MantriAppUI", "MantriCore", "CourtContract"]),
         .testTarget(
             name: "MantriCoreTests",
-            dependencies: ["MantriCore", "CourtContract"],
+            dependencies: ["MantriCore", "CourtContract", "mantri-court"],
             resources: [.copy("Fixtures")]
         ),
     ]

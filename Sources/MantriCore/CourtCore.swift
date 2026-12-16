@@ -140,8 +140,9 @@ public actor CourtCore: CourtClient {
     /// How long `shutdown` waits for git work under way, which is longer so
     /// that a landing can finish and have its result recorded.
     private let gitShutdownTimeout: TimeInterval
-    /// How long to wait before each new try of a turn of MANTRI's that
-    /// ended with an error. Once every one has been used the order fails.
+    /// How long to wait before each new try of a turn of MANTRI's, or of a
+    /// court member's session, that ended with an error. Once every one has
+    /// been used the order, or the task, fails.
     let turnRetryDelays: [TimeInterval]
 
     var supervisor: Supervisor
@@ -206,6 +207,11 @@ public actor CourtCore: CourtClient {
     var turnRetries: [String: Int] = [:]
     /// Orders whose failed turn waits to be tried again, by order id.
     var retryWaits: [String: Task<Void, Never>] = [:]
+    /// Sessions of a task that ended with an error and were tried again, by task id.
+    var taskRetries: [String: Int] = [:]
+    /// Tasks whose failed session waits to be tried again, by task id. Such
+    /// a task is at work as far as anyone outside is concerned.
+    var taskRetryWaits: [String: Task<Void, Never>] = [:]
     /// Tasks whose session reached its account's limit and were moved to
     /// another account. A task is moved once.
     var movedForLimit: Set<String> = []
@@ -216,7 +222,7 @@ public actor CourtCore: CourtClient {
     var deleting: Set<String> = []
     var discarding: Set<String> = []
 
-    /// The pauses before a failed turn of MANTRI's is tried again.
+    /// The pauses before a failed turn of MANTRI's, or a member's failed session, is tried again.
     public static let standardTurnRetryDelays: [TimeInterval] = [3, 8, 20]
 
     /// Where a task's last session ran: its conversation, tool and account.
@@ -243,6 +249,8 @@ public actor CourtCore: CourtClient {
         var resumed: Bool
         /// The conversation it tried to continue no longer exists.
         var conversationLost = false
+        /// Nobody is signed in to the account it ran on any more.
+        var signedOut = false
         /// Set when a safety check on the session failed; the order fails with it.
         var guardFailure: String?
         var lastResult: (text: String, isError: Bool)?
@@ -268,6 +276,8 @@ public actor CourtCore: CourtClient {
         var reported: String?
         /// The session's account said it reached its usage limit.
         var reachedLimit = false
+        /// Nobody is signed in to the account it ran on any more.
+        var signedOut = false
         var lastResult: (text: String, isError: Bool)?
     }
 
@@ -465,6 +475,8 @@ public actor CourtCore: CourtClient {
         shuttingDown = true
         for wait in retryWaits.values { wait.cancel() }
         retryWaits = [:]
+        for wait in taskRetryWaits.values { wait.cancel() }
+        taskRetryWaits = [:]
         turn?.run.stop()
         for session in tasks.values { session.run.stop() }
         let started = Date()
@@ -537,30 +549,49 @@ public actor CourtCore: CourtClient {
         }
     }
 
+    /// Why work cannot go on in the King's folder at `path`, if the folder
+    /// was moved or deleted. The court then has no working folder, as it has
+    /// none at a launch that finds the folder gone, so that the King is
+    /// offered the choice of one.
+    func folderGone(_ path: String) -> String? {
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue { return nil }
+        if workspace?.path == path {
+            workspace = nil
+            emit(.workspaceChanged(path: nil))
+        }
+        return "The working folder is no longer at \(path)."
+    }
+
     private func issueOrder(text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !shuttingDown else { return }
+        func refuse(_ reason: String) { emit(.orderRefused(text: text, reason: reason)) }
         guard takesUpWork else {
-            emit(.notice("This court is only looking at the records, so it cannot take an order."))
+            refuse("This court is only looking at the records, so it cannot take an order.")
             return
         }
         guard readiness.isReady else {
             let tool = registry.backend(for: .mantri, choice: effectiveChoice).displayName
-            emit(.notice("\(tool) is not ready yet, so \(name(.mantri)) cannot take an order."))
+            refuse("\(tool) is not ready yet, so \(name(.mantri)) cannot take an order.")
             return
         }
         guard let workspace else {
-            emit(.notice("Choose a working folder before giving an order."))
+            refuse("Choose a working folder before giving an order.")
+            return
+        }
+        if let gone = folderGone(workspace.path) {
+            // The folder cannot be changed under an order that is running.
+            refuse(gone + (orders.isEmpty ? " Choose it again." : " Choose it again once the orders at work have ended."))
             return
         }
         // Every session of the order would be refused: say when that ends instead.
         let mantriTool = backend(for: .mantri)
         if let freeAt = everyAccountResting(on: mantriTool.id) {
-            emit(
-                .notice(
-                    "Every \(mantriTool.displayName) account is at its usage limit, so \(name(.mantri)) cannot take an order "
-                        + "now. The first one frees up \(Self.describeTime(freeAt, from: now())). Give the order again then, "
-                        + "or check the tools again if the limit was lifted sooner."))
+            refuse(
+                "Every \(mantriTool.displayName) account is at its usage limit, so \(name(.mantri)) cannot take an order "
+                    + "now. The first one frees up \(Self.describeTime(freeAt, from: now())). Give the order again then, "
+                    + "or check the tools again if the limit was lifted sooner.")
             return
         }
 
@@ -640,6 +671,10 @@ public actor CourtCore: CourtClient {
         emit(.orderChanged(order))
         if let failure { note(.mantri, failure, orderID: order.id) }
         refreshCourt()
+        // An order the King stopped is no news to the King.
+        if status == .failed, let failure {
+            Task { await deliverFailure(failure, of: order) }
+        }
     }
 
     func deliver(_ report: Report, for order: Order) async {
@@ -652,10 +687,28 @@ public actor CourtCore: CourtClient {
         set(.doot, .idle, posted ? "Delivered the last report" : "Last report not notified")
     }
 
+    private func deliverFailure(_ reason: String, of order: Order) async {
+        set(.doot, .working, "Carrying word of a failed order")
+        let posted = await dispatch.deliverFailure(of: order, reason: reason)
+        note(
+            .doot,
+            posted
+                ? "Posted a notification that the order failed."
+                : "Could not post a notification; why the order failed is in the window.",
+            orderID: order.id)
+        set(.doot, .idle, posted ? "Told of the last failed order" : "Last failed order not notified")
+    }
+
     /// An order's tasks that have not ended, oldest first.
     func tasksAtWork(on orderID: String) -> [Delegation] {
         delegations.values
             .filter { $0.orderID == orderID && $0.status == .running }
+            .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+    }
+
+    /// The tasks whose failed session waits to be tried again, oldest first.
+    func tasksBetweenTries() -> [Delegation] {
+        taskRetryWaits.keys.compactMap { delegations[$0] }
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
     }
 
@@ -798,11 +851,16 @@ public actor CourtCore: CourtClient {
             .compactMap { delegations[$0.delegationID] }
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         let beingBroughtIn = landing.compactMap { delegations[$0] }
+        let betweenTries = tasksBetweenTries()
 
         for persona in court.agents.map(\.info.id) {
             let mine = atWork.filter { $0.persona == persona }
             guard let newest = mine.last else {
-                set(persona, .idle, "")
+                if betweenTries.contains(where: { $0.persona == persona }) {
+                    set(persona, .waiting, "Retrying: the last session ended with an error")
+                } else {
+                    set(persona, .idle, "")
+                }
                 continue
             }
             let shown = mine.first { $0.id == lastActiveTask[persona] } ?? newest
@@ -817,7 +875,7 @@ public actor CourtCore: CourtClient {
                 set(.mantri, .waiting, "Retrying: the last turn ended with an error")
             } else {
                 var waitingOn: [String] = []
-                for delegation in atWork where !waitingOn.contains(name(delegation.persona)) {
+                for delegation in atWork + betweenTries where !waitingOn.contains(name(delegation.persona)) {
                     waitingOn.append(name(delegation.persona))
                 }
                 if !beingBroughtIn.isEmpty { waitingOn.append("work being brought in") }

@@ -10,8 +10,13 @@ struct ClaudeStreamParser {
     /// Names the CLI has used for its delegation tool.
     private static let delegationTools: Set<String> = ["Agent", "Task"]
 
+    /// What the CLI calls an error that has to do with the sign-in.
+    private static let signInError = "authentication_failed"
+
     /// Delegations the orchestrator has made, by tool-use id.
     private var delegationIDs: Set<String> = []
+    /// The last message was the CLI's own, about an error with the sign-in.
+    private var signInFailed = false
 
     mutating func parse(line: Data) -> [SessionEvent] {
         guard
@@ -32,12 +37,30 @@ struct ClaudeStreamParser {
         case "result":
             let text = event["result"] as? String ?? ""
             let isError = event["is_error"] as? Bool ?? false
-            return [.turnResult(text: text, isError: isError)]
+            let result = SessionEvent.turnResult(text: text, isError: isError)
+            return isError && signInFailed && Self.saysSignedOut(event) ? [.signedOut, result] : [result]
         case "rate_limit_event":
             return [Self.room(from: event).map(SessionEvent.roomObserved) ?? .heartbeat]
         default:
             return [.heartbeat]
         }
+    }
+
+    /// Whether a `result` line that ends in a sign-in error says the sign-in
+    /// is gone, rather than something signing in again would not mend.
+    ///
+    /// Read off CLI 2.1.348: "Not logged in · Please run /login" with nobody
+    /// signed in, "Failed to authenticate: OAuth session expired and could
+    /// not be refreshed" for one that ran out, and "Failed to authenticate.
+    /// API Error: 401 ..." for one the service no longer takes. A wrong API
+    /// key in the environment ("Invalid API key ...") is also a 401, and a
+    /// firewall may answer 403; neither means the sign-in has ended.
+    private static func saysSignedOut(_ result: [String: Any]) -> Bool {
+        let text = result["result"] as? String ?? ""
+        let status = result["api_error_status"] as? Int
+        guard status == nil || status == 401 else { return false }
+        return result["api_error"] as? String == "no_credential" || text.contains("Please run /login")
+            || text.contains("OAuth session expired") || (status == 401 && text.hasPrefix("Failed to authenticate"))
     }
 
     /// The account's allowance, from a `rate_limit_event` line: the CLI
@@ -90,6 +113,10 @@ struct ClaudeStreamParser {
 
     private mutating func parseAssistant(_ event: [String: Any]) -> [SessionEvent] {
         let actor = actor(of: event)
+        // Not something the persona said: it is the CLI's own words, meant
+        // for its own window, and the `result` line that follows has them too.
+        signInFailed = event["error"] as? String == Self.signInError
+        guard !signInFailed else { return [.heartbeat] }
         var events: [SessionEvent] = []
         for block in contentBlocks(of: event) {
             switch block["type"] as? String {

@@ -531,6 +531,7 @@ import Testing
             .stallsChanged([]),
             .notice("n"),
             .folderRefused("f"),
+            .orderRefused(text: "t", reason: "r"),
             .orderLoaded(
                 OrderRecord(
                     order: Order(id: "o", text: "t", workspacePath: "/w", status: .reported, createdAt: at),

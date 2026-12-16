@@ -1,0 +1,658 @@
+import CourtContract
+import Foundation
+import Testing
+
+@testable import MantriCore
+
+/// A stand-in for `claude`, written in Python, that speaks stream-json the
+/// way CLI 2.1.348 does. Each session started as a persona plays the next
+/// step planned for it, and writes what it was started with to `calls.jsonl`.
+///
+/// An account named in the `signed-out` folder answers as the real CLI does
+/// with nobody signed in, whatever was planned; the plan is kept for later.
+struct FakeClaude {
+    let folder: URL
+    let backend: ClaudeCLIBackend
+
+    static let script = #"""
+        #!/usr/bin/env python3
+        import json, os, sys, uuid
+        here = os.path.dirname(os.path.abspath(__file__))
+        args = sys.argv[1:]
+        account = os.path.basename(os.environ.get("CLAUDE_CONFIG_DIR", "ordinary"))
+        signed_out = os.path.exists(os.path.join(here, "signed-out", account))
+        if args == ["--version"]:
+            print("2.1.348 (Claude Code)"); sys.exit(0)
+        if args[:2] == ["auth", "status"]:
+            print(json.dumps({"loggedIn": not signed_out})); sys.exit(1 if signed_out else 0)
+        def option(name):
+            return args[args.index(name) + 1] if name in args else None
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
+        def read(kind):
+            for raw in sys.stdin:
+                msg = json.loads(raw)
+                if msg.get("type") == kind: return msg
+            sys.exit(0)
+        agent, resumed = option("--agent"), option("--resume")
+        session = resumed or str(uuid.uuid4())
+        message = read("user")["message"]
+        with open(os.path.join(here, "calls.jsonl"), "a") as f:
+            f.write(json.dumps({"agent": agent, "resume": resumed, "session": session, "account": account,
+                                "message": message["content"][0]["text"]}) + "\n")
+        send({"type": "system", "subtype": "init", "session_id": session, "sandbox_enabled": True,
+              "tools": [t for t in option("--allowedTools").split(",") if t]})
+        send({"type": "user", "message": message, "isReplay": True})
+        def fail(text, error="server_error", api_error=None, status=None):
+            send({"type": "assistant", "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": text}]},
+                  "error": error, "is_api_error_message": True, "api_error": api_error})
+            send({"type": "result", "subtype": "success", "is_error": True, "result": text, "api_error": api_error,
+                  "api_error_status": status, "terminal_reason": "api_error"})
+            sys.exit(1)
+        if signed_out:
+            fail("Not logged in · Please run /login", "authentication_failed", "no_credential")
+        plan = os.path.join(here, "plan-" + agent)
+        steps = open(plan).read().splitlines() if os.path.exists(plan) else []
+        step = json.loads(steps[0]) if steps else {"say": "Nothing was planned."}
+        with open(plan, "w") as f: f.write("\n".join(steps[1:]))
+        def call(tool, arguments):
+            rid = str(uuid.uuid4())
+            send({"type": "control_request", "request_id": rid, "request": {"subtype": "mcp_message", "server_name": "court",
+                  "message": {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}}})
+            while read("control_response")["response"]["request_id"] != rid: pass
+        for member in step.get("delegate", []):
+            call("delegate", {"to": member, "summary": "Work for " + member, "brief": "Do the work."})
+        if "report" in step: call("report", {"result": step["report"]})
+        if "error" in step: fail(step["error"], *step.get("as", []))
+        text = step.get("say", "Handed back.")
+        send({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
+        send({"type": "result", "subtype": "success", "is_error": False, "result": text})
+        """#
+
+    init() throws {
+        folder = try TestSupport.temporaryFolder()
+        let program = folder.appendingPathComponent("claude")
+        try Self.script.write(to: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("signed-out"), withIntermediateDirectories: true)
+        backend = ClaudeCLIBackend(
+            locator: ClaudeLocator(explicitPath: program.path, environment: ["PATH": "/usr/bin:/bin"], homeDirectory: folder))
+    }
+
+    /// What the sessions started as `persona` do, one after another.
+    func plan(_ persona: PersonaID, _ steps: [[String: Any]]) throws {
+        let lines = try steps.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
+        try lines.joined(separator: "\n").write(
+            to: folder.appendingPathComponent("plan-\(persona.rawValue)"), atomically: true, encoding: .utf8)
+    }
+
+    /// Signs an account in or out: the ordinary one, or an added one by its folder's name.
+    func setSignedIn(_ signedIn: Bool, account: String = "ordinary") {
+        let mark = folder.appendingPathComponent("signed-out/\(account)")
+        if signedIn {
+            try? FileManager.default.removeItem(at: mark)
+        } else {
+            FileManager.default.createFile(atPath: mark.path, contents: nil)
+        }
+    }
+
+    struct Call: Decodable {
+        var agent: String
+        var resume: String?
+        var session: String
+        var account: String
+        var message: String
+    }
+
+    /// Every session started so far, or those of one persona, in order.
+    func calls(of persona: PersonaID? = nil) throws -> [Call] {
+        let url = folder.appendingPathComponent("calls.jsonl")
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+            .map { try JSONDecoder().decode(Call.self, from: Data($0.utf8)) }
+            .filter { persona == nil || $0.agent == persona?.rawValue }
+    }
+}
+
+/// Four ways work goes wrong, reproduced against the stand-in `claude`.
+@Suite struct FailureReproductionTests {
+    let fixture: CourtFixture
+    let claude: FakeClaude
+
+    static let unreachable = "API Error: Unable to connect to API (ConnectionRefused)"
+
+    init() throws {
+        fixture = try CourtFixture()
+        claude = try FakeClaude()
+    }
+
+    private func readyCore(retries: [TimeInterval] = [0.05, 0.05, 0.05]) async throws -> (CourtCore, EventLog) {
+        let core = try TestSupport.core(
+            in: fixture.records, backend: claude.backend, notifier: fixture.notifier, turnRetryDelays: retries)
+        let log = await EventLog(core)
+        await core.send(.checkBackends)
+        await core.send(.chooseWorkspace(path: fixture.workspace.path))
+        return (core, log)
+    }
+
+    /// Waits for the order with this text to end, however it does.
+    private func ended(_ text: String, _ log: EventLog) async throws -> Order {
+        try await log.first { event in
+            if case .orderChanged(let order) = event, order.text == text, order.status != .running { return order }
+            return nil
+        }
+    }
+
+    // MARK: #50
+
+    @Test func aMembersPassingErrorIsTriedAgainInItsOwnConversation() async throws {
+        let (core, log) = try await readyCore()
+        try claude.plan(.mantri, [["delegate": ["acharya", "senapati"], "say": "At work."], ["say": "Heard one."], ["say": "Heard both."]])
+        try claude.plan(.acharya, [["error": Self.unreachable], ["report": "The plan."]])
+        try claude.plan(.senapati, [["error": Self.unreachable], ["error": "API Error: Connection error."], ["report": "Built."]])
+        await core.send(.issueOrder(text: "Plan and build"))
+
+        #expect(try await ended("Plan and build", log).status == .reported)
+        let tasks = try #require(try await log.snapshot(from: core).orders.first?.delegations)
+        #expect(tasks.map(\.status) == [.completed, .completed])
+        #expect(Set(tasks.map(\.result)) == ["The plan.", "Built."])
+        let acharya = try claude.calls(of: .acharya)
+        #expect(acharya.map(\.resume) == [nil, acharya[0].session])
+        let senapati = try claude.calls(of: .senapati)
+        #expect(senapati.map(\.resume) == [nil, senapati[0].session, senapati[0].session])
+        // MANTRI never hears of an error that passed.
+        #expect(try claude.calls(of: .mantri).allSatisfy { !$0.message.contains("did not finish") })
+    }
+
+    @Test func aMemberWhoseErrorDoesNotPassFailsOnceTheTriesRunOut() async throws {
+        let (core, log) = try await readyCore(retries: [0.05, 0.05])
+        try claude.plan(.mantri, [["delegate": ["acharya"], "say": "At work."], ["say": "It failed."]])
+        try claude.plan(.acharya, [["error": "API Error: 1"], ["error": "API Error: 2"], ["error": "API Error: 3"], ["report": "Too late."]])
+        await core.send(.issueOrder(text: "Plan"))
+
+        #expect(try await ended("Plan", log).status == .reported)
+        #expect(try claude.calls(of: .acharya).count == 3)
+        let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
+        #expect(task.status == .failed)
+        #expect(task.result == "API Error: 3")
+        #expect(try claude.calls(of: .mantri).last?.message.contains("did not finish") == true)
+    }
+
+    // MARK: #52
+
+    @Test func anOrderAfterTheSignInEndsIsNotTriedAgainAndCheckAgainRecovers() async throws {
+        let (core, log) = try await readyCore()
+        claude.setSignedIn(false)
+        await core.send(.issueOrder(text: "First"))
+
+        let failed = try await ended("First", log)
+        #expect(failed.status == .failed)
+        #expect(failed.failure?.contains("claude auth login") == true)
+        #expect(failed.failure?.contains("/login") == false)
+        #expect(try claude.calls().count == 1)
+        let snapshot = try await log.snapshot(from: core)
+        guard case .notSignedIn = snapshot.readiness else { Issue.record("still \(snapshot.readiness)"); return }
+        guard case .notSignedIn = snapshot.backends.first?.accounts.first?.readiness else { Issue.record("the account is still ready"); return }
+
+        claude.setSignedIn(true)
+        try claude.plan(.mantri, [["say": "My King, done."]])
+        await core.send(.checkBackendsAgain)
+        await core.send(.issueOrder(text: "Second"))
+        #expect(try await ended("Second", log).status == .reported)
+    }
+
+    @Test func theOrderCommandEndsWhenTheSignInEndsJustAfterATaskHandsBack() async throws {
+        try claude.plan(.mantri, [["delegate": ["senapati"], "say": "At work."]])
+        try claude.plan(
+            .senapati,
+            [["report": "Built.", "error": "Not logged in · Please run /login", "as": ["authentication_failed", "no_credential"]]])
+
+        let errors = claude.folder.appendingPathComponent("errors.txt")
+        FileManager.default.createFile(atPath: errors.path, contents: nil)
+        let process = Process()
+        process.executableURL = Bundle(for: FakeBackend.self).bundleURL.deletingLastPathComponent().appendingPathComponent("mantri-court")
+        process.arguments = ["order", "--workspace", fixture.workspace.path, "Build"]
+        process.environment = [
+            "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin",
+            "HOME": claude.folder.path,
+            "MANTRI_DATA_DIR": fixture.records.path,
+            "MANTRI_CLAUDE_PATH": claude.folder.appendingPathComponent("claude").path,
+            "MANTRI_CODEX_PATH": claude.folder.appendingPathComponent("no-codex").path,
+            "MANTRI_CONTEXT_MODE": "off",
+        ]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = try FileHandle(forWritingTo: errors)
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        try await TestSupport.eventually { !process.isRunning }
+
+        #expect(process.terminationStatus == 2)
+        #expect(try String(contentsOf: errors, encoding: .utf8).contains("The order is on record and is taken up once you have signed in."))
+        let order = try #require(try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")).loadRecords().first)
+        #expect(order.order.status == .running)
+        #expect(order.delegations.map(\.status) == [.completed])
+    }
+
+    // MARK: #57
+
+    @Test func anOrderInAFolderThatWasMovedIsRefusedAtOnce() async throws {
+        let (core, log) = try await readyCore()
+        try FileManager.default.moveItem(at: fixture.workspace, to: fixture.records.appendingPathComponent("moved"))
+        await core.send(.issueOrder(text: "Think"))
+
+        let refusal = try await log.first { event -> [String]? in
+            if case .orderRefused(let text, let reason) = event { return [text, reason] }
+            return nil
+        }
+        #expect(refusal == ["Think", "The working folder is no longer at \(fixture.workspace.path). Choose it again."])
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.orders.isEmpty)
+        #expect(snapshot.workspacePath == nil)
+        #expect(try claude.calls().isEmpty)
+    }
+
+    // MARK: #58
+
+    @Test func aFailedOrderPostsOneNotificationAndAStoppedOneNone() async throws {
+        let (core, log) = try await readyCore(retries: [0.05])
+        try claude.plan(.mantri, [["error": Self.unreachable], ["error": Self.unreachable]])
+        await core.send(.issueOrder(text: "Think hard"))
+        #expect(try await ended("Think hard", log).status == .failed)
+
+        try await TestSupport.eventually(within: 5) { !fixture.notifier.posted.isEmpty }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(fixture.notifier.posted.count == 1)
+        let posted = try #require(fixture.notifier.posted.first)
+        #expect(posted.body.contains("Think hard"))
+        #expect(posted.body.contains(Self.unreachable))
+        #expect(await log.activity.contains { $0.persona == .doot })
+
+        try claude.plan(.mantri, [["error": Self.unreachable], ["error": Self.unreachable]])
+        await core.send(.issueOrder(text: "Stop this"))
+        let order = try await log.first { event -> Order? in
+            if case .orderChanged(let order) = event, order.text == "Stop this" { return order }
+            return nil
+        }
+        await core.send(.stopOrder(orderID: order.id))
+        #expect(try await ended("Stop this", log).status == .stopped)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(fixture.notifier.posted.count == 1)
+    }
+}
+
+/// The same rules over scripted sessions: what happens during a wait, with
+/// more than one account or tool, and at the edges of each.
+@Suite struct FailureHandlingTests {
+    private let fixture: CourtFixture
+    private var backend: FakeBackend { fixture.backend }
+
+    init() throws {
+        fixture = try CourtFixture()
+    }
+
+    /// How a session ends on an error that may pass.
+    private let dropped: [SessionEvent] = [
+        .turnResult(text: "API Error: Connection error.", isError: true), .ended(exitCode: 1, errorOutput: ""),
+    ]
+    /// How a session ends with nobody signed in.
+    private let signedOut: [SessionEvent] = [
+        .signedOut, .turnResult(text: "Not logged in · Please run /login", isError: true), .ended(exitCode: 1, errorOutput: ""),
+    ]
+
+    /// An order whose ACHARYA task has just failed and waits to be tried again.
+    private func orderBetweenTries(_ core: CourtCore, _ log: EventLog) async throws -> (Order, Delegation) {
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "At work."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")] + dropped)
+        await core.send(.issueOrder(text: "Plan"))
+        let task = try await log.delegation(.running, persona: .acharya)
+        try await TestSupport.eventually { await log.activity.contains { $0.text.hasPrefix("The session ended with an error") } }
+        try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+        return (try await log.order(.running), task)
+    }
+
+    // MARK: - A member's passing error
+
+    @Test func aTaskBetweenTriesIsShownAndCountedAsAtWork() async throws {
+        let (core, log) = try await fixture.readyCore(
+            turnRetryDelays: [1], taskLimits: CourtCore.TaskLimits(perOrder: 30, atOnce: 1))
+        let (order, task) = try await orderBetweenTries(core, log)
+        #expect(
+            await log.activity.contains {
+                $0.delegationID == task.id
+                    && $0.text == "The session ended with an error: API Error: Connection error. Trying again in 1 seconds (1 of 1)."
+            })
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.runningOrderIDs == [order.id])
+        #expect(snapshot.personas.first { $0.persona == .acharya }?.status == .waiting)
+        #expect(snapshot.personas.first { $0.persona == .mantri }?.detail == "Waiting for ACHARYA")
+
+        // A turn of MANTRI's during the wait sees the task, and cannot start another past the limit.
+        backend.script(
+            .mantri,
+            [
+                fixture.mantriStarts, .toolCalled(callID: "s", tool: .courtStatus, arguments: [:]),
+                .toolCalled(callID: "t", tool: .steer, arguments: ["task": task.id, "instruction": "Hurry."]),
+            ] + fixture.delegates("d", to: "acharya", "More"))
+        backend.script(.acharya, fixture.work(.acharya, session: "a-1", reporting: "The plan."))
+        await core.send(.issueOrder(text: "How goes it?"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).last?.answer(to: "d") != nil }
+        let asked = try #require(backend.sessions(of: .mantri).last)
+        #expect(asked.answer(to: "s")?.text.contains("task \(task.id): ACHARYA, \"Plan it\", about to be tried again after an error") == true)
+        #expect(asked.answer(to: "t")?.isError == true)
+        #expect(asked.answer(to: "t")?.text.contains("about to be tried again") == true)
+        #expect(asked.answer(to: "d")?.text.contains("1 tasks are already at work") == true)
+
+        // The second try goes on in the same conversation and is told why.
+        try await TestSupport.eventually { backend.sessions(of: .acharya).count == 2 }
+        let retried = try #require(backend.sessions(of: .acharya).last).request
+        #expect(retried.resumeSessionID == "a-1")
+        #expect(retried.message == CourtCore.retryMessage)
+        _ = try await log.delegation(.completed, persona: .acharya)
+    }
+
+    @Test func stoppingTheTaskTheOrderOrTheCourtDuringAWaitTakesEffectAtOnce() async throws {
+        // Each wait is far longer than the test may take.
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [600])
+        let (order, task) = try await orderBetweenTries(core, log)
+        backend.script(.mantri, fixture.turn(saying: "It was stopped."))
+        await core.send(.stopTask(delegationID: task.id))
+        #expect(try await log.delegation(.stopped, within: 5).id == task.id)
+        #expect(try await log.order(.reported, within: 5).id == order.id)
+
+        let second = try CourtFixture()
+        let (other, otherLog) = try await second.readyCore(turnRetryDelays: [600])
+        second.backend.script(.mantri, second.turn(second.delegates("c1", to: "acharya", "Plan it"), saying: "At work."))
+        second.backend.script(.acharya, [second.starts(.acharya, session: "a-1")] + dropped)
+        await other.send(.issueOrder(text: "Plan"))
+        let running = try await otherLog.order(.running)
+        try await TestSupport.eventually { await otherLog.activity.contains { $0.text.hasPrefix("The session ended with an error") } }
+        await other.send(.stopOrder(orderID: running.id))
+        _ = try await otherLog.order(.stopped, within: 5)
+        #expect(second.backend.sessions(of: .acharya).count == 1)
+        #expect(await other.taskRetryWaits.isEmpty)
+        #expect(second.notifier.posted.isEmpty)
+    }
+
+    @Test func aTaskBetweenTriesWhenTheAppQuitsIsTakenUpAgainAtTheNextLaunch() async throws {
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [600])
+        _ = try await orderBetweenTries(core, log)
+        let began = Date()
+        #expect(await core.shutdown())
+        #expect(Date().timeIntervalSince(began) < 5)
+
+        backend.script(.acharya, fixture.work(.acharya, session: "a-1", reporting: "The plan."))
+        backend.script(.mantri, fixture.turn(saying: "My King, the plan."))
+        let (_, reopened) = try await fixture.readyCore(turnRetryDelays: [600])
+        _ = try await reopened.order(.reported)
+        #expect(backend.sessions(of: .acharya).map(\.request.resumeSessionID) == [nil, "a-1"])
+    }
+
+    @Test func workThatWasHandedBackIsNeverDoneAgain() async throws {
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [0.02, 0.02])
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "At work."))
+        // The connection drops just after the report was taken.
+        backend.script(
+            .acharya,
+            [fixture.starts(.acharya, session: "a-1"), .toolCalled(callID: "r", tool: .report, arguments: ["result": "The plan."])] + dropped)
+        backend.script(.mantri, fixture.turn(saying: "My King, the plan."))
+        await core.send(.issueOrder(text: "Plan"))
+        _ = try await log.order(.reported)
+        #expect(backend.sessions(of: .acharya).count == 1)
+        #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.status) == [.completed])
+    }
+
+    @Test func aMemberThatEndsWellWithoutHandingBackOrReachesItsLimitIsNotTriedAgain() async throws {
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [0.02, 0.02])
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "acharya", "Forget") + fixture.delegates("c2", to: "acharya", "Run out"), saying: "At work."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1"), .turnResult(text: "Done.", isError: false), fixture.ends])
+        backend.script(
+            .acharya,
+            [
+                fixture.starts(.acharya, session: "a-2"),
+                .roomObserved(AccountRoom(remaining: 0, resetsAt: Date().addingTimeInterval(3600), limitReached: true)),
+                .turnResult(text: "Claude AI usage limit reached", isError: true), .ended(exitCode: 1, errorOutput: ""),
+            ])
+        for _ in 1...2 { backend.script(.mantri, fixture.turn(saying: "My King, it failed.")) }
+        await core.send(.issueOrder(text: "Plan"))
+        _ = try await log.order(.reported)
+        #expect(backend.sessions(of: .acharya).count == 2)
+        #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.status) == [.failed, .failed])
+    }
+
+    // MARK: - The sign-in ends
+
+    /// A core with a second Claude Code account, `claude:...`, signed in or not.
+    private func withSecondAccount(_ core: CourtCore) async throws -> String {
+        let folder = fixture.records.appendingPathComponent("second")
+        await core.send(.addAccount(backend: .claude, label: "Second", configPath: folder.path))
+        let id = try #require(CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")).addedAccounts().first?.id)
+        // Work goes to the ordinary account first.
+        backend.setRoom(AccountRoom(remaining: 0.9, resetsAt: nil, limitReached: false), of: "claude:ordinary")
+        backend.setRoom(AccountRoom(remaining: 0.4, resetsAt: nil, limitReached: false), of: id)
+        await core.send(.checkBackends)
+        return id
+    }
+
+    @Test func anOrderAndATaskMoveToAnotherAccountWhenTheirSignInEnds() async throws {
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [600])
+        let second = try await withSecondAccount(core)
+        // MANTRI gives out work, then its sign-in is found to have ended.
+        backend.script(.mantri, [fixture.mantriStarts] + fixture.delegates("c1", to: "acharya", "Plan it", brief: "Plan the thing.") + signedOut)
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+        backend.script(.mantri, fixture.turn(saying: "At work."))
+        await core.send(.issueOrder(text: "Plan"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 2 && backend.sessions(of: .mantri)[1].hasEnded }
+        let turns = backend.sessions(of: .mantri).map(\.request)
+        #expect(turns.map(\.account.id) == ["claude:ordinary", second])
+        #expect(turns[1].message.hasPrefix(HandoffBrief.marker))
+        #expect(turns[1].message.contains("Any work you gave out in it still stands"))
+        // One account is enough for the court to stay ready.
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.readiness.isReady)
+        guard case .notSignedIn = snapshot.backends[0].accounts[0].readiness else { Issue.record("not marked signed out"); return }
+
+        // The task at work finds the same, and moves with a brief of its own.
+        backend.script(.acharya, fixture.work(.acharya, session: "a-2", reporting: "The plan."))
+        backend.script(.mantri, fixture.turn(saying: "My King, the plan."))
+        backend.sessions(of: .acharya)[0].push(signedOut)
+        _ = try await log.order(.reported)
+        let sessions = backend.sessions(of: .acharya).map(\.request)
+        #expect(sessions.map(\.account.id) == ["claude:ordinary", second])
+        #expect(sessions[1].message.hasPrefix(HandoffBrief.marker))
+        #expect(sessions[1].message.hasSuffix("Plan the thing."))
+        #expect(fixture.notifier.posted.map(\.title) == ["Report from MANTRI"])
+    }
+
+    @Test func aTaskWhoseSignInEndsWithNoOtherAccountFailsItsOrderWithTheWayToSignIn() async throws {
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [600])
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "At work."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")] + signedOut)
+        await core.send(.issueOrder(text: "Plan"))
+        let failed = try await log.order(.failed, within: 5)
+        #expect(failed.failure?.hasPrefix("No Claude Code account is signed in. To sign in, run “") == true)
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.orders.first?.delegations.map(\.status) == [.failed])
+        guard case .notSignedIn = snapshot.readiness else { Issue.record("still \(snapshot.readiness)"); return }
+        try await TestSupport.eventually { !fixture.notifier.posted.isEmpty }
+        #expect(fixture.notifier.posted.count == 1)
+    }
+
+    @Test func anOrderWaitingBehindOneThatFindsTheSignInGoneIsTakenUpAfterCheckAgain() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "First"))
+        await core.send(.issueOrder(text: "Second"))
+        backend.sessions(of: .mantri)[0].push(signedOut)
+        #expect(try await log.order(.failed).text == "First")
+        #expect(backend.sessions(of: .mantri).count == 1)
+
+        backend.script(.mantri, fixture.turn(saying: "My King, done."))
+        await core.send(.checkBackendsAgain)
+        #expect(try await log.order(.reported).text == "Second")
+    }
+
+    @Test func aTaskOnAnotherToolThatIsSignedOutIsToldToMantri() async throws {
+        let codex = FakeBackend(id: .codex, displayName: "Codex")
+        let core = try TestSupport.core(in: fixture.records, registry: BackendRegistry([backend, codex]))
+        let log = await EventLog(core)
+        await core.send(.checkBackends)
+        await core.send(.chooseWorkspace(path: fixture.workspace.path))
+        await core.send(.chooseBackend(persona: .acharya, backend: .codex))
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "At work."))
+        codex.script(.acharya, [fixture.starts(.acharya, session: "a-1")] + signedOut)
+        backend.script(.mantri, fixture.turn(saying: "My King, Codex is signed out."))
+        await core.send(.issueOrder(text: "Plan"))
+        _ = try await log.order(.reported)
+        #expect(backend.sessions(of: .mantri).last?.request.message.contains("run “codex login” in the Terminal") == true)
+        #expect(try await log.snapshot(from: core).readiness.isReady)
+    }
+
+    /// A court on an added Claude Code account only, with Codex signed out.
+    private func coreOnAnAddedAccount() async throws -> (CourtCore, EventLog) {
+        let codex = FakeBackend(id: .codex, displayName: "Codex")
+        codex.readiness = .notSignedIn(version: "test", path: "/fake/codex")
+        let core = try TestSupport.core(in: fixture.records, registry: BackendRegistry([backend, codex]), turnRetryDelays: [1])
+        let log = await EventLog(core)
+        backend.setReadiness(.notSignedIn(version: "test", path: "/fake/claude"), of: "claude:ordinary")
+        _ = try await withSecondAccount(core)
+        await core.send(.chooseWorkspace(path: fixture.workspace.path))
+        return (core, log)
+    }
+
+    @Test func aTaskMovedToASignedOutToolDuringAWaitIsToldThatToolsOwnSignIn() async throws {
+        let (core, log) = try await coreOnAnAddedAccount()
+        _ = try await orderBetweenTries(core, log)
+        backend.script(.mantri, fixture.turn(saying: "My King, Codex is signed out."))
+        await core.send(.chooseBackend(persona: .acharya, backend: .codex))
+        let failed = try await log.delegation(.failed, persona: .acharya)
+        #expect(failed.result?.contains("No Codex account is signed in. To sign in, run “codex login”") == true)
+    }
+
+    @Test(arguments: [false, true])
+    func anOrderWhoseSignInEndsNamesTheFolderOnlyOfTheToolToSignInTo(moved: Bool) async throws {
+        let (core, log) = try await coreOnAnAddedAccount()
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "Think"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 1 }
+        if moved { await core.send(.chooseBackend(persona: .mantri, backend: .codex)) }
+        backend.sessions(of: .mantri)[0].push(signedOut)
+        let failure = try #require(try await log.order(.failed).failure)
+        #expect(failure.contains(moved ? "run “codex login”" : "run “CONFIG='"))
+        #expect(failure.contains("/second' claude login”") == !moved)
+    }
+
+    /// Read off CLI 2.1.348: nobody signed in, a sign-in that ran out, one
+    /// the service refuses, a wrong API key, and no network. The 403 and the
+    /// last line are made up, to be near misses.
+    @Test(arguments: [
+        ("Not logged in · Please run /login", "authentication_failed", #""no_credential""#, "null", true),
+        ("Failed to authenticate: OAuth session expired and could not be refreshed", "authentication_failed", "null", "null", true),
+        ("Failed to authenticate. API Error: 401 OAuth access token is invalid.", "authentication_failed", "null", "401", true),
+        ("Invalid API key · Fix external API key", "authentication_failed", "null", "401", false),
+        ("Failed to authenticate. API Error: 403 Request not allowed", "authentication_failed", "null", "403", false),
+        ("API Error: Connection refused (ECONNREFUSED)", "server_error", #""connection_failed""#, "null", false),
+        ("The page says: Please run /login", "unknown", "null", "null", false),
+    ])
+    func onlyClaudesOwnWordsForAnEndedSignInAreTakenForOne(
+        text: String, error: String, apiError: String, status: String, isSignedOut: Bool
+    ) {
+        var parser = ClaudeStreamParser()
+        let said = parser.parse(
+            line: Data(#"{"type":"assistant","error":"\#(error)","message":{"content":[{"type":"text","text":"\#(text)"}]}}"#.utf8))
+        // The CLI's own words about its sign-in are not put in the persona's mouth.
+        #expect(said == (error == "authentication_failed" ? [.heartbeat] : [.said(.orchestrator, text: text)]))
+        let ended = parser.parse(
+            line: Data(#"{"type":"result","is_error":true,"result":"\#(text)","api_error":\#(apiError),"api_error_status":\#(status)}"#.utf8))
+        #expect(ended == (isSignedOut ? [.signedOut] : []) + [.turnResult(text: text, isError: true)])
+    }
+
+    @Test func aPersonaThatWritesTheWordsIsNotSignedOut() {
+        var parser = ClaudeStreamParser()
+        let text = "Not logged in · Please run /login"
+        _ = parser.parse(line: Data(#"{"type":"assistant","message":{"content":[{"type":"text","text":"\#(text)"}]}}"#.utf8))
+        #expect(parser.parse(line: Data(#"{"type":"result","is_error":true,"result":"\#(text)"}"#.utf8)) == [.turnResult(text: text, isError: true)])
+    }
+
+    /// The kinds were read off Codex 0.166.0 with an empty `CODEX_HOME`.
+    @Test func onlyCodexsOwnKindForARefusedSignInIsTakenForOne() {
+        func ended(_ kind: Any) -> [SessionEvent] {
+            var parser = CodexEventParser()
+            let error: [String: Any] = ["message": "unexpected status 401 Unauthorized", "codexErrorInfo": kind]
+            return parser.parse(method: "turn/completed", params: ["turn": ["status": "failed", "error": error]])
+        }
+        #expect(ended(["httpConnectionFailed": ["httpStatusCode": 401]]).first == .signedOut)
+        #expect(ended("unauthorized").first == .signedOut)
+        #expect(ended(["httpConnectionFailed": ["httpStatusCode": 503]]).count == 1)
+        #expect(ended("serverOverloaded").count == 1)
+        #expect(ended(NSNull()).count == 1)
+    }
+
+    // MARK: - The working folder is gone
+
+    @Test func aFolderDeletedUnderAnOrderEndsItWithoutAnotherTry() async throws {
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [600])
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "Think"))
+        _ = try await log.order(.running)
+        try FileManager.default.removeItem(at: fixture.workspace)
+        // A second order is refused, and says when the folder can be chosen.
+        await core.send(.issueOrder(text: "Again"))
+        try await TestSupport.eventually {
+            await log.notices == [
+                "The working folder is no longer at \(fixture.workspace.path). Choose it again once the orders at work have ended."
+            ]
+        }
+
+        backend.sessions(of: .mantri)[0].push(dropped)
+        let failed = try await log.order(.failed, within: 5)
+        #expect(
+            failed.failure
+                == "The working folder is no longer at \(fixture.workspace.path). Choose it again, then give the order again.")
+        #expect(backend.sessions(of: .mantri).count == 1)
+    }
+
+    @Test func aFolderDeletedWhileAFailedTurnOrTaskWaitsIsNotTriedAgain() async throws {
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [0.4])
+        let (_, task) = try await orderBetweenTries(core, log)
+        try FileManager.default.removeItem(at: fixture.workspace)
+        #expect(try await log.delegation(.failed).id == task.id)
+        #expect(try await log.order(.failed).failure?.hasPrefix("The working folder is no longer at") == true)
+        #expect(backend.sessions(of: .acharya).count == 1)
+        #expect(backend.sessions(of: .mantri).count == 1)
+    }
+
+    @Test func aFolderDeletedWhileTheAppWasClosedEndsTheOrderAndStartsNoneOfItsTasks() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "acharya", "Plan it") + fixture.delegates("c2", to: "senapati", "Build it"),
+                saying: "At work."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        await core.send(.issueOrder(text: "Plan and build"))
+        _ = try await log.delegation(.running, persona: .acharya)
+        let building = try await log.delegation(.running, persona: .senapati)
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 1 }
+        #expect(await core.shutdown())
+        try FileManager.default.removeItem(at: fixture.workspace)
+        #expect(FileManager.default.fileExists(atPath: try #require(building.folder)))
+
+        let (reopened, reopenedLog) = try await fixture.core()
+        await reopened.send(.checkBackends)
+        let failed = try await reopenedLog.order(.failed)
+        #expect(
+            failed.failure
+                == "The working folder is no longer at \(fixture.workspace.path). Choose it again, then give the order again.")
+        let tasks = try #require(try await reopenedLog.snapshot(from: reopened).orders.first?.delegations)
+        #expect(tasks.first { $0.persona == .acharya }?.status == .failed)
+        #expect(tasks.first { $0.persona == .senapati }?.status == .stopped)
+        #expect(backend.sessions(of: .acharya).count == 1)
+        #expect(backend.sessions(of: .senapati).count == 1)
+        #expect(backend.sessions(of: .mantri).count == 1)
+    }
+}

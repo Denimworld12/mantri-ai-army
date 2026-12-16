@@ -9,6 +9,11 @@ extension CourtCore {
         "The court was closed while you were at work on this task, and has now reopened. "
         + "Carry on from where you stopped. When the work is done, hand it back with the report tool."
 
+    /// What a task is told when its last session ended with an error and it is tried again.
+    static let retryMessage =
+        "Your last session on this task ended with an error before the work was handed back. What you had done still "
+        + "stands. Carry on from where you stopped. When the work is done, hand it back with the report tool."
+
     /// Why a task the King stopped on its own did not finish, as MANTRI and the King read it.
     static let stoppedByKingReason = "The King stopped this task before it finished."
 
@@ -40,8 +45,11 @@ extension CourtCore {
     /// again; `lost` is set when that session's conversation turned out
     /// not to exist any more, and is replaced on the same account. A session
     /// that starts fresh in place of one it cannot continue is opened with
-    /// a handoff brief.
-    func startTask(_ delegation: Delegation, after previous: ResumePoint?, lost: ResumePoint? = nil) -> String? {
+    /// a handoff brief. One that continues is told `resuming`.
+    func startTask(
+        _ delegation: Delegation, after previous: ResumePoint?, lost: ResumePoint? = nil,
+        resuming: String = CourtCore.resumeMessage
+    ) -> String? {
         guard let persona = court.persona(delegation.persona), let folder = delegation.folder else {
             return "The task has no court member or no folder."
         }
@@ -56,7 +64,7 @@ extension CourtCore {
         } else if let resolved = resolvePlace(for: persona, after: previous) {
             resolution = resolved
         } else {
-            return "No \(backend(for: persona.info.id).displayName) account is signed in."
+            return nobodySignedIn(on: backend(for: persona.info.id))
         }
         let place = resolution.place
         if let refusal = policyRefusal(for: persona, on: place.backend) {
@@ -70,7 +78,7 @@ extension CourtCore {
         switch resolution {
         case .resume(_, let id):
             sessionID = id
-            message = Self.resumeMessage
+            message = resuming
         case .fresh(_, let wanted?):
             handoff = writeTaskHandoff(for: delegation, handoff: wanted, to: place)
             if let handoff { message = handoff.text + "\n\n" + message }
@@ -203,6 +211,9 @@ extension CourtCore {
         case .conversationLost:
             session.conversationLost = true
 
+        case .signedOut:
+            session.signedOut = true
+
         case .roomObserved(let room):
             observeRoom(room, accountID: session.accountID)
             if room.limitReached { session.reachedLimit = true }
@@ -227,6 +238,7 @@ extension CourtCore {
         guard let session = tasks.removeValue(forKey: id) else { return }
         stopWatching(key: id)
         latestLine[id] = nil
+        if session.signedOut { noteSignedOut(accountID: session.accountID) }
         guard let delegation = delegations[id], let order = orders[delegation.orderID] else {
             refreshCourt()
             return
@@ -254,7 +266,7 @@ extension CourtCore {
             closeDelegation(delegation, as: .failed, result: guardFailure, tellMantri: true)
             return
         }
-        // Its conversation from before the quit is gone: start the task over, once.
+        // The conversation it was to continue is gone: start the task over, once.
         if session.reported == nil, session.resumed, session.conversationLost {
             persist { try store.saveSessionID(nil, forDelegation: id) }
             note(
@@ -264,6 +276,14 @@ extension CourtCore {
             if let failure = startTask(delegation, after: nil, lost: lost) {
                 closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
             }
+            return
+        }
+
+        // Nobody is signed in to its account any more: the task goes on on
+        // one that is signed in, if there is one, and is not tried again there.
+        if session.reported == nil, session.signedOut {
+            let previous = ResumePoint(sessionID: resumable[id]?.sessionID, backend: session.backend, accountID: session.accountID)
+            carryOn(delegation, after: previous)
             return
         }
 
@@ -297,6 +317,7 @@ extension CourtCore {
             } else {
                 reason = "The session ended without handing its work back with the report tool (exit code \(exitCode))."
             }
+            if session.lastResult?.isError != false, !session.reachedLimit, retry(delegation, reason: reason) { return }
             closeDelegation(delegation, as: .failed, result: reason, tellMantri: true)
             return
         }
@@ -314,6 +335,71 @@ extension CourtCore {
         closeDelegation(delegation, as: .completed, result: result, outcome: outcome, tellMantri: !orderEnding)
         if orderEnding { settleEnding(of: order.id) }
     }
+
+    /// Waits, then tries a task again whose session ended with an error: the
+    /// service busy, the connection dropped. As for MANTRI's turns, the
+    /// waits are `turnRetryDelays`, counted over the whole task. Where the
+    /// folder is gone the task ends here instead. Returns `false` when every
+    /// try has been used, and the task is then for the caller to end.
+    private func retry(_ delegation: Delegation, reason: String) -> Bool {
+        let id = delegation.id
+        if let gone = folderGone(for: delegation) {
+            closeDelegation(delegation, as: .failed, result: gone, tellMantri: true)
+            return true
+        }
+        let tried = taskRetries[id, default: 0]
+        guard tried < turnRetryDelays.count else { return false }
+        taskRetries[id] = tried + 1
+        note(
+            delegation.persona, "The session ended with an error: \(retryWords(after: reason, tried: tried))",
+            orderID: delegation.orderID, delegationID: id)
+        taskRetryWaits[id] = afterPause(tried: tried) { await $0.taskRetryWaitEnded(id) }
+        refreshCourt()
+        return true
+    }
+
+    private func taskRetryWaitEnded(_ id: String) {
+        // A task that was ended while it waited has no wait any more. One
+        // whose order is being wound up is ended with it.
+        guard taskRetryWaits.removeValue(forKey: id) != nil, let delegation = delegations[id],
+            endings[delegation.orderID] == nil
+        else { return }
+        if let gone = folderGone(for: delegation) {
+            closeDelegation(delegation, as: .failed, result: gone, tellMantri: true)
+            return
+        }
+        carryOn(delegation, after: resumable[id], resuming: Self.retryMessage)
+    }
+
+    /// Starts a task's next session, wherever it can run now, or ends the
+    /// task if it cannot.
+    ///
+    /// With nobody signed in to its tool the task fails. MANTRI hears of
+    /// that in a later turn, unless MANTRI's own tool is the one signed out:
+    /// then there is nobody to tell, and the order fails with the task.
+    private func carryOn(_ delegation: Delegation, after previous: ResumePoint?, resuming: String = CourtCore.resumeMessage) {
+        guard let persona = court.persona(delegation.persona), resolvePlace(for: persona, after: previous) == nil else {
+            if let failure = startTask(delegation, after: previous, resuming: resuming) {
+                closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
+            }
+            return
+        }
+        let reason = nobodySignedIn(on: backend(for: delegation.persona), accountID: previous?.accountID)
+        var mantriSignedOut = false
+        if case .notSignedIn = readiness { mantriSignedOut = true }
+        closeDelegation(delegation, as: .failed, result: reason, tellMantri: !mantriSignedOut)
+        if mantriSignedOut { end(delegation.orderID, as: .failed, reason: reason) }
+    }
+
+    /// Why a task cannot be tried again where it was working, if it cannot:
+    /// the King's folder is gone, or the task's own copy of it.
+    private func folderGone(for delegation: Delegation) -> String? {
+        if let kingsFolder = orders[delegation.orderID]?.workspacePath, let gone = folderGone(kingsFolder) { return gone }
+        guard let folder = delegation.folder, FileManager.default.fileExists(atPath: folder) else { return Self.taskFolderGone }
+        return nil
+    }
+
+    static let taskFolderGone = "The folder this task was working in is gone."
 
     /// Records a finished task's files and brings them into the King's
     /// working folder. Returns what happened, in words; `nil` for a task
@@ -381,6 +467,8 @@ extension CourtCore {
             delegation.outcome = "Whatever was written is kept in \(worktree.root.path), on branch \(worktree.branch)."
         }
         delegations[delegation.id] = delegation
+        taskRetries[delegation.id] = nil
+        taskRetryWaits.removeValue(forKey: delegation.id)?.cancel()
         persist { try store.save(delegation) }
         emit(.delegationChanged(delegation))
         if worktreeRoots[delegation.id] != nil { announceKeptWorktrees() }
@@ -451,8 +539,11 @@ extension CourtCore {
             .filter { $0.status == .running && tasks[$0.id] == nil }
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         for delegation in unfinished {
+            guard delegations[delegation.id]?.status == .running, orders[delegation.orderID] != nil,
+                endings[delegation.orderID] == nil
+            else { continue }
             guard let folder = delegation.folder, FileManager.default.fileExists(atPath: folder) else {
-                closeDelegation(delegation, as: .failed, result: "The folder this task was working in is gone.", tellMantri: true)
+                closeDelegation(delegation, as: .failed, result: Self.taskFolderGone, tellMantri: true)
                 continue
             }
             let previous = resumable[delegation.id]

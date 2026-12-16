@@ -18,22 +18,29 @@ extension CourtCore {
             }),
             let order = orders[first.orderID]
         else { return }
+        startTurn(for: order, items: waiting.filter { $0.orderID == order.id }, after: lastConversation(of: order))
+    }
 
+    /// Where MANTRI's last conversation in the order's folder was held, if there was one.
+    private func lastConversation(of order: Order) -> ResumePoint? {
         var conversation: CourtStore.Conversation?
         persist { conversation = try store.conversation(forWorkspace: order.workspacePath) }
-        let previous = conversation.map {
-            ResumePoint(sessionID: $0.sessionID, backend: $0.backend, accountID: $0.accountID)
-        }
-        startTurn(for: order, items: waiting.filter { $0.orderID == order.id }, after: previous)
+        return conversation.map { ResumePoint(sessionID: $0.sessionID, backend: $0.backend, accountID: $0.accountID) }
     }
 
     /// Starts MANTRI's turn on the order. `previous` is where MANTRI's last
     /// conversation in the folder was held; `lost` is set when that
     /// conversation turned out not to exist any more, and is replaced on the
-    /// same account, with a handoff brief.
+    /// same account, with a handoff brief. `toldBefore` is set when a turn
+    /// that was told the same ended with an error.
     private func startTurn(
-        for order: Order, items: [CourtStore.InboxItem], after previous: ResumePoint?, lost: ResumePoint? = nil
+        for order: Order, items: [CourtStore.InboxItem], after previous: ResumePoint?, lost: ResumePoint? = nil,
+        toldBefore: Bool = false
     ) {
+        if let gone = folderGone(order.workspacePath) {
+            end(order.id, as: .failed, reason: gone + Self.chooseFolderAgain)
+            return
+        }
         let resolution: Resolution
         if let lost, let backendID = lost.backend, let backend = registry.backend(backendID),
             let account = account(id: lost.accountID ?? BackendAccount.ordinary(backendID).id)
@@ -45,8 +52,7 @@ extension CourtCore {
         } else if let resolved = resolvePlace(for: court.orchestrator, after: previous) {
             resolution = resolved
         } else {
-            let tool = backend(for: .mantri).displayName
-            end(order.id, as: .failed, reason: "No \(tool) account is signed in, so the order could not be sent.")
+            end(order.id, as: .failed, reason: nobodySignedIn(on: backend(for: .mantri)))
             return
         }
         let place = resolution.place
@@ -71,7 +77,7 @@ extension CourtCore {
         }
 
         var message = items.map(\.text).joined(separator: "\n\n")
-        if turnRetries[order.id, default: 0] > 0 {
+        if toldBefore || turnRetries[order.id, default: 0] > 0 {
             // The last turn on this ended with an error, perhaps after it
             // had given out work. What it was told is told again.
             message =
@@ -176,6 +182,9 @@ extension CourtCore {
         case .conversationLost:
             current.conversationLost = true
 
+        case .signedOut:
+            current.signedOut = true
+
         case .roomObserved(let room):
             observeRoom(room, accountID: current.accountID)
 
@@ -206,6 +215,7 @@ extension CourtCore {
         turn = nil
         stopWatching(key: Supervisor.orchestratorKey)
         let orderID = ended.orderID
+        if ended.signedOut { noteSignedOut(accountID: ended.accountID) }
 
         // Quitting: what the turn was telling MANTRI stays in the inbox for the next launch.
         guard !shuttingDown, let order = orders[orderID] else {
@@ -231,6 +241,17 @@ extension CourtCore {
         }
         if let guardFailure = ended.guardFailure {
             end(orderID, as: .failed, reason: guardFailure)
+            return
+        }
+        // Nobody is signed in there any more, which no wait will mend: the
+        // turn moves to an account that is signed in, if there is one.
+        if ended.signedOut {
+            let previous = lastConversation(of: order)
+            if resolvePlace(for: court.orchestrator, after: previous) != nil {
+                startTurn(for: order, items: ended.items, after: previous, toldBefore: true)
+            } else {
+                end(orderID, as: .failed, reason: nobodySignedIn(on: backend(for: .mantri), accountID: ended.accountID))
+            }
             return
         }
         /// Why a turn that left nothing to go on with ends the order.
@@ -288,6 +309,10 @@ extension CourtCore {
     /// Tries a failed turn again after a pause, or fails the order once
     /// every try has been used.
     private func retryOrFail(_ order: Order, reason: String) {
+        if let gone = folderGone(order.workspacePath) {
+            end(order.id, as: .failed, reason: gone + Self.chooseFolderAgain)
+            return
+        }
         let tried = turnRetries[order.id, default: 0]
         guard tried < turnRetryDelays.count else {
             turnRetries[order.id] = nil
@@ -303,24 +328,35 @@ extension CourtCore {
             return
         }
         turnRetries[order.id] = tried + 1
+        note(.mantri, "This turn ended with an error: \(retryWords(after: reason, tried: tried))", orderID: order.id)
+        let orderID = order.id
+        retryWaits[orderID] = afterPause(tried: tried) { await $0.retryWaitEnded(orderID) }
+        refreshCourt()
+        // Another order's turn need not wait for this one's pause.
+        pump()
+    }
+
+    static let chooseFolderAgain = " Choose it again, then give the order again."
+
+    /// What went wrong and when it is tried again, as the King reads it
+    /// when `tried` tries have been used already.
+    func retryWords(after reason: String, tried: Int) -> String {
         let delay = turnRetryDelays[tried]
         let when = delay < 1 ? "in a moment" : "in \(Int(delay.rounded(.up))) seconds"
         // The tool's own words seldom end a sentence; this one is closed before the next begins.
         var error = ClaudeStreamParser.shorten(reason, to: 200)
         if let last = error.last, !".!?…".contains(last) { error += "." }
-        note(
-            .mantri,
-            "This turn ended with an error: \(error) Trying again \(when) (\(tried + 1) of \(turnRetryDelays.count)).",
-            orderID: order.id)
-        let orderID = order.id
-        retryWaits[orderID] = Task { [weak self] in
+        return "\(error) Trying again \(when) (\(tried + 1) of \(turnRetryDelays.count))."
+    }
+
+    /// Runs `next` once the pause before the next try is over, unless the wait is cancelled first.
+    func afterPause(tried: Int, _ next: @escaping @Sendable (CourtCore) async -> Void) -> Task<Void, Never> {
+        let delay = turnRetryDelays[tried]
+        return Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
-            await self?.retryWaitEnded(orderID)
+            guard !Task.isCancelled, let self else { return }
+            await next(self)
         }
-        refreshCourt()
-        // Another order's turn need not wait for this one's pause.
-        pump()
     }
 
     private func retryWaitEnded(_ orderID: String) {
@@ -402,7 +438,7 @@ extension CourtCore {
         let given =
             delegations.values.filter { $0.orderID == orderID }.count
             + preparing.values.filter { $0.orderID == orderID }.count
-        let atWork = tasks.count + preparing.count
+        let atWork = tasks.count + preparing.count + taskRetryWaits.count
         let refusal: String
         let notice: String
         let key: String
@@ -512,13 +548,18 @@ extension CourtCore {
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         let beingBroughtIn = landing.compactMap { delegations[$0] }
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
-        guard !atWork.isEmpty || !beingBroughtIn.isEmpty else { return "No task is running." }
+        let betweenTries = tasksBetweenTries()
+        guard !atWork.isEmpty || !beingBroughtIn.isEmpty || !betweenTries.isEmpty else { return "No task is running." }
 
         let flagged = Dictionary(
             supervisor.flags.compactMap { flag in flag.delegationID.map { ($0, flag) } }, uniquingKeysWith: { first, _ in first })
         var lines = ["Running now:"]
         for delegation in beingBroughtIn {
             lines.append("- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", work being brought in")
+        }
+        for delegation in betweenTries {
+            lines.append(
+                "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", about to be tried again after an error")
         }
         for delegation in atWork {
             var line =
@@ -543,6 +584,9 @@ extension CourtCore {
         }
         guard !landing.contains(taskID) else {
             return ("Task \(taskID) has already finished its work. Its result is on its way to you.", true)
+        }
+        guard taskRetryWaits[taskID] == nil else {
+            return ("Task \(taskID) is about to be tried again after an error. Send the instruction again in a minute.", true)
         }
         guard let session = tasks[taskID], let delegation = delegations[taskID], endings[delegation.orderID] == nil else {
             return ("No running task has the id \"\(taskID)\". \(courtStatus())", true)

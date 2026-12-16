@@ -177,7 +177,8 @@ import Testing
         // As before: the task still at work is stopped with the order.
         #expect(backend.sessions(of: .senapati)[0].stopCount == 1)
         #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.status) == [.completed, .stopped])
-        #expect(fixture.notifier.posted.isEmpty)
+        try await TestSupport.eventually { !fixture.notifier.posted.isEmpty }
+        #expect(fixture.notifier.posted == [.init(title: "An order failed", body: "“Plan and build”: API Error: overloaded 3")])
     }
 
     @Test func stoppingAnOrderWhileItsTurnWaitsToBeTriedAgainStopsTheWait() async throws {

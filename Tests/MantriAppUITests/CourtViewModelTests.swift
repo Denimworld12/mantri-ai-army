@@ -126,6 +126,27 @@ private actor RecordingClient: CourtClient {
         #expect(await client.commands(count: 2) == [.checkBackendsAgain, .issueOrder(text: "A long order")])
     }
 
+    @Test func aRefusedOrderGoesBackInTheBoxWithTheReasonShown() async {
+        let model = CourtViewModel(client: RecordingClient())
+        var snapshot = Self.snapshot([])
+        snapshot.workspacePath = "/gone"
+        model.apply(.snapshot(snapshot))
+        model.draftOrder = "A long order"
+        model.issueOrder()
+        #expect(model.draftOrder.isEmpty)
+
+        model.apply(.workspaceChanged(path: nil))
+        model.apply(.orderRefused(text: "A long order", reason: "The working folder is no longer at /gone."))
+        #expect(model.draftOrder == "A long order")
+        #expect(model.state.notices == ["The working folder is no longer at /gone."])
+        // Nothing typed since is lost either.
+        model.draftOrder = "More"
+        model.apply(.orderRefused(text: "First", reason: "No."))
+        #expect(model.draftOrder == "First\nMore")
+        // The window offers the choice of a folder.
+        #expect(model.state.orderBlocker == "Choose a working folder first.")
+    }
+
     @Test func stoppingDeletingAndRemovingAreSentToTheCourt() async {
         let client = RecordingClient()
         let model = CourtViewModel(client: client)

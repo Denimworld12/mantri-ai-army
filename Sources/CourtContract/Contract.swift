@@ -6,7 +6,7 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
-    public static let version = 5
+    public static let version = 6
 }
 
 // MARK: - The court
@@ -598,6 +598,9 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case notice(String)
     /// The working folder the King chose was refused, and why.
     case folderRefused(String)
+    /// An order was refused before it was put on record, and why. `text` is
+    /// the order as it was given, so a client can let the King give it again.
+    case orderRefused(text: String, reason: String)
 }
 
 /// The one seam between a client and the core: commands in, events out.
