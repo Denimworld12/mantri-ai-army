@@ -342,6 +342,39 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
         (view as? NSScrollView) ?? view.subviews.lazy.compactMap { scrollView(in: $0) }.first
     }
 
+    /// The Tools and Accounts sheet, opened lines and scroll positions all
+    /// hang off the court's views, so those must be the same ones afterwards.
+    @Test func aLaterCheckKeepsTheCourtsViews() async throws {
+        func orderBox(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap { orderBox(in: $0) }.first
+        }
+        let model = CourtViewModel(client: NoCourt())
+        model.apply(
+            .snapshot(
+                CourtSnapshot(
+                    court: [], personas: [], readiness: .ready(version: "1", path: "/c"), workspacePath: "/work", orders: [],
+                    runningOrderIDs: [], stalls: [])))
+        let hosting = layOut(CourtWindow(model: model), size: CGSize(width: 1000, height: 700))
+        func settle() async throws {
+            try await Task.sleep(for: .milliseconds(100))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        try await settle()
+        let before = try #require(orderBox(in: hosting))
+
+        model.apply(.readinessChanged(.checking))
+        try await settle()
+        #expect(orderBox(in: hosting) === before)
+        model.apply(.readinessChanged(.ready(version: "1", path: "/c")))
+        try await settle()
+        #expect(orderBox(in: hosting) === before)
+
+        model.apply(.readinessChanged(.notInstalled))
+        try await settle()
+        #expect(orderBox(in: hosting) == nil)
+    }
+
     @Test func aToolsVersionIsShownWithoutTheNameBesideIt() {
         #expect(BackendReadiness.ready(version: "2.1.348 (Claude Code)", path: "/c").shortDescription == "ready (2.1.348)")
         #expect(BackendReadiness.ready(version: "codex-cli 0.46.0", path: "/c").shortDescription == "ready (codex-cli 0.46.0)")

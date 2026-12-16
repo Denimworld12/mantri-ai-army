@@ -168,6 +168,28 @@ import Testing
         #expect(state.orderBlocker == "Choose a working folder first.")
         state.apply(.readinessChanged(.notInstalled))
         #expect(state.orderBlocker == "Claude Code is not ready.")
+        state.apply(.readinessChanged(.checking))
+        #expect(state.orderBlocker == "Checking Claude Code…")
+    }
+
+    @Test func aLaterCheckLeavesTheCourtOnShowUntilItFindsTheToolUnusable() {
+        // First launch: nothing is known until the first check is over.
+        var state = CourtState()
+        #expect(!state.showsCourt)
+        state.apply(.readinessChanged(.checking))
+        #expect(!state.showsCourt)
+        let ready = BackendReadiness.ready(version: "1", path: "/c")
+        state.apply(.readinessChanged(ready))
+        #expect(state.showsCourt)
+
+        state.apply(.readinessChanged(.checking))
+        #expect(state.showsCourt)
+        #expect(state.lastKnownReadiness == ready)
+        state.apply(.readinessChanged(.notSignedIn(version: "1", path: "/c")))
+        #expect(!state.showsCourt)
+        // Looking again from the setup screen stays there.
+        state.apply(.readinessChanged(.checking))
+        #expect(!state.showsCourt)
     }
 
     @Test func personaChangesAndNoticesAreKept() {

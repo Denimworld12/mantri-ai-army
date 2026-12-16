@@ -23,7 +23,7 @@ struct CourtPanel: View {
                 }
             }
             Divider()
-            ClaudeFooter(readiness: state.readiness)
+            ClaudeFooter(readiness: state.lastKnownReadiness)
         }
         .background(.background.secondary)
         .accessibilityIdentifier("courtPanel")

@@ -18,7 +18,7 @@ public struct CourtWindow: View {
             if !model.state.isLoaded {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if model.state.readiness.isReady {
+            } else if model.state.showsCourt {
                 court
             } else {
                 SetupView(model: model)

@@ -46,7 +46,7 @@ One window. You type an order to MANTRI. MANTRI answers, or gives the work to th
 - **A durable inbox.** A finished task's result waits in the records until MANTRI has heard it. If you quit while a task is at work, nothing is left running; on the next launch the task is taken up again in the same conversation, and its result still reaches MANTRI and you.
 - **A git worktree per task.** SENAPATI works in a worktree the app makes, on a branch named `mantri/task-<id>`. When the task is handed back, the app commits the work and merges it into your working folder. If your folder is not a git repository yet, the app makes it one, with a first commit of what was there, [secrets and generated folders left out](#the-first-commit-in-a-plain-folder).
 
-Every order, task, line of activity and report is saved to SQLite as it happens and is there after a relaunch. The conversation with MANTRI continues across relaunches, one conversation per working folder.
+Every order, task, line of activity and report is saved to SQLite as it happens and is there after a relaunch. A command a persona ran is kept in full, up to 20,000 characters; a longer one is cut there and says so. The window closes a long command to two lines, with **Show all** to open it. The conversation with MANTRI continues across relaunches, one conversation per working folder.
 
 ### The first commit in a plain folder
 
@@ -61,6 +61,7 @@ A worktree needs a commit to start from. So the first time SENAPATI is given wor
 ### Known limits in M2
 
 - A task starts from your folder's last commit. Changes you have not committed are not seen by SENAPATI, and MANTRI is told to say so.
+- SENAPATI cannot build or test many ordinary projects, so changes to them can be brought into your folder untested. Its copy has none of the files git ignores, such as `node_modules`, virtual environments and `.env`. Its commands have no network, so `npm install` and `pip install` fail. `swift build` and `swift test` fail too, because SwiftPM starts a sandbox of its own, which macOS refuses inside another. SENAPATI is told this, and told to say in its result what was not built or tested, and why. Build and test such a project yourself in your own folder.
 - If a task's work clashes with what is in your folder by the time it is handed back, it is not merged. It stays on its branch and in its worktree, and the report says where.
 - Only what git would commit is brought in. Files your ignore rules leave out (build output, say), or [the app's own](#the-first-commit-in-a-plain-folder), stay in the task's worktree and go when it is removed; the report names them.
 - If your working folder sits inside a larger repository that ignores it, the folder becomes a repository of its own.
@@ -75,7 +76,7 @@ Tools other than Claude Code and Codex (GitHub Copilot is planned next), an API-
 ## Requirements
 
 - macOS 15 or later, Xcode 16 or later (Swift 6).
-- [Claude Code](https://code.claude.com/docs) installed and signed in. The app drives your own `claude` program and never sees or stores your sign-in. On first run it checks for this and tells you what to do if it is missing.
+- [Claude Code](https://code.claude.com/docs) installed and signed in. The app drives your own `claude` program and never sees or stores your sign-in. On first run it checks for this and tells you what to do if it is missing. A later **Check Again** leaves the court on show, and takes no order until it is done; the setup screen comes back only if the tool MANTRI runs on can no longer be used.
 - Optional: [Codex](https://developers.openai.com/codex) 0.166 or later, installed and signed in, to run some or all personas on Codex instead. See [Choosing a tool per persona](#choosing-a-tool-per-persona).
 - Optional: [Context Mode](https://github.com/mksglu/context-mode) 2.2 or later, with Node 24.15 or later. If it is installed, ACHARYA's and SENAPATI's sessions use it to spend less of their context on long tool output. See [Context Mode](#context-mode).
 

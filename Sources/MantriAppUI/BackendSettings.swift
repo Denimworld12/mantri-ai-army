@@ -19,6 +19,8 @@ struct BackendSettingsView: View {
                 Spacer()
                 if state.readiness == .checking {
                     ProgressView().controlSize(.small)
+                    Text("Checking…")
+                        .foregroundStyle(.secondary)
                 }
                 Button("Check Again") { model.checkBackendsAgain() }
                     .disabled(state.readiness == .checking)

@@ -147,6 +147,20 @@ private actor RecordingClient: CourtClient {
         #expect(model.state.orderBlocker == "Choose a working folder first.")
     }
 
+    @Test func noOrderIsGivenWhileALaterCheckRuns() async {
+        let client = RecordingClient()
+        let model = CourtViewModel(client: client)
+        model.apply(.snapshot(Self.snapshot([])))
+        model.draftOrder = "An order"
+        model.apply(.readinessChanged(.checking))
+        model.issueOrder()
+        #expect(model.draftOrder == "An order")
+        #expect(await client.commands().isEmpty)
+        model.apply(.readinessChanged(.ready(version: "1", path: "/c")))
+        model.issueOrder()
+        #expect(await client.commands(count: 1) == [.issueOrder(text: "An order")])
+    }
+
     @Test func stoppingDeletingAndRemovingAreSentToTheCourt() async {
         let client = RecordingClient()
         let model = CourtViewModel(client: client)

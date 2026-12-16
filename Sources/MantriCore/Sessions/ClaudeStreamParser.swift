@@ -198,7 +198,8 @@ struct ClaudeStreamParser {
         return ""
     }
 
-    /// One line saying what a tool call is doing, for the activity feed.
+    /// What a tool call is doing, for the activity feed: a command in full,
+    /// anything else in one line.
     static func describe(tool: String, input: [String: Any]) -> String {
         let keysByTool: [String: [String]] = [
             "Bash": ["command"],
@@ -218,10 +219,23 @@ struct ClaudeStreamParser {
         let keys = keysByTool[tool] ?? ["file_path", "command", "pattern", "query", "url", "description"]
         for key in keys {
             if let value = input[key] as? String, !value.isEmpty {
-                return shorten(value, to: 200)
+                return key == "command" ? wholeCommand(value) : shorten(value, to: 200)
             }
         }
         return ""
+    }
+
+    /// The most characters of one command that are kept in the records.
+    static let commandLimit = 20_000
+
+    /// `command` with all of its lines, for the records. One longer than
+    /// `commandLimit` is cut there, and says so.
+    static func wholeCommand(_ command: String) -> String {
+        let whole = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        let length = whole.count
+        guard length > commandLimit else { return whole }
+        return whole.prefix(commandLimit)
+            + "\n… (cut here: the first \(commandLimit) of the command's \(length) characters are kept)"
     }
 
     /// First line of `text`, cut to `limit` characters.
