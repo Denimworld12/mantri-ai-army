@@ -1180,7 +1180,7 @@ private let kept = KeptWorktree(
         try await page.press("#lines [data-action=openMerge]")
         #expect(try await page.text("#card-title") == "Ready to merge: Write the greeting")
         let body = try await page.text("#card-body")
-        #expect(body.contains("You askedGreet the King"))
+        #expect(body.contains("The King askedGreet the King"))
         #expect(body.contains("WhyAdded hello."))
         #expect(body.contains("What changed 2 files · +3 −1hello.txt+3 −1"))
         #expect(body.contains("hello.txt"))
