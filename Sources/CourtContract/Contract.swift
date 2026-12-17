@@ -6,7 +6,7 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
-    public static let version = 9
+    public static let version = 10
 }
 
 // MARK: - The court
@@ -96,10 +96,13 @@ public struct Order: Codable, Sendable, Hashable, Identifiable {
     public var endedAt: Date?
     /// Why the order failed or was stopped, when it was.
     public var failure: String?
+    /// The order this one follows up: the King answered that order's card
+    /// after it ended. `nil` for an order given in the order box.
+    public var followUpOf: String?
 
     public init(
         id: String, text: String, workspacePath: String, status: OrderStatus,
-        createdAt: Date, endedAt: Date? = nil, failure: String? = nil
+        createdAt: Date, endedAt: Date? = nil, failure: String? = nil, followUpOf: String? = nil
     ) {
         self.id = id
         self.text = text
@@ -108,6 +111,7 @@ public struct Order: Codable, Sendable, Hashable, Identifiable {
         self.createdAt = createdAt
         self.endedAt = endedAt
         self.failure = failure
+        self.followUpOf = followUpOf
     }
 }
 
@@ -186,6 +190,9 @@ public enum ActivityKind: String, Codable, Sendable {
     case finished
     /// MANTRI sent the persona a new instruction while it worked.
     case steered
+    /// The King told the persona something from its task's card while it
+    /// worked, straight into its session. See `CourtCommand.tellTask`.
+    case told
     /// A tool use was refused or failed.
     case refused
     /// A note from the app itself (stall flagged, order stopped, ...).
@@ -696,6 +703,16 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Stop one running task and leave the rest of its order at work.
     /// MANTRI is told the task did not finish.
     case stopTask(delegationID: String)
+    /// Say something to one running task, from its card: it goes straight
+    /// into the task's session, without waiting for MANTRI, who hears of it
+    /// with the task's result. Other tasks are not told. Refused with
+    /// `replyRefused` when the task cannot be told now.
+    case tellTask(delegationID: String, text: String)
+    /// Answer the card of an order that has ended: MANTRI is given `text` as
+    /// a new order that follows that one up, in the same conversation. The
+    /// new order names the old one in `Order.followUpOf`. Refused with
+    /// `replyRefused` when it cannot be given now.
+    case followUp(orderID: String, text: String)
     /// Send the whole record of one order, its activity included, as `orderLoaded`.
     case loadOrder(orderID: String)
     /// Remove an order that has ended from the records, along with the
@@ -739,6 +756,10 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     /// An order was refused before it was put on record, and why. `text` is
     /// the order as it was given, so a client can let the King give it again.
     case orderRefused(text: String, reason: String)
+    /// What the King wrote on a card was refused, and why: `tellTask` when
+    /// `delegationID` is set, `followUp` when it is not. `text` is what was
+    /// written, so the card can hold it again.
+    case replyRefused(orderID: String, delegationID: String?, text: String, reason: String)
 }
 
 /// The one seam between a client and the core: commands in, events out.

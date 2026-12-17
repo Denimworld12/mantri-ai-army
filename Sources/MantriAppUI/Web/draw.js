@@ -307,6 +307,7 @@ function drawTalk() {
     rows.push(`<div class="asked">${button("toggleOrders", "", `${orders.length - SHOWN_ORDERS} more under way`, { look: "text-button" })}</div>`);
   }
   for (const record of orders.slice(0, SHOWN_ORDERS).reverse()) rows.push(askedRow(record));
+  rows.push(echoRow());
   rows.push(mantriRow(orders));
   put("#lines", rows.join(""));
   drawOrderBox();
@@ -466,7 +467,8 @@ function activityLine(line) {
   const isLong = line.text.length > limit * LINE_WIDTH || line.text.split("\n").length > limit;
   const isOpen = !!ui.opened[line.id];
   const words = line.kind === "tool" ? escapeCommand(line.text) : inline(line.text);
-  const who = nameOf(line.persona);
+  // What the King told a task from its card is the King's, said to that member.
+  const who = line.kind === "told" ? `You to ${nameOf(line.persona)}` : nameOf(line.persona);
   const toggle = isLong ? button("toggleLine", line.id, isOpen ? "Show less" : "Show all", { look: "text-button", name: lineToggleName(isOpen, who, line.text) }) : "";
   return `<div class="line is-${line.kind}"><div class="from"><span>${escape(who)}</span>${line.kind === "refused" ? '<span class="red">refused or failed</span>' : ""}<time>${clockWithSeconds(toDate(line.at))}</time></div><p class="${isLong && !isOpen ? `cut-${limit}` : ""}">${words}</p>${toggle}</div>`;
 }
@@ -523,19 +525,26 @@ function drawCard() {
     room.drawnHTML = null;
     put(
       room,
-      `<article class="card rises" role="dialog" aria-labelledby="card-title" tabindex="-1" data-key="card"><header id="card-head"></header>
-      <div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>
+      `<article class="card has-thread rises" role="dialog" aria-labelledby="card-title" tabindex="-1" data-key="card"><header id="card-head"></header>
+      <div class="card-main"><div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>${THREAD_PARTS}</div>
       <footer id="card-foot"></footer></article>`,
     );
     room.orderID = record.order.id;
   }
   if (ui.task) ui.opened[ui.task] = true;
+  // A task's own work stands in for the report while it is open.
+  const task = ui.cardTask && record.delegations.find((t) => t.id === ui.cardTask);
+  if (!task) ui.cardTask = null;
+  const scroll = $("#card-scroll");
+  if (scroll.view !== (task?.id || "")) scroll.scrollTop = 0;
+  scroll.view = task?.id || "";
   put("#card-head", cardHead(record));
-  put("#card-body", cardBody(record));
-  put("#card-tools", cardTools(record));
-  const tasks = record.delegations.map((task) => taskRow(record, task)).join("");
+  put("#card-body", task ? sessionView(record, task) : cardBody(record));
+  put("#card-tools", task ? "" : cardTools(record));
+  const tasks = task ? "" : record.delegations.map((task) => taskRow(record, task)).join("");
   put("#card-tasks", tasks && `<fieldset class="tasks"><legend>The court's work</legend>${tasks}</fieldset>`);
   put("#card-foot", cardFoot(record));
+  drawThread(record);
   if (isNew) $(".card").focus({ preventScroll: true });
   if (ui.task) {
     const scroll = $("#card-scroll");
@@ -619,7 +628,11 @@ function taskRow(record, task) {
     : "";
   const flag = stall ? `<div class="fact bad">${ICONS.warning}<span>${escape(stallWords([stall]))}</span></div>` : "";
   const copy = task.result ? button("copyResult", task.id, "Copy result", { look: "button small", name: `Copy result: ${who}, ${task.summary}` }) : "";
-  const actions = copy + (isRunning ? stopTaskButton(task) : "");
+  const open = button("openTask", `${record.order.id}|${task.id}`, isRunning ? "Open its work and talk to it" : "Open its work", {
+    look: "button small",
+    name: `Open its work: ${who}, ${task.summary}`,
+  });
+  const actions = open + copy + (isRunning ? stopTaskButton(task) : "");
   return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
     ${flag}${result}${outcome}
     <div><p class="label">The brief</p><p class="note brief">${escape(task.brief)}</p></div>

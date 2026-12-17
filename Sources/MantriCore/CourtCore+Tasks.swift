@@ -621,6 +621,7 @@ extension CourtCore {
         if let outcome = delegation.outcome {
             parts.append("What became of the files: \(outcome)")
         }
+        if let told = toldWords(for: delegation) { parts.append(told) }
         // The copy is gone once its work is in the King's folder, and the member's words may still name it.
         if delegation.branch != nil, let folder = delegation.folder, !FileManager.default.fileExists(atPath: folder) {
             parts.append(

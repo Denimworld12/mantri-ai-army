@@ -19,7 +19,7 @@ final class CourtStore {
     let url: URL
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
-    private static let schemaVersion: Int64 = 7
+    private static let schemaVersion: Int64 = 8
 
     init(url: URL) throws {
         try AppRecords.guardAgainstOpening(url)
@@ -40,6 +40,7 @@ final class CourtStore {
         if current < 5 { try addStartPoints() }
         if current < 6 { try addHandBacks() }
         if current < 7 { try addToolUses() }
+        if current < 8 { try addFollowUps() }
     }
 
     private func createFirstSchema() throws {
@@ -259,6 +260,19 @@ final class CourtStore {
         }
     }
 
+    /// Version 8: the order an order follows up, when the King gave it on
+    /// an ended order's card. Orders from before follow up none.
+    private func addFollowUps() throws {
+        try database.transaction {
+            // Records set back to an earlier version may have the column already.
+            let columns = try database.query("PRAGMA table_info(orders)").compactMap { $0[1].string }
+            if !columns.contains("follow_up_of") {
+                try database.execute("ALTER TABLE orders ADD COLUMN follow_up_of TEXT")
+            }
+            try database.execute("PRAGMA user_version = 8")
+        }
+    }
+
     // MARK: Settings
 
     var workspacePath: String? {
@@ -371,14 +385,15 @@ final class CourtStore {
     func save(_ order: Order) throws {
         try database.execute(
             """
-            INSERT INTO orders (id, text, workspace_path, status, created_at, ended_at, failure)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO orders (id, text, workspace_path, status, created_at, ended_at, failure, follow_up_of)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 status = excluded.status, ended_at = excluded.ended_at, failure = excluded.failure
             """,
             [
                 .text(order.id), .text(order.text), .text(order.workspacePath), .text(order.status.rawValue),
                 .real(order.createdAt.timeIntervalSinceReferenceDate), Self.value(order.endedAt), Self.value(order.failure),
+                Self.value(order.followUpOf),
             ])
     }
 
@@ -677,6 +692,14 @@ final class CourtStore {
         return records
     }
 
+    /// What the King told one task from its card, oldest first.
+    func toldLines(delegationID: String) throws -> [String] {
+        try database.query(
+            "SELECT text FROM activity WHERE delegation_id = ? AND kind = ? ORDER BY at, rowid",
+            [.text(delegationID), .text(ActivityKind.told.rawValue)]
+        ).compactMap { $0[0].string }
+    }
+
     /// A task that has ended and was given a folder of its own.
     struct EndedTaskFolder: Equatable {
         var delegation: Delegation
@@ -900,7 +923,8 @@ final class CourtStore {
 
     private func loadOrders(where condition: String, _ arguments: [SQLiteValue] = []) throws -> [Order] {
         try database.query(
-            "SELECT id, text, workspace_path, status, created_at, ended_at, failure FROM orders \(condition) ORDER BY created_at, rowid",
+            "SELECT id, text, workspace_path, status, created_at, ended_at, failure, follow_up_of FROM orders \(condition) "
+                + "ORDER BY created_at, rowid",
             arguments
         ).compactMap { row in
             guard
@@ -910,7 +934,8 @@ final class CourtStore {
             return Order(
                 id: id, text: text, workspacePath: workspace, status: status,
                 createdAt: Date(timeIntervalSinceReferenceDate: createdAt),
-                endedAt: row[5].double.map(Date.init(timeIntervalSinceReferenceDate:)), failure: row[6].string)
+                endedAt: row[5].double.map(Date.init(timeIntervalSinceReferenceDate:)), failure: row[6].string,
+                followUpOf: row[7].string)
         }
     }
 

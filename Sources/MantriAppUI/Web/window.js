@@ -25,6 +25,11 @@ const ui = {
   unread: [], // orders that ended while the King was busy with something else
   lastEnded: null,
   opened: {}, // tasks, lines and forms whose details are open, by id
+  cardTask: null, // the task whose own work the card shows, in place of the report
+  cardTaskIsInner: false, // it was opened from inside the card, so Escape goes back to the order, not out
+  replies: {}, // what is written in a card's reply box and not yet sent, by where it goes (see replyTarget)
+  replyError: null, // {key, reason}: why the court refused the last reply
+  echoes: [], // the King's last words on cards, newest last (see echoRow)
 };
 
 /* ---------- To and from the app ---------- */
@@ -145,12 +150,14 @@ function orderForgotten(orderID) {
   if (ui.card === orderID) ui.card = null;
   if (ui.lastEnded === orderID) ui.lastEnded = null;
   ui.unread = ui.unread.filter((id) => id !== orderID);
+  ui.echoes = ui.echoes.filter((e) => e.orderID !== orderID);
 }
 
 /** Opens the card of an order that has ended, or says so quietly if the King is in the middle of something. */
 function bringCard(orderID) {
   const bring = () => {
-    if (!recordOf(orderID) || ui.card === orderID) return;
+    // An order whose card is open, or that follows it up, is seen in that card.
+    if (!recordOf(orderID) || ui.card === orderID || isInThreadOf(ui.card, orderID)) return;
     const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member;
     if (isBusy) ui.unread = [...ui.unread.filter((id) => id !== orderID), orderID];
     else Object.assign(ui, { card: orderID, cardOpener: null });
@@ -299,10 +306,11 @@ const ACTIONS = {
     const member = ui.member && { key: `showDetails:${ui.member.id}`, part: "bodies" };
     ACTIONS.openCard(orderID);
     ui.cardOpener = member;
-    ui.task = taskID || null;
+    Object.assign(ui, { cardTask: taskID || null, cardTaskIsInner: false });
   },
   openCard(orderID) {
     if (ui.card !== orderID) ui.cardOpener = placeOf(pressed);
+    if (ui.card !== orderID) Object.assign(ui, { cardTask: null, replyError: null });
     Object.assign(ui, { card: orderID, task: null, page: null, member: null });
     ui.unread = ui.unread.filter((id) => id !== orderID);
   },
@@ -310,6 +318,8 @@ const ACTIONS = {
     // An ended order's tasks leave the court once its card has been read.
     if (ui.card === ui.lastEnded) ui.lastEnded = null;
     ui.card = null;
+    ui.cardTask = null;
+    ui.replyError = null;
     ui.isCardFull = false;
   },
   resizeCard() {
@@ -377,6 +387,8 @@ const ACTIONS = {
     send({ removeAccount: { accountID } });
   },
 };
+
+Object.assign(ACTIONS, THREAD_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -518,7 +530,8 @@ function escapeKey() {
     if ($("#details").contains(document.activeElement)) withKey(`showDetails:${id}`)?.focus();
     // The focus may have brought them out again; Escape puts them away.
     ui.member = null;
-  } else if (ui.card) ACTIONS.closeCard();
+  } else if (ui.cardTask && ui.cardTaskIsInner) ui.cardTask = null;
+  else if (ui.card) ACTIONS.closeCard();
   else return false;
   return true;
 }
