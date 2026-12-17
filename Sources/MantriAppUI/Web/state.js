@@ -165,10 +165,18 @@ function setBackends(backends, choice) {
 
 const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [], questions: [] });
 
-/** Lets go of one order's activity and takes on another's. */
+/** Whether an order's activity is held: the loaded order's, or a follow-up's that began on the open card. */
+const holdsActivity = (record) => court.loadedOrderID === record.order.id || !!record.isHeldInThread;
+
+/** Lets go of one order's activity, and of its follow-ups', and takes on another's. */
 function holdActivity(record) {
   const left = recordOf(court.loadedOrderID);
   if (left && left.order.id !== record.order.id) left.activity = [];
+  for (const r of court.records) {
+    if (!r.isHeldInThread || isInThreadOf(record.order.id, r.order.id)) continue;
+    r.activity = [];
+    delete r.isHeldInThread;
+  }
   court.loadedOrderID = record.order.id;
 }
 
@@ -213,8 +221,12 @@ const TAKE = {
     if (!record) {
       const added = newRecord(order);
       court.records.push(added);
-      // A follow-up written on the open card is seen in its thread, and the card stays.
-      if (order.followUpOf && ui.card && isInThreadOf(ui.card, order.id)) return;
+      // A follow-up written on the open card is seen in its thread, and the card stays. It is new,
+      // so it has no activity yet: what it gets from now on is all of it, and the thread shows it.
+      if (order.followUpOf && ui.card && isInThreadOf(ui.card, order.id)) {
+        added.isHeldInThread = true;
+        return;
+      }
       // A new order has no activity yet, so it is all here.
       holdActivity(added);
       attachmentsGiven(order.text);
@@ -239,7 +251,8 @@ const TAKE = {
   },
   activity({ _0: line }) {
     // An order whose activity is not held gets it all when it is loaded.
-    if (line.orderID === court.loadedOrderID) recordOf(line.orderID)?.activity.push(line);
+    const record = recordOf(line.orderID);
+    if (record && holdsActivity(record)) record.activity.push(line);
   },
   reportArrived({ _0: report }) {
     const record = recordOf(report.orderID);

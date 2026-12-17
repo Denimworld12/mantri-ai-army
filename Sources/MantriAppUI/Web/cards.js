@@ -437,9 +437,9 @@ function questionRows(record, taskID = null) {
       }`,
     });
     if (q.status === "answered" && q.answer) {
-      rows.push({ id: `answered:${q.id}`, kind: "you", who: "you", at: toDate(q.answer.answeredAt), to: nameOf(q.persona), text: answerLine(q) });
+      rows.push({ id: `answered:${q.id}`, kind: "you", who: "King", at: toDate(q.answer.answeredAt), to: nameOf(q.persona), text: answerLine(q) });
     } else if (q.status === "withdrawn") {
-      rows.push({ id: `withdrawn:${q.id}`, kind: "app", who: "app", at: toDate(q.endedAt), text: `Not answered: ${q.withdrawnBecause || "withdrawn."}` });
+      rows.push({ id: `withdrawn:${q.id}`, kind: "app", who: "court", at: toDate(q.endedAt), text: `Not answered: ${q.withdrawnBecause || "withdrawn."}` });
     }
   }
   return rows;

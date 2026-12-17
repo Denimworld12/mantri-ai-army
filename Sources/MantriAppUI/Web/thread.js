@@ -51,7 +51,7 @@ const isTellable = (record, task) => task.status === "running" && record.order.s
     {kind: "none", words} when nothing can be told from here now. */
 function replyTarget(record) {
   const task = ui.cardTask && record.delegations.find((t) => t.id === ui.cardTask);
-  const tellTask = (t) => ({ kind: "task", task: t, key: `task:${t.id}`, hint: `Tell ${nameOf(t.persona)} what to do next` });
+  const tellTask = (t) => ({ kind: "task", task: t, key: `task:${t.id}`, hint: `Your command to ${nameOf(t.persona)}` });
   // A question waiting on the King is answered here, in the King's own words.
   const asking = (!task || questionOf(task.id)) && activeQuestion(record);
   if (asking) {
@@ -63,7 +63,7 @@ function replyTarget(record) {
   // The thread goes on from its newest order.
   const latest = [record, ...followUpsOf(record.order.id)].at(-1);
   if (latest.order.status !== "running") {
-    return { kind: "followUp", orderID: latest.order.id, key: `order:${latest.order.id}`, hint: "anything to add?" };
+    return { kind: "followUp", orderID: latest.order.id, key: `order:${latest.order.id}`, hint: "Add to this order" };
   }
   const atWork = latest.delegations.filter((t) => isTellable(latest, t));
   if (atWork.length === 1) return tellTask(atWork[0]);
@@ -150,7 +150,7 @@ function inOrder(rows) {
 
 /** What a task is doing now: its latest step, when its work is held, or its member's own line. */
 function currentStep(record, task) {
-  const line = court.loadedOrderID === record.order.id && record.activity.findLast((a) => a.delegationID === task.id && (a.kind === "tool" || a.kind === "said"));
+  const line = holdsActivity(record) && record.activity.findLast((a) => a.delegationID === task.id && (a.kind === "tool" || a.kind === "said"));
   return line ? line.text.split("\n")[0] : personaState(task.persona).detail || task.summary;
 }
 
@@ -167,7 +167,7 @@ const workingRow = (record, task) =>
     : {
   id: `working:${task.id}`,
   kind: "working",
-  who: "working",
+  who: "at work",
   at: Infinity,
   since: toDate(task.startedAt),
   html: `<p><b>${escape(nameOf(task.persona))}</b> · <span class="mono">${escapeCommand(currentStep(record, task))}</span></p>`,
@@ -181,8 +181,8 @@ function taskEndRows(task) {
   const rows =
     task.status === "completed"
       ? [{ id: `result:${task.id}`, kind: "member", who, at, text: task.result || "Handed the work back.", isMarkdown: true }]
-      : [{ id: `ended:${task.id}`, kind: "app", who: "app", at, isBad: task.status === "failed", text: `${who} ${task.status === "failed" ? "did not finish" : "was stopped"}${task.result ? `: ${task.result}` : "."}` }];
-  if (task.outcome) rows.push({ id: `outcome:${task.id}`, kind: "app", who: "app", at, text: task.outcome });
+      : [{ id: `ended:${task.id}`, kind: "app", who: "court", at, isBad: task.status === "failed", text: `${who} ${task.status === "failed" ? "did not finish" : "was stopped"}${task.result ? `: ${task.result}` : "."}` }];
+  if (task.outcome) rows.push({ id: `outcome:${task.id}`, kind: "app", who: "court", at, text: task.outcome });
   return rows;
 }
 
@@ -195,30 +195,30 @@ function orderThread(record) {
     rows.push({
       id: `earlier:${earlier.order.id}`,
       kind: "app",
-      who: "app",
+      who: "court",
       at: toDate(record.order.createdAt),
       html: `<p>Follows up ${button("openCard", earlier.order.id, escape(earlier.order.text), { look: "link-button", name: `Follows up: ${earlier.order.text}. Open it` })}</p>`,
     });
   }
   for (const r of [record, ...followUpsOf(record.order.id)]) {
     const { order } = r;
-    rows.push({ id: `order:${order.id}`, kind: "you", who: "you", at: toDate(order.createdAt), text: order.text });
+    rows.push({ id: `order:${order.id}`, kind: "you", who: "King", at: toDate(order.createdAt), text: order.text });
     for (const task of r.delegations) {
       rows.push({
         id: `given:${task.id}`,
         kind: "app",
-        who: "app",
+        who: "court",
         at: toDate(task.startedAt),
         html: `<p>MANTRI gave ${escape(nameOf(task.persona))} a task: ${escape(task.summary)}</p>${button("openTask", `${order.id}|${task.id}`, "Open its work", { look: "text-button", name: `Open its work: ${nameOf(task.persona)}, ${task.summary}` })}`,
       });
       rows.push(...taskEndRows(task));
     }
     rows.push(...questionRows(r));
-    if (court.loadedOrderID === order.id) {
+    if (holdsActivity(r)) {
       for (const line of r.activity) {
         const task = line.delegationID && r.delegations.find((t) => t.id === line.delegationID);
         const at = toDate(line.at);
-        if (line.kind === "told") rows.push({ id: line.id, kind: "you", who: "you", at, to: task && nameOf(task.persona), text: line.text });
+        if (line.kind === "told") rows.push({ id: line.id, kind: "you", who: "King", at, to: task && nameOf(task.persona), text: line.text });
         else if (line.kind === "steered") rows.push({ id: line.id, kind: "member", who: "MANTRI", at, to: nameOf(line.persona), text: line.text });
         else if (line.kind === "said" && line.persona === "mantri" && line.text.trim() !== (r.report?.text.trim() ?? "")) {
           rows.push({ id: line.id, kind: "member", who: "MANTRI", at, text: line.text });
@@ -229,12 +229,12 @@ function orderThread(record) {
     if (r.report) {
       rows.push(
         r === record
-          ? { id: `report:${order.id}`, kind: "app", who: "app", at: toDate(r.report.createdAt), text: "MANTRI reported. The report is on this card." }
+          ? { id: `report:${order.id}`, kind: "app", who: "court", at: toDate(r.report.createdAt), text: "MANTRI reported. The report is on this card." }
           : { id: `report:${order.id}`, kind: "member", who: "MANTRI", at: toDate(r.report.createdAt), text: r.report.text, isMarkdown: true },
       );
     } else if (order.status !== "running") {
       const why = order.failure || (order.status === "stopped" ? "Stopped by you." : "It ended without a report.");
-      rows.push({ id: `end:${order.id}`, kind: "app", who: "app", at: ended, isBad: order.status === "failed", text: why });
+      rows.push({ id: `end:${order.id}`, kind: "app", who: "court", at: ended, isBad: order.status === "failed", text: why });
     }
     if (order.status !== "running") continue;
     const atWork = r.delegations.filter((t) => t.status === "running");
@@ -243,8 +243,8 @@ function orderThread(record) {
       const { detail, since } = personaState("mantri");
       rows.push(
         isWaiting(r)
-          ? { id: `waiting:${order.id}`, kind: "app", who: "app", at: Infinity, since: null, text: "Waiting for MANTRI, who hears one order at a time." }
-          : { id: `working:${order.id}`, kind: "working", who: "working", at: Infinity, since: toDate(since), html: `<p><b>MANTRI</b> · ${escape(detail || "Considering the order")}</p>` },
+          ? { id: `waiting:${order.id}`, kind: "app", who: "court", at: Infinity, since: null, text: "Waiting for MANTRI, who hears one order at a time." }
+          : { id: `working:${order.id}`, kind: "working", who: "at work", at: Infinity, since: toDate(since), html: `<p><b>MANTRI</b> · ${escape(detail || "Considering the order")}</p>` },
       );
     }
   }
@@ -259,7 +259,7 @@ function taskThread(record, task) {
     for (const line of record.activity) {
       if (line.delegationID !== task.id) continue;
       const at = toDate(line.at);
-      if (line.kind === "told") rows.push({ id: line.id, kind: "you", who: "you", at, text: line.text });
+      if (line.kind === "told") rows.push({ id: line.id, kind: "you", who: "King", at, text: line.text });
       else if (line.kind === "steered") rows.push({ id: line.id, kind: "member", who: "MANTRI", at, text: line.text });
       else if (line.kind === "said") rows.push({ id: line.id, kind: "member", who, at, text: line.text });
     }
@@ -293,9 +293,9 @@ function sessionView(record, task) {
     } else if (line.kind === "said") {
       steps.push(`<li class="work-step is-said"><p>${inline(line.text)}</p></li>`);
     } else if (line.kind === "told" || line.kind === "steered" || line.kind === "answered") {
-      steps.push(`<li class="work-step is-told"><span class="mono mute">${line.kind === "steered" ? "MANTRI" : "you"} ›</span> <span>${inline(line.text)}</span></li>`);
+      steps.push(`<li class="work-step is-told"><span class="mono mute">${line.kind === "steered" ? "MANTRI" : "King"} ›</span> <span>${inline(line.text)}</span></li>`);
     } else if (line.kind === "asked") {
-      steps.push(`<li class="work-step is-asked"><span class="mono cyan">asked you ›</span> <span>${inline(line.text)}</span></li>`);
+      steps.push(`<li class="work-step is-asked"><span class="mono cyan">asked the King ›</span> <span>${inline(line.text)}</span></li>`);
     } else {
       steps.push(`<li class="work-step is-note"><span>${inline(line.text)}</span></li>`);
     }
@@ -321,7 +321,7 @@ function sessionView(record, task) {
 function drawThread(record) {
   const task = ui.cardTask && record.delegations.find((t) => t.id === ui.cardTask);
   const rows = task ? taskThread(record, task) : orderThread(record);
-  const title = task ? `Thread · ${escape(nameOf(task.persona))}` : "Thread";
+  const title = task ? `Proceedings · ${escape(nameOf(task.persona))}` : "Proceedings";
   put("#thread-head", `<span class="caps" id="thread-title">${title}</span>`);
   const log = $("#thread-rows");
   const isAtBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
@@ -334,9 +334,31 @@ function drawThread(record) {
   drawReply(record);
 }
 
+/** The keys of words written for a task of this card's thread that can no longer be told,
+    such as a reply refused because its task had just handed its work back. */
+function strandedReplies(record, target) {
+  const keys = [];
+  for (const r of [record, ...followUpsOf(record.order.id)]) {
+    for (const t of r.delegations) {
+      const key = `task:${t.id}`;
+      if (key !== target.key && ui.replies[key]?.trim() && !isTellable(r, t)) keys.push(key);
+    }
+  }
+  return keys;
+}
+
 /** The box is made once with the card, so what is typed in it and the focus stay; only what it says changes. */
 function drawReply(record) {
   const target = replyTarget(record);
+  // The King's words are never lost when the task they were written for ends: the box takes
+  // them over once it can send them somewhere, and until then the note keeps them in view.
+  const stranded = strandedReplies(record, target);
+  if (stranded.length && target.kind !== "none") {
+    const words = [...stranded.map((key) => ui.replies[key]), ui.replies[target.key]].filter((w) => w?.trim());
+    ui.replies[target.key] = words.join("\n");
+    for (const key of stranded) delete ui.replies[key];
+    if (stranded.includes(ui.replyError?.key)) ui.replyError.key = target.key;
+  }
   const box = $("#card-reply");
   const text = $("#reply-text");
   const note = $("#reply-note");
@@ -345,19 +367,26 @@ function drawReply(record) {
   box.dataset.target = isNone ? "" : target.key;
   box.classList.toggle("is-none", isNone);
   note.hidden = !isNone;
-  note.textContent = isNone ? target.words : "";
+  const kept = isNone ? stranded.map((key) => ui.replies[key].trim()).join("\n") : "";
+  note.textContent = isNone ? target.words + (kept ? ` What you wrote is kept until it can be given: “${kept}”` : "") : "";
   $("#reply-field").hidden = isNone;
-  if (isNone) return;
+  if (isNone) {
+    // Only a refusal of the words kept here is still worth showing.
+    const keptError = stranded.includes(ui.replyError?.key) ? ui.replyError.reason : "";
+    if (error.textContent !== keptError) error.textContent = keptError;
+    error.hidden = !keptError;
+    return;
+  }
   const draft = ui.replies[target.key] || "";
   if (text.value !== draft) text.value = draft;
   if (text.placeholder !== target.hint) {
     text.placeholder = target.hint;
     $("#reply-label").textContent =
       target.kind === "task"
-        ? `${target.hint}. It goes straight to ${nameOf(target.task.persona)}.`
+        ? `${target.hint}. It goes straight to ${nameOf(target.task.persona)}, without waiting for MANTRI.`
         : target.kind === "answer"
           ? `${target.hint}. It goes straight to ${nameOf(target.question.persona)} as your answer.`
-          : "Anything to add? It goes to MANTRI as a follow-up.";
+          : "Add to this order. MANTRI takes it up as a follow-up.";
   }
   text.style.height = "auto";
   text.style.height = `${Math.min(140, Math.max(36, text.scrollHeight))}px`;
@@ -370,7 +399,7 @@ function drawReply(record) {
 /** The parts of the card the thread needs, put in place with the card. */
 const THREAD_PARTS = `<aside id="card-thread" aria-labelledby="thread-title"><header id="thread-head"></header>
   <div class="scroll" id="thread-rows" data-key="thread-rows" tabindex="0" role="log" aria-labelledby="thread-title"></div>
-  <div id="card-reply"><p id="reply-note" class="note"></p><div id="reply-field"><label class="spoken" id="reply-label" for="reply-text">Anything to add?</label><textarea id="reply-text" rows="1" data-key="reply-text"></textarea><button class="button small main" id="reply-send" data-key="reply-send" aria-label="Chat (Return)">Chat <kbd>⏎</kbd></button></div><p id="reply-error" class="red" role="alert" hidden></p></div></aside>`;
+  <div id="card-reply"><p id="reply-note" class="note"></p><div id="reply-field"><label class="spoken" id="reply-label" for="reply-text">Add to this order</label><textarea id="reply-text" rows="1" data-key="reply-text"></textarea><button class="button small main" id="reply-send" data-key="reply-send" aria-label="Give (Return)">Give <kbd>⏎</kbd></button></div><p id="reply-error" class="red" role="alert" hidden></p></div></aside>`;
 
 /** The chips above the order box: the King's last words on cards, each opening the card it was said on.
     A follow-up already shown as one of the `rounds` above the box (exchange.js) is not shown twice. */
