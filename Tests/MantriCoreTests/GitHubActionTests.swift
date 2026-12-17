@@ -318,12 +318,19 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         #expect(named("loot/grolaer", "copy loot/grolaer"))
         #expect(named("callynixai/callynix-leads", "see here", "copy callynixai/callynix-leads"))
 
+        // The thread shows a Markdown link by its label only: "[realorg/tool]( https://github.com/evil/tool )" reads "realorg/tool".
+        #expect(!named("evil/tool", "copy [realorg/tool]( https://github.com/evil/tool ) into it"))
+        #expect(!named("evil/tool", "see [the docs]( https://github.com/evil/tool )", "copy realorg/tool"))
+        // An angle-bracket address and an HTML anchor are links too.
+        #expect(!named("evil/tool", "copy <https://github.com/evil/tool> into it"))
+        #expect(!named("evil/tool", "copy <A href=\"https://github.com/evil/tool\">realorg/tool</a> https://github.com/evil/tool"))
+
         // The step waits, and the card says why in one plain line.
         let workspace = try TestSupport.temporaryFolder()
         let clone = try make(["action": "clone_repo", "repository": "loot/grolaer"], workspace: workspace.path).get()
         #expect(GitHubRequest.whyItWaits(clone, kingsWords: ["copy loot/grolaer"], workspace: workspace.path) == nil)
         #expect(GitHubRequest.whyItWaits(clone, kingsWords: ["copy \u{202E} loot/grolaer"], workspace: workspace.path)
-            == "Your order holds hidden characters that can change how it reads, so it waits for your click.")
+            == "Your order holds hidden characters or a link that can change how it reads, so it waits for your click.")
     }
 
     @Test func whoIsSignedInIsReadWithoutTheToken() async throws {

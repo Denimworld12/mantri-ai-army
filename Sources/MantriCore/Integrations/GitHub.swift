@@ -330,7 +330,7 @@ struct GitHubRequest: Sendable, Equatable {
                 return "It is not a copy the court can check."
             }
             guard !holdsHiddenCharacters(kingsWords) else {
-                return "Your order holds hidden characters that can change how it reads, so it waits for your click."
+                return "Your order holds hidden characters or a link that can change how it reads, so it waits for your click."
             }
             guard isNamed(repository, inKingsWords: kingsWords) else {
                 return "You did not name \(repository) in the order, so it waits for your click."
@@ -379,8 +379,20 @@ struct GitHubRequest: Sendable, Equatable {
     /// U+2066-2069, the marks U+200E, U+200F and U+061C, zero-width characters
     /// and the like. One of these can show a later word reversed or moved, so
     /// what the King sees may not be what the court reads.
+    /// A link written into the order counts too: the thread draws a Markdown
+    /// link (`[label](address)`) by its label alone, so `[realorg/tool](https://github.com/evil/tool)`
+    /// reads as `realorg/tool`. An angle-bracket address (`<https://...>`) and an
+    /// HTML anchor (`<a href=...>`) are links of the same kind.
     static func holdsHiddenCharacters(_ words: [String]) -> Bool {
-        words.contains { text in text.unicodeScalars.contains { $0.properties.generalCategory == .format } }
+        words.contains { text in
+            text.unicodeScalars.contains { $0.properties.generalCategory == .format } || holdsLink(text)
+        }
+    }
+
+    /// Whether `text` holds a Markdown link, an angle-bracket address or an HTML anchor.
+    private static func holdsLink(_ text: String) -> Bool {
+        let text = text.lowercased()
+        return text.contains("](") || text.contains("<http") || text.range(of: #"<a\s"#, options: .regularExpression) != nil
     }
 
     /// The `owner/name` (lowercased) that one word of the King's names, by the
