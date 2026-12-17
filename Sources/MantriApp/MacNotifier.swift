@@ -1,5 +1,6 @@
 import CourtContract
 import Foundation
+import MantriAppUI
 import UserNotifications
 
 /// DOOT's way out of the window on a Mac: system notifications. A click on
@@ -23,7 +24,8 @@ final class MacNotifier: NSObject, NotificationPosting, UNUserNotificationCenter
     }
 
     func post(title: String, body: String, identifier: String, orderID: String) async -> Bool {
-        guard let center else { return false }
+        // Turned off in Settings, General.
+        guard let center, !UserDefaults.standard.bool(forKey: SystemMacSettings.notificationsOffKey) else { return false }
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
             return false

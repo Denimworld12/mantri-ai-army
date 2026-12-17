@@ -164,6 +164,7 @@ function githubGroup() {
       `<div class="item-row"><div class="words"><span>GitHub CLI (gh)${version}</span><span class="note">${escape(gh.path || "GitHub's own program, on this Mac")}</span></div><span class="chip ${state.colour}">${state.word}</span>${signIn}</div>${logins ? `<ul class="logins">${logins}</ul>` : ""}${install}${problem}
       <p class="note">Sign in opens the Terminal with <code>gh auth login</code>; finish there, then choose Check again.</p>${signInNote("github")}`,
     )}`,
+    "github",
   );
 }
 
@@ -184,6 +185,7 @@ function toolSignInGroup() {
     "Tools",
     `<span class="spacer"></span>${checkButton()}`,
     `<p>The court runs on your own sign-ins to these tools. Add more accounts on the Accounts page.</p>${tools.join("")}`,
+    "signIns",
   );
 }
 

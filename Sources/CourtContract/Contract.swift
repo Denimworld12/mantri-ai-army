@@ -1271,6 +1271,8 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case signInChanged(SignInProgress)
     /// Something the King should be told that belongs to no order.
     case notice(String)
+    /// The court's answer to a change to a setting that it did not take, or took with a word of warning.
+    case settingRefused(String)
     /// The working folder the King chose was refused, and why.
     case folderRefused(String)
     /// An order was refused before it was put on record, and why. `text` is

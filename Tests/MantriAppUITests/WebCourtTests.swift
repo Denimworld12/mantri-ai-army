@@ -24,12 +24,40 @@ actor PretendCourt: CourtClient {
     }
 }
 
+/// A Mac whose login items, notification permission and version the test sets.
+@MainActor
+private final class PretendMac: MacSettings {
+    var opensAtLogin = LoginItemState.off
+    /// What macOS says when it will not change the login items, if it will not.
+    var refusal: (any Error)?
+    /// Whether macOS opens the app at login as soon as it is asked, or waits for the King to allow it.
+    var approves = true
+    var notifies = true
+    var permission = NotificationPermission.allowed
+    var version = "0.1.0 (1)"
+    private(set) var askedToOpenAtLogin: [Bool] = []
+    private(set) var opened: [SystemPane] = []
+
+    func setOpensAtLogin(_ isOn: Bool) throws {
+        askedToOpenAtLogin.append(isOn)
+        if let refusal { throw refusal }
+        opensAtLogin = isOn ? (approves ? .on : .waitingForApproval) : .off
+    }
+    func notificationPermission() async -> NotificationPermission { permission }
+    func open(_ pane: SystemPane) { opened.append(pane) }
+}
+
+private struct Refused: LocalizedError {
+    var errorDescription: String? { "Operation not permitted" }
+}
+
 /// The window's page as it runs in the app: the shipped files, in a web
 /// view, fed with real court events. The page is drawn on request, because a
 /// web view that is not on a screen draws nothing by itself.
 @MainActor
 final class OpenPage {
     let court = PretendCourt()
+    let mac = PretendMac()
     let web: WebCourt
     private(set) var copied: [String] = []
     private(set) var opened: [URL] = []
@@ -37,7 +65,7 @@ final class OpenPage {
     init() async throws {
         var copy: (String) -> Void = { _ in }
         var open: (URL) -> Void = { _ in }
-        web = WebCourt(client: court, copyText: { copy($0) }, openURL: { open($0) })
+        web = WebCourt(client: court, copyText: { copy($0) }, openURL: { open($0) }, settings: mac)
         copy = { [unowned self] in copied.append($0) }
         open = { [unowned self] in opened.append($0) }
         web.webView.frame = NSRect(x: 0, y: 0, width: 1180, height: 760)
@@ -700,7 +728,7 @@ private let kept = KeptWorktree(
             round == [
                 "order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:",
                 "bar-right/findCommand:", "bar-right/findPastWork:", "bar-right/hold:", "bar-right/toggleTerminal:",
-                "bar-right/openPage:folder", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
+                "bar-right/openPage:general", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
                 "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "order-box/order-text",
                 "order-box/clip",
             ])
@@ -2175,6 +2203,260 @@ extension WebCourtTests {
         try await waitUntil("the search") { try await page.string("document.activeElement.id") == "search-text" }
         try await press("k", 40, .command)
         try await waitUntil("the search to close") { try await !page.bool("$('#search').open") }
+        #expect(try await page.string("ui.page") == "tools")
+    }
+
+    // MARK: - Settings
+
+    /// What the list down the left of the settings says, one entry to a line.
+    private static let pageList = "[...document.querySelectorAll('#page-list button')].map((b) => b.textContent.trim()).join('|')"
+
+    @Test func theSettingsAreAListDownTheLeftThatOpensOnGeneral() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        try await page.run("ui.isHeld = true; setStillness()")
+        try await page.press("#bar-right [data-action=openPage]")
+        #expect(try await page.string(Self.pageList) == "General|Working folder|Tools|Accounts|Kept folders|Orders")
+        #expect(try await page.string("ui.page") == "general")
+        #expect(try await page.string("document.activeElement.dataset.key") == "openPage:general")
+        // Each entry has its own picture, and the list sits to the left of the page it opens.
+        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 6)
+        #expect(try await page.bool("$('#page-list').getBoundingClientRect().right <= $('#page-body').getBoundingClientRect().left"))
+        #expect(try await page.string("$('#page-list [aria-current=true]').textContent") == "General")
+        try await page.press("#page-list [data-value=accounts]")
+        #expect(try await page.string("$('#page-list [aria-current=true]').textContent") == "Accounts")
+        #expect(try await page.text("#page-body h2") == "Accounts")
+        // The menu's Tools and Accounts still opens Tools.
+        try await page.run("ACTIONS.closePage(); draw(); runCommand('tools')")
+        #expect(try await page.text("#page-body h2").hasPrefix("Who runs on which tool"))
+    }
+
+    @Test func findASettingGoesStraightToIt() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(backends: [tool(), tool(.codex, name: "Codex")]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openPage('general'); draw()")
+        func find(_ text: String) async throws -> String {
+            try await page.run(
+                "const f = $('#find-setting'); f.focus(); f.value = '\(text)'; f.dispatchEvent(new Event('input', {bubbles: true}))")
+            return try await page.string(Self.pageList)
+        }
+        // By its name, by a word it does not show, whatever the case, accents or quotes.
+        #expect(try await find("login") == "Open at loginGeneral|AccountsAccounts")
+        #expect(try await find("STARTUP") == "Open at loginGeneral")
+        #expect(try await find("member\u{2019}s") == "Each member's toolTools")
+        #expect(try await find("modèl") == "ModelTools")
+        #expect(try await page.string("$('#page-list button').ariaLabel") == "Model, in Tools")
+        // Those whose name starts with what is typed come first.
+        #expect(try await find("acc").hasPrefix("AccountsAccounts|Add another accountAccounts"))
+        #expect(try await find("zebra") == "")
+        #expect(try await page.text("#page-list") == "No setting matches \u{201C}zebra\u{201D}.")
+        // What is typed stays as it was while the list is drawn again.
+        #expect(try await page.string("$('#find-setting').value") == "zebra")
+        #expect(try await page.string("document.activeElement.id") == "find-setting")
+
+        // Return goes to the first one found: its page opens with the focus on it.
+        _ = try await find("when a tool runs")
+        try await page.press(key: "Enter")
+        #expect(try await page.string("ui.page") == "tools")
+        #expect(try await page.string("document.activeElement.dataset.key") == "switching")
+        #expect(try await page.bool("document.activeElement.closest('[data-setting=switching]').classList.contains('sought')"))
+        #expect(try await page.string(Self.pageList) == "General|Working folder|Tools|Accounts|Kept folders|Orders")
+        #expect(try await page.string("$('#find-setting').value") == "")
+
+        // A click on one found does the same; one with no control of its own takes the focus itself.
+        _ = try await find("version")
+        try await page.press("#page-list [data-action=goToSetting]")
+        #expect(try await page.string("ui.page") == "general")
+        #expect(try await page.string("document.activeElement.dataset.setting") == "version")
+
+        // Down goes from the field into what was found; the first Escape empties the field and the next leaves.
+        _ = try await find("tool")
+        try await page.press(key: "ArrowDown")
+        #expect(try await page.string("document.activeElement.dataset.value") == "tools/courtDefault")
+        try await page.press(key: "ArrowDown")
+        #expect(try await page.string("document.activeElement.dataset.value") == "tools/memberTools")
+        try await page.press(key: "ArrowUp")
+        try await page.press(key: "ArrowUp")
+        #expect(try await page.string("document.activeElement.id") == "find-setting")
+        try await page.press(key: "Escape")
+        #expect(try await page.string("$('#find-setting').value") == "")
+        #expect(try await page.string("ui.page") == "general")
+        try await page.press(key: "Escape")
+        #expect(try await page.bool("$('#page').hidden"))
+    }
+
+    @Test func generalOpensAtLoginAndTurnsNotificationsOnAndOff() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openPage('general'); draw()")
+        func switchOf(_ setting: String) -> String { "[data-setting=\(setting)] [role=switch]" }
+        func isOn(_ setting: String) async throws -> Bool { try await page.string("$('\(switchOf(setting))').ariaChecked") == "true" }
+        try await waitUntil("the Mac's settings") { try await page.bool("ui.general") }
+        #expect(try await isOn("opensAtLogin") == false)
+        #expect(try await isOn("notifies"))
+        #expect(try await page.text("[data-setting=version] .mono") == "0.1.0 (1)")
+
+        // Opening at login is asked of macOS, and the switch shows what macOS made of it.
+        try await page.press("\(switchOf("opensAtLogin"))")
+        try await waitUntil("macOS to be asked") { page.mac.askedToOpenAtLogin == [true] }
+        try await waitUntil("the switch on") { try await isOn("opensAtLogin") }
+        try await page.press("\(switchOf("opensAtLogin"))")
+        try await waitUntil("the switch off") { page.mac.opensAtLogin == .off }
+        try await waitUntil("the switch off") { try await !isOn("opensAtLogin") }
+
+        // When macOS waits for the King to allow it, the window says where.
+        page.mac.approves = false
+        try await page.press("\(switchOf("opensAtLogin"))")
+        try await waitUntil("the wait to be shown") { try await page.text("[data-setting=opensAtLogin]").contains("macOS is waiting for you to allow it") }
+        #expect(try await isOn("opensAtLogin"))
+        try await page.press("[data-setting=opensAtLogin] [data-action=openSystemSettings]")
+        try await waitUntil("Login Items to open") { page.mac.opened == [.loginItems] }
+
+        // A refusal is said beside the switch, which goes back to what macOS has.
+        page.mac.opensAtLogin = .off
+        page.mac.refusal = Refused()
+        try await page.run("post('loadGeneral')")
+        try await waitUntil("the switch off") { try await !isOn("opensAtLogin") }
+        try await page.press("\(switchOf("opensAtLogin"))")
+        try await waitUntil("the refusal") { try await page.bool("$('[data-setting=opensAtLogin] .refusal')") }
+        #expect(
+            try await page.text("[data-setting=opensAtLogin] .refusal")
+                == "macOS did not add MANTRI AI Army to the apps that open at login: Operation not permitted.")
+        #expect(try await !isOn("opensAtLogin"))
+        #expect(try await page.string("court.notices.length") == "0")
+
+        // Opening the page afresh does not bring back a refusal whose cause may be gone.
+        page.mac.refusal = nil
+        try await page.run("post('loadGeneral')")
+        try await waitUntil("the refusal gone") { try await !page.bool("$('[data-setting=opensAtLogin] .refusal')") }
+
+        // Notifications are DOOT's, and the app keeps the choice.
+        try await page.press("\(switchOf("notifies"))")
+        try await waitUntil("notifications off") { !page.mac.notifies }
+        #expect(try await !isOn("notifies"))
+        try await page.press("\(switchOf("notifies"))")
+        try await waitUntil("notifications on") { page.mac.notifies }
+        // macOS may have them turned off for the app, whatever the switch says.
+        page.mac.permission = .refused
+        try await page.run("window.dispatchEvent(new Event('focus'))")
+        try await waitUntil("the word from macOS") { try await page.text("[data-setting=notifies]").contains("macOS does not let MANTRI AI Army post notifications") }
+        try await page.press("[data-setting=notifies] [data-action=openSystemSettings]")
+        try await waitUntil("Notifications to open") { page.mac.opened == [.loginItems, .notifications] }
+
+        // A copy that is not the installed app cannot open at login, and says so.
+        page.mac.opensAtLogin = .unavailable
+        try await page.run("post('loadGeneral')")
+        try await waitUntil("the switch to be put out of use") { try await page.bool("$('\(switchOf("opensAtLogin"))').disabled") }
+        #expect(try await page.text("[data-setting=opensAtLogin]").contains("Only the installed app can open at login"))
+    }
+
+    @Test func aSettingTheCourtRefusesSaysWhyBesideIt() async throws {
+        let page = try await OpenPage()
+        let models = BackendStatus(
+            id: .codex, displayName: "Codex", readiness: ready,
+            abilities: BackendAbilities(
+                steering: .whileWorking, commandConfinement: .proven, editConfinement: .proven, canRemoveBuiltInTools: true,
+                resumes: true, listsModels: true),
+            models: [ModelChoice(id: "gpt-5", displayName: "GPT-5")], defaultModel: "gpt-5")
+        try await page.say(snapshot(backends: [tool(), models]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openPage('tools'); draw()")
+        func choose(_ selector: String, _ value: String) async throws {
+            try await page.run("const s = $(`\(selector)`); s.value = '\(value)'; s.dispatchEvent(new Event('change', {bubbles: true}))")
+        }
+
+        // The court refuses a member's tool: why is said under that member, not behind the settings.
+        try await choose("select[data-persona=senapati]", "codex")
+        try await page.waitForCommand(.chooseBackend(persona: .senapati, backend: .codex))
+        try await page.say(.settingRefused("Codex cannot confine SENAPATI's changes to the working folder."))
+        #expect(
+            try await page.text(".item:has([data-key='tool:senapati']) .refusal") == "Codex cannot confine SENAPATI's changes to the working folder.")
+        #expect(try await page.string("court.notices.length") == "0")
+        #expect(try await page.number("document.querySelectorAll('#page .refusal').length") == 1)
+
+        // A field that is typed in and left is not a setting changed.
+        try await page.run("$('#find-setting').dispatchEvent(new Event('change', {bubbles: true}))")
+        #expect(try await page.bool("ui.saving === null"))
+
+        // An order failing in the same moment is not the answer to the setting: it goes to the notice list.
+        try await choose("select[data-switching]", "off")
+        try await page.say(.notice("The order could not be written."))
+        #expect(try await page.string("court.notices.map((n) => n.text).join()") == "The order could not be written.")
+        #expect(try await page.number("document.querySelectorAll('#page .refusal').length") == 1)
+        try await page.run("court.notices = []")
+
+        // Once the court has answered, a later notice is the court's own again.
+        try await choose("select[data-switching]", "off")
+        try await page.say(.backendsChanged([tool(), models], BackendChoice(switchesTools: false)))
+        try await page.say(.settingRefused("Something else entirely."))
+        #expect(try await page.string("court.notices.map((n) => n.text).join()") == "Something else entirely.")
+        #expect(try await page.number("document.querySelectorAll('#page .refusal').length") == 1)
+
+        // Changing the setting again clears what was said of it.
+        try await page.run("court.notices = []")
+        try await choose("select[data-persona=senapati]", "")
+        try await page.say(.backendsChanged([tool(), models], BackendChoice()))
+        #expect(try await page.number("document.querySelectorAll('#page .refusal').length") == 0)
+
+        // An account is answered after it is checked, which can take a while.
+        try await page.press("#page-list [data-value=accounts]")
+        try await page.run("const f = $('form[data-backend=codex]'); f.folder.value = '~/.codex-play'; f.requestSubmit()")
+        try await page.waitForCommand(.addAccount(backend: .codex, label: "", configPath: "~/.codex-play"))
+        let checking = AccountStatus(id: "codex:play", backend: .codex, label: "Play", configPath: "/p", readiness: .checking)
+        var withPlay = models
+        withPlay.accounts = [checking]
+        // Every notice is its until the check ends, so the page is not told the usual way that it has heard them.
+        await page.court.say(.backendsChanged([tool(), withPlay], BackendChoice()))
+        await page.court.say(.settingRefused("Play is added but nobody is signed in to it yet."))
+        try await waitUntil("the word beside the account") {
+            try await page.text(".item:has(form[data-backend=codex]) .refusal") == "Play is added but nobody is signed in to it yet."
+        }
+        withPlay.accounts = [AccountStatus(id: "codex:play", backend: .codex, label: "Play", configPath: "/p", readiness: .notInstalled)]
+        try await page.say(.backendsChanged([tool(), withPlay], BackendChoice()))
+        #expect(try await page.bool("ui.saving === null"))
+
+        // Leaving the settings forgets it all.
+        try await page.run("ACTIONS.closePage(); draw(); ACTIONS.openPage('accounts'); draw()")
+        #expect(try await page.number("document.querySelectorAll('#page .refusal').length") == 0)
+    }
+
+    @Test func arrowKeysMoveBetweenSettingsPages() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openPage('general'); draw(); $('#page-list [aria-current=true]').focus()")
+        func focusedPage() async throws -> String { try await page.string("ui.page + '/' + document.activeElement.dataset.key") }
+
+        // Up and down along the list, with the focus going too.
+        try await page.press(key: "ArrowDown")
+        #expect(try await focusedPage() == "folder/openPage:folder")
+        try await page.press(key: "ArrowDown")
+        #expect(try await focusedPage() == "tools/openPage:tools")
+        try await page.press(key: "ArrowUp")
+        #expect(try await focusedPage() == "folder/openPage:folder")
+        // Right and left too, and the ends of the list are ends.
+        try await page.press(key: "ArrowLeft")
+        try await page.press(key: "ArrowLeft")
+        #expect(try await focusedPage() == "general/openPage:general")
+        try await page.press(key: "ArrowRight")
+        #expect(try await focusedPage() == "folder/openPage:folder")
+        try await page.run("for (let i = 0; i < 9; i++) arrowInPage('ArrowRight'); draw()")
+        #expect(try await page.string("ui.page") == "orders")
+
+        // From a button on the page, right and left still turn it, and the focus stays in the settings.
+        try await page.run("ACTIONS.openPage('tools'); draw(); $('#page-body [data-action=checkAgain]').focus()")
+        try await page.press(key: "ArrowRight")
+        #expect(try await page.string("ui.page") == "accounts")
+        #expect(try await page.bool("$('#page').contains(document.activeElement)"))
+        // A field keeps its arrows for its own caret, and a menu for its own choices.
+        try await page.run("ui.opened['add-claude'] = true; draw(); $('#page-body form input').focus()")
+        #expect(try await page.string("document.activeElement.tagName") == "INPUT")
+        try await page.press(key: "ArrowLeft")
+        #expect(try await page.string("ui.page") == "accounts")
+        try await page.run("ACTIONS.openPage('tools'); draw(); $('#page-body select').focus()")
+        try await page.press(key: "ArrowRight")
+        #expect(try await page.string("ui.page") == "tools")
+        // With a modifier it is not the window's.
+        try await page.run("$('#page-list [aria-current=true]').focus()")
+        try await page.run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', metaKey: true, bubbles: true, cancelable: true}))")
         #expect(try await page.string("ui.page") == "tools")
     }
 }

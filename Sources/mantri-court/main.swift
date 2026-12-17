@@ -301,7 +301,7 @@ case "use":
     await core.send(.refresh)
     var refused = false
     for await event in events {
-        if case .notice(let text) = event {
+        if let text = noticeText(event) {
             line("NOTICE", text)
             refused = true
         }
@@ -326,7 +326,7 @@ case "switching":
     await core.send(.allowToolSwitching(allowed: allowed))
     await core.send(.refresh)
     for await event in events {
-        if case .notice(let text) = event { line("NOTICE", text) }
+        if let text = noticeText(event) { line("NOTICE", text) }
         guard case .snapshot(let snapshot) = event else { continue }
         printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
         if let set = ProcessInfo.processInfo.environment["MANTRI_BACKEND"], !set.isEmpty {
@@ -341,7 +341,7 @@ case "model":
     await core.send(.chooseModel(backend: backendID, model: chosen))
     await core.send(.refresh)
     for await event in events {
-        if case .notice(let text) = event { line("NOTICE", text) }
+        if let text = noticeText(event) { line("NOTICE", text) }
         guard case .snapshot(let snapshot) = event else { continue }
         printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
         let backend = snapshot.backends.first { $0.id == backendID }
@@ -369,7 +369,7 @@ case "account":
     }
     await core.send(.refresh)
     while let event = await stream.next() {
-        if case .notice(let text) = event { line("NOTICE", text) }
+        if let text = noticeText(event) { line("NOTICE", text) }
         guard case .snapshot(let snapshot) = event else { continue }
         printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
         let after = accountIDs(snapshot)
@@ -427,7 +427,7 @@ case "folder":
         case .workspaceChanged(let path):
             print(path ?? "none chosen")
             exit(0)
-        case .notice(let text), .folderRefused(let text):
+        case .notice(let text), .settingRefused(let text), .folderRefused(let text):
             fail(text)
         default:
             break
@@ -512,7 +512,7 @@ case "order":
             }
         case .answerRefused(_, let text):
             line("NOTICE", text)
-        case .notice(let text), .folderRefused(let text), .orderRefused(_, let text), .replyRefused(_, _, _, let text):
+        case .notice(let text), .settingRefused(let text), .folderRefused(let text), .orderRefused(_, let text), .replyRefused(_, _, _, let text):
             line("NOTICE", text)
             // A notice before the order is on record is the court refusing it
             // (every account at its limit, say): nothing will follow.
@@ -554,4 +554,11 @@ case "order":
 
 default:
     fail(usage)
+}
+
+func noticeText(_ event: CourtEvent) -> String? {
+    switch event {
+    case .notice(let text), .settingRefused(let text): return text
+    default: return nil
+    }
 }

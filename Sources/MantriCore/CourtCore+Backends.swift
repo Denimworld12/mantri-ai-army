@@ -113,7 +113,7 @@ extension CourtCore {
 
     func chooseBackend(_ backendID: BackendID?, for persona: PersonaID?) {
         if let backendID, registry.backend(backendID) == nil {
-            emit(.notice("There is no tool named \(backendID.rawValue) in this app."))
+            emit(.settingRefused("There is no tool named \(backendID.rawValue) in this app."))
             return
         }
         guard let persona else {
@@ -121,7 +121,7 @@ extension CourtCore {
             // Every persona without an override follows the default.
             for member in court.personas where member.info.kind != .service && choice.overrides[member.info.id] == nil {
                 if let refusal = policyRefusal(for: member, on: backend) {
-                    emit(.notice(refusal))
+                    emit(.settingRefused(refusal))
                     return
                 }
             }
@@ -136,12 +136,12 @@ extension CourtCore {
         guard let member = court.persona(persona), member.info.kind != .service else { return }
         if let backendID, let backend = registry.backend(backendID) {
             if let refusal = policyRefusal(for: member, on: backend) {
-                emit(.notice(refusal))
+                emit(.settingRefused(refusal))
                 return
             }
             warnOnce(for: member, on: backend)
         } else if let refusal = policyRefusal(for: member, on: registry.backend(for: persona, choice: BackendChoice(courtDefault: choice.courtDefault))) {
-            emit(.notice(refusal))
+            emit(.settingRefused(refusal))
             return
         }
         persist { try store.setBackend(backendID, for: persona) }
@@ -165,17 +165,17 @@ extension CourtCore {
     /// Runs every session on `backend` on `model`, or on its default with `nil`.
     func chooseModel(_ model: String?, for backendID: BackendID) {
         guard let backend = registry.backend(backendID) else {
-            emit(.notice("There is no tool named \(backendID.rawValue) in this app."))
+            emit(.settingRefused("There is no tool named \(backendID.rawValue) in this app."))
             return
         }
         guard backend.defaultModel != nil else {
-            emit(.notice("\(backend.displayName) runs each member on the model the court names for it; there is no model to choose."))
+            emit(.settingRefused("\(backend.displayName) runs each member on the model the court names for it; there is no model to choose."))
             return
         }
         let model = model.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
         // A model the account is known not to offer would fail every session.
         if let model, let offered = backendModels[backendID], !offered.isEmpty, !offered.contains(where: { $0.id == model }) {
-            emit(.notice("\(backend.displayName) does not offer the model \(model) to the signed-in account."))
+            emit(.settingRefused("\(backend.displayName) does not offer the model \(model) to the signed-in account."))
             return
         }
         guard persist({ try store.setSetting(Self.modelSettingKey(backendID), model) }) else { return }
@@ -185,7 +185,7 @@ extension CourtCore {
 
     private func backendChoiceChanged() {
         if backendOverride != nil {
-            emit(.notice("MANTRI_BACKEND is set, so every persona runs on \(backendOverride!.rawValue) until it is removed."))
+            emit(.settingRefused("MANTRI_BACKEND is set, so every persona runs on \(backendOverride!.rawValue) until it is removed."))
         }
         announceBackends()
         settleReadiness()
@@ -215,31 +215,31 @@ extension CourtCore {
 
     func addAccount(backend backendID: BackendID, label: String, configPath: String) async {
         guard let backend = registry.backend(backendID) else {
-            emit(.notice("There is no tool named \(backendID.rawValue) in this app."))
+            emit(.settingRefused("There is no tool named \(backendID.rawValue) in this app."))
             return
         }
         let trimmed = configPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let path = (trimmed as NSString).expandingTildeInPath
         guard path.hasPrefix("/") else {
-            emit(.notice("The folder for a \(backend.displayName) account must be a full path, such as ~/.codex-work."))
+            emit(.settingRefused("The folder for a \(backend.displayName) account must be a full path, such as ~/.codex-work."))
             return
         }
         // One folder written two ways (through a link, say) is one account.
         func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path }
         // The ordinary account's own folder is the same sign-in under another name.
         if let ordinary = backend.ordinarySignInFolder(), resolved(ordinary.path) == resolved(path) {
-            emit(.notice("That folder is \(backend.displayName)'s ordinary sign-in, which is already one of its accounts."))
+            emit(.settingRefused("That folder is \(backend.displayName)'s ordinary sign-in, which is already one of its accounts."))
             return
         }
         do {
             try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
         } catch {
-            emit(.notice("The folder \(path) could not be made: \(error.localizedDescription)"))
+            emit(.settingRefused("The folder \(path) could not be made: \(error.localizedDescription)"))
             return
         }
         let folder = resolved(path)
         guard !addedAccounts.contains(where: { $0.backend == backendID && resolved($0.configPath) == folder }) else {
-            emit(.notice("That folder is already one of \(backend.displayName)'s accounts."))
+            emit(.settingRefused("That folder is already one of \(backend.displayName)'s accounts."))
             return
         }
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -258,7 +258,7 @@ extension CourtCore {
         accountReadiness[record.id] = checked
         if let room { observeRoom(room, accountID: record.id, announce: false) }
         if !checked.isReady {
-            emit(.notice("\(record.label) is added but nobody is signed in to it yet. \(backend.signInHint(folder: folder))"))
+            emit(.settingRefused("\(record.label) is added but nobody is signed in to it yet. \(backend.signInHint(folder: folder))"))
         }
         announceBackends()
         settleReadiness()
@@ -267,9 +267,9 @@ extension CourtCore {
     func removeAccount(_ id: String) {
         guard addedAccounts.contains(where: { $0.id == id }) else {
             if registry.ids.contains(where: { BackendAccount.ordinary($0).id == id }) {
-                emit(.notice("The ordinary account of a tool cannot be removed."))
+                emit(.settingRefused("The ordinary account of a tool cannot be removed."))
             } else {
-                emit(.notice("There is no account \(id)."))
+                emit(.settingRefused("There is no account \(id)."))
             }
             return
         }

@@ -1299,26 +1299,88 @@ button.panel-head:hover {
 }
 #page nav {
   padding: 8px 12px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+/* Find a setting, at the top of the list. */
+.find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--well);
+  color: var(--mute);
+  flex: none;
+}
+.find:focus-within {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+.find svg {
+  width: 15px;
+  height: 15px;
+}
+.find input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  color: var(--text);
+}
+.find input::placeholder {
+  color: var(--mute);
+}
+.find input::-webkit-search-cancel-button {
+  filter: grayscale(1) brightness(1.6);
+}
+#page-list {
   display: grid;
   align-content: start;
   gap: 2px;
 }
 #page nav button {
   position: relative;
-  height: 32px;
+  min-height: 32px;
   padding: 0 12px;
   border-radius: 6px;
   color: var(--mute);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
-#page nav button:hover {
+#page nav button svg {
+  width: 16px;
+  height: 16px;
+}
+#page nav button:hover,
+#page nav button:focus-visible {
   color: var(--text);
 }
 #page nav button[aria-current="true"] {
   background: #0f1529;
   color: var(--text);
+}
+#page nav button[aria-current="true"] svg {
+  color: var(--cyan);
+}
+#page nav button.found {
+  display: grid;
+  gap: 0;
+  padding: 6px 12px;
+  color: var(--text);
+}
+#page nav button.found:hover {
+  background: #0f1529;
+}
+#page-list .none {
+  padding: 4px 2px;
 }
 #page nav button[aria-current="true"]::before {
   content: "";
@@ -1490,6 +1552,68 @@ select {
   gap: 10px;
   padding-top: 10px;
   max-width: 520px;
+}
+/* An on-and-off switch. */
+.switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 99px;
+  border: 1px solid var(--line-2);
+  background: var(--well);
+  flex: none;
+  transition:
+    background var(--quick),
+    border-color var(--quick);
+}
+.switch i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--soft);
+  transition: transform var(--quick) var(--ease);
+}
+.switch[aria-checked="true"] {
+  background: var(--cyan);
+  border-color: var(--cyan);
+}
+.switch[aria-checked="true"] i {
+  transform: translateX(16px);
+  background: var(--cyan-ink);
+}
+.switch[disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+/* What the court or the Mac said of a setting just changed, beside it. */
+.refusal {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  color: var(--warm);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.refusal svg {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+}
+/* A setting the King found, marked for a moment. */
+.sought {
+  animation: sought 1.6s var(--ease);
+}
+@keyframes sought {
+  0%,
+  40% {
+    box-shadow: 0 0 0 2px var(--cyan);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
 }
 
 /* ---------- Setup, dialogs, and the word that something was done ---------- */

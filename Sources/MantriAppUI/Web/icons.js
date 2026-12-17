@@ -26,6 +26,11 @@ const ICONS = {
   clock: icon('<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/>'),
   terminal: icon('<path d="M2.5 4h15v12h-15z"/><path d="M5.5 8l2.5 2-2.5 2M10 12.5h4"/>'),
   restart: icon('<path d="M15.5 10a5.5 5.5 0 1 1-1.7-4M14.5 3v3.5H11"/>'),
+  tools: icon('<path d="M3.5 16.5l7-7M12 3.5l4.5 4.5M10.5 5l4.5 4.5M13.5 6.5l-3 3"/>'),
+  person: icon('<circle cx="10" cy="7" r="3"/><path d="M4 16.5c.8-2.8 3.2-4.3 6-4.3s5.2 1.5 6 4.3"/>'),
+  list: icon('<path d="M7.5 5.5h9M7.5 10h9M7.5 14.5h9M3.5 5.5h.5M3.5 10h.5M3.5 14.5h.5"/>'),
+  plug: icon('<path d="M7 3v4M13 3v4M5 7h10v2.5a5 5 0 0 1-10 0zM10 14.5V17"/>'),
+  find: icon('<circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3l4.2 4.2"/>'),
 };
 
 /** One of the FIGURES, held still and drawn as a small picture. */
