@@ -125,15 +125,26 @@ struct GitHubCLI: Sendable {
         var said: String
     }
 
-    /// Runs `request`, which `GitHubRequest.make` checked. Call only after the King's click.
+    /// Runs `request`, which `GitHubRequest.make` checked. Call only after
+    /// the King's click, or for a step `GitHubRequest.whyItWaits` lets run by itself.
     func run(_ request: GitHubRequest) async -> Outcome {
         guard let program = await locator.locate() else {
             return Outcome(
                 succeeded: false,
                 said: "gh, GitHub's own program, was not found on this Mac. Install it (brew install gh) and sign in.")
         }
-        if let folder = request.folder, FileManager.default.fileExists(atPath: folder) {
-            return Outcome(succeeded: false, said: "Nothing was run: \(folder) is already there.")
+        // Looked at again now: the folder may have changed since it was asked for.
+        if let folder = request.folder {
+            switch CloneDestination.at(folder) {
+            case .absent: break
+            case .taken:
+                return Outcome(succeeded: false, said: "Nothing was run: \(folder) is already there, and not empty.")
+            case .empty(let finderFiles):
+                guard CloneDestination.clear(finderFiles, in: folder) else {
+                    return Outcome(
+                        succeeded: false, said: "Nothing was run: Finder's .DS_Store files in \(folder) could not be cleared first.")
+                }
+            }
         }
         guard
             let result = await LineProcess.capture(
@@ -241,15 +252,23 @@ struct GitHubRequest: Sendable, Equatable {
                             + "letters, digits, dots, dashes and underscores, not starting with a dot or a dash. \"\(name)\" is not."))
             }
             let destination = (workspace as NSString).appendingPathComponent(name)
-            if FileManager.default.fileExists(atPath: destination) {
+            let there = CloneDestination.at(destination)
+            if there == .taken {
                 return .failure(
                     Refusal(
-                        "Refused: \(destination) is already there. Ask again with another folder name, or tell the King it is there."))
+                        "Refused: \(destination) is already there, and not empty. Ask again with another folder name, or tell the King it is there."))
+            }
+            var summary = "Copy \(repository) into your working folder, as \(name)"
+            if case .empty(let finderFiles) = there {
+                summary +=
+                    finderFiles.isEmpty
+                    ? " (the folder is there, and empty)"
+                    : " (the folder there holds only Finder's .DS_Store files, which are cleared first)"
             }
             return .success(
                 GitHubRequest(
-                    kind: kind, arguments: ["repo", "clone", repository, destination],
-                    summary: "Copy \(repository) into your working folder, as \(name)", folder: destination, timeout: 900))
+                    kind: kind, arguments: ["repo", "clone", repository, destination], summary: summary, folder: destination,
+                    timeout: 900))
         case .createRepo:
             let given = argument("repository").isEmpty ? argument("name") : argument("repository")
             guard let target = newRepository(given) else {
@@ -293,6 +312,66 @@ struct GitHubRequest: Sendable, Equatable {
         }
     }
 
+    // MARK: - Steps that run by themselves
+
+    /// Why this step waits for the King's click in a trusted folder set to
+    /// run safe steps by themselves (`StepMode.autoForSafeSteps`), or `nil`
+    /// when it may run at once. `kingsWords` are the King's own words for the
+    /// order, never a member's: a repository counts as named only from them.
+    /// `workspace` is the order's working folder.
+    static func whyItWaits(_ request: GitHubRequest, kingsWords: [String], workspace: String) -> String? {
+        switch request.kind {
+        case .listRepos, .viewRepo:
+            return nil
+        case .createRepo:
+            return "It makes something on GitHub, and that always waits for your click."
+        case .cloneRepo:
+            guard let repository = request.arguments.dropFirst(2).first, let folder = request.folder else {
+                return "It is not a copy the court can check."
+            }
+            guard isNamed(repository, inKingsWords: kingsWords) else {
+                return "You did not name \(repository) in the order, so it waits for your click."
+            }
+            guard isInside(folder, workspace: workspace) else {
+                return "It would go outside your working folder, so it waits for your click."
+            }
+            guard CloneDestination.at(folder) != .taken else {
+                return "\(folder) is already there, and not empty, so it waits for your click."
+            }
+            return nil
+        }
+    }
+
+    /// Whether the King's own words name `repository` (`owner/name`): as
+    /// `owner/name` or its address on github.com, or with both the owner and
+    /// the name as words of their own. Case is not minded.
+    static func isNamed(_ repository: String, inKingsWords words: [String]) -> Bool {
+        let wanted = repository.lowercased()
+        let parts = wanted.split(separator: "/").map(String.init)
+        guard parts.count == 2 else { return false }
+        let token = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789._-/:@").inverted
+        let word = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789._-").inverted
+        for text in words.map({ $0.lowercased() }) {
+            let tokens = text.components(separatedBy: token).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".:")) }
+            if tokens.contains(where: { self.repository($0)?.lowercased() == wanted }) { return true }
+            let plain = Set(text.components(separatedBy: word).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) })
+            if plain.contains(parts[0]) && plain.contains(parts[1]) { return true }
+        }
+        return false
+    }
+
+    /// Whether `folder` is one folder directly inside `workspace`, once
+    /// symbolic links and `..` are resolved on both, and is not itself a link.
+    static func isInside(_ folder: String, workspace: String) -> Bool {
+        let place = URL(fileURLWithPath: folder)
+        guard isFolderName(place.lastPathComponent) else { return false }
+        let parent = place.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
+        let home = URL(fileURLWithPath: workspace).standardizedFileURL.resolvingSymlinksInPath().path
+        guard parent == home else { return false }
+        let kind = (try? FileManager.default.attributesOfItem(atPath: folder))?[.type] as? FileAttributeType
+        return kind != .typeSymbolicLink
+    }
+
     // MARK: - Names
 
     /// A GitHub account or organisation: letters, digits and dashes, not starting with a dash.
@@ -331,5 +410,61 @@ struct GitHubRequest: Sendable, Equatable {
         case 2: return isOwner(parts[0]) && isRepositoryName(parts[1]) ? given : nil
         default: return nil
         }
+    }
+}
+
+/// What is at the place a clone goes. A clone may go where nothing is, or
+/// into a folder that is empty: one that holds nothing, or only Finder's
+/// `.DS_Store` files, in it or in empty folders within it. Anything else,
+/// a symbolic link included, is taken.
+enum CloneDestination: Equatable {
+    case absent
+    /// Finder's files in it, by path, which are cleared before a clone goes in.
+    case empty(finderFiles: [String])
+    case taken
+
+    /// Past this many things in it, a folder is not looked through: it is taken.
+    static let lookLimit = 500
+
+    static func at(_ path: String) -> CloneDestination {
+        let manager = FileManager.default
+        // Not followed through a link: the link itself is what is there.
+        guard let attributes = try? manager.attributesOfItem(atPath: path) else {
+            return (try? manager.destinationOfSymbolicLink(atPath: path)) == nil ? .absent : .taken
+        }
+        guard attributes[.type] as? FileAttributeType == .typeDirectory else { return .taken }
+        guard let entries = manager.enumerator(atPath: path) else { return .taken }
+        var finderFiles: [String] = []
+        var looked = 0
+        while let entry = entries.nextObject() as? String {
+            looked += 1
+            guard looked <= lookLimit else { return .taken }
+            let full = (path as NSString).appendingPathComponent(entry)
+            let type = (try? manager.attributesOfItem(atPath: full))?[.type] as? FileAttributeType
+            switch type {
+            case .typeDirectory?: continue
+            case .typeRegular? where (entry as NSString).lastPathComponent == ".DS_Store": finderFiles.append(full)
+            default: return .taken
+            }
+        }
+        return .empty(finderFiles: finderFiles)
+    }
+
+    /// Takes Finder's files out of `folder`, and the folders within it that
+    /// are then empty, and says whether it is now empty. Never removes
+    /// anything else: each file is checked again, and a folder is only
+    /// removed when it is empty.
+    static func clear(_ finderFiles: [String], in folder: String) -> Bool {
+        guard case .empty(let found) = at(folder), Set(found) == Set(finderFiles) else { return false }
+        for file in finderFiles where (file as NSString).lastPathComponent == ".DS_Store" {
+            guard unlink(file) == 0 else { return false }
+        }
+        let inner = (FileManager.default.subpaths(atPath: folder) ?? [])
+            .map { (folder as NSString).appendingPathComponent($0) }
+            .sorted { $0.split(separator: "/").count > $1.split(separator: "/").count }
+        for path in inner {
+            guard rmdir(path) == 0 else { return false }
+        }
+        return (try? FileManager.default.contentsOfDirectory(atPath: folder))?.isEmpty ?? false
     }
 }

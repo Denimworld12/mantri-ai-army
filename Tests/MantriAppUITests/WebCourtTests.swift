@@ -1945,6 +1945,31 @@ extension WebCourtTests {
         #expect(facts.contains("not run"))
     }
 
+    /// A step that ran by itself (Auto for safe steps) is never a card to click: it shows under its task,
+    /// marked as having run by itself. One that still waits in such a folder says why.
+    @Test func aStepThatRanByItselfIsShownUnderItsTaskNotAsAClick() async throws {
+        let page = try await OpenPage()
+        let running = OrderRecord(order: order("a", "Copy Denimworld12/lead-finder here"), delegations: [task("t1", of: "a")])
+        var auto = githubAction("g1", .running)
+        auto.ranByItself = true
+        try await page.say(snapshot(orders: [running]), .githubChanged(signedIn), .githubActionChanged(auto))
+        #expect(try await !page.bool("$('#lines .ask')"))
+        auto.status = .done
+        auto.result = "Cloning into '/work/almanac/lead-finder'..."
+        var waits = githubAction("g2", kind: .createRepo)
+        waits.whyItWaits = "It makes something on GitHub, and that always waits for your click."
+        try await page.say(.githubActionChanged(auto), .githubActionChanged(waits))
+        #expect(
+            try await page.text("#lines .ask.writes").contains(
+                "Auto for safe steps is on here. It makes something on GitHub, and that always waits for your click."))
+        try await page.press("#lines .ask.writes [data-action=openCard]")
+        #expect(try await !page.text("#card-asks").contains("lead-finder /work"))
+        try await page.press("#card-tasks summary")
+        #expect(
+            try await page.text("#card-tasks .task-body").contains(
+                "GitHub · Copy Denimworld12/lead-finder into your working folder, as lead-finder done, by itself"))
+    }
+
     @Test func aWarningShowsWhenGitHubCannotRunTheAction() async throws {
         let page = try await OpenPage()
         let running = OrderRecord(order: order("a", "Copy lead-finder here"), delegations: [task("t1", of: "a")])

@@ -555,6 +555,8 @@ case "order":
                 "GITHUB", "\(names[action.persona] ?? "?") asks to run: \(action.command). The terminal court runs no "
                     + "GitHub action, so it is not run. Give the order in the app to run it.")
             await core.send(.declineGitHubAction(actionID: action.id))
+        case .githubActionChanged(let action) where action.ranByItself && action.status == .running:
+            line("GITHUB", "Runs by itself, without a click, as the folder's Auto for safe steps lets it: \(action.command)")
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
             .githubActionChanged, .signInChanged, .standingChanged:
             break

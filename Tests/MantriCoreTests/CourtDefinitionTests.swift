@@ -23,6 +23,27 @@ import Testing
         #expect(!mantri.worksInOwnCopy)
     }
 
+    /// The captain asked "is that done" and the court stopped to wait for "go", though the King had already
+    /// asked for the work and the plan said ACHARYA would review it. The court's instructions now carry an
+    /// order through, and ask to confirm only on concrete evidence the target may be wrong, said in one line.
+    @Test func theCourtCarriesAnOrderOnWithoutWaitingForGo() throws {
+        let court = try TestSupport.court()
+        let mantri = try #require(court.orchestrator.prompt)
+        #expect(mantri.contains("without waiting for the King to say go"))
+        #expect(mantri.contains("answer in your own words and carry on in the same turn with what was already asked for"))
+        #expect(mantri.contains("only when there is concrete evidence the target may be wrong"))
+        #expect(mantri.contains("say that evidence in one line"))
+        for member in [PersonaID.senapati, .acharya] {
+            let prompt = try #require(court.persona(member)?.prompt)
+            #expect(prompt.contains("go-ahead on work the brief already asks for"), "\(member)")
+            #expect(prompt.contains("concrete evidence the target may be wrong"), "\(member)")
+        }
+        #expect(CourtTool.ask.summary.contains("Never ask only for a go-ahead on work you were already given"))
+        #expect(CourtTool.propose.summary.contains("not for a go-ahead on work the brief already asks for"))
+        // Gated steps stay gated: the members are still told what cannot be asked for at all.
+        #expect(CourtTool.github.summary.contains("Nothing else can be asked for: no push, merge or delete."))
+    }
+
     @Test func courtMembersHandBackWithReportAndCannotGiveOutWork() throws {
         let court = try TestSupport.court()
         for member in court.agents {

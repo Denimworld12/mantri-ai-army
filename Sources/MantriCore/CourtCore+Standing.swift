@@ -22,6 +22,7 @@ extension CourtCore {
             if let path = workspace?.path {
                 standing.directions = try store.directions(in: path)
                 standing.history = try store.directionHistory(in: path)
+                standing.stepMode = try store.stepMode(in: path)
             }
         }
         if let path = workspace?.path { standing.folderRules = folderRules(in: path) }
@@ -107,6 +108,22 @@ extension CourtCore {
     func giveFolderRules(_ gives: Bool) {
         guard let path = changeableFolder() else { return }
         persist { try store.setGivesFolderRules(gives, in: path) }
+        emitStanding()
+    }
+
+    /// Sets whether the working folder asks before every step, or runs the
+    /// safe ones by themselves. Auto is refused in a folder the King has not
+    /// trusted; and it runs nothing there if the trust is later taken back.
+    func setStepMode(_ mode: StepMode) {
+        guard let path = changeableFolder() else { return }
+        if mode == .autoForSafeSteps, !givesFolderRules(in: path) {
+            return emit(
+                .settingRefused(
+                    "Auto for safe steps works only in a folder you trust. Trust this folder first, then choose it again."))
+        }
+        guard persist({ try store.setStepMode(mode, in: path) }) else {
+            return emit(.settingRefused("The choice could not be written to the court's records."))
+        }
         emitStanding()
     }
 

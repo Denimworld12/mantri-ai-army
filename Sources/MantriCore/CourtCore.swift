@@ -599,6 +599,8 @@ public actor CourtCore: CourtClient {
             emitStanding()
         case .giveFolderRules(let gives):
             giveFolderRules(gives)
+        case .setStepMode(let mode):
+            setStepMode(mode)
         case .saveTemplate(let name, let text):
             saveTemplate(name: name, text: text)
         case .changeTemplate(let id, let name, let text):

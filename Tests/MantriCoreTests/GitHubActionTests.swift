@@ -137,12 +137,115 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         }
         let workspace = try TestSupport.temporaryFolder()
         try FileManager.default.createDirectory(at: workspace.appendingPathComponent("lead-finder"), withIntermediateDirectories: true)
+        try "notes".write(to: workspace.appendingPathComponent("lead-finder/notes.txt"), atomically: true, encoding: .utf8)
         guard case .failure(let refusal) = make(["action": "clone_repo", "repository": "Denimworld12/lead-finder"], workspace: workspace.path)
         else {
             Issue.record("a clone over a folder that is there was not refused")
             return
         }
         #expect(refusal.message.contains("is already there"))
+    }
+
+    /// The captain's Mac: callynix-leads was there, holding only Finder's .DS_Store, so SENAPATI cloned beside it
+    /// as callynix-leads-repo. A folder that holds only Finder's files is empty: the clone goes into it.
+    @Test func aFolderHoldingOnlyFindersFilesIsEmpty() async throws {
+        let workspace = try TestSupport.temporaryFolder()
+        let there = workspace.appendingPathComponent("callynix-leads")
+        try FileManager.default.createDirectory(at: there.appendingPathComponent("old/inner"), withIntermediateDirectories: true)
+        for place in ["", "old", "old/inner"] {
+            try Data([0, 0, 0, 1]).write(to: there.appendingPathComponent(place).appendingPathComponent(".DS_Store"))
+        }
+        let request = try make(["action": "clone_repo", "repository": "callynixai/callynix-leads"], workspace: workspace.path).get()
+        #expect(request.folder == there.path)
+        #expect(request.summary.hasSuffix("as callynix-leads (the folder there holds only Finder's .DS_Store files, which are cleared first)"))
+
+        let gh = try StandInGitHub()
+        let outcome = await gh.cli.run(request)
+        #expect(outcome.succeeded)
+        #expect(gh.calls == ["repo clone callynixai/callynix-leads \(there.path)"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: there.path) == ["README.md"])
+
+        // An empty folder is empty too. One with anything else in it, or a link, is not.
+        let empty = workspace.appendingPathComponent("empty")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        #expect(CloneDestination.at(empty.path) == .empty(finderFiles: []))
+        let kept = workspace.appendingPathComponent("kept")
+        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+        try Data([0]).write(to: kept.appendingPathComponent(".DS_Store"))
+        try Data([0]).write(to: kept.appendingPathComponent(".env"))
+        #expect(CloneDestination.at(kept.path) == .taken)
+        let link = workspace.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: empty)
+        #expect(CloneDestination.at(link.path) == .taken)
+        try FileManager.default.createSymbolicLink(at: workspace.appendingPathComponent("dangling"), withDestinationURL: workspace.appendingPathComponent("nowhere"))
+        #expect(CloneDestination.at(workspace.appendingPathComponent("dangling").path) == .taken)
+
+        // Something put in after it was asked for is never cleared: nothing runs.
+        try Data([0]).write(to: empty.appendingPathComponent(".DS_Store"))
+        let late = try make(["action": "clone_repo", "repository": "callynixai/lead-finder", "folder": "empty"], workspace: workspace.path).get()
+        try "mine".write(to: empty.appendingPathComponent("mine.txt"), atomically: true, encoding: .utf8)
+        let refused = await gh.cli.run(late)
+        #expect(!refused.succeeded)
+        #expect(refused.said == "Nothing was run: \(empty.path) is already there, and not empty.")
+        #expect(FileManager.default.fileExists(atPath: empty.appendingPathComponent(".DS_Store").path))
+        #expect(gh.calls.count == 1)
+    }
+
+    /// Auto for safe steps: which steps may run by themselves, each gated kind checked.
+    @Test func onlySafeStepsMayRunByThemselves() throws {
+        let workspace = try TestSupport.temporaryFolder()
+        let words = ["Copy callynixai/callynix-leads into my folder, and look at what Denimworld12 has"]
+        func waits(_ arguments: [String: String]) throws -> String? {
+            GitHubRequest.whyItWaits(try make(arguments, workspace: workspace.path).get(), kingsWords: words, workspace: workspace.path)
+        }
+        // Reading runs by itself.
+        #expect(try waits(["action": "list_repos", "owner": "Denimworld12"]) == nil)
+        #expect(try waits(["action": "view_repo", "repository": "callynixai/callynix-leads"]) == nil)
+        // A copy of a repository the King named, into a new folder inside the working folder, runs by itself.
+        #expect(try waits(["action": "clone_repo", "repository": "callynixai/callynix-leads"]) == nil)
+        #expect(try waits(["action": "clone_repo", "repository": "CallynixAI/Callynix-Leads", "folder": "leads"]) == nil)
+
+        // Outward-facing: making anything on GitHub always waits, even one the King named.
+        #expect(try waits(["action": "create_repo", "repository": "callynixai/callynix-leads"])?.contains("makes something on GitHub") == true)
+        // A repository the King did not name waits, whatever the member says of it.
+        let unnamed = try waits(["action": "clone_repo", "repository": "callynixai/secrets", "reason": "The King named callynixai/secrets."])
+        #expect(unnamed == "You did not name callynixai/secrets in the order, so it waits for your click.")
+        // Outside the working folder, through .. or a link, waits.
+        let clone = try make(["action": "clone_repo", "repository": "callynixai/callynix-leads"], workspace: workspace.path).get()
+        var outside = clone
+        outside.folder = workspace.appendingPathComponent("../elsewhere").path
+        #expect(GitHubRequest.whyItWaits(outside, kingsWords: words, workspace: workspace.path)?.contains("outside your working folder") == true)
+        let elsewhere = try TestSupport.temporaryFolder()
+        try FileManager.default.createSymbolicLink(at: workspace.appendingPathComponent("callynix-leads"), withDestinationURL: elsewhere)
+        #expect(GitHubRequest.whyItWaits(clone, kingsWords: words, workspace: workspace.path)?.contains("outside your working folder") == true)
+        try FileManager.default.removeItem(at: workspace.appendingPathComponent("callynix-leads"))
+        // A working folder reached through a link is still the same folder.
+        let alias = try TestSupport.temporaryFolder().appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: workspace)
+        #expect(GitHubRequest.whyItWaits(clone, kingsWords: words, workspace: alias.path) == nil)
+        // Over something that is there, waits.
+        try FileManager.default.createDirectory(at: workspace.appendingPathComponent("callynix-leads"), withIntermediateDirectories: true)
+        try "mine".write(to: workspace.appendingPathComponent("callynix-leads/mine.txt"), atomically: true, encoding: .utf8)
+        #expect(GitHubRequest.whyItWaits(clone, kingsWords: words, workspace: workspace.path)?.contains("not empty") == true)
+        // Destructive, outward-facing and secret-reading actions cannot even be asked for.
+        for action in ["push", "merge", "delete_repo", "auth token", "api", "secret set", "pr create", "release create"] {
+            guard case .failure = make(["action": action, "repository": "callynixai/callynix-leads"]) else {
+                Issue.record("\(action) was not refused")
+                continue
+            }
+        }
+    }
+
+    @Test func aRepositoryIsNamedOnlyByTheKingsOwnWords() {
+        func named(_ repository: String, _ words: String...) -> Bool { GitHubRequest.isNamed(repository, inKingsWords: words) }
+        #expect(named("callynixai/callynix-leads", "Copy callynixai/callynix-leads into your working folder."))
+        #expect(named("callynixai/callynix-leads", "clone https://github.com/callynixai/callynix-leads.git here"))
+        #expect(named("callynixai/callynix-leads", "get callynix-leads from the callynixai org"))
+        #expect(named("callynixai/callynix-leads", "Something else.", "(follow-up) copy `callynixai/callynix-leads`"))
+        #expect(!named("callynixai/callynix-leads", "copy callynixai/callynix-leads-old"))
+        #expect(!named("callynixai/callynix-leads", "copy evil/callynix-leads"))
+        #expect(!named("callynixai/callynix-leads", "copy the leads repository from the org"))
+        #expect(!named("callynixai/callynix-leads"))
     }
 
     @Test func whoIsSignedInIsReadWithoutTheToken() async throws {
@@ -279,6 +382,101 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
 
         senapati.push(fixture.reports("Denimworld12/lead-finder is in the King's folder; the callynixai copy was not run."))
         _ = try await log.order(.reported)
+        await core.shutdown()
+    }
+
+    /// Auto for safe steps, in a folder the King trusts: a repository the King named is copied without a
+    /// click, and written in the task's activity with the exact command. Making one, and a repository the
+    /// King did not name, still wait, and their cards say why.
+    @Test func inATrustedAutoFolderANamedCopyRunsWithoutAClick() async throws {
+        let (core, log) = try await readyCore()
+        await core.send(.giveFolderRules(gives: true))
+        await core.send(.setStepMode(mode: .autoForSafeSteps))
+        _ = try await log.first { event -> Bool? in
+            if case .standingChanged(let standing) = event, standing.stepMode == .autoForSafeSteps { return true }
+            return nil
+        }
+        backend.script(.mantri, fixture.turn(fixture.delegates("d1", to: "senapati", "Copy it here"), saying: "Given out."))
+        backend.script(
+            .senapati,
+            [
+                .started(sessionID: "s-1", tools: Self.senapatiTools, sandboxed: true),
+                asks("c1", ["action": "clone_repo", "repository": "callynixai/callynix-leads", "reason": "The King asked."]),
+                asks("c2", ["action": "create_repo", "name": "callynix-leads-2", "reason": "For new work."]),
+                asks("c3", ["action": "clone_repo", "repository": "callynixai/other", "reason": "The King named callynixai/other."]),
+            ])
+        await core.send(.issueOrder(text: "Copy callynixai/callynix-leads into your working folder"))
+        let senapati = try await waitForSession(.senapati)
+        try await TestSupport.eventually { senapati.answer(to: "c1") != nil }
+        let command = "gh repo clone callynixai/callynix-leads \(fixture.workspace.path)/callynix-leads"
+        #expect(senapati.answer(to: "c1")?.isError == false)
+        #expect(senapati.answer(to: "c1")?.text.hasPrefix("Done. The app ran `\(command)`") == true)
+        #expect(gh.calls == ["repo clone callynixai/callynix-leads \(fixture.workspace.path)/callynix-leads"])
+        #expect(fixture.read("callynix-leads/README.md", in: fixture.workspace) == "# callynixai/callynix-leads\n")
+        // Written where the King reads the task's activity, with what ran.
+        try await TestSupport.eventually {
+            await log.activity.contains { $0.text == "Ran by itself, without a click (Auto for safe steps): \(command)" }
+        }
+        try await TestSupport.eventually { await actions(log).count == 3 }
+        let all = await actions(log)
+        #expect(all[0].ranByItself && all[0].status == .done)
+        // It never waited for a click.
+        #expect(await !log.events.contains { if case .githubActionChanged(let a) = $0 { a.id == all[0].id && a.status == .waiting } else { false } })
+        // The others wait, and say why.
+        #expect(all[1].status == .waiting && !all[1].ranByItself)
+        #expect(all[1].whyItWaits == "It makes something on GitHub, and that always waits for your click.")
+        #expect(all[2].status == .waiting)
+        #expect(all[2].whyItWaits == "You did not name callynixai/other in the order, so it waits for your click.")
+        #expect(senapati.answer(to: "c2") == nil && senapati.answer(to: "c3") == nil)
+        #expect(gh.calls.count == 1)
+        await core.shutdown()
+    }
+
+    /// Ask every time is the default, Auto is refused in a folder the King has not trusted, and a folder
+    /// whose trust is taken back runs nothing by itself. Each folder keeps its own choice.
+    @Test func autoRunsNothingUnlessChosenInATrustedFolder() async throws {
+        let (core, log) = try await readyCore()
+        #expect(try await log.snapshot(from: core).standing?.stepMode == .askEveryTime)
+        await core.send(.setStepMode(mode: .autoForSafeSteps))
+        try await TestSupport.eventually {
+            await log.notices.contains("Auto for safe steps works only in a folder you trust. Trust this folder first, then choose it again.")
+        }
+        #expect(await core.stepMode(in: fixture.workspace.path) == .askEveryTime)
+
+        // Trusted, but still asking every time: a named copy waits for the click.
+        await core.send(.giveFolderRules(gives: true))
+        backend.script(.mantri, fixture.turn(fixture.delegates("d1", to: "senapati", "Copy it"), saying: "Given out."))
+        backend.script(
+            .senapati,
+            [
+                .started(sessionID: "s-1", tools: Self.senapatiTools, sandboxed: true),
+                asks("c1", ["action": "clone_repo", "repository": "callynixai/callynix-leads", "reason": "Asked."]),
+            ])
+        await core.send(.issueOrder(text: "Copy callynixai/callynix-leads"))
+        let first = try await action(log, .waiting)
+        #expect(first.whyItWaits == nil && !first.ranByItself)
+        await core.send(.declineGitHubAction(actionID: first.id))
+
+        // Auto chosen, then the trust taken back: it waits again, and says why.
+        await core.send(.setStepMode(mode: .autoForSafeSteps))
+        await core.send(.giveFolderRules(gives: false))
+        _ = try await log.first { event -> Bool? in
+            if case .standingChanged(let standing) = event, standing.stepMode == .autoForSafeSteps, standing.folderRules?.given == false {
+                return true
+            }
+            return nil
+        }
+        let seen = await log.events.count
+        let senapati = try await waitForSession(.senapati)
+        senapati.push([asks("c2", ["action": "clone_repo", "repository": "callynixai/callynix-leads", "reason": "Asked."])])
+        let second = try await log.first(after: seen) { event -> GitHubAction? in
+            if case .githubActionChanged(let action) = event, action.status == .waiting { return action }
+            return nil
+        }
+        #expect(second.whyItWaits == "Auto for safe steps works only in a folder you trust, and you have not trusted this one.")
+        #expect(gh.calls.isEmpty)
+        #expect(await core.stepMode(in: fixture.workspace.path) == .autoForSafeSteps)
+        #expect(await core.stepMode(in: fixture.records.path) == .askEveryTime)
         await core.shutdown()
     }
 

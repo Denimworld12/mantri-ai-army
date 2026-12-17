@@ -585,6 +585,10 @@ document.addEventListener("change", (event) => {
   }
   // A menu's choice is sent at once; what is typed in a field is not, until its form is.
   if (event.target.matches("#page select[data-key]")) awaitAnswer(event.target.dataset.key);
+  if (event.target.dataset.steps !== undefined) {
+    send({ setStepMode: { mode: event.target.value } });
+    return;
+  }
   if (event.target.dataset.switching !== undefined) {
     send({ allowToolSwitching: { allowed: event.target.value === "on" } });
     return;

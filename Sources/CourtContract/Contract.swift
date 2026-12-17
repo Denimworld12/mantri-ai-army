@@ -858,7 +858,7 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
     public enum Status: String, Codable, Sendable {
         /// Shown to the King; nothing has been run.
         case waiting
-        /// The King clicked; `gh` is running.
+        /// The King clicked, or it runs by itself; `gh` is running.
         case running
         case done
         /// `gh` ran and did not succeed.
@@ -883,6 +883,12 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
     public var reason: String
     /// The folder a clone goes into, when it is a clone.
     public var folder: String?
+    /// It ran without the King's click, because the folder runs safe steps
+    /// by themselves (`StepMode.autoForSafeSteps`).
+    public var ranByItself: Bool
+    /// In a folder set to run safe steps by themselves, why this one still
+    /// waits for the King's click. `nil` in a folder that asks every time.
+    public var whyItWaits: String?
     public var status: Status
     /// What `gh` said, when it ran, or why it did not.
     public var result: String?
@@ -891,8 +897,9 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
 
     public init(
         id: String, orderID: String, delegationID: String, persona: PersonaID, kind: Kind, command: String,
-        summary: String, reason: String, folder: String? = nil, status: Status = .waiting, result: String? = nil,
-        createdAt: Date, endedAt: Date? = nil
+        summary: String, reason: String, folder: String? = nil, ranByItself: Bool = false, whyItWaits: String? = nil,
+        status: Status = .waiting,
+        result: String? = nil, createdAt: Date, endedAt: Date? = nil
     ) {
         self.id = id
         self.orderID = orderID
@@ -903,6 +910,8 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
         self.summary = summary
         self.reason = reason
         self.folder = folder
+        self.ranByItself = ranByItself
+        self.whyItWaits = whyItWaits
         self.status = status
         self.result = result
         self.createdAt = createdAt
@@ -1248,6 +1257,11 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case checkFolderRules
     /// Whether each task in the working folder is given the folder's own rules with its brief.
     case giveFolderRules(gives: Bool)
+    /// Whether the working folder asks before every step the app runs for a
+    /// member, or runs the safe ones by itself (see `StepMode`). Auto is
+    /// refused in a folder the King has not trusted. Answered with
+    /// `standingChanged`, or `settingRefused` with the reason.
+    case setStepMode(mode: StepMode)
     /// Save an order to give again, within `TemplateLimits`.
     case saveTemplate(name: String, text: String)
     /// Change a saved order's name and words.
