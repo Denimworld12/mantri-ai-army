@@ -164,7 +164,7 @@ private func snapshot(
         var marks: [String] = []
         for id in ["s", "w", "q1", "d", "f", "x"] { marks.append(try await page.mark(id)) }
         #expect(marks == ["needs", "work", "wait", "done", "fail", "stop"])
-        #expect(try await page.bool("new Set(Object.values(MARK_SHAPES)).size === Object.keys(MARK_SHAPES).length"))
+        #expect(try await page.bool("new Set(Object.values(GROUP_MARK_SHAPES)).size === Object.keys(GROUP_MARK_SHAPES).length"))
         #expect(try await page.bool("[...document.querySelectorAll('#orders .mark')].every((m) => m.getAttribute('aria-hidden') === 'true')"))
 
         // A row still opens its order.
@@ -287,5 +287,25 @@ private func snapshot(
         #expect(try await page.text("#orders .none") == "No orders yet.")
         #expect(try await page.text("#orders .panel > .panel-head .mono") == "Nothing under way")
     }
-}
 
+    // MARK: With the other new parts of the window
+
+    @Test func eachTaskAtWorkOpensItsOwnWorkFromThePanelAndAQuestionPutsItsOrderUnderNeedsYou() async throws {
+        let page = try await PanelPage()
+        let question = CourtQuestion(
+            id: "q", orderID: "a", delegationID: "t2", persona: .acharya, kind: .plan, title: "The plan", askedAt: now)
+        try await page.say(
+            snapshot(orders: [
+                OrderRecord(order: order("w"), delegations: [task("t1", of: "w"), task("t0", of: "w", .completed)]),
+                OrderRecord(order: order("a"), delegations: [task("t2", of: "a", by: .acharya)], questions: [question]),
+            ]))
+        #expect(try await page.groups() == "Needs you1: a | At work1: w")
+        #expect(try await page.reason("a") == "ACHARYA waits on your answer to its plan · since \(try await page.at(now))")
+        // Only a task still at work has a way in, listed as its order is.
+        #expect(try await page.string("[...document.querySelectorAll('#orders .task-chip')].map((c) => c.dataset.value).join()") == "a|t2,w|t1")
+        #expect(try await page.bool("$('#orders .task-chip[data-value=\"a|t2\"]').classList.contains('is-asking')"))
+        try await page.press("#orders .task-chip[data-value=\"w|t1\"]")
+        #expect(try await page.string("ui.card") == "w")
+        #expect(try await page.string("ui.cardTask") == "t1")
+    }
+}

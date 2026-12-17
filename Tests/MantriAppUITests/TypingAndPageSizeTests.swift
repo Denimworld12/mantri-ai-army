@@ -401,4 +401,28 @@ private func snapshot(readiness: BackendReadiness = ready, folder: String? = "/w
         try await page.press(key: "ArrowUp")
         #expect(try await page.box == "")
     }
+
+    // MARK: With the cards' reply boxes
+
+    @Test func theWordsInACardsReplyBoxAreThereAfterARestart() async throws {
+        let folder = try MemoryFolder()
+        let orders = [order("o1", "Write the README")]
+        do {
+            let page = try await TypingPage(memory: folder.file)
+            try await page.say(snapshot(orders: orders))
+            try await page.run("ACTIONS.openCard('o1'); draw()")
+            try await page.run("const box = $('#reply-text'); box.value = 'And the changelog'; box.dispatchEvent(new Event('input', {bubbles: true}))")
+            try await waitFor("the reply to be kept") { folder.kept.drafts["reply:order:o1"] == "And the changelog" }
+        }
+        // Words kept for an order since deleted are let go.
+        var memory = folder.kept
+        memory.drafts["reply:order:gone"] = "Lost words"
+        memory.write(to: folder.file)
+        let page = try await TypingPage(memory: folder.file)
+        try await page.say(snapshot(orders: orders))
+        try await page.run("ACTIONS.openCard('o1'); draw()")
+        #expect(try await page.string("$('#reply-text').value") == "And the changelog")
+        try await waitFor("the words for the deleted order to go") { folder.kept.drafts["reply:order:gone"] == nil }
+        #expect(folder.kept.drafts["reply:order:o1"] == "And the changelog")
+    }
 }

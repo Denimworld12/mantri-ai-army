@@ -26,7 +26,8 @@ const foldedGroups = new Set();
 /* ---------- Marks ---------- */
 
 /** One small drawing per state, each a different shape, so a state is never told by colour alone. */
-const MARK_SHAPES = {
+/* access.js has marks of its own for an order's state; these are the panel's groups'. */
+const GROUP_MARK_SHAPES = {
   needs: '<path d="M6 .8 11.2 6 6 11.2.8 6Z" fill="currentColor"/>',
   work: '<circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 1.4a4.6 4.6 0 0 1 0 9.2Z" fill="currentColor"/>',
   wait: '<circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.1 1.5"/>',
@@ -34,7 +35,7 @@ const MARK_SHAPES = {
   stop: '<rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.2" fill="currentColor"/>',
   fail: '<path d="M2.6 2.6 9.4 9.4M9.4 2.6 2.6 9.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
 };
-const statusMark = (kind) => `<svg class="mark is-${kind}" data-mark="${kind}" viewBox="0 0 12 12" aria-hidden="true">${MARK_SHAPES[kind]}</svg>`;
+const groupMark = (kind) => `<svg class="mark is-${kind}" data-mark="${kind}" viewBox="0 0 12 12" aria-hidden="true">${GROUP_MARK_SHAPES[kind]}</svg>`;
 
 /* ---------- Why an order waits ---------- */
 
@@ -168,7 +169,7 @@ function groupedRow(record, group) {
   const row = button(
     "openCard",
     order.id,
-    `${statusMark(mark)}<span class="what"><span class="clip">${escape(order.text)}</span>${why}</span><span class="spoken">, ${state.word}, </span><span class="mono">${end}</span>`,
+    `${groupMark(mark)}<span class="what"><span class="clip">${escape(order.text)}</span>${why}</span><span class="spoken">, ${state.word}, </span><span class="mono">${end}</span>`,
     { look: `row${why ? " has-why" : ""}`, tip: order.text, more: `aria-current="${ui.card === order.id}"` },
   );
   const ways = rowWays(record);

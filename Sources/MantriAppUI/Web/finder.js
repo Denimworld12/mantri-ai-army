@@ -141,7 +141,7 @@ const FOUND_KINDS = [
 ];
 
 /** One find: what it is, the words found, and the order it belongs to. */
-function foundRow(find, terms) {
+function pastWorkRow(find, terms) {
   const { kind, record, task, texts, folded, shown } = find;
   const { order } = record;
   const state = kind === "task" ? TASK_STATES[task.status] : kind === "report" ? ORDER_STATES.reported : orderState(record);
@@ -173,7 +173,7 @@ function foundHTML(query) {
     const more = rest > 0 ? `<p class="none">${rest} more. Add a word to narrow the search.</p>` : "";
     return `<section aria-labelledby="found-${kind}"><h3 class="caps" id="found-${kind}">${title} <span class="mono">${finds.length}</span></h3>${finds
       .slice(0, FOUND_LIMIT)
-      .map((f) => foundRow(f, terms))
+      .map((f) => pastWorkRow(f, terms))
       .join("")}${more}</section>`;
   });
   return { count: `${found.length} found`, html: lists.join("") };
