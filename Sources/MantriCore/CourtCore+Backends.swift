@@ -154,9 +154,15 @@ extension CourtCore {
                 return
             }
             warnOnce(for: member, on: backend)
-        } else if let refusal = policyRefusal(for: member, on: registry.backend(for: persona, choice: BackendChoice(courtDefault: choice.courtDefault))) {
-            emit(.notice(refusal))
-            return
+        } else {
+            // Following the default: as when the default is chosen, a
+            // persona that may not run on it on this computer works on
+            // another tool (see `resolvePlace`), so that is no refusal.
+            let defaultBackend = registry.backend(for: persona, choice: BackendChoice(courtDefault: choice.courtDefault))
+            if hostRefusal(for: member, on: defaultBackend) == nil, let refusal = policyRefusal(for: member, on: defaultBackend) {
+                emit(.notice(refusal))
+                return
+            }
         }
         persist { try store.setBackend(backendID, for: persona) }
         choice.overrides[persona] = backendID

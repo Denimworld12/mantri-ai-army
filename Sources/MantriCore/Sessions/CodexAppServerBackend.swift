@@ -55,18 +55,18 @@ struct CodexAppServerBackend: SessionBackend {
     /// The Windows sandbox Codex must use and have set up, on native
     /// Windows; `nil` elsewhere. Set in tests to follow Windows' rules.
     var windowsSandbox: String?
-    /// Whether each home holds a copy of the sign-in rather than a link: on Windows.
-    var copiesSignIn: Bool
+    /// Whether each home hard links the sign-in rather than linking it symbolically: on Windows.
+    var hardLinksSignIn: Bool
 
     init(
         locator: ProgramLocator = ProgramLocator(program: "codex"), homesFolder: URL, modelOverride: String? = nil,
-        windowsSandbox: String? = CodexWindowsSandbox.current, copiesSignIn: Bool = Host.isNativeWindows
+        windowsSandbox: String? = CodexWindowsSandbox.current, hardLinksSignIn: Bool = Host.isNativeWindows
     ) {
         self.locator = locator
         self.homesFolder = homesFolder
         self.modelOverride = modelOverride
         self.windowsSandbox = windowsSandbox
-        self.copiesSignIn = copiesSignIn
+        self.hardLinksSignIn = hardLinksSignIn
     }
 
     /// What Codex says when `thread/resume` names a thread it does not have.
@@ -75,7 +75,7 @@ struct CodexAppServerBackend: SessionBackend {
     func home(for account: BackendAccount) -> CodexHome {
         CodexHome.forAccount(
             account, under: homesFolder, environment: locator.environment, homeDirectory: locator.homeDirectory,
-            windowsSandbox: windowsSandbox, copiesSignIn: copiesSignIn)
+            windowsSandbox: windowsSandbox, hardLinksSignIn: hardLinksSignIn)
     }
 
     /// The environment `codex` runs in: the app-owned home, and none of the

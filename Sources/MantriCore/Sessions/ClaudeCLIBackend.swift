@@ -16,8 +16,9 @@ struct ClaudeCLIBackend: SessionBackend {
     /// tools and says whether the sandbox is on. File edits are kept inside
     /// the folder by the permission mode, which the session does not report.
     ///
-    /// On native Windows Claude Code has no sandbox for commands at all, and
-    /// says so here; see `HostRules` for what it may still do there.
+    /// On native Windows Claude Code's own sandbox is new and not proven on
+    /// the PC, so MANTRI does not rely on it and counts none here; see
+    /// `HostRules` for what it may still do there.
     var abilities: BackendAbilities { Self.claudeAbilities }
     static let claudeAbilities = BackendAbilities(
         steering: .whileWorking, commandConfinement: Host.isNativeWindows ? .none : .proven, editConfinement: .declared,
@@ -431,7 +432,7 @@ extension ClaudeCLIBackend {
         #"{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}}"#
 
     /// Whether a session of `persona` must end at once, rather than run,
-    /// where Claude Code has no sandbox. On native Windows, for a persona
+    /// where MANTRI does not rely on Claude Code's sandbox. On native Windows, for a persona
     /// that changes files: MANTRI never places one there (see `HostRules`),
     /// and this keeps it so should one ever be. Elsewhere the court already
     /// stops a session that says it is not sandboxed, as soon as it starts.

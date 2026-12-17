@@ -6,7 +6,7 @@ import Testing
 
 /// Codex as MANTRI runs it on native Windows: its elevated Windows sandbox
 /// must be set up before Codex may work, every session asks again, and the
-/// sign-in is copied rather than linked. Played on any computer against the
+/// sign-in is hard linked rather than symbolically linked. Played on any computer against the
 /// stand-in `codex` (see `FakeCodex`), with Windows' settings given to the
 /// backend.
 @Suite(.serialized, .removesItsFolders)
@@ -25,7 +25,7 @@ struct CodexWindowsSandboxTests {
             locator: ProgramLocator(
                 program: "codex", explicitPath: program.path,
                 environment: ["CODEX_HOME": signIn.path, "PATH": "/usr/bin:/bin"], homeDirectory: folder),
-            homesFolder: folder.appendingPathComponent("homes"), windowsSandbox: CodexWindowsSandbox.form, copiesSignIn: true)
+            homesFolder: folder.appendingPathComponent("homes"), windowsSandbox: CodexWindowsSandbox.form, hardLinksSignIn: true)
     }
 
     private var home: CodexHome { backend.home(for: .ordinary(.codex)) }
@@ -122,11 +122,46 @@ struct CodexWindowsSandboxTests {
         #expect(plain.configurationText == CodexHome.configuration)
     }
 
-    @Test func theSignInIsCopiedInAndARefreshedCopyIsCarriedBack() throws {
+    @Test func theSignInIsOneFileWithTheAccountsOwnByAHardLink() throws {
         let manager = FileManager.default
         #expect(home.prepare())
-        // A copy, not a link: Windows makes links only with Developer Mode.
+        // A hard link, not a symbolic one: Windows makes symbolic links only with Developer Mode.
         #expect((try? manager.destinationOfSymbolicLink(atPath: home.authFile.path)) == nil)
+        #expect(FileSystem.sameFile(home.authFile.path, home.signInFile.path))
+        #expect(manager.contents(atPath: home.authFile.path) == Data("{\"tokens\":\"secret\"}".utf8))
+
+        // Codex refreshes the sign-in in place during a session: the user's own Codex
+        // has the new refresh token at once, so neither spends one the other used.
+        let file = try FileHandle(forWritingTo: home.authFile)
+        try file.truncate(atOffset: 0)
+        try file.write(contentsOf: Data("{\"tokens\":\"refreshed\"}".utf8))
+        try file.close()
+        #expect(manager.contents(atPath: home.signInFile.path) == Data("{\"tokens\":\"refreshed\"}".utf8))
+        home.relink()
+        #expect(FileSystem.sameFile(home.authFile.path, home.signInFile.path))
+
+        // A Codex that writes its sign-in anew, in the link's place: carried back and linked again.
+        try manager.removeItem(at: home.authFile)
+        try Data("{\"tokens\":\"rewritten\"}".utf8).write(to: home.authFile)
+        try manager.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: home.authFile.path)
+        #expect(!FileSystem.sameFile(home.authFile.path, home.signInFile.path))
+        home.relink()
+        #expect(manager.contents(atPath: home.signInFile.path) == Data("{\"tokens\":\"rewritten\"}".utf8))
+        #expect(FileSystem.sameFile(home.authFile.path, home.signInFile.path))
+
+        // Signed out: the link goes too, so it cannot keep the sign-in alive.
+        try manager.removeItem(at: home.signInFile)
+        home.relink()
+        #expect(!manager.fileExists(atPath: home.authFile.path))
+    }
+
+    @Test func withNoHardLinkPossibleTheSignInIsCopiedAndARefreshedCopyIsCarriedBack() throws {
+        let manager = FileManager.default
+        // As when the account's folder is on another drive.
+        var home = self.home
+        home.mayHardLink = false
+        #expect(home.prepare())
+        #expect(!FileSystem.sameFile(home.authFile.path, home.signInFile.path))
         #expect(manager.contents(atPath: home.authFile.path) == Data("{\"tokens\":\"secret\"}".utf8))
 
         // Codex refreshes the sign-in in its home during a session.

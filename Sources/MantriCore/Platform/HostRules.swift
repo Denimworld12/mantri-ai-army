@@ -3,9 +3,9 @@ import CourtContract
 /// What this computer lets each tool do, beyond what the tool says of itself.
 ///
 /// On native Windows two tools cannot be relied on to keep a command inside
-/// the working folder: Claude Code has no sandbox for its commands there,
-/// and GitHub Copilot's sandbox is not proven to hold there (see
-/// `copilotOnWindows`). MANTRI and ACHARYA, who run no commands and change
+/// the working folder: Claude Code's Windows sandbox is new and not proven
+/// (see `claudeOnWindows`), and GitHub Copilot's sandbox is not proven to
+/// hold there (see `copilotOnWindows`). MANTRI and ACHARYA, who run no commands and change
 /// no files, may still use either; SENAPATI, who does both, works on Codex,
 /// whose Windows sandbox confines it, and is refused if Codex cannot take
 /// the task. Neither tool ever runs a command unconfined.
@@ -34,12 +34,22 @@ struct HostRules: Sendable, Equatable {
     static let unrestricted = HostRules(toolsWithoutCommandSandbox: [:])
     /// Native Windows.
     static let nativeWindows = HostRules(toolsWithoutCommandSandbox: [
-        .claude: "has no sandbox for its commands on Windows",
+        .claude: claudeOnWindows,
         .copilot: copilotOnWindows,
     ], notes: [
         .codex: "On this PC that is Codex's elevated Windows sandbox, set up once for each account with "
             + "`mantri-court codex-sandbox setup`; until then Codex is not ready.",
     ])
+
+    /// Why Claude Code's own sandbox is not relied on on native Windows.
+    ///
+    /// Claude Code 2.1.351 has one there, set up once with
+    /// `claude sandbox install` and an administrator's approval, but it is
+    /// new, and MANTRI has not seen it hold on a real PC. Until it has,
+    /// Claude Code is kept to work that runs no commands, and is still
+    /// started with `failIfUnavailable` (see `ClaudeCLIBackend`).
+    static let claudeOnWindows =
+        "has a Windows sandbox, but it is new and not proven on this PC, so MANTRI does not rely on it"
 
     /// Why Copilot's own sandbox is not relied on on native Windows.
     ///
@@ -88,7 +98,7 @@ struct HostRules: Sendable, Equatable {
     /// from what only the tool itself checks.
     func protection(of backend: BackendID, named tool: String, abilities: BackendAbilities) -> String {
         if let why = toolsWithoutCommandSandbox[backend] {
-            return "\(tool) \(why). So on this PC it only plans and researches: MANTRI and ACHARYA may use it, "
+            return "\(tool) \(why). On this PC it only plans and researches: MANTRI and ACHARYA may use it, "
                 + "since they run no commands and change no files. SENAPATI's building work never runs on it."
         }
         var said: String

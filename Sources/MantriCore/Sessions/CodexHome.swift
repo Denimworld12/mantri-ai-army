@@ -14,11 +14,16 @@ import Foundation
 /// later Codex replace the link with a file of its own, `prepare` notices,
 /// carries the newer sign-in back to the user's file, and links it again.
 ///
-/// On Windows a link needs Developer Mode or administrator rights, so there
-/// the sign-in is copied in instead (`copiesSignIn`), and a copy Codex
-/// refreshed is carried back the same way, after each session and before
-/// the next. The configuration there also names Codex's Windows sandbox
-/// (see `CodexWindowsSandbox`).
+/// On Windows a symbolic link needs Developer Mode or administrator rights,
+/// so there `auth.json` is a hard link to the account's sign-in instead
+/// (`hardLinksSignIn`), which needs neither. Either way MANTRI's Codex and
+/// the user's own read and write one file: a Codex sign-in refreshes with a
+/// refresh token that may be used only once, so two copies of it would sign
+/// one of them out when both refreshed. Only when no hard link can be made
+/// (the account's folder is on another drive) is the sign-in copied in, and
+/// a copy Codex refreshed carried back, after each session and before the
+/// next. The configuration there also names Codex's Windows sandbox (see
+/// `CodexWindowsSandbox`).
 struct CodexHome: Sendable {
     /// The folder the app owns, given to Codex as `CODEX_HOME`.
     var folder: URL
@@ -28,8 +33,11 @@ struct CodexHome: Sendable {
     /// The sandbox Codex uses on Windows, written to the configuration;
     /// `nil` elsewhere.
     var windowsSandbox: String? = nil
-    /// Whether the sign-in is copied in, not linked: on Windows.
-    var copiesSignIn = false
+    /// Whether the sign-in is hard linked, not symbolically linked: on Windows.
+    var hardLinksSignIn = false
+    /// Whether a hard link may be tried. Set `false` in tests to play an
+    /// account whose folder is on another drive, where none can be made.
+    var mayHardLink = true
 
     /// What every court session's Codex is configured with. Everything that
     /// could give a session a tool the court did not choose is off: helpers
@@ -73,7 +81,7 @@ struct CodexHome: Sendable {
     /// The app-owned home for `account`, under `root`.
     static func forAccount(
         _ account: BackendAccount, under root: URL, environment: [String: String], homeDirectory: URL,
-        windowsSandbox: String? = nil, copiesSignIn: Bool = false
+        windowsSandbox: String? = nil, hardLinksSignIn: Bool = false
     ) -> CodexHome {
         let safe = account.id.map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "_" }
         let signIn: URL
@@ -86,7 +94,7 @@ struct CodexHome: Sendable {
         }
         return CodexHome(
             folder: root.appendingPathComponent(String(safe)), signInFolder: signIn, windowsSandbox: windowsSandbox,
-            copiesSignIn: copiesSignIn)
+            hardLinksSignIn: hardLinksSignIn)
     }
 
     var authFile: URL { folder.appendingPathComponent("auth.json") }
@@ -125,8 +133,8 @@ struct CodexHome: Sendable {
     /// the link's place holds a sign-in newer than the user's own if it was
     /// written later; it is carried back first, so the refresh is not lost.
     func relink() {
-        if copiesSignIn {
-            copySignIn()
+        if hardLinksSignIn {
+            hardLinkSignIn()
             return
         }
         let manager = FileManager.default
@@ -149,9 +157,36 @@ struct CodexHome: Sendable {
         try? manager.createSymbolicLink(atPath: linkPath, withDestinationPath: target)
     }
 
-    /// Keeps the copy of the sign-in and the account's own file alike: the
-    /// one written later is copied over the other. A copy whose account
-    /// file is gone is removed, so a signed-out account stays signed out.
+    /// Makes `auth.json` a hard link to the account's sign-in: one file
+    /// under two names. A file in its place that is not that one, a copy
+    /// or a file Codex wrote anew, is carried back first if it was written
+    /// later, so a refresh is not lost. Where no link can be made, the
+    /// sign-in is copied instead (`copySignIn`). With the account's own
+    /// file gone, `auth.json` is removed too, so a signed-out account stays
+    /// signed out: a hard link would otherwise keep its sign-in alive.
+    func hardLinkSignIn() {
+        let manager = FileManager.default
+        let here = authFile.path
+        let own = signInFile.path
+        guard manager.fileExists(atPath: own) else {
+            try? manager.removeItem(atPath: here)
+            return
+        }
+        if FileSystem.sameFile(here, own) { return }
+        if mayHardLink {
+            if manager.fileExists(atPath: here) {
+                if Self.modified(here) > Self.modified(own), let data = manager.contents(atPath: here) {
+                    try? data.write(to: signInFile, options: .atomic)
+                }
+                try? manager.removeItem(atPath: here)
+            }
+            if FileSystem.hardLink(here, to: own) { return }
+        }
+        copySignIn()
+    }
+
+    /// Keeps a copy of the sign-in and the account's own file alike, where
+    /// no link can be made: the one written later is copied over the other.
     func copySignIn() {
         let manager = FileManager.default
         let copy = authFile.path

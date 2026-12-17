@@ -97,6 +97,32 @@ enum Windows {
         return plainPath(string(name))
     }
 
+    /// Makes `path` another name for the file at `existing` (a hard link),
+    /// which any user may do on one NTFS drive. Returns whether it did.
+    static func hardLink(_ path: String, to existing: String) -> Bool {
+        withLongPath(path) { new in withLongPath(existing) { CreateHardLinkW(new, $0, nil) } }
+    }
+
+    /// Which file is at `path`, following a link: its drive's serial number
+    /// and its number on that drive, which every name of one file shares;
+    /// `nil` when nothing is there.
+    static func fileIdentity(of path: String) -> [UInt64]? {
+        let handle = withLongPath(path) {
+            // Asks for no access at all: only the file's numbers are wanted.
+            CreateFileW(
+                $0, 0, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE), nil, DWORD(OPEN_EXISTING),
+                DWORD(FILE_FLAG_BACKUP_SEMANTICS), nil)
+        }
+        guard let handle, handle != invalidHandle else { return nil }
+        defer { CloseHandle(handle) }
+        var information = BY_HANDLE_FILE_INFORMATION()
+        guard GetFileInformationByHandle(handle, &information) else { return nil }
+        return [
+            UInt64(information.dwVolumeSerialNumber),
+            UInt64(information.nFileIndexHigh) << 32 | UInt64(information.nFileIndexLow),
+        ]
+    }
+
     /// What Windows says about what is at `path`, not following a link;
     /// `nil` when nothing is there.
     static func attributes(of path: String) -> DWORD? {

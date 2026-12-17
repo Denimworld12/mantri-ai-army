@@ -76,6 +76,38 @@ enum FileSystem {
         #endif
     }
 
+    /// Makes `path` a second name for the file at `existing`: a hard link.
+    /// On Windows that needs neither Developer Mode nor administrator
+    /// rights, as a symbolic link does, only that both are on one drive.
+    /// Returns whether it was made.
+    static func hardLink(_ path: String, to existing: String) -> Bool {
+        #if os(macOS)
+        return Darwin.link(existing, path) == 0
+        #elseif os(Linux)
+        return Glibc.link(existing, path) == 0
+        #elseif os(Windows)
+        return Windows.hardLink(path, to: existing)
+        #else
+        #error("Make a hard link on this platform.")
+        #endif
+    }
+
+    /// Whether `one` and `other` name the same file, following links:
+    /// both are there and are one file, as a hard link and its file are.
+    static func sameFile(_ one: String, _ other: String) -> Bool {
+        #if os(macOS) || os(Linux)
+        var first = stat()
+        var second = stat()
+        guard stat(one, &first) == 0, stat(other, &second) == 0 else { return false }
+        return first.st_dev == second.st_dev && first.st_ino == second.st_ino
+        #elseif os(Windows)
+        guard let first = Windows.fileIdentity(of: one), let second = Windows.fileIdentity(of: other) else { return false }
+        return first == second
+        #else
+        #error("Tell whether two paths are one file on this platform.")
+        #endif
+    }
+
     /// Whether anything is at `path`, following a link there.
     static func exists(_ path: String) -> Bool {
         #if os(macOS) || os(Linux)

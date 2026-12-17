@@ -145,7 +145,8 @@ enum Host {
     /// Whether `path` is in a Windows drive, as Linux in WSL2 sees one:
     /// `/mnt/c/...`. WSL2 adds the Windows `PATH` to Linux's, so the
     /// Windows copies of `claude` and `codex` are found there. They run
-    /// outside Linux, where Claude Code has no sandbox, and are never used.
+    /// outside Linux, where MANTRI does not rely on Claude Code's sandbox,
+    /// and are never used.
     /// On Windows itself its drives are its own, and none is outside.
     static func isWindowsDrive(_ path: String) -> Bool {
         #if os(macOS) || os(Windows)

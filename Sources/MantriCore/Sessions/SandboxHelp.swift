@@ -8,8 +8,9 @@ import Foundation
 /// bubblewrap (`bwrap`) and `socat`. Without them Claude Code runs every
 /// command unconfined, so MANTRI stops each Claude session, as it should.
 /// This says plainly what to install. Nothing is installed for the King.
-/// On native Windows Claude Code has no sandbox at all, so there is nothing
-/// to install, and MANTRI keeps it to work that runs no commands.
+/// On native Windows Claude Code's own sandbox is new and not proven on the
+/// PC, so MANTRI does not rely on it, offers nothing to install, and keeps
+/// Claude Code to work that runs no commands.
 public enum SandboxHelp {
     /// The reason a session that reported its sandbox off is stopped.
     public static let notConfined = "Stopped for safety: commands could not be confined to the working folder."
@@ -53,7 +54,8 @@ public enum SandboxHelp {
     /// Why nothing can be installed for Claude Code's sandbox on Windows,
     /// and what to use for building work instead.
     static let windowsAdvice =
-        "Claude Code has no sandbox on Windows, so MANTRI lets it do only work that runs no commands. "
+        "Claude Code's Windows sandbox is new and not proven on this PC, so MANTRI does not rely on it and lets "
+        + "Claude Code do only work that runs no commands. "
         + "For building work, set up Codex's Windows sandbox (run `\(CodexWindowsSandbox.setupCommand)`), "
         + "or use MANTRI's Linux route (WSL2)."
 

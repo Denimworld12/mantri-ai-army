@@ -45,7 +45,7 @@ import Testing
         return (core, log)
     }
 
-    /// The session as Claude Code on Windows starts it: with no sandbox.
+    /// The session as Claude Code on Windows starts it: with no sandbox MANTRI relies on.
     private func unconfined(_ events: [SessionEvent]) -> [SessionEvent] {
         events.map { event in
             if case .started(let id, let tools, true) = event { return .started(sessionID: id, tools: tools, sandboxed: false) }
@@ -146,6 +146,29 @@ import Testing
         await core.shutdown()
     }
 
+    @Test func senapatiMayGoBackToFollowingAClaudeCodeDefault() async throws {
+        let (core, log) = try await core()
+        await core.send(.chooseBackend(persona: nil, backend: .claude))
+        await core.send(.chooseBackend(persona: .senapati, backend: .codex))
+        #expect(try await log.snapshot(from: core).backendChoice.overrides[.senapati] == .codex)
+        // Following the default puts SENAPATI on Codex all the same, so it is no refusal.
+        await core.send(.chooseBackend(persona: .senapati, backend: nil))
+        await core.send(.refresh)
+        let choice = try await log.snapshot(from: core).backendChoice
+        #expect(choice.courtDefault == .claude)
+        #expect(choice.overrides[.senapati] == nil)
+        #expect(await !log.notices.contains { $0.hasPrefix("MANTRI will not let") })
+
+        claude.script(.mantri, mantriGivesOut())
+        codex.script(.senapati, fixture.work(.senapati, session: "thr-s", reporting: "Built."))
+        claude.script(.mantri, unconfined(fixture.turn(saying: "My King, it is built.")))
+        await core.send(.issueOrder(text: "Build the thing"))
+        _ = try await log.order(.reported)
+        #expect(claude.sessions(of: .senapati).isEmpty)
+        #expect(codex.sessions(of: .senapati).count == 1)
+        await core.shutdown()
+    }
+
     @Test func withOneToolForEveryPersonaSenapatiIsRefusedRatherThanMoved() async throws {
         let (core, log) = try await core(override: .claude)
         claude.script(.mantri, mantriGivesOut())
@@ -241,7 +264,8 @@ import Testing
             func status(_ id: BackendID) throws -> BackendStatus { try #require(backends.first { $0.id == id }) }
             #expect(backends.map(\.id) == [.claude, .codex, .copilot])
             let claudeNote = try #require(try status(.claude).protection)
-            #expect(claudeNote.hasPrefix("Claude Code has no sandbox for its commands on Windows. So on this PC it only plans"))
+            #expect(claudeNote.hasPrefix("Claude Code has a Windows sandbox, but it is new and not proven on this PC, so "
+                + "MANTRI does not rely on it. On this PC it only plans"))
             #expect(claudeNote.contains("SENAPATI's building work never runs on it."))
             let copilotNote = try #require(try status(.copilot).protection)
             #expect(copilotNote.hasPrefix("GitHub Copilot is not proven to keep its commands inside your folder on Windows"))
