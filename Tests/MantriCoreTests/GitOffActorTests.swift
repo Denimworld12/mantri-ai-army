@@ -390,7 +390,11 @@ import Testing
         #expect(!(await core.shutdown()))
         #expect(Date().timeIntervalSince(started) >= 0.3)
         #expect(Date().timeIntervalSince(started) < 5)
-        #expect(atWork[1].session.hasEnded)
+        // The session at work was told to stop. Its end comes when it comes:
+        // shutdown gives up on that after 0.3 seconds too, and a busy machine
+        // can take longer than that to deliver it.
+        #expect(atWork[1].session.stopCount == 1)
+        try await TestSupport.eventually { atWork[1].session.hasEnded }
         // Let the held command go, so nothing is left running after the test.
         gate.open()
         try await TestSupport.eventually { await isCompleted(atWork[0].task.id, log) }

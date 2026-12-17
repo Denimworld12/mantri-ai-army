@@ -507,12 +507,17 @@ final class GitGate: Sendable {
         let bin = folder.appendingPathComponent("bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let script = bin.appendingPathComponent("git")
+        // Counted in turns of the loop, so a slow machine waits longer, never less.
+        let turns = Int(Self.longestHold / 0.02)
         try """
             #!/bin/sh
+            turns=0
             while [ -e '\(gate.path)' ]; do
                 held=$(cat '\(gate.path)' 2>/dev/null)
                 case " $* " in *"$held"*) ;; *) break ;; esac
                 : > '\(waiting.path)'
+                if [ "$turns" -ge \(turns) ]; then rm -f '\(gate.path)'; break; fi
+                turns=$((turns + 1))
                 sleep 0.02
             done
             exec '\(real)' "$@"
@@ -522,17 +527,21 @@ final class GitGate: Sendable {
         git = Git(searchPath: "\(bin.path):\(path)")
     }
 
-    /// A shut gate opens by itself after this long. A test opens it well
-    /// before; this is for a test that fails first, or a court that waits
-    /// for git on its own actor and so can never be told to open it. Such
-    /// a run then fails instead of hanging.
+    /// A shut gate opens by itself once a command has waited at it at least this
+    /// long. A test opens it well before; this is for a test that fails
+    /// first, or a court that waits for git on its own actor and so can
+    /// never be told to open it. Such a run then fails instead of hanging.
+    ///
+    /// It is counted from when a command reaches the gate, not from when the
+    /// gate was shut: on a busy machine the command can take longer than
+    /// this to arrive, and a gate that had opened before it came would hold
+    /// nothing.
     static let longestHold: TimeInterval = 20
 
     /// With `words`, only a command whose arguments hold them waits.
     func shut(on words: String = "") {
         try? FileManager.default.removeItem(at: waiting)
         FileManager.default.createFile(atPath: gate.path, contents: Data(words.utf8))
-        DispatchQueue.global().asyncAfter(deadline: .now() + Self.longestHold) { self.open() }
     }
 
     func open() {

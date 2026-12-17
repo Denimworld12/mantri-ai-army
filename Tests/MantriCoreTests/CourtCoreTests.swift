@@ -843,6 +843,15 @@ struct CourtFixture {
         return try await log.order(.running)
     }
 
+    /// Waits until the court has heard `task`'s session do what `text` says.
+    /// A session's events are heard in order, so everything it did before is heard too.
+    private func heard(_ task: Delegation, _ text: String, in log: EventLog) async throws {
+        _ = try await log.first { event -> Bool? in
+            if case .activity(let activity) = event, activity.delegationID == task.id, activity.text == text { return true }
+            return nil
+        }
+    }
+
     @Test func theKingCanStopAnOrderAndEverySessionWorkingOnIt() async throws {
         let (core, log) = try await fixture.readyCore()
         let order = try await orderWithTwoAtWork(core, log)
@@ -971,30 +980,41 @@ struct CourtFixture {
 
     @Test func sarathiLetsALongCommandRunButStillFlagsASessionThatIsSilent() async throws {
         // A stall after 0.2 seconds; a command may run for longer than this test ever takes.
+        // Silence is measured on a clock that only moves when this test moves it.
+        let clock = StillClock()
         let core = try CourtCore(
             court: TestSupport.court(), store: CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")),
-            backend: backend, notifier: nil, stallAfter: 0.2, toolStallAfter: 600, worktreesFolder: fixture.worktrees)
+            backend: backend, notifier: nil, stallAfter: 0.2, toolStallAfter: 600, worktreesFolder: fixture.worktrees,
+            awake: { clock.read() })
         let log = await EventLog(core)
         await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: fixture.workspace.path))
-        // SENAPATI starts a long build. ACHARYA says nothing at all.
+        // SENAPATI starts a long build, and reads a file while it runs. ACHARYA says nothing at all.
         let order = try await orderWithTwoAtWork(
-            core, log, senapatiBegins: [.toolUsed(.orchestrator, tool: "Bash", detail: "swift build"), .toolStarted(callID: "build")])
+            core, log,
+            senapatiBegins: [
+                .toolUsed(.orchestrator, tool: "Bash", detail: "swift build"), .toolStarted(callID: "build"),
+                .toolUsed(.orchestrator, tool: "Read", detail: "Package.swift"),
+            ])
         let senapati = backend.sessions(of: .senapati)[0]
         let senapatiTask = try #require(await log.tasksGivenOut.first { $0.persona == .senapati })
+        // Heard reading, so the court has also heard the build start.
+        try await heard(senapatiTask, "Read: Package.swift", in: log)
 
-        _ = try await log.first(within: 5) { event -> StallFlag? in
+        // Many times the ordinary limit, and SENAPATI's build is not flagged.
+        clock.advance(by: 1.5)
+        _ = try await log.first { event -> StallFlag? in
             if case .stallsChanged(let flags) = event { return flags.first { $0.persona == .acharya } }
             return nil
         }
-        // Many times the ordinary limit, and SENAPATI's build is not flagged.
-        try await Task.sleep(for: .seconds(1.5))
         var snapshot = try await log.snapshot(from: core)
         #expect(snapshot.stalls.map(\.persona) == [.acharya])
         #expect(!(await log.activity.contains { $0.persona == .sarathi && $0.delegationID == senapatiTask.id }))
 
         // The build returns. Silence after it is flagged at the ordinary limit.
-        senapati.push([.toolReturned(callID: "build")])
+        senapati.push([.toolReturned(callID: "build"), .toolUsed(.orchestrator, tool: "Read", detail: "build.log")])
+        try await heard(senapatiTask, "Read: build.log", in: log)
+        clock.advance(by: 0.3)
         let flag = try await log.first { event -> StallFlag? in
             if case .stallsChanged(let flags) = event { return flags.first { $0.persona == .senapati } }
             return nil
@@ -1010,22 +1030,45 @@ struct CourtFixture {
     }
 
     @Test func aCommandThatRunsPastItsOwnLimitIsFlaggedAsSuch() async throws {
+        // Silence is measured on a clock that only moves when this test moves
+        // it, so SARATHI cannot look before SENAPATI's command is under way.
+        let clock = StillClock()
         let core = try CourtCore(
             court: TestSupport.court(), store: CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")),
-            backend: backend, notifier: nil, stallAfter: 0.1, toolStallAfter: 0.5, worktreesFolder: fixture.worktrees)
+            backend: backend, notifier: nil, stallAfter: 0.1, toolStallAfter: 0.5, worktreesFolder: fixture.worktrees,
+            awake: { clock.read() })
         let log = await EventLog(core)
         await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: fixture.workspace.path))
+        // The install runs on while SENAPATI reads a file. That it was heard
+        // reading shows the court has also heard the install start.
         _ = try await orderWithTwoAtWork(
-            core, log, senapatiBegins: [.toolUsed(.orchestrator, tool: "Bash", detail: "npm install"), .toolStarted(callID: "install")])
+            core, log,
+            senapatiBegins: [
+                .toolUsed(.orchestrator, tool: "Bash", detail: "npm install"), .toolStarted(callID: "install"),
+                .toolUsed(.orchestrator, tool: "Read", detail: "package.json"),
+            ])
         let senapatiTask = try #require(await log.tasksGivenOut.first { $0.persona == .senapati })
-
-        let note = try await log.first(within: 5) { event -> Activity? in
+        try await heard(senapatiTask, "Read: package.json", in: log)
+        let sarathiOnSenapati = { @Sendable (event: CourtEvent) -> Activity? in
             if case .activity(let activity) = event, activity.persona == .sarathi, activity.delegationID == senapatiTask.id {
                 return activity
             }
             return nil
         }
+
+        // Past the ordinary limit but not the command's: ACHARYA, silent, is
+        // flagged, and SENAPATI is not. Both were looked at in the same check.
+        clock.advance(by: 0.3)
+        _ = try await log.first { event -> StallFlag? in
+            if case .stallsChanged(let flags) = event { return flags.first { $0.persona == .acharya } }
+            return nil
+        }
+        #expect(await log.events.compactMap(sarathiOnSenapati).isEmpty)
+
+        // Past the command's own limit too.
+        clock.advance(by: 0.5)
+        let note = try await log.first(sarathiOnSenapati)
         #expect(note.text.hasPrefix("Flagged: no word from SENAPATI for "))
         #expect(note.text.hasSuffix(", while one command ran."))
         await core.shutdown()
