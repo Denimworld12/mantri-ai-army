@@ -187,7 +187,7 @@ swift run mantri-court account add codex Work ~/.codex-work
 
 MANTRI's engine and `mantri-court` also build and run on Linux, and so inside WSL2 (Linux within Windows). There is no window yet: orders are typed in a terminal. A window in the browser is a later piece.
 
-**What works.** Everything `mantri-court` does on the Mac: orders, live activity, reports, accounts and the choice of Claude Code or Codex per persona. Needs Ubuntu 22.04 or later (glibc 2.34 or later). Tested by hand with Swift 6.4.4 on Ubuntu 24.04 on arm64; a CI job is set up to build and test it on Intel/AMD on every change.
+**What works.** Everything `mantri-court` does on the Mac: orders, live activity, reports, accounts and the choice of Claude Code or Codex per persona. Needs Ubuntu 22.04 or later (glibc 2.34 or later). Tested by hand with Swift 6.4.4 on Ubuntu 24.04 on arm64; a CI job is set up to build and test it on Intel/AMD on every change, but it has not run yet.
 
 ```sh
 sudo apt-get install libsqlite3-dev git bubblewrap socat
