@@ -20,7 +20,7 @@ const ui = {
   general: null, // the Mac's own settings, as the app last said: see MacSettings.swift
   refusals: {}, // what the court said of a setting just changed, by the key of its control
   saving: null, // {key, until}: the setting whose answer from the court is awaited
-  dialog: null, // {kind: "deleteOrder" or "removeKept", id}
+  dialog: null, // {kind: "deleteOrder", "removeKept" or "discardWork", id}
   dialogOpener: null,
   search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
@@ -508,12 +508,16 @@ const ACTIONS = {
   askToRemove(delegationID) {
     ui.dialog = { kind: "removeKept", id: delegationID };
   },
+  askToDiscard(delegationID) {
+    ui.dialog = { kind: "discardWork", id: delegationID };
+  },
   cancel() {
     ui.dialog = null;
   },
   confirm() {
     const { kind, id } = ui.dialog;
     ui.dialog = null;
+    if (kind === "discardWork") return ACTIONS.discardWork(id);
     send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
   },
   dismiss(index) {

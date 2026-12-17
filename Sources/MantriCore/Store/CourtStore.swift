@@ -19,7 +19,7 @@ final class CourtStore {
     let url: URL
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
-    private static let schemaVersion: Int64 = 10
+    private static let schemaVersion: Int64 = 11
 
     init(url: URL) throws {
         try AppRecords.guardAgainstOpening(url)
@@ -64,6 +64,7 @@ final class CourtStore {
         if current < 8 { try addFollowUps() }
         if current < 9 { try addWaitingMerges() }
         if current < 10 { try addQuestions() }
+        if current < 11 { try addBuiltOn() }
     }
 
     private func createFirstSchema() throws {
@@ -340,6 +341,18 @@ final class CourtStore {
         }
     }
 
+    /// Version 11: the held work a task's copy was made from, as
+    /// `BuiltOn.recorded`, when it builds on an earlier task of its order
+    /// that waits for the King's merge. No task from before has one.
+    private func addBuiltOn() throws {
+        try database.transaction {
+            // Records rewound to an earlier version by hand may have it already.
+            let columns = try database.query("PRAGMA table_info(delegations)").compactMap { $0[1].string }
+            if !columns.contains("built_on") { try database.execute("ALTER TABLE delegations ADD COLUMN built_on TEXT") }
+            try database.execute("PRAGMA user_version = 11")
+        }
+    }
+
     // MARK: Settings
 
     var workspacePath: String? {
@@ -486,16 +499,16 @@ final class CourtStore {
     }
 
     /// `worktreeRoot` is the top of the task's own copy of the working
-    /// folder, when it has one, and `startedFrom` what was checked out when it
-    /// was made. Both are written when the task is first saved and kept from
-    /// then on.
-    func save(_ delegation: Delegation, worktreeRoot: String? = nil, startedFrom: String? = nil) throws {
+    /// folder, when it has one, `startedFrom` what was checked out when it
+    /// was made, and `builtOn` the held work it was made from, if any. They
+    /// are written when the task is first saved and kept from then on.
+    func save(_ delegation: Delegation, worktreeRoot: String? = nil, startedFrom: String? = nil, builtOn: String? = nil) throws {
         try database.execute(
             """
             INSERT INTO delegations
                 (id, order_id, persona, summary, brief, status, result, started_at, ended_at, folder, branch, outcome, worktree_root,
-                started_from)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                started_from, built_on)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 status = excluded.status, result = excluded.result, ended_at = excluded.ended_at,
                 outcome = excluded.outcome
@@ -505,7 +518,7 @@ final class CourtStore {
                 .text(delegation.summary), .text(delegation.brief), .text(delegation.status.rawValue),
                 Self.value(delegation.result), .real(delegation.startedAt.timeIntervalSinceReferenceDate),
                 Self.value(delegation.endedAt), Self.value(delegation.folder), Self.value(delegation.branch),
-                Self.value(delegation.outcome), Self.value(worktreeRoot), Self.value(startedFrom),
+                Self.value(delegation.outcome), Self.value(worktreeRoot), Self.value(startedFrom), Self.value(builtOn),
             ])
     }
 
@@ -623,6 +636,8 @@ final class CourtStore {
         var handedBack: String? = nil
         /// What became of its files, once they were brought in and before its copy was removed.
         var broughtIn: String? = nil
+        /// The held work its copy was made from, if any, as `BuiltOn.recorded`.
+        var builtOn: String? = nil
     }
 
     /// One order, without what happened under it.
@@ -641,7 +656,7 @@ final class CourtStore {
             """
             SELECT \(Self.delegationColumns), delegations.session_id, delegations.worktree_root,
                 delegations.backend, delegations.account_id, delegations.started_from, delegations.handed_back,
-                delegations.brought_in
+                delegations.brought_in, delegations.built_on
             FROM delegations JOIN orders ON orders.id = delegations.order_id
             WHERE orders.status = 'running'
             ORDER BY delegations.started_at, delegations.rowid
@@ -651,7 +666,8 @@ final class CourtStore {
                 TaskRecord(
                     delegation: $0, sessionID: row[12].string, worktreeRoot: row[13].string,
                     backend: row[14].string.map(BackendID.init(rawValue:)), accountID: row[15].string,
-                    startedFrom: row[16].string, handedBack: row[17].string, broughtIn: row[18].string)
+                    startedFrom: row[16].string, handedBack: row[17].string, broughtIn: row[18].string,
+                    builtOn: row[19].string)
             }
         }
     }
@@ -873,6 +889,8 @@ final class CourtStore {
         var worktreeRoot: String
         /// What was checked out in the King's folder when the task began, as recorded.
         var startedFrom: String?
+        /// The held work the task's copy was made from, if any, as recorded.
+        var builtOn: String? = nil
     }
 
     /// Holds a task's work for the King's word, or says again what is held.
@@ -897,6 +915,12 @@ final class CourtStore {
             ])
     }
 
+    /// What held work changes, told again.
+    func setWaitingMergeFiles(_ files: [ChangedFile], forDelegation id: String) throws {
+        let text = String(decoding: try JSONEncoder().encode(files), as: UTF8.self)
+        try database.execute("UPDATE waiting_merges SET files = ? WHERE delegation_id = ?", [.text(text), .text(id)])
+    }
+
     /// Why the last try to merge held work did not go through, or `nil` to forget it.
     func setMergeProblem(_ problem: String?, forDelegation id: String) throws {
         try database.execute("UPDATE waiting_merges SET problem = ? WHERE delegation_id = ?", [Self.value(problem), .text(id)])
@@ -917,7 +941,7 @@ final class CourtStore {
             """
             SELECT \(Self.delegationColumns), delegations.worktree_root, delegations.started_from, orders.workspace_path,
                 orders.text, waiting_merges.commit_id, waiting_merges.files, waiting_merges.checked,
-                waiting_merges.not_checked, waiting_merges.problem, waiting_merges.created_at
+                waiting_merges.not_checked, waiting_merges.problem, waiting_merges.created_at, delegations.built_on
             FROM waiting_merges
                 JOIN delegations ON delegations.id = waiting_merges.delegation_id
                 JOIN orders ON orders.id = delegations.order_id
@@ -935,7 +959,7 @@ final class CourtStore {
                     branch: branch, commit: commit, files: decoded(row[17], as: [ChangedFile].self) ?? [],
                     checked: decoded(row[18], as: [String].self) ?? [], notChecked: decoded(row[19], as: [String].self) ?? [],
                     problem: row[20].string, createdAt: Date(timeIntervalSinceReferenceDate: created)),
-                folder: folder, worktreeRoot: root, startedFrom: row[13].string)
+                folder: folder, worktreeRoot: root, startedFrom: row[13].string, builtOn: row[22].string)
         }
     }
 

@@ -200,6 +200,11 @@ public actor CourtCore: CourtClient {
     var worktreeRoots: [String: String] = [:]
     /// What was checked out in the King's folder when a task began, by task id.
     var startPoints: [String: CheckedOut] = [:]
+    /// The held work a task's copy was made from, by task id, when it builds
+    /// on an earlier task of its order (see `CourtCore+Merges`).
+    var builtOns: [String: BuiltOn] = [:]
+    /// Commits of the King's folder that a copy built on held work lacks, by task id.
+    var commitsNotInCopy: [String: Int] = [:]
     /// Folders a task's copy has no files for, because each is a repository of its own, by task id.
     var repositoriesLeftEmpty: [String: [String]] = [:]
     /// The installed dependencies in a task's copy, by task id.
@@ -492,6 +497,7 @@ public actor CourtCore: CourtClient {
             delegations[record.delegation.id] = record.delegation
             worktreeRoots[record.delegation.id] = record.worktreeRoot
             startPoints[record.delegation.id] = record.startedFrom.map(CheckedOut.init(recorded:))
+            builtOns[record.delegation.id] = record.builtOn.flatMap(BuiltOn.init(recorded:))
             resumable[record.delegation.id] = ResumePoint(
                 sessionID: record.sessionID, backend: record.backend, accountID: record.accountID)
             if record.delegation.status == .running, let result = record.handedBack {
@@ -873,6 +879,8 @@ public actor CourtCore: CourtClient {
             delegations[id] = nil
             worktreeRoots[id] = nil
             startPoints[id] = nil
+            builtOns[id] = nil
+            commitsNotInCopy[id] = nil
             repositoriesLeftEmpty[id] = nil
             dependencies[id] = nil
             resumable[id] = nil

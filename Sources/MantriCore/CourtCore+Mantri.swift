@@ -519,12 +519,15 @@ extension CourtCore {
         let (id, orderID) = (delegation.id, delegation.orderID)
         let workspace = Workspace(url: URL(fileURLWithPath: order.workspacePath))
         let (folder, git) = (worktreesFolder, git)
+        // A later task of an order whose earlier work waits for the King builds on it.
+        let held = heldWorkToBuildOn(for: order)
+        let base = held.map { HeldBase(branch: $0.merge.branch, startedFrom: $0.startedFrom.map(CheckedOut.init(recorded:))) }
         // Told as it happens, and in order: the first commit of a large folder takes long.
         let (news, teller) = AsyncStream<Workspace.FirstCommitNews>.makeStream()
         async let making = offActor {
             defer { teller.finish() }
             return Result {
-                try workspace.prepareWorktree(taskID: id, under: folder, git: git, stop: stop) { teller.yield($0) }
+                try workspace.prepareWorktree(taskID: id, under: folder, git: git, stop: stop, buildingOn: base) { teller.yield($0) }
             }
         }
         for await item in news { note(.sarathi, Self.words(for: item), orderID: orderID) }
@@ -555,7 +558,12 @@ extension CourtCore {
         var delegation = delegation
         delegation.folder = worktree.url.path
         delegation.branch = worktree.branch
-        let (text, isError) = begin(delegation, in: worktree, with: persona)
+        let builtOn = held.flatMap { held in
+            worktree.builtOn.map { BuiltOn(delegationID: held.merge.delegationID, commit: $0) }
+        }
+        // Held work it could not start from, so MANTRI does not take it for there.
+        let missed = held.flatMap { worktree.builtOn == nil ? $0.merge.delegationID : nil }
+        let (text, isError) = begin(delegation, in: worktree, builtOn: builtOn, notBuiltOn: missed, with: persona)
         answer(text, isError)
     }
 
@@ -603,15 +611,24 @@ extension CourtCore {
 
     /// Puts a task on record and starts its session. Returns what MANTRI is told.
     private func begin(
-        _ delegation: Delegation, in worktree: TaskWorktree?, with persona: CourtDefinition.Persona
+        _ delegation: Delegation, in worktree: TaskWorktree?, builtOn: BuiltOn? = nil, notBuiltOn missed: String? = nil,
+        with persona: CourtDefinition.Persona
     ) -> (String, isError: Bool) {
         let (id, orderID, personaID) = (delegation.id, delegation.orderID, delegation.persona)
-        guard persist({ try store.save(delegation, worktreeRoot: worktree?.root.path, startedFrom: worktree?.startedFrom?.recorded) }) else {
+        guard
+            persist({
+                try store.save(
+                    delegation, worktreeRoot: worktree?.root.path, startedFrom: worktree?.startedFrom?.recorded,
+                    builtOn: builtOn?.recorded)
+            })
+        else {
             return ("The task could not be written to the court's records, so it was not started.", true)
         }
         delegations[id] = delegation
         worktreeRoots[id] = worktree?.root.path
         startPoints[id] = worktree?.startedFrom
+        builtOns[id] = builtOn
+        if builtOn != nil, let count = worktree?.commitsNotInCopy, count > 0 { commitsNotInCopy[id] = count }
         if let empty = worktree?.repositoriesLeftEmpty, !empty.isEmpty { repositoriesLeftEmpty[id] = empty }
         dependencies[id] = worktree?.dependencies
         emit(.delegationChanged(delegation))
@@ -625,6 +642,14 @@ extension CourtCore {
         var answer =
             "Task \(id) is with \(persona.info.name), who works on it alone from here. "
             + "The result will be brought to you as a message when it is ready; there is no need to wait or to check."
+        if let count = commitsNotInCopy[id], let below = builtOn?.delegationID {
+            answer += " Its copy starts from task \(below)'s work, which waits for the King. " + Self.commitsNotInCopySentence(count)
+        }
+        if let missed {
+            answer +=
+                " Task \(missed)'s work, which waits for the King, is not in this task's copy: what is checked out in the "
+                + "King's folder is no longer what it started from."
+        }
         if worktree?.leftUncommittedChangesBehind == true {
             let warning =
                 "The working folder has changes that are not committed. This task starts from the last commit and does not see them."

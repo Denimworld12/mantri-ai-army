@@ -11,8 +11,9 @@ public enum CourtContract {
     /// written against the same number, so no two changes share one.
     /// 7 main; 8 GitHub Copilot; 9 the tool each step ran on; 10 replies on a
     /// card and held merges; 11 questions and plans; 12 GitHub actions and
-    /// sign-ins from the window.
-    public static let version = 12
+    /// sign-ins from the window; 13 held work built on held work
+    /// (`WaitingMerge.builtOn`).
+    public static let version = 13
 }
 
 // MARK: - The court
@@ -1068,13 +1069,18 @@ public struct WaitingMerge: Codable, Sendable, Hashable, Identifiable {
     /// Why the last try to merge it did not go through, if one did not.
     public var problem: String?
     public var createdAt: Date
+    /// The task of the same order whose held work this task's copy was made
+    /// from, while that work is held too. Its branch holds that work, so
+    /// merging it brings that work in as well, and `files` counts both.
+    /// Work held one on another this way is a stack, merged as one from its top.
+    public var builtOn: String?
 
     public var id: String { delegationID }
 
     public init(
         delegationID: String, orderID: String, persona: PersonaID, summary: String, orderText: String, why: String,
         workspacePath: String, branch: String, commit: String, files: [ChangedFile], checked: [String] = [],
-        notChecked: [String] = [], problem: String? = nil, createdAt: Date
+        notChecked: [String] = [], problem: String? = nil, createdAt: Date, builtOn: String? = nil
     ) {
         self.delegationID = delegationID
         self.orderID = orderID
@@ -1090,6 +1096,7 @@ public struct WaitingMerge: Codable, Sendable, Hashable, Identifiable {
         self.notChecked = notChecked
         self.problem = problem
         self.createdAt = createdAt
+        self.builtOn = builtOn
     }
 }
 
@@ -1219,9 +1226,12 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// there as a `WaitingMerge`. Work already held stays held.
     case setAskBeforeMerging(asks: Bool)
     /// Merge held work into its folder, the way work that does not wait is.
-    /// If it cannot go through it stays held, and says why.
+    /// If it cannot go through it stays held, and says why. Held work it was
+    /// built on (`WaitingMerge.builtOn`) comes in with it.
     case mergeWork(delegationID: String)
-    /// Do not merge held work. Its folder and branch stay, under the kept folders.
+    /// Do not merge held work. Its folder and branch stay, under the kept
+    /// folders. Held work built on it is not merged either, since its branch
+    /// holds this work too.
     case discardWork(delegationID: String)
     /// Ask `gh` again who is signed in to GitHub, and report `githubChanged`.
     case checkGitHub

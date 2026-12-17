@@ -62,6 +62,14 @@ const waitingActions = (orderID) => court.githubActions.filter((a) => a.status =
 const actionsOfTask = (delegationID) => court.githubActions.filter((a) => a.delegationID === delegationID);
 /** The gh sign-in used for github.com, if one works. */
 const githubLogin = () => court.github.logins.find((l) => l.host === "github.com" && l.isActive && l.works) || null;
+/** The held work `merge` was built on, and what that was built on, nearest first: merging it brings them in. */
+function mergesUnder(merge) {
+  const below = [];
+  for (let next = mergeOf(merge.builtOn); next && !below.includes(next); next = mergeOf(next.builtOn)) below.push(next);
+  return below;
+}
+/** The held work built on this task's, directly or on work built on it: discarding it discards them too. */
+const mergesOver = (delegationID) => court.waitingMerges.filter((m) => mergesUnder(m).some((u) => u.delegationID === delegationID));
 
 /** The court is on show, not the setup screen: once MANTRI's tool is found ready, and while it is
     first looked for, so the King can begin typing at once. A later check leaves it there unless it
