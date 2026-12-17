@@ -350,24 +350,10 @@ public actor CourtCore: CourtClient {
         // unfinished is not also being carried out by another.
         let lock = configuration.takesUpWork ? try CourtLock(beside: configuration.databaseURL) : nil
         let locator = ClaudeLocator(explicitPath: configuration.claudePath)
-        let dataFolder = configuration.databaseURL.deletingLastPathComponent()
         try self.init(
             court: CourtDefinition.load(from: CourtDefinition.bundledDirectory()),
             store: CourtStore(url: configuration.databaseURL),
-            registry: BackendRegistry([
-                ClaudeCLIBackend(
-                    locator: locator, modelOverride: configuration.modelOverride,
-                    contextMode: ContextModeLocator(choice: .init(setting: configuration.contextMode))),
-                CodexAppServerBackend(
-                    locator: ProgramLocator(program: "codex", explicitPath: configuration.codexPath),
-                    homesFolder: dataFolder.appendingPathComponent("codex-homes"),
-                    modelOverride: configuration.codexModelOverride),
-                // Last in the switching order: after Claude Code and Codex.
-                CopilotACPBackend(
-                    locator: ProgramLocator(program: "copilot", explicitPath: configuration.copilotPath),
-                    homesFolder: dataFolder.appendingPathComponent("copilot-homes"),
-                    modelOverride: configuration.copilotModelOverride),
-            ]),
+            registry: BackendRegistry(Self.standardBackends(configuration, claude: locator)),
             backendOverride: configuration.backendOverride.map(BackendID.init(rawValue:)),
             notifier: notifier,
             stallAfter: configuration.stallAfter,
@@ -378,6 +364,27 @@ public actor CourtCore: CourtClient {
             lock: lock,
             // An app started from the Dock has a bare PATH; look where the locator looks.
             git: Git(searchPath: locator.searchPath(for: URL(fileURLWithPath: "/usr/bin/git"))))
+    }
+
+    /// The tools the app's court runs on. Their order is the switching
+    /// order: Claude Code, then Codex, then GitHub Copilot. Making them
+    /// starts nothing and makes no folder.
+    static func standardBackends(_ configuration: Configuration, claude locator: ClaudeLocator) -> [any SessionBackend] {
+        let dataFolder = configuration.databaseURL.deletingLastPathComponent()
+        return [
+            ClaudeCLIBackend(
+                locator: locator, modelOverride: configuration.modelOverride,
+                contextMode: ContextModeLocator(choice: .init(setting: configuration.contextMode))),
+            CodexAppServerBackend(
+                locator: ProgramLocator(program: "codex", explicitPath: configuration.codexPath),
+                homesFolder: dataFolder.appendingPathComponent("codex-homes"),
+                modelOverride: configuration.codexModelOverride),
+            // Last in the switching order: after Claude Code and Codex.
+            CopilotACPBackend(
+                locator: ProgramLocator(program: "copilot", explicitPath: configuration.copilotPath),
+                homesFolder: dataFolder.appendingPathComponent("copilot-homes"),
+                modelOverride: configuration.copilotModelOverride),
+        ]
     }
 
     /// A court over one backend, as the tests run it.

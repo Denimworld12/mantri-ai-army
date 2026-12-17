@@ -222,6 +222,26 @@ struct CopilotBackendTests {
         #expect(started(events) == nil)
     }
 
+    @Test func aChangeOutsideTheFolderThatCopilotAsksForIsRefusedByTheApp() async throws {
+        let events = try await collect(backend.run(request(.senapati, "Please change files")))
+        #expect(started(events)?.sandboxed == true)
+        // Copilot asked rather than refusing on its own: the change outside is refused, the one inside allowed.
+        #expect(try permissionAnswers() == ["reject_once", "allow_once"])
+        #expect(
+            events.contains {
+                if case .toolRefused(_, let reason) = $0 {
+                    reason.contains("A change outside the working folder was refused: /etc/mantri-outside")
+                } else {
+                    false
+                }
+            })
+    }
+
+    @Test func aPersonaThatChangesNoFilesIsRefusedEveryChange() async throws {
+        _ = try await collect(backend.run(request(.acharya, "Please change files")))
+        #expect(try permissionAnswers() == ["reject_once", "reject_once"])
+    }
+
     @Test func stoppingCancelsTheWorkAndEndsTheSession() async throws {
         let run = try backend.run(request(.senapati, "Please wait"))
         let events = try await collect(run) { event in
@@ -259,6 +279,42 @@ struct CopilotBackendTests {
         // One that was not is shown, and is no tool the court offers, so the core stops the session.
         #expect(begun.tools.contains("mystery_tool"))
         #expect(!backend.offeredToolNames(for: try persona(.acharya)).contains("mystery_tool"))
+
+        // What it asked while its tools were being read, or after, is refused, even inside the folder.
+        let asked = try await collect(backend.run(request(.senapati, "Please change files")))
+        #expect(started(asked)?.tools.contains("mystery_tool") == true)
+        #expect(try permissionAnswers() == ["reject_once", "reject_once"])
+    }
+
+    @Test func aToolTheCourtDidNotOfferInALaterStretchStopsTheSession() async throws {
+        try FakeCopilot.set("extra-tool-later", in: folder)
+        let run = try backend.run(request(.senapati, "Please wait for word"))
+        var steered = false
+        let events = try await collect(run) { event in
+            switch event {
+            case .toolStarted where !steered:
+                steered = true
+                #expect(run.send("Then report."))
+            case .toolCalled(let callID, _, _):
+                // Arrives after the stretch has ended, so it starts a second one.
+                #expect(run.send("And once more."))
+                run.answer(callID, "Thank you.", false)
+            default:
+                break
+            }
+        }
+        // The first stretch was confined and went on.
+        let begun = try #require(started(events))
+        #expect(!begun.tools.contains("mystery_tool"))
+        #expect(events.contains(.turnResult(text: "Reported.", isError: false)))
+        // The second was given a tool the court did not offer: only the session's own check can stop it.
+        #expect(try FakeCopilot.received(in: folder).filter { $0["method"] as? String == "session/prompt" }.count == 2)
+        #expect(!events.contains(.said(.orchestrator, text: "Hello again: And once more.")))
+        guard case .ended(_, let errorOutput) = events.last else {
+            Issue.record("did not end")
+            return
+        }
+        #expect(errorOutput.contains("Stopped for safety: GitHub Copilot was given tools or a sandbox the court did not ask for."))
     }
 
     @Test func aToolAddedByAnUpdateIsShownAtStart() async throws {
@@ -341,6 +397,8 @@ struct CopilotBackendTests {
         #expect(!CopilotACPBackend.isAtLeast("unknown", "1.0.125"))
         #expect(CopilotACPBackend.tooOld(version: "1.0.128", steers: true) == nil)
         #expect(CopilotACPBackend.tooOld(version: "1.0.128", steers: false) != nil)
+        // Older than the floor is refused even when it says it steers.
+        #expect(CopilotACPBackend.tooOld(version: "1.0.120", steers: true) != nil)
     }
 
     @Test func aPolicyIsConfinedOnlyWithNoNetworkAndWritesInAllowedFolders() {
