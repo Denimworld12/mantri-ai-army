@@ -87,9 +87,8 @@ enum Serve {
     private static func end(_ core: CourtCore, pump: Task<Void, Never>? = nil, status: Int32 = 0) async -> Never {
         let isClean = await core.shutdown()
         if let pump {
-            // What the court said up to now is still written, the sessions'
-            // ends among it, unless nobody takes it.
-            pump.cancel()
+            // The court's events end with its shutdown, so the pump writes
+            // all that was said, the sessions' ends among it, unless nobody takes it.
             await withTaskGroup(of: Void.self) { group in
                 group.addTask { await pump.value }
                 group.addTask { try? await Task.sleep(for: .seconds(2)) }
