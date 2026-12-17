@@ -358,7 +358,12 @@ function drawReply(record) {
   if (stranded.length && target.kind === "followUp") {
     const words = [...stranded.map(({ key }) => ui.replies[key]), ui.replies[target.key]].filter((w) => w?.trim());
     ui.replies[target.key] = words.join("\n");
-    for (const { key } of stranded) delete ui.replies[key];
+    // Kept once, where they now are, so a restart neither loses them nor shows them twice (typing.js).
+    for (const { key } of stranded) {
+      delete ui.replies[key];
+      keepDraft(REPLY_BOX + key, "");
+    }
+    keepDraft(REPLY_BOX + target.key, ui.replies[target.key]);
     if (stranded.some(({ key }) => key === ui.replyError?.key)) ui.replyError.key = target.key;
     // The King is told where the words went, until the King changes them or gives them.
     const to = [...new Set(stranded.map(({ to }) => to))].join(" and ");
