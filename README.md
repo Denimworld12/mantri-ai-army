@@ -119,6 +119,18 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Give the order typed in the box | Return or Cmd-Return | |
 | Close Tools and Accounts or Kept Folders | Return or Escape | |
 
+### The new window (preview)
+
+**View > New Window (Preview)** shows a new design in place of the window described here. It is off until you turn it on, the choice is remembered, and you can go back at any time; both show the same court and the same records, and the work goes on while you change. Text typed in an order box stays in that window's box.
+
+- MANTRI stands in the middle and the court moves around it: one figure for each task at work, and one for each member at rest. A spark passes between two figures when something really does. Point at a figure, or press Return on it, to see what it is doing and to open or stop its work.
+- A report opens as a card over the court, with each task's result under it. If you are busy with something else, such as typing, a line above the order box says that it is ready.
+- Activity and Orders are small panels in the bottom corners. Tools, accounts, kept folders, the working folder and every past order are pages under Settings.
+- The court stops moving when its window is hidden, when something is open in front of it, when you press **Hold the court still**, and when Reduce Motion is on in System Settings.
+- It is always dark.
+
+The menu commands and shortcuts above work in it too; with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front.
+
 ## Test
 
 ### Unit tests
@@ -173,7 +185,7 @@ swift run mantri-court account add codex Work ~/.codex-work
 
 ```text
 MantriApp      SwiftUI shell: builds the core, hands it to the window, nothing else
-MantriAppUI    the window. Depends only on CourtContract
+MantriAppUI    the window, and the new one as a web page (Web/). Depends only on CourtContract
    |  commands in / events out
 CourtContract  the Codable shapes that cross the seam (versioned)
    |
@@ -190,6 +202,8 @@ claude CLI / codex app-server (your own installs and sign-ins)
 ```
 
 The window cannot reach a model, a session or the database: the `MantriAppUI` target does not depend on `MantriCore`, so the compiler enforces it. A phone or Windows client later is another client of the same seam.
+
+The new window is a web page, so that one window can later serve every system. The page is the files in `Sources/MantriAppUI/Web`: plain HTML, CSS and JavaScript, with no build step and no libraries. `WebCourt` shows it in a web view and passes commands and events between the page and the court inside the app, as the JSON of `CourtCommand` and `CourtEvent`. No port is opened and no server runs, the page can load nothing but its own files, and a link in a report opens in your browser.
 
 Personas are words, not code. To change what a persona is told or what it may do, edit `Sources/MantriCore/Court/Resources/court.json` and the prompt file beside it. A persona's `abilities` come from a fixed list (`read`, `search`, `edit`, `shell`, `web`), and each tool turns them into its own tools; its `tier` (`strong` or `fast`) picks the model, with an exact model per tool in `models` if wanted.
 
@@ -296,7 +310,7 @@ Environment variables read at launch, all optional:
 
 ## Not decided yet
 
-The persona prompts, the wording in the window, the plain system look, the bundle identifier and ad hoc signing are working placeholders. Voice and wording, the royal-court visual design, licensing and distribution are open decisions and are not settled by this code.
+The persona prompts, the wording in the window, the plain system look, the new window that may replace it, the bundle identifier and ad hoc signing are working placeholders. Voice and wording, the royal-court visual design, licensing and distribution are open decisions and are not settled by this code.
 
 Two things M2 does in the simplest way, which are also open:
 
@@ -306,3 +320,5 @@ Two things M2 does in the simplest way, which are also open:
 ## License
 
 No license has been chosen yet; licensing is one of the open decisions listed above.
+
+The new window's fonts are parts of Space Grotesk, JetBrains Mono and Poppins, each under the SIL Open Font License 1.1. Their licences are beside them in `Sources/MantriAppUI/Web/fonts`.
