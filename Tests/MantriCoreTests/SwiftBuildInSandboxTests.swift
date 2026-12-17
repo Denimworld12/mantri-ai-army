@@ -25,7 +25,7 @@ import Testing
 /// They build a small package three times, so they only run when asked for:
 ///
 ///     MANTRI_SWIFT_SANDBOX_CHECK=1 swift test --filter SwiftBuildInSandboxTests
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["MANTRI_SWIFT_SANDBOX_CHECK"] == "1"), .serialized)
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["MANTRI_SWIFT_SANDBOX_CHECK"] == "1"), .serialized, .removesItsFolders)
 struct SwiftBuildInSandboxTests {
     private let package: URL
     private let ownTemporary: URL
