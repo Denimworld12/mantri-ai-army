@@ -196,7 +196,10 @@ struct CourtFixture {
         // Every line of a member's work says which task it belongs to.
         #expect(record.activity.filter { $0.persona == .senapati }.allSatisfy { $0.delegationID == building.id })
 
-        #expect(fixture.notifier.posted == [.init(title: "Report from MANTRI", body: "My King, the to-do app is built.")])
+        #expect(
+            fixture.notifier.posted == [
+                .init(title: "Report to read · \(fixture.workspace.lastPathComponent)", body: "MANTRI: My King, the to-do app is built.")
+            ])
         // A click on it opens this order.
         #expect(fixture.notifier.orderIDs == [order.id])
 
@@ -1176,7 +1179,10 @@ struct CourtFixture {
         #expect(backend.sessions(of: .senapati)[0].stopCount == 1)
         #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.status) == [.completed, .stopped])
         try await TestSupport.eventually { !fixture.notifier.posted.isEmpty }
-        #expect(fixture.notifier.posted == [.init(title: "An order failed", body: "“Plan and build”: API Error: overloaded")])
+        #expect(
+            fixture.notifier.posted == [
+                .init(title: "Order failed · \(fixture.workspace.lastPathComponent)", body: "“Plan and build”: API Error: overloaded")
+            ])
         #expect(fixture.notifier.orderIDs == [order.id])
     }
 
@@ -1307,7 +1313,10 @@ struct CourtFixture {
         // What it had written before the quit was still there, and was brought in with the rest.
         #expect(fixture.read("app.py", in: fixture.workspace) == "half")
         #expect(backend.sessions(of: .mantri).last?.request.message.contains("Built app.py after the pause.") == true)
-        #expect(fixture.notifier.posted == [.init(title: "Report from MANTRI", body: "My King, app.py is built.")])
+        #expect(
+            fixture.notifier.posted == [
+                .init(title: "Report to read · \(fixture.workspace.lastPathComponent)", body: "MANTRI: My King, app.py is built.")
+            ])
     }
 
     @Test func theBranchATaskStartedFromIsRememberedAcrossARelaunch() async throws {

@@ -62,10 +62,11 @@ final class OpenPage {
     private(set) var copied: [String] = []
     private(set) var opened: [URL] = []
 
-    init() async throws {
+    /// `machine` measures the Mac's disks and memory in place of the Mac itself.
+    init(machine: MachineWatch? = nil) async throws {
         var copy: (String) -> Void = { _ in }
         var open: (URL) -> Void = { _ in }
-        web = WebCourt(client: court, copyText: { copy($0) }, openURL: { open($0) }, settings: mac)
+        web = WebCourt(client: court, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, machine: machine)
         copy = { [unowned self] in copied.append($0) }
         open = { [unowned self] in opened.append($0) }
         web.webView.frame = NSRect(x: 0, y: 0, width: 1180, height: 760)

@@ -47,6 +47,9 @@ const ui = {
   showsAside: false, // the fold of what was put aside is open
   front: null, // the key, in the stack, of the card in front
   slide: null, // "next" or "previous": the card in front came by paging, and slides in from that side
+  freshCard: null, // the card in front came there with something new on it, and says New (notify.js)
+  cameUnread: null, // the order whose card was just opened from a report not yet read: it comes to the front New
+  isAway: false, // the app is in the background or its window in the Dock: nothing is seen meanwhile (notify.js)
 };
 
 /** What `ui.card` holds, before a task's id, while that task's held work is on show. */
@@ -238,7 +241,8 @@ function bringCard(orderID) {
   const bring = () => {
     // An order whose card is open, or that follows it up, is seen in that card.
     if (!recordOf(orderID) || ui.card === orderID || isInThreadOf(ui.card, orderID)) return;
-    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member || finder.isOpen || ui.search;
+    // A report that comes while the King is away waits with the rest, new, until the King is back (notify.js).
+    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member || finder.isOpen || ui.search || ui.isAway;
     if (isBusy) ui.unread = [...ui.unread.filter((id) => id !== orderID), orderID];
     else Object.assign(ui, { card: orderID, cardOpener: null });
     draw();
@@ -432,6 +436,7 @@ const ACTIONS = {
     if (ui.card !== orderID) ui.cardOpener = placeOf(pressed);
     if (ui.card !== orderID) Object.assign(ui, { cardTask: null, replyError: null });
     Object.assign(ui, { card: orderID, task: null, page: null, member: null });
+    ui.cameUnread = ui.unread.includes(orderID) ? orderID : null;
     ui.unread = ui.unread.filter((id) => id !== orderID);
   },
   openMerge(delegationID) {

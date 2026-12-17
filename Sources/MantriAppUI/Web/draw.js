@@ -143,7 +143,7 @@ function present() {
         persona,
         record,
         task,
-        state: isQuiet ? "flag" : asking ? "wait" : state.look,
+        state: isQuiet ? "flag" : asking ? "ask" : state.look,
         word: isQuiet ? "Gone quiet" : asking ? "Waiting on you" : state.word,
         since: task.status === "running" ? toDate(task.startedAt) : null,
         about: task.summary,
@@ -227,7 +227,7 @@ function drawDetails() {
   const record = x.record || (persona === "mantri" ? runningRecords().find((r) => !isWaiting(r)) : null);
   const state = personaState(persona);
   const word = x.word || { idle: "Idle", working: "Working", waiting: "Waiting", flagged: "Flagged" }[state.status];
-  const colour = { work: "warm", fail: "red", flag: "red", wait: "cyan", done: "cyan" }[x.state] || "mute";
+  const colour = { work: "warm", fail: "red", flag: "red", wait: "cyan", ask: "cyan", done: "cyan" }[x.state] || "mute";
   const mark = lookMark(x.state, colour);
   const row = (name, html, isStrong) => (html ? `<dt>${name}</dt><dd class="${isStrong ? "strong" : ""}">${html}</dd>` : "");
   const now = !task
@@ -558,6 +558,9 @@ function drawCard() {
     room.orderID = record.order.id;
   }
   ui.slide = null;
+  // A card that comes to the front is marked New afresh: if it was a report not yet read, or has anything new on it (notify.js).
+  if (isNew) ui.freshCard = ui.cameUnread === record.order.id ? record.order.id : null;
+  ui.cameUnread = null;
   markSeen();
   if (ui.task) ui.opened[ui.task] = true;
   // A task's own work stands in for the report while it is open.
@@ -595,7 +598,7 @@ function cardHead(record) {
   const { kind, pager } = cardStackParts(record);
   // When and where, to the second and in full, for the keyboard as for the pointer.
   const when = `Given ${exactTime(created)}\nin ${order.workspacePath}`;
-  return `<div class="card-top"><span class="chip ${state.colour}">${orderMark(record, "")}${state.word}</span>${kind ? ` ${kind} ` : ""}<span class="mono clip" tabindex="0" role="note" data-key="card-when" aria-label="${escape(when)}" data-tip="${escape(when)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${pager}${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
+  return `<div class="card-top"><span class="chip ${state.colour}">${orderMark(record, "")}${state.word}</span>${kind ? ` ${kind} ` : ""}${newTag(record)}<span class="mono clip" tabindex="0" role="note" data-key="card-when" aria-label="${escape(when)}" data-tip="${escape(when)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${pager}${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
   <h2 id="card-title"><span class="spoken">Your order: </span>${escape(order.text)}</h2>${askedOn(record)}`;
 }
 

@@ -183,7 +183,10 @@ import Testing
         #expect(backend.sessions(of: .senapati)[0].stopCount == 1)
         #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.status) == [.completed, .stopped])
         try await TestSupport.eventually { !fixture.notifier.posted.isEmpty }
-        #expect(fixture.notifier.posted == [.init(title: "An order failed", body: "“Plan and build”: API Error: overloaded 3")])
+        #expect(
+            fixture.notifier.posted == [
+                .init(title: "Order failed · \(workspace.lastPathComponent)", body: "“Plan and build”: API Error: overloaded 3")
+            ])
     }
 
     @Test func stoppingAnOrderWhileItsTurnWaitsToBeTriedAgainStopsTheWait() async throws {

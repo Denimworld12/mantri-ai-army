@@ -78,7 +78,8 @@ extension CourtCore {
 
     /// DOOT carries word of the question out of the window, as of a report.
     private func deliverQuestion(_ question: CourtQuestion) async {
-        let posted = await dispatch.deliverQuestion(question, from: name(question.persona))
+        let folder = orders[question.orderID]?.workspacePath ?? workspace?.path ?? ""
+        let posted = await dispatch.deliverQuestion(question, from: name(question.persona), in: folder)
         note(
             .doot,
             posted
