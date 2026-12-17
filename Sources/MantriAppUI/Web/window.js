@@ -262,6 +262,8 @@ let drawnBlocker = null;
 function draw() {
   if (!court.isLoaded) return;
   sendWhenReady();
+  forgetGoneReplies();
+  keepReplies();
   loadActivity();
   drawnBlocker = orderBlocker();
   drawSetup();

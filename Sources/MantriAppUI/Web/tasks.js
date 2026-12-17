@@ -73,6 +73,12 @@ function orderWait(record) {
     return { kind: "quiet", words, since: quietSince, needsYou: true };
   }
   const live = record.delegations.filter((t) => t.status === "running");
+  // A task waiting on the King's answer to its question or plan (cards.js).
+  const asked = live.map((t) => questionOf(t.id)).find(Boolean);
+  if (asked) {
+    const what = asked.kind === "plan" ? "plan" : "question";
+    return { kind: "question", words: `${nameOf(asked.persona)} waits on your answer to its ${what}`, since: toDate(asked.askedAt), needsYou: true };
+  }
   const personas = [...new Set(live.map((t) => t.persona))];
   for (const persona of personas) {
     const hold = toolHold(persona);
@@ -98,6 +104,11 @@ function orderWait(record) {
 /** Why an order that has ended still needs the King: its report, or its failure, is unread. */
 function endedNeed(record) {
   const { order } = record;
+  const held = court.waitingMerges.filter((m) => m.orderID === order.id);
+  if (held.length) {
+    const words = held.some((m) => m.problem) ? "Work could not be merged; review it" : `${plural(held.length, "piece of work waits", "pieces of work wait")} for you to merge`;
+    return { kind: "merge", words, since: toDate(held[0].createdAt) };
+  }
   const words = order.status === "failed" ? "Ended with an error; read what happened" : "The report is ready to read";
   return { kind: "unread", words, since: toDate(order.endedAt ?? order.createdAt) };
 }
@@ -106,6 +117,7 @@ function endedNeed(record) {
 function groupOf(record) {
   const { order } = record;
   if (ui.unread.includes(order.id)) return "needs";
+  if (order.status !== "running" && court.waitingMerges.some((m) => m.orderID === order.id)) return "needs";
   if (order.status === "running") {
     const wait = orderWait(record);
     return wait?.needsYou ? "needs" : wait?.holds ? "waiting" : "work";
@@ -153,12 +165,39 @@ function groupedRow(record, group) {
   const time = !wait ? "" : wait.until ? `until ${at(wait.until)}` : wait.since ? `since ${at(wait.since)}` : "";
   const when = time && ` · <span class="when">${time}</span>`;
   const why = wait ? `<span class="why" data-wait="${wait.kind}">${escape(wait.words)}${when}</span>` : "";
-  return button(
+  const row = button(
     "openCard",
     order.id,
     `${statusMark(mark)}<span class="what"><span class="clip">${escape(order.text)}</span>${why}</span><span class="spoken">, ${state.word}, </span><span class="mono">${end}</span>`,
     { look: `row${why ? " has-why" : ""}`, tip: order.text, more: `aria-current="${ui.card === order.id}"` },
   );
+  const ways = rowWays(record);
+  return ways ? `<div class="order-entry">${row}${ways}</div>` : row;
+}
+
+/** Under an order at work: a way into each task's own work (the session view, thread.js), where it can be told
+    what to do next or answered; under an order whose work is held, a way to the Merge card. */
+function rowWays(record) {
+  const { order } = record;
+  const chips = [];
+  if (order.status === "running") {
+    for (const task of record.delegations.filter((t) => t.status === "running")) {
+      const who = nameOf(task.persona);
+      const asking = questionOf(task.id);
+      const look = `task-chip${asking ? " is-asking" : stallOf(task.id) ? " is-quiet" : ""}`;
+      chips.push(
+        button("openTask", `${order.id}|${task.id}`, `${escape(who)}<span class="clip">${escape(task.summary)}</span>`, {
+          look,
+          name: `Open ${who}'s work${asking ? ", waiting on your answer" : ""}: ${task.summary}`,
+          tip: `Open ${who}'s work and talk to it`,
+        }),
+      );
+    }
+  }
+  for (const merge of court.waitingMerges.filter((m) => m.orderID === order.id)) {
+    chips.push(button("openMerge", merge.delegationID, `Review<span class="clip">${escape(merge.summary)}</span>`, { look: "task-chip is-merge", name: `Review the work to merge: ${merge.summary}` }));
+  }
+  return chips.length ? `<div class="row-ways">${chips.join("")}</div>` : "";
 }
 
 /** The panel's list, at most `limit` rows. Under way always shows in full; ended orders fill what room is left. */

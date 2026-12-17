@@ -107,3 +107,43 @@
   padding-top: 6px;
   padding-bottom: 6px;
 }
+
+/* ---------- Ways into an order's tasks: each opens the task's own work ---------- */
+.row-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 8px 6px 33px;
+  margin-top: -3px;
+}
+.task-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 2px 9px;
+  border-radius: 11px;
+  background: var(--card);
+  color: var(--soft);
+  font-size: 11px;
+  font-weight: 500;
+}
+.task-chip .clip {
+  min-width: 0;
+  color: var(--mute);
+  font-weight: 400;
+}
+.task-chip:hover,
+.task-chip:hover .clip {
+  color: var(--text);
+}
+.task-chip.is-asking {
+  color: var(--cyan);
+}
+.task-chip.is-quiet {
+  color: var(--red);
+}
+.task-chip.is-merge {
+  color: var(--cyan);
+}

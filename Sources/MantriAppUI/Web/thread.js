@@ -416,6 +416,8 @@ document.addEventListener("input", ({ target }) => {
   const key = $("#card-reply").dataset.target;
   if (!key) return;
   ui.replies[key] = target.value;
+  // Kept through a restart, as the order box's words are (typing.js).
+  keepDraft(REPLY_BOX + key, target.value);
   if (ui.replyError?.key === key) ui.replyError = null;
   const record = recordOf(ui.card);
   if (record) drawReply(record);
