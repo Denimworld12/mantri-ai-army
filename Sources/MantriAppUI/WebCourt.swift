@@ -21,19 +21,26 @@ public final class WebCourt: NSObject {
     /// The menu commands the page can take now.
     private var usableCommands: Set<MenuCommand> = []
     private var orderToShow: String?
+    /// The size the page is shown at, as a share of its own: one of `PageSize.steps`. Set by `changePageSize`.
+    var pageSize: Double
 
     @ObservationIgnored private let client: any CourtClient
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
     @ObservationIgnored private var listening: Task<Void, Never>?
+    /// What the window keeps between launches, and the file it is kept in.
+    @ObservationIgnored var memory: WindowMemory
+    @ObservationIgnored let memoryFile: URL?
     @ObservationIgnored private let commands: AsyncStream<CourtCommand>.Continuation
     @ObservationIgnored private(set) lazy var webView = makeWebView()
 
     private static let log = Logger(subsystem: "MantriAppUI", category: "WebCourt")
 
-    public convenience init(client: any CourtClient) {
+    /// `memoryFile` is where the window keeps unsent words and its page size
+    /// between launches; with none, it keeps them only while the app runs.
+    public convenience init(client: any CourtClient, memoryFile: URL? = nil) {
         self.init(
-            client: client,
+            client: client, memoryFile: memoryFile,
             copyText: { text in
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
@@ -42,8 +49,15 @@ public final class WebCourt: NSObject {
     }
 
     /// Tests put copied text and opened links elsewhere.
-    init(client: any CourtClient, copyText: @escaping @MainActor (String) -> Void, openURL: @escaping @MainActor (URL) -> Void) {
+    init(
+        client: any CourtClient, memoryFile: URL? = nil, copyText: @escaping @MainActor (String) -> Void,
+        openURL: @escaping @MainActor (URL) -> Void
+    ) {
         self.client = client
+        self.memoryFile = memoryFile
+        let memory = WindowMemory.read(from: memoryFile)
+        self.memory = memory
+        pageSize = memory.pageSize
         self.copyText = copyText
         self.openURL = openURL
         // One at a time, so the court hears them in the order the King gave them.
@@ -112,6 +126,8 @@ public final class WebCourt: NSObject {
             guard let url = URL(string: address), ["http", "https", "mailto"].contains(url.scheme?.lowercased()) else { return }
             openURL(url)
         case .titleBarPressed(let clicks): titleBarPressed(clicks: clicks)
+        case .keepDraft(let box, let text): keepDraft(text, in: box)
+        case .changePageSize(let change): changePageSize(change)
         }
     }
 
@@ -138,9 +154,9 @@ public final class WebCourt: NSObject {
         configuration.setURLSchemeHandler(PageFiles(), forURLScheme: PageFiles.scheme)
         configuration.preferences.tabFocusesLinks = true
         configuration.userContentController.add(WeakHandler(self), name: "court")
-        configuration.userContentController.addUserScript(
-            WKUserScript(source: "window.hostLocale = '\(Self.locale)';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = PageView(frame: .zero, configuration: configuration)
+        installStartScript(in: view)
+        view.pageZoom = pageSize
         view.navigationDelegate = self
         view.underPageBackgroundColor = .black
         view.setAccessibilityIdentifier("webCourt")
@@ -197,6 +213,10 @@ enum PageMessage: Decodable {
     case reveal(path: String)
     case openLink(String)
     case titleBarPressed(clicks: Int)
+    /// The words in a box changed: kept so that they are there after a restart.
+    case keepDraft(box: String, text: String)
+    /// A key for the page size that the menu bar does not hold.
+    case changePageSize(PageSize.Change)
 }
 
 extension WebCourt: WKScriptMessageHandler {
@@ -226,6 +246,8 @@ extension WebCourt: WKNavigationDelegate {
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         usableCommands = []
+        // The page comes back with what was typed in it up to the moment it was lost.
+        installStartScript(in: webView)
         webView.load(URLRequest(url: PageFiles.start))
     }
 }

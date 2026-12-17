@@ -1,0 +1,81 @@
+import Foundation
+import os
+
+/// What the window keeps from one launch to the next: the words the King has
+/// typed and not yet given, for each box they were typed in, and the size the
+/// page is shown at.
+///
+/// It is a small file beside the court's records, so a trial run with a
+/// `MANTRI_DATA_DIR` of its own keeps its own. With no file it is kept for as
+/// long as the app runs, as in the tests.
+struct WindowMemory: Codable, Equatable {
+    /// Unsent words by box: `order` is the order box.
+    var drafts: [String: String] = [:]
+    /// 1 is the page's own size; `PageSize.steps` holds the others.
+    var pageSize: Double = 1
+
+    init(drafts: [String: String] = [:], pageSize: Double = 1) {
+        self.drafts = drafts
+        self.pageSize = pageSize
+    }
+
+    /// A file from a later or earlier app may lack a part, or hold one it
+    /// cannot read: what can be read is kept, and the rest starts afresh.
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        drafts = (try? values.decodeIfPresent([String: String].self, forKey: .drafts)) ?? [:]
+        pageSize = PageSize.nearest(to: (try? values.decodeIfPresent(Double.self, forKey: .pageSize)) ?? 1)
+    }
+
+    private static let log = Logger(subsystem: "MantriAppUI", category: "WindowMemory")
+
+    /// What `file` holds, or a fresh memory when there is none to read.
+    static func read(from file: URL?) -> WindowMemory {
+        guard let file, let data = try? Data(contentsOf: file) else { return WindowMemory() }
+        do {
+            return try JSONDecoder().decode(WindowMemory.self, from: data)
+        } catch {
+            log.error("The window's memory could not be read, so it starts afresh: \(error)")
+            return WindowMemory()
+        }
+    }
+
+    /// Writes it whole, so a quit in the middle never leaves half a file.
+    func write(to file: URL?) {
+        guard let file else { return }
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            try encoder.encode(self).write(to: file, options: .atomic)
+        } catch {
+            Self.log.error("The window's memory could not be written: \(error)")
+        }
+    }
+}
+
+/// The sizes the page can be shown at, from 80% to 150% of its own.
+enum PageSize {
+    static let steps: [Double] = [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5]
+
+    enum Change: String, Codable, CaseIterable {
+        case larger, smaller, actual
+    }
+
+    /// The size a change leads to from `size`, or nil if it is as far as it goes.
+    static func size(after change: Change, from size: Double) -> Double? {
+        let at = steps.firstIndex(of: nearest(to: size)) ?? 2
+        switch change {
+        case .larger: return at + 1 < steps.count ? steps[at + 1] : nil
+        case .smaller: return at > 0 ? steps[at - 1] : nil
+        case .actual: return size == 1 ? nil : 1
+        }
+    }
+
+    /// The step closest to `size`.
+    static func nearest(to size: Double) -> Double {
+        steps.min { abs($0 - size) < abs($1 - size) } ?? 1
+    }
+
+    /// How a size is said: "120%".
+    static func words(_ size: Double) -> String { "\(Int((size * 100).rounded()))%" }
+}

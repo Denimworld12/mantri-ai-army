@@ -3,7 +3,7 @@ import SwiftUI
 /// What the menu bar's own commands do. The raw values are the names the new
 /// window's page knows them by.
 enum MenuCommand: String, Codable, CaseIterable {
-    case tools, newOrder, stopOrder, chooseFolder, keptFolders
+    case tools, newOrder, orderBox, stopOrder, chooseFolder, keptFolders
 }
 
 /// The window the menu bar's commands go to.
@@ -19,7 +19,7 @@ extension CourtViewModel: CourtMenuTarget {
     func canDo(_ command: MenuCommand) -> Bool {
         switch command {
         case .tools: canShowTools
-        case .newOrder: canGoToOrderBox
+        case .newOrder, .orderBox: canGoToOrderBox
         case .stopOrder: canStopSelectedOrder
         case .chooseFolder: canChooseFolder
         case .keptFolders: canShowKeptFolders
@@ -30,7 +30,7 @@ extension CourtViewModel: CourtMenuTarget {
         guard canDo(command) else { return }
         switch command {
         case .tools: sheet = .tools
-        case .newOrder: goToOrderBox()
+        case .newOrder, .orderBox: goToOrderBox()
         case .stopOrder: stopSelectedOrder()
         case .chooseFolder: isChoosingFolder = true
         case .keptFolders: sheet = .keptFolders
@@ -52,11 +52,14 @@ public struct CourtCommands: Commands {
 
     /// `nil` when the court could not open: every command is then disabled.
     private let target: (any CourtMenuTarget)?
+    /// The page whose size the View menu changes; the fallback window has none.
+    private let page: WebCourt?
     @Binding private var usesFallbackWindow: Bool
 
     /// For the window on show: `WebCourtWindow`, or `CourtWindow` when the fallback is turned on.
     public init(model: CourtViewModel?, webCourt: WebCourt?, usesFallbackWindow: Binding<Bool>) {
         target = Self.target(model: model, webCourt: webCourt, usesFallbackWindow: usesFallbackWindow.wrappedValue)
+        page = usesFallbackWindow.wrappedValue ? nil : webCourt
         _usesFallbackWindow = usesFallbackWindow
     }
 
@@ -75,10 +78,14 @@ public struct CourtCommands: Commands {
         }
         CommandGroup(replacing: .newItem) {
             CourtCommandButton("New Order", key: "n", .newOrder, target: target)
+            CourtCommandButton("Go to Order Box", key: "l", .orderBox, target: target)
             CourtCommandButton("Stop Order", key: ".", .stopOrder, target: target, showsWindow: false)
             Divider()
             CourtCommandButton("Choose Folder…", key: "o", .chooseFolder, target: target)
             CourtCommandButton("Kept Folders…", key: "k", modifiers: [.command, .shift], .keptFolders, target: target)
+        }
+        CommandGroup(before: .toolbar) {
+            PageSizeCommands(page: page)
         }
         CommandGroup(after: .toolbar) {
             // The fallback window is hidden: it is turned on with

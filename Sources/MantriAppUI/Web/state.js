@@ -47,8 +47,10 @@ const nameOf = (id) => member(id).name;
 const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === delegationID) || null;
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
 
-/** The court is on show, not the setup screen. A later check leaves it there unless it finds the tool unusable. */
-const showsCourt = () => court.isLoaded && !!court.lastKnownReadiness.ready;
+/** The court is on show, not the setup screen: once MANTRI's tool is found ready, and while it is
+    first looked for, so the King can begin typing at once. A later check leaves it there unless it
+    finds the tool unusable. */
+const showsCourt = () => court.isLoaded && !!(court.lastKnownReadiness.ready || court.lastKnownReadiness.unknown);
 const isChecking = () => !!court.readiness.checking;
 
 const toolIDOf = (persona) => court.backendChoice.overrides[persona] || court.backendChoice.courtDefault;
@@ -74,6 +76,7 @@ function firstAccountFreeAt() {
 function orderBlocker() {
   const tool = toolName(toolIDOf("mantri"));
   if (isChecking()) return `Checking ${tool}…`;
+  if (court.readiness.unknown) return `Looking for ${tool}…`;
   if (!court.readiness.ready) return `${tool} is not ready.`;
   if (!court.workspacePath) return "Choose a working folder first.";
   const freeAt = firstAccountFreeAt();

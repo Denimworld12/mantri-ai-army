@@ -531,7 +531,7 @@ private let kept = KeptWorktree(
         try await page.say(snapshot(readiness: .notInstalled))
         try await expectUsable([.tools])
         try await page.say(snapshot(kept: [kept]))
-        try await expectUsable([.tools, .newOrder, .chooseFolder, .keptFolders])
+        try await expectUsable([.tools, .newOrder, .orderBox, .chooseFolder, .keptFolders])
         page.web.perform(.chooseFolder)
         try await waitUntil("the folder dialog") { page.web.isChoosingFolder }
         #expect(usable().isEmpty)
@@ -543,11 +543,11 @@ private let kept = KeptWorktree(
 
         // Stop Order acts on the one order at work, or the one whose card is open, and never guesses.
         try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"))]))
-        try await expectUsable([.tools, .newOrder, .stopOrder])
+        try await expectUsable([.tools, .newOrder, .orderBox, .stopOrder])
         try await page.say(.orderChanged(order("b", "Second")))
-        try await expectUsable([.tools, .newOrder])
+        try await expectUsable([.tools, .newOrder, .orderBox])
         try await page.run("ACTIONS.openCard('a'); draw()")
-        try await expectUsable([.tools, .newOrder, .stopOrder])
+        try await expectUsable([.tools, .newOrder, .orderBox, .stopOrder])
         page.web.perform(.stopOrder)
         try await page.waitForCommand(.stopOrder(orderID: "a"))
         #expect(await !page.court.commands.contains(.stopOrder(orderID: "b")))
