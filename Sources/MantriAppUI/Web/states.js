@@ -42,6 +42,7 @@ function greeting() {
 /** How long the window waits for the court before it says that it is opening it, and before it says that the court is not answering. */
 const OPENING_SHOWN_AFTER = 1500;
 const COURT_PATIENCE = 10000;
+const TIMER_SLACK = 50;
 
 const link = {
   /** When the page last asked the court for everything, by `performance.now()`: at its start, or on Reconnect. */
@@ -53,8 +54,8 @@ const link = {
 /** Waits again for the court's first answer. The page asks for it at its start, and on Reconnect. */
 function waitForTheCourt() {
   link.askedAt = performance.now();
-  setTimeout(drawWindowState, OPENING_SHOWN_AFTER);
-  setTimeout(drawWindowState, COURT_PATIENCE);
+  setTimeout(drawWindowState, OPENING_SHOWN_AFTER + TIMER_SLACK);
+  setTimeout(drawWindowState, COURT_PATIENCE + TIMER_SLACK);
 }
 
 /** The app loaded this page again because the last one stopped at `at`, in milliseconds since 1970. */
