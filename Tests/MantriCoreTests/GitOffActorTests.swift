@@ -236,7 +236,7 @@ import Testing
     // MARK: Bringing work in
 
     @Test func aTaskWhoseWorkIsSlowToBringInDoesNotHoldUpAnotherTaskOrSarathi() async throws {
-        let (core, log) = try await fixture.readyCore(stallAfter: 0.3, git: gate.git)
+        let (core, log) = try await fixture.readyCore(stallAfter: 2, git: gate.git)
         let atWork = try await twoAtWork(core, log)
         let (first, second) = (atWork[0], atWork[1])
         try fixture.write("one", to: "one.txt", in: try folder(of: first.task))
