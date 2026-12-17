@@ -19,6 +19,7 @@ Starting platform: macOS. iOS, Android, and Windows follow later.
 - [Build and run](#build-and-run)
 - [Test](#test)
 - [Linux and WSL2 (engine only, preview)](#linux-and-wsl2-engine-only-preview)
+- [Windows: the guided installer (WSL route)](#windows-the-guided-installer-wsl-route)
 - [How it is put together](#how-it-is-put-together)
 - [Not decided yet](#not-decided-yet)
 - [License](#license)
@@ -148,6 +149,12 @@ Scripts/test-leaves-nothing.sh
 
 which gives them a temporary folder of their own (`MANTRI_TEST_TEMP`) and fails if anything is left in it. It also runs at most twice as many tests at once as the Mac has processors, since many tests start real processes and wait on real time limits, which a machine running every test at once cannot keep. CI runs the tests this way.
 
+The guided installer for Windows is a Rust crate of its own, tested against outputs recorded from Windows:
+
+```sh
+cargo test --manifest-path windows/installer/Cargo.toml
+```
+
 ### Live acceptance tests
 
 To run the live acceptance tests for real, against your own Claude Code (it uses real model allowance and takes several minutes):
@@ -199,7 +206,7 @@ export MANTRI_DATA_DIR=~/mantri-trial
 
 A release build (`swift build -c release`) keeps its records in `~/.local/share/MANTRI AI Army`. Keep your projects in the Linux home folder, not under `/mnt/c`.
 
-**What protection it gives.** The same as on the Mac. MANTRI stops any session whose commands are not confined to the working folder. Claude Code confines them on Linux only when `bubblewrap` and `socat` are installed: without them it runs every command unconfined, so MANTRI stops every Claude session, and `mantri-court check` and the stopped order say what to install. On Ubuntu 24.04 and later, AppArmor can still block the sandbox; MANTRI then stops the session too, and points to [the fix](https://code.claude.com/docs/en/sandbox-troubleshooting.md#apparmor-restriction-stops-bubblewrap). Nothing is installed for you. Codex uses its own Linux sandbox and is checked as on the Mac. The Windows copies of `claude` and `codex` that WSL2 puts on the `PATH` are never used, and Windows' own folders are left out of the `PATH` sessions get, since a Windows program started from WSL2 runs outside the sandbox. **On WSL2 this protection is incomplete:** a sandboxed command can still start a Windows program, such as `/mnt/c/Windows/System32/cmd.exe`, by its full path, and that runs outside the sandbox. This is not closed in this preview. It is planned for the guided-installer stage, where MANTRI's own WSL distribution turns interop off in `wsl.conf` and a probe proves `cmd.exe` cannot be started from a sandboxed command. Until then this engine-only preview is not for real work on WSL.
+**What protection it gives.** The same as on the Mac. MANTRI stops any session whose commands are not confined to the working folder. Claude Code confines them on Linux only when `bubblewrap` and `socat` are installed: without them it runs every command unconfined, so MANTRI stops every Claude session, and `mantri-court check` and the stopped order say what to install. On Ubuntu 24.04 and later, AppArmor can still block the sandbox; MANTRI then stops the session too, and points to [the fix](https://code.claude.com/docs/en/sandbox-troubleshooting.md#apparmor-restriction-stops-bubblewrap). Nothing is installed for you. Codex uses its own Linux sandbox and is checked as on the Mac. The Windows copies of `claude` and `codex` that WSL2 puts on the `PATH` are never used, and Windows' own folders are left out of the `PATH` sessions get, since a Windows program started from WSL2 runs outside the sandbox. **Windows programs, on WSL2.** In WSL2 a command can start a Windows program, such as `/mnt/c/Windows/System32/cmd.exe`, by its path, and that program runs outside the sandbox. So on WSL2 the engine proves each time it opens that no command can: it tries every `cmd.exe` on a Windows drive (wherever `[automount] root` puts the drives) by its path, through a link and as a copy on Linux's own disk, and `/etc/wsl.conf` must say `enabled = false` under `[interop]`. Until both hold, SENAPATI is refused with a plain message; MANTRI and ACHARYA, who run no commands, still work. `mantri-court probe` runs the same proof (`--json` for the installer) and `mantri-court check` reports it. MANTRI's own Linux system, which [the guided installer](#windows-the-guided-installer-wsl-route) sets up, has this switched off. In a WSL system of your own, switch interop off in its `wsl.conf` (which also stops its shell starting Windows programs), or use the installer.
 
 **Closing the terminal.** Closing the terminal, Ctrl-C or `kill` in the middle of an order stops every session `mantri-court` started, with the commands they started, before it ends. Only `kill -9` leaves them running; the next `order` ends them. A session is recognised by its start tick and the boot's id, not by the clock, so a clock reset (WSL2 does this after Windows sleeps) does not hide it; one left from before a restart is never mistaken for another process.
 
@@ -209,6 +216,12 @@ A release build (`swift build -c release`) keeps its records in `~/.local/share/
 - No [installed dependencies](#installed-dependencies-in-a-task) in a task's copy on ext4, the disk WSL2 uses: it cannot clone, so they are left out, by the same rule as on a Mac disk that cannot. Disks that can clone (Btrfs, XFS) get them.
 - Records from a Mac do not carry over: start fresh, and sign in to each tool again.
 - Not yet tried on a real Windows computer, or with a real order on a signed-in Linux account.
+
+## Windows: the guided installer (WSL route)
+
+`windows/installer` sets MANTRI up on a Windows PC for the "Full protection" route: MANTRI's engine in a small Linux system of its own, in WSL2. It checks what the PC has, shows a short plain list of steps, and installs only what is missing: WSL's Windows features (one administrator approval, then perhaps one restart, after which MANTRI opens again by itself), MANTRI's own Ubuntu 24.04 apart from any of yours, the Linux programs the sandbox needs, a `wsl.conf` that switches Windows programs off, the engine, Claude Code and Codex, and the sign-ins. Then it proves the protection holds, and does again each time MANTRI opens.
+
+It is a library for the Windows window (`windows/frame`, built separately) and a small command line, `mantri-installer`. It is built and tested on a Mac and in Linux, but not yet run on a Windows PC: [its README](windows/installer/README.md) says what only a real PC proves.
 
 ## How it is put together
 

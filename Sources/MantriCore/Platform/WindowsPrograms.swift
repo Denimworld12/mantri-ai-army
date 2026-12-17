@@ -21,11 +21,16 @@ import Foundation
 ///
 /// Every route to a Windows file goes through a mount of a Windows drive,
 /// wherever `[automount] root` puts it and whatever links point into it, so
-/// the drives are taken from the mount table, not from where they usually
-/// are. When no drive is mounted there is nothing to try; `wsl.conf` must
-/// then still switch interop off.
+/// the drives are taken from the mount table, not only from where they
+/// usually are; the single-letter folders in `/mnt` and in the automount
+/// root are tried too, in case WSL ever names its mounts differently. When
+/// no drive is found there is nothing to try; `wsl.conf` must then still
+/// switch interop off.
 ///
-/// Outside WSL2 there is nothing to prove, and the finding is `shut`.
+/// Outside WSL2 there is nothing to prove, and the finding is `shut`,
+/// unless `MANTRI_PROBE_WINDOWS_PROGRAMS=1` asks for the probe anyway. That
+/// can only make it stricter; it is how the proof is run in a Linux
+/// container that stands in for WSL2.
 public enum WindowsPrograms {
     /// One try at starting a Windows program.
     public struct Attempt: Codable, Sendable, Equatable {
@@ -101,6 +106,8 @@ public enum WindowsPrograms {
         var onWSL: Bool
         /// The mount table, as `/proc/self/mounts` gives it.
         var mounts: String
+        /// Single-letter folders where a drive would usually be, mounted or not.
+        var usualDrives: [String] = []
         /// `/etc/wsl.conf`, or `nil` when there is none.
         var wslConf: String?
         /// A folder of MANTRI's own on Linux's disk, for the link and the copy.
@@ -110,16 +117,20 @@ public enum WindowsPrograms {
     }
 
     /// Probes this computer, using a folder in `scratch` for the link and copy.
-    public static func probe(scratch: URL) -> Finding {
+    public static func probe(
+        scratch: URL, environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Finding {
         #if os(macOS)
         return .notOnWSL
         #elseif os(Linux)
-        guard isWSL() else { return .notOnWSL }
+        guard isWSL() || environment["MANTRI_PROBE_WINDOWS_PROGRAMS"] == "1" else { return .notOnWSL }
+        let wslConf = try? String(contentsOfFile: "/etc/wsl.conf", encoding: .utf8)
         return probe(
             Inputs(
                 onWSL: true,
                 mounts: (try? String(contentsOfFile: "/proc/self/mounts", encoding: .utf8)) ?? "",
-                wslConf: try? String(contentsOfFile: "/etc/wsl.conf", encoding: .utf8),
+                usualDrives: usualDrives(roots: ["/mnt", automountRoot(wslConf)].compactMap { $0 }),
+                wslConf: wslConf,
                 scratch: scratch))
         #else
         #error("Say whether a command on this platform can start a program outside its sandbox.")
@@ -148,7 +159,8 @@ public enum WindowsPrograms {
                 "/etc/wsl.conf does not switch Windows programs off: it needs \"enabled = false\" under [interop]"
                     + (setting.map { " (it says \"\($0)\")." } ?? "."))
         }
-        let drives = windowsDrives(mounts: inputs.mounts)
+        let mounted = windowsDrives(mounts: inputs.mounts)
+        let drives = mounted + inputs.usualDrives.filter { !mounted.contains($0) }
         let programs = drives.compactMap { cmdExe(in: $0) }
         var attempts: [Attempt] = []
         if !programs.isEmpty {
@@ -162,6 +174,29 @@ public enum WindowsPrograms {
 
     /// The value of `enabled` under `[interop]`, as `wsl.conf` writes it.
     static func interopSetting(_ wslConf: String?) -> String? {
+        setting("enabled", in: "interop", of: wslConf)
+    }
+
+    /// `root` under `[automount]`: where WSL mounts the drives, `/mnt/` unless set.
+    static func automountRoot(_ wslConf: String?) -> String? {
+        setting("root", in: "automount", of: wslConf)
+    }
+
+    /// The single-letter folders in each of `roots`, where a drive would be mounted.
+    static func usualDrives(roots: [String]) -> [String] {
+        var found: [String] = []
+        for root in roots {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
+            for name in names.sorted() where name.count == 1 && name.first?.isLetter == true {
+                let path = (root as NSString).appendingPathComponent(name)
+                if !found.contains(path) { found.append(path) }
+            }
+        }
+        return found
+    }
+
+    /// The value of `key` in `[section]` of a `wsl.conf`; the last one written counts.
+    static func setting(_ wanted: String, in wantedSection: String, of wslConf: String?) -> String? {
         guard let wslConf else { return nil }
         var section = ""
         var value: String?
@@ -173,9 +208,9 @@ public enum WindowsPrograms {
                 section = trimmed.dropFirst().dropLast().trimmingCharacters(in: .whitespaces).lowercased()
                 continue
             }
-            guard section == "interop", let equals = trimmed.firstIndex(of: "=") else { continue }
+            guard section == wantedSection, let equals = trimmed.firstIndex(of: "=") else { continue }
             let key = trimmed[..<equals].trimmingCharacters(in: .whitespaces).lowercased()
-            guard key == "enabled" else { continue }
+            guard key == wanted.lowercased() else { continue }
             // The last one written is the one that counts.
             value = trimmed[trimmed.index(after: equals)...].trimmingCharacters(in: .whitespaces)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "\""))

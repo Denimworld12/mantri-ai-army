@@ -63,9 +63,13 @@ import Testing
         return lines.joined(separator: "\n") + "\n"
     }
 
-    private func probe(_ drives: [URL], wslConf: String? = switchedOff, onWSL: Bool = true) -> WindowsPrograms.Finding {
+    private func probe(
+        _ drives: [URL], unmounted: [URL] = [], wslConf: String? = switchedOff, onWSL: Bool = true
+    ) -> WindowsPrograms.Finding {
         WindowsPrograms.probe(
-            WindowsPrograms.Inputs(onWSL: onWSL, mounts: mounts(drives), wslConf: wslConf, scratch: scratch, timeout: 10))
+            WindowsPrograms.Inputs(
+                onWSL: onWSL, mounts: mounts(drives), usualDrives: unmounted.map(\.path), wslConf: wslConf, scratch: scratch,
+                timeout: 10))
     }
 
     // MARK: - Reading the system
@@ -93,6 +97,23 @@ import Testing
         #expect(
             WindowsPrograms.windowsDrives(mounts: table)
                 == ["/win/c", "/home/me/Windows Disk", "/mnt/e", "/usr/lib/wsl/drivers"])
+    }
+
+    @Test func findsTheUsualDriveFoldersAndTheAutomountRoot() throws {
+        for folder in ["mnt/c", "mnt/d", "mnt/wsl", "mnt/C2", "win/e"] {
+            try FileManager.default.createDirectory(at: scratch.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        let root = WindowsPrograms.automountRoot("[automount]\nroot = \(scratch.path)/win/\n")
+        #expect(root == "\(scratch.path)/win/")
+        let found = WindowsPrograms.usualDrives(roots: [scratch.appendingPathComponent("mnt").path, try #require(root)])
+        #expect(found.map { ($0 as NSString).lastPathComponent } == ["c", "d", "e"])
+        #expect(WindowsPrograms.automountRoot(nil) == nil)
+    }
+
+    @Test func aDriveFolderTheMountTableDoesNotNameIsTriedToo() throws {
+        let finding = probe([], unmounted: [try drive("c", runs: true)])
+        #expect(!finding.shut)
+        #expect(finding.attempts.count == 3)
     }
 
     @Test func tellsWSLFromOtherLinux() {
