@@ -1470,21 +1470,21 @@ private let kept = KeptWorktree(
 
         // Under the title, when the King asked; the day and the folder stay above it.
         #expect(try await page.text("#card-title") == "Your order: Add a flag")
-        #expect(try await page.text("#card-asked") == (try await page.string("('You asked · ' + clock(toDate(recordOf('a').order.createdAt))).replace(/\\s+/g, ' ')")))
+        #expect(try await page.text("#card-asked") == (try await page.string("('The King asked · ' + clock(toDate(recordOf('a').order.createdAt))).replace(/\\s+/g, ' ')")))
         #expect(try await page.text(".card-top .mono") == (try await page.string("(dayName(toDate(recordOf('a').order.createdAt)) + ' · almanac').replace(/\\s+/g, ' ')")))
         #expect(try await page.string("$('.card').getAttribute('aria-describedby')") == "card-asked")
 
         // A reply on another card says which card, with a way back to it.
         try await page.run("ACTIONS.openCard('b'); draw()")
-        #expect(try await page.text("#card-asked") == (try await page.string("('You replied on Add a flag · ' + clock(toDate(recordOf('b').order.createdAt))).replace(/\\s+/g, ' ')")))
-        #expect(try await page.string("$('#card-asked [data-action=openCard]').ariaLabel") == "You replied on: Add a flag. Open it")
+        #expect(try await page.text("#card-asked") == (try await page.string("('The King replied on Add a flag · ' + clock(toDate(recordOf('b').order.createdAt))).replace(/\\s+/g, ' ')")))
+        #expect(try await page.string("$('#card-asked [data-action=openCard]').ariaLabel") == "The King replied on: Add a flag. Open it")
         try await page.press("#card-asked [data-action=openCard]")
         #expect(try await page.string("ui.card") == "a")
 
         // Once that card is deleted, it says so, and links nowhere.
         try await page.say(.orderDeleted(orderID: "a"))
         try await page.run("ACTIONS.openCard('b'); draw()")
-        #expect(try await page.text("#card-asked").hasPrefix("You replied on an order since deleted · "))
+        #expect(try await page.text("#card-asked").hasPrefix("The King replied on an order since deleted · "))
         #expect(try await !page.bool("$('#card-asked button')"))
     }
 
