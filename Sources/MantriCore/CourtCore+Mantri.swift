@@ -199,8 +199,8 @@ extension CourtCore {
         case .signedOut:
             current.signedOut = true
 
-        case .sandboxUnavailable:
-            current.guardFailure = Self.unconfinedFailure
+        case .sandboxUnavailable(let said):
+            current.guardFailure = Self.unconfinedFailure(said: said)
 
         case .roomObserved(let room):
             observeRoom(room, accountID: current.accountID)
