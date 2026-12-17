@@ -13,8 +13,9 @@ public enum CourtContract {
     /// card and held merges; 11 questions and plans; 12 GitHub actions and
     /// sign-ins from the window; 13 held work built on held work
     /// (`WaitingMerge.builtOn`); 14 the order MANTRI's turn is on
-    /// (`PersonaState.orderID`).
-    public static let version = 14
+    /// (`PersonaState.orderID`); 15 the question a report ends on
+    /// (`Report.asks`).
+    public static let version = 15
 }
 
 // MARK: - The court
