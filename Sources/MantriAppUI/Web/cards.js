@@ -22,6 +22,11 @@ const openQuestions = () =>
   court.records.flatMap((r) => r.questions || []).filter((q) => q.status === "open").sort((a, b) => a.askedAt - b.askedAt);
 /** The question task `taskID` waits on, if it waits on one. */
 const questionOf = (taskID) => openQuestions().find((q) => q.delegationID === taskID) || null;
+const shownOrder = (item) => {
+  const order = item.options.map((_, o) => o);
+  const top = item.options.findIndex((o) => o.isRecommended);
+  return top > 0 ? [top, ...order.filter((o) => o !== top)] : order;
+};
 const defaultOf = (item) => item.options.findIndex((o) => o.isDefault);
 const kindWord = (q) => (q.kind === "plan" ? "Plan" : "Decision");
 
@@ -335,11 +340,12 @@ function choiceCard(q, isOneOfMany) {
   const items = q.items
     .map((item, i) => {
       const isItemActive = isActive && d.active === i;
-      const tiles = item.options.map((option, o) => {
+      const tiles = shownOrder(item).map((o, position) => {
+        const option = item.options[o];
         const isPicked = d.picks[i] === o;
         const tags =
           [option.isRecommended ? '<span class="tag recommended">Recommended</span>' : "", option.isDefault ? '<span class="tag">Default</span>' : ""].filter(Boolean).join(" ");
-        const key = isItemActive && o < 4 ? `<kbd>⌘${o + 1}</kbd>` : "";
+        const key = isItemActive && position < 4 ? `<kbd>⌘${position + 1}</kbd>` : "";
         return button(
           "pickOption",
           `${q.id}|${i}|${o}`,
@@ -557,8 +563,9 @@ function numberKey(n) {
   if (q) {
     const d = draftOf(q);
     const item = q.items[d.active];
-    if (!item?.options[n - 1]) return false;
-    CARD_ACTIONS.pickOption(`${q.id}|${d.active}|${n - 1}`);
+    const o = item && shownOrder(item)[n - 1];
+    if (o === undefined) return false;
+    CARD_ACTIONS.pickOption(`${q.id}|${d.active}|${o}`);
     return true;
   }
   if (n === 1 && record.report && record.order.status !== "running" && !ui.cardTask) {

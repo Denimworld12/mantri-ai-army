@@ -1260,6 +1260,34 @@ extension OpenPage {
 }
 
 extension WebCourtTests {
+    @Test func theRecommendedOptionIsShownFirstAndPickedWithCommandOne() async throws {
+        let page = try await OpenPage()
+        let record = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")])
+        try await page.say(snapshot(orders: [record]))
+        let items = [
+            QuestionItem(prompt: "Which?", options: [
+                QuestionOption(label: "one"), QuestionOption(label: "two"), QuestionOption(label: "three", isRecommended: true),
+            ])
+        ]
+        try await page.say(.questionChanged(choice("q1", of: "a", task: "t1", items: items)))
+        do {
+            let value = try await page.text("#card-ask .tile:first-child")
+            #expect(value == "three ⌘1 Recommended")
+        }
+        do {
+            let value = try await page.text("#card-ask .tile:nth-child(2)")
+            #expect(value == "one ⌘2")
+        }
+        try await page.command("1", code: "Digit1")
+        do {
+            let value = try await page.text("#card-ask .tile.picked b")
+            #expect(value == "three")
+        }
+        try await page.command("Enter", code: "Enter")
+        try await page.waitForCommand(
+            .answerQuestion(questionID: "q1", choices: [QuestionChoice(option: 2)], verdict: nil, note: nil))
+    }
+
     @Test func aQuestionIsAnsweredOnItsOwnCardWithTilesAndKeysWhileTheRestWorks() async throws {
         let page = try await OpenPage()
         let record = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a"), task("t2", of: "a", by: .acharya, "Read it")])
@@ -1287,12 +1315,12 @@ extension WebCourtTests {
         #expect(try await page.number("document.querySelectorAll('#card-ask .ask-item:first-child .tile').length") == 4)
         do {
             let value = try await page.text("#card-ask .ask-item:first-child .tile.recommended")
-            #expect(value == "pnpm ⌘2 Recommended Faster")
+            #expect(value == "pnpm ⌘1 Recommended Faster")
         }
         // The member's default is chosen to begin with, and the counter says so.
         do {
             let value = try await page.text("#card-ask .tile.picked")
-            #expect(value == "npm ⌘1 Default What the folder uses now")
+            #expect(value == "npm ⌘2 Default What the folder uses now")
         }
         do {
             let value = try await page.text("#card-ask .count")
@@ -1324,8 +1352,8 @@ extension WebCourtTests {
             #expect(value == "SENAPATI · waits for your answer; the rest of the court works on")
         }
 
-        // ⌘2 picks pnpm and moves to the next question; ⌘1 there picks Yes.
-        try await page.command("2", code: "Digit2")
+        // ⌘1 picks the recommended pnpm and moves to the next question; ⌘1 there picks Yes.
+        try await page.command("1", code: "Digit1")
         do {
             let value = try await page.text("#card-ask .ask-item:first-child .tile.picked b")
             #expect(value == "pnpm")
