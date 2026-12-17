@@ -56,7 +56,7 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
     return nil
 }
 
-@Suite @MainActor struct UIPolishTests {
+@Suite(.serialized) @MainActor struct UIPolishTests {
     private let at = Date(timeIntervalSince1970: 1000)
 
     private func state(folder: String? = "/work", orders: [OrderRecord] = [], running: [String] = [], waiting: [String] = [])
