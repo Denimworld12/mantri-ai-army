@@ -40,7 +40,6 @@ const ui = {
   echoes: [], // the King's last words on cards, newest last (see echoRow)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
-  askSent: {}, // quick answers to MANTRI's closing question, sent and not yet taken up: order id → words (see answerAsk)
   sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
   answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
   activeQuestion: null, // the question the card's keys act on, when the card shows more than one
@@ -261,7 +260,6 @@ function orderForgotten(orderID) {
   if (ui.lastEnded === orderID) ui.lastEnded = null;
   ui.unread = ui.unread.filter((id) => id !== orderID);
   ui.echoes = ui.echoes.filter((e) => e.orderID !== orderID);
-  delete ui.askSent[orderID];
 }
 
 /** Opens the card of an order that has ended, or says so quietly if the King is in the middle of something. */

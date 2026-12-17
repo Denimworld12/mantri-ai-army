@@ -194,11 +194,7 @@ public struct Report: Codable, Sendable, Hashable, Identifiable {
     /// always the question of this report and of no other.
     public var asks: String? { ClosingQuestion.of(text) }
 
-    /// Whether a plain yes or no answers the question the report ends on, so that
-    /// "Go ahead" and "No" can be offered for it. False when it asks nothing.
-    public var asksYesNo: Bool { ClosingQuestion.reading(text)?.isYesNo ?? false }
-
-    private enum CodingKeys: String, CodingKey { case id, orderID, text, createdAt, asks, asksYesNo }
+    private enum CodingKeys: String, CodingKey { case id, orderID, text, createdAt, asks }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -207,18 +203,14 @@ public struct Report: Codable, Sendable, Hashable, Identifiable {
             text: try values.decode(String.self, forKey: .text), createdAt: try values.decode(Date.self, forKey: .createdAt))
     }
 
-    /// `asks` and `asksYesNo` go with the report, so the window shows the very question the
-    /// court read, and offers only the answers that fit it.
+    /// `asks` goes with the report, so the window shows the very question the court read.
     public func encode(to encoder: any Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(id, forKey: .id)
         try values.encode(orderID, forKey: .orderID)
         try values.encode(text, forKey: .text)
         try values.encode(createdAt, forKey: .createdAt)
-        if let asking = ClosingQuestion.reading(text) {
-            try values.encode(asking.words, forKey: .asks)
-            try values.encode(asking.isYesNo, forKey: .asksYesNo)
-        }
+        try values.encodeIfPresent(asks, forKey: .asks)
     }
 }
 

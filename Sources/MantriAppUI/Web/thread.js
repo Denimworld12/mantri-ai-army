@@ -116,8 +116,6 @@ function sendReply() {
 /** What the court refused of a reply goes back into the box it was written in. */
 function replyRefused({ orderID, delegationID, text, reason }) {
   const key = delegationID ? `task:${delegationID}` : `order:${orderID}`;
-  // A quick answer to MANTRI's question that was refused can be given again.
-  if (!delegationID) delete ui.askSent[orderID];
   ui.replies[key] = ui.replies[key] ? `${text}\n${ui.replies[key]}` : text;
   const i = ui.echoes.findLastIndex((e) => e.text === text);
   if (i >= 0) ui.echoes.splice(i, 1);

@@ -34,6 +34,20 @@ import Testing
         #expect(court.persona(.sarathi)?.courtTools.isEmpty == true)
     }
 
+    /// The owner's report: a go-ahead asked in a report's words has no button to press, so the court is told to ask
+    /// for one with `ask` and its options, which become buttons the King answers with one press.
+    @Test func theCourtIsToldToAskForAGoAheadWithOptionsNotInAReport() throws {
+        let court = try TestSupport.court()
+        for member in court.agents {
+            let prompt = try #require(member.prompt)
+            #expect(prompt.contains("When you need the King's go-ahead or a choice, ask with the `ask` tool and its options"), "\(member.info.name)")
+        }
+        let mantri = try #require(court.orchestrator.prompt)
+        #expect(mantri.contains("tell them in the brief to ask the King first with their `ask` tool, with options"))
+        #expect(CourtTool.ask.summary.hasPrefix("When you need the King's go-ahead or a choice, ask it here, with options"))
+        #expect(CourtTool.report.summary.contains("When you need the King's go-ahead or a choice, ask with the `ask` tool, with options"))
+    }
+
     @Test func onlyThePersonaThatChangesFilesWorksInItsOwnCopy() throws {
         let court = try TestSupport.court()
         #expect(court.persona(.senapati)?.worksInOwnCopy == true)

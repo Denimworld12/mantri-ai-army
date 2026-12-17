@@ -2777,7 +2777,7 @@ enum WebCourtTestsWords {
 
 extension WebCourtTests {
     /// The owner's report: the card that rises by itself shows MANTRI's go-ahead question first, with
-    /// Go ahead, No and Type a reply, and every answer goes to MANTRI on that very order.
+    /// Type a reply, and what the King writes goes to MANTRI on that very order. No Go ahead is guessed for it.
     @Test func aReportThatEndsOnAQuestionRisesWithThatQuestionAndItsAnswers() async throws {
         let page = try await OpenPage()
         let given = order("a", "Now lets then put that callynix-leads project put in local")
@@ -2795,9 +2795,8 @@ extension WebCourtTests {
         #expect(asks.hasPrefix("Please confirm this is the right repo."))
         #expect(asks.hasSuffix("tell me to go ahead and ACHARYA will review this code as planned."))
         #expect(try await page.string("$('#card-ask .ask.closing').dataset.report") == "r1")
-        for answer in ["Type a reply", "No", "Go ahead"] {
-            #expect(try await page.canUse("[...document.querySelectorAll('#card-ask .ask.closing button')].find((b) => b.textContent === '\(answer)')"))
-        }
+        #expect(try await page.string("[...document.querySelectorAll('#card-ask .ask.closing button')].map((b) => b.textContent).join('|')") == "Type a reply")
+        #expect(try await page.everyOneCanBePressed("#card-ask .ask.closing"))
         #expect(try await page.text("#card-foot [data-action=gotIt]") == "Not now ⌘1")
 
         // A typed reply still works: Type a reply goes to the box, which answers MANTRI.
@@ -2808,10 +2807,10 @@ extension WebCourtTests {
         try await page.press("#reply-send")
         try await page.waitForCommand(.followUp(orderID: "a", text: "Not this repo."))
 
-        // Go ahead goes once, to this order, and the rest of the block can still be used meanwhile.
-        try await page.press("#card-ask [data-action=answerAsk][data-value='a|r1|yes']")
+        // Typing "Go ahead" works the same way, and the question can still be answered meanwhile.
+        try await page.run("$('#reply-text').value = 'Go ahead.'; $('#reply-text').dispatchEvent(new Event('input', {bubbles: true}))")
+        try await page.press("#reply-send")
         try await page.waitForCommand(.followUp(orderID: "a", text: "Go ahead."))
-        #expect(try await page.bool("$('#card-ask [data-value=\"a|r1|yes\"]').disabled"))
         #expect(try await page.everyOneCanBePressed("#card-ask .ask.closing"))
 
         // Once MANTRI takes it up, the question is answered and leaves the card.
@@ -2821,8 +2820,8 @@ extension WebCourtTests {
         #expect(try await !page.bool("$('#card-ask .ask.closing')"))
     }
 
-    /// A quick answer goes only to the question it was pressed on, never to a newer or older one.
-    @Test func aQuickAnswerGoesOnlyToTheQuestionItWasPressedOn() async throws {
+    /// Type a reply acts only on the question it was pressed on, never on a newer or older one.
+    @Test func typeAReplyActsOnlyOnTheQuestionItWasPressedOn() async throws {
         let page = try await OpenPage()
         let first = OrderRecord(
             order: order("a", "Copy it here", .reported), delegations: [task("t1", of: "a", "Clone it", .completed)],
@@ -2836,13 +2835,13 @@ extension WebCourtTests {
             id: "b", text: "Which one?", workspacePath: "/work/almanac", status: .reported, createdAt: start.addingTimeInterval(60), followUpOf: "a")
         try await page.say(
             .orderChanged(later), .reportArrived(Report(id: "r2", orderID: "b", text: "Shall I copy the other one?", createdAt: start)))
-        try await page.run("ACTIONS.answerAsk('a|r1|yes'); draw()")
-        #expect(await !page.court.commands.contains { if case .followUp = $0 { true } else { false } })
-        #expect(try await page.text("#notices").contains("That question is no longer the one waiting, so nothing was sent."))
+        try await page.run("document.activeElement?.blur(); ACTIONS.answerAsk('a|r1|type'); draw()")
+        #expect(try await page.text("#notices").contains("That question is no longer the one waiting. Answer the newest one."))
         // The card shows the newer question, bound to its own report, and answers it.
         #expect(try await page.text("#card-ask .ask.closing .ask-what") == "Shall I copy the other one?")
-        try await page.press("#card-ask [data-action=answerAsk][data-value='b|r2|no']")
-        try await page.waitForCommand(.followUp(orderID: "b", text: "No, don't go ahead."))
+        try await page.press("#card-ask [data-action=answerAsk][data-value='b|r2|type']")
+        try await waitUntil("the box to take the focus") { try await page.string("document.activeElement.id") == "reply-text" }
+        #expect(await !page.court.commands.contains { if case .followUp = $0 { true } else { false } })
     }
 
     /// The owner's addition: a plain question in the order box is answered in the talk above it, in
@@ -2867,8 +2866,9 @@ extension WebCourtTests {
         // Type a reply goes to the order box, and what is typed there still goes to MANTRI.
         try await page.press("#lines [data-action=answerAsk][data-value='q|r|type']")
         try await waitUntil("the order box to take the focus") { try await page.string("document.activeElement.id") == "order-text" }
-        try await page.press("#lines [data-action=answerAsk][data-value='q|r|yes']")
-        try await page.waitForCommand(.followUp(orderID: "q", text: "Go ahead."))
+        #expect(try await page.string("[...document.querySelectorAll('#lines .ask.closing button')].map((b) => b.textContent).join('|')") == "Type a reply")
+        try await page.run("ui.draft = 'Go ahead.'; giveOrder()")
+        try await page.waitForCommand(.issueOrder(text: "Go ahead."))
     }
 
     /// Work that MANTRI gave out still comes back on its card, and talk answered while a card is
@@ -2936,26 +2936,52 @@ extension WebCourtTests {
         #expect(try await page.everyOneCanBePressed("#card-foot"))
     }
 
-    /// A question that asks to choose or to name something has only Type a reply, on the card and in the
-    /// talk: "Go ahead" would answer nothing MANTRI asked, so it is neither offered nor sent.
-    @Test func aQuestionToChooseIsAnsweredInWordsOnly() async throws {
+    /// A question read from MANTRI's report never gets a guessed Go ahead or No, whatever its form, on the card
+    /// and in the talk: only Type a reply. A pressed "yes" sends nothing.
+    @Test(arguments: [
+        "Two repos match.\n\nWhich one should ACHARYA review, callynix-leads or callynix-web?",
+        "It is cloned.\n\nShall I start the review?",
+        "It is cloned.\n\nMay I ask which branch you would like me to use?",
+        "It is cloned.\n\nPlease confirm the branch you want me to use.",
+    ])
+    func aQuestionReadFromAReportHasOnlyTypeAReply(text: String) async throws {
         let page = try await OpenPage()
-        let which = "Two repos match.\n\nWhich one should ACHARYA review, callynix-leads or callynix-web?"
         let asking = OrderRecord(
             order: order("a", "Copy it here", .reported), delegations: [task("t1", of: "a", "Clone it", .completed)],
-            report: Report(id: "r1", orderID: "a", text: which, createdAt: start))
+            report: Report(id: "r1", orderID: "a", text: text, createdAt: start))
         try await page.say(snapshot(orders: [asking]))
         try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
-        #expect(try await page.text("#card-ask .ask.closing .ask-what") == "Which one should ACHARYA review, callynix-leads or callynix-web?")
-        #expect(try await page.string("[...$('#card-ask .ask.closing').querySelectorAll('button')].map((b) => b.textContent).join('|')") == "Type a reply")
+        #expect(try await page.text("#card-ask .ask.closing .ask-what") == text.components(separatedBy: "\n\n").last)
+        #expect(try await page.string("[...document.querySelectorAll('#card-ask .ask.closing button')].map((b) => b.textContent).join('|')") == "Type a reply")
         #expect(try await page.everyOneCanBePressed("#card-ask .ask.closing"))
         try await page.run("ACTIONS.answerAsk('a|r1|yes'); draw()")
         #expect(await !page.court.commands.contains { if case .followUp = $0 { true } else { false } })
 
         try await page.run("ACTIONS.closeCard(); draw()")
-        #expect(try await page.string("[...$('#lines .ask.closing').querySelectorAll('button')].map((b) => b.textContent).join('|')") == "Type a reply")
+        #expect(try await page.string("[...document.querySelectorAll('#lines .ask.closing button')].map((b) => b.textContent).join('|')") == "Type a reply")
         try await page.press("#lines [data-action=answerAsk][data-value='a|r1|type']")
         try await waitUntil("the order box to take the focus") { try await page.string("document.activeElement.id") == "order-text" }
+    }
+
+    /// A court member's ask is where quick answers come from: every option it gives, such as Go ahead and
+    /// Not this repo, is a button the King can press, and pressing one and sending answers that very question.
+    @Test func anAsksOptionsAreAlwaysButtonsToPress() async throws {
+        let page = try await OpenPage()
+        let asking = OrderRecord(order: order("a", "Put callynix-leads in local"), delegations: [task("t1", of: "a", by: .acharya, "Review it")])
+        let items = [
+            QuestionItem(
+                prompt: "Is callynixai/callynix-leads the repo you meant? GitHub calls it a team-tasks tool.",
+                options: [QuestionOption(label: "Go ahead", isRecommended: true), QuestionOption(label: "Not this repo")])
+        ]
+        try await page.say(snapshot(orders: [asking]), .questionChanged(choice("q1", of: "a", task: "t1", by: .acharya, "The right repo?", items: items)))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+        let tiles = "[...document.querySelectorAll('#card-ask .decision [data-action=pickOption]')]"
+        #expect(try await page.string("\(tiles).map((b) => b.querySelector('b').textContent).join('|')") == "Go ahead|Not this repo")
+        #expect(try await page.bool("\(tiles).every((b) => !b.disabled)"))
+        #expect(try await page.everyOneCanBePressed("#card-ask .decision"))
+        try await page.press("#card-ask [data-action=pickOption][data-value='q1|0|1']")
+        try await page.press("#card-ask [data-action=sendAnswer]")
+        try await page.waitForCommand(.answerQuestion(questionID: "q1", choices: [QuestionChoice(option: 1)], verdict: nil, note: nil))
     }
 
     /// MANTRI's answer to a reply the King gave in the talk is talk too: it stays above the order box and
@@ -2969,8 +2995,7 @@ extension WebCourtTests {
             .reportArrived(Report(id: "r", orderID: "q", text: "Not yet.\n\nShall I start the review?", createdAt: start)),
             .orderChanged(order("q", "is that done", .reported)))
         #expect(try await page.string("ui.card") == "null")
-        try await page.press("#lines [data-action=answerAsk][data-value='q|r|no']")
-        try await page.waitForCommand(.followUp(orderID: "q", text: "No, don't go ahead."))
+        // The King's reply on that order, as it comes back from the court.
         var reply = Order(
             id: "f", text: "No, don't go ahead.", workspacePath: "/work/almanac", status: .running, createdAt: start.addingTimeInterval(60), followUpOf: "q")
         try await page.say(.orderChanged(reply))
@@ -2991,7 +3016,7 @@ extension WebCourtTests {
         #expect(try await page.string("ui.card") == "w")
     }
 
-    /// After Not now, the question still waits above the order box with its answers, even while a later
+    /// After Not now, the question still waits above the order box with Type a reply, even while a later
     /// order is at work, and the list of what waits calls it a question, not a note.
     @Test func notNowLeavesTheQuestionAboveTheOrderBox() async throws {
         let page = try await OpenPage()
@@ -3009,8 +3034,8 @@ extension WebCourtTests {
         try await page.press("#card-foot [data-action=gotIt]")
         #expect(try await page.string("ui.card") == "null")
         #expect(try await page.string("$('#lines .ask.closing').dataset.report") == "r1")
-        try await page.press("#lines [data-action=answerAsk][data-value='a|r1|yes']")
-        try await page.waitForCommand(.followUp(orderID: "a", text: "Go ahead."))
+        try await page.press("#lines [data-action=answerAsk][data-value='a|r1|type']")
+        try await waitUntil("the order box to take the focus") { try await page.string("document.activeElement.id") == "order-text" }
     }
 
     /// After Not now, the question stays above the order box however many later orders are at work or

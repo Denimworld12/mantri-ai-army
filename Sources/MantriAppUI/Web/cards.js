@@ -431,62 +431,39 @@ function closingAsk(record) {
   const latest = [record, ...followUpsOf(record.order.id)].at(-1);
   const { order, report } = latest;
   if (!report?.asks || order.status !== "reported" || report.orderID !== order.id) return null;
-  return { orderID: order.id, reportID: report.id, words: report.asks, isYesNo: report.asksYesNo === true };
+  return { orderID: order.id, reportID: report.id, words: report.asks };
 }
 
-/** MANTRI's question with quick answers, bound to the very order that asked. Go ahead and No only for a
-    question a yes or no answers (Report.asksYesNo); Type a reply for every question, and alone for one that
-    asks to choose or to name something. `inCard` says whether the card's own box takes a typed reply. */
+/** MANTRI's question, bound to the very order that asked, with Type a reply. It is read from MANTRI's own
+    words, so nothing guesses an answer for it: no Go ahead, no No. Quick answers come only from a court
+    member's ask, whose options are its buttons. `inCard` says whether the card's own box takes the reply. */
 function closingAskBlock(ask, { inCard }) {
-  const value = `${ask.orderID}|${ask.reportID}`;
-  const sent = ui.askSent[ask.orderID];
-  const off = sent ? "disabled" : "";
-  const type = button("answerAsk", `${value}|type`, "Type a reply", {
-    look: ask.isYesNo ? "button small ghost" : "button small main",
+  const type = button("answerAsk", `${ask.orderID}|${ask.reportID}|type`, "Type a reply", {
+    look: "button small main",
     name: inCard ? "Type a reply to MANTRI in the box below" : "Type a reply to MANTRI in the order box",
   });
-  if (!ask.isYesNo) {
-    return `<section class="ask closing" aria-label="MANTRI asks you" data-key="closing:${escape(ask.reportID)}" data-report="${escape(ask.reportID)}">
-    <div class="ask-top">${emblem("mantri", 0.08)}<b>MANTRI</b> <span class="note">asks you</span></div>
-    <p class="ask-what">${escape(ask.words)}</p>
-    <div class="actions"><span class="spacer"></span>${type}</div></section>`;
-  }
-  const no = button("answerAsk", `${value}|no`, "No", { look: "button small", name: `No: ${ask.words}`, more: off });
-  const yes = button("answerAsk", `${value}|yes`, sent ? "Sending…" : "Go ahead", { look: "button small main", name: `Go ahead: ${ask.words}`, more: off });
   return `<section class="ask closing" aria-label="MANTRI asks you" data-key="closing:${escape(ask.reportID)}" data-report="${escape(ask.reportID)}">
     <div class="ask-top">${emblem("mantri", 0.08)}<b>MANTRI</b> <span class="note">asks you</span></div>
     <p class="ask-what">${escape(ask.words)}</p>
-    <div class="actions">${type}<span class="spacer"></span>${no}${yes}</div></section>`;
+    <div class="actions"><span class="spacer"></span>${type}</div></section>`;
 }
 
-/** The words a quick answer gives MANTRI. */
-const ASK_ANSWERS = { yes: "Go ahead.", no: "No, don't go ahead." };
-
-/** A quick answer to MANTRI's question. It goes only if that question is still the one waiting:
-    an answer is never given to a newer or older question than the one it was pressed on. */
+/** Type a reply: the box that answers MANTRI's question takes the focus. It acts only while that question
+    is still the one waiting: the King is never sent to answer a newer or older question than the one pressed on. */
 function answerAsk(value) {
   const [orderID, reportID, choice] = value.split("|");
   const record = recordOf(orderID);
   const ask = record && closingAsk(record);
   if (!ask || ask.orderID !== orderID || ask.reportID !== reportID) {
-    const why = "That question is no longer the one waiting, so nothing was sent. Answer the newest one.";
+    const why = "That question is no longer the one waiting. Answer the newest one.";
     addNotice(why);
     tell(why);
     return;
   }
-  if (choice === "type") {
-    const box = ui.card && recordOf(ui.card) && closingAsk(recordOf(ui.card))?.reportID === reportID ? $("#reply-text") : $("#order-text");
-    setTimeout(() => box?.focus(), 0);
-    tell("Type your answer to MANTRI, then give it.");
-    return;
-  }
-  // Go ahead and No answer only a yes/no question; any other is answered in the King's own words.
-  const text = ask.isYesNo ? ASK_ANSWERS[choice] : null;
-  if (!text || ui.askSent[orderID]) return;
-  ui.askSent[orderID] = text;
-  send({ followUp: { orderID, text } });
-  echo(text, recordOf(ui.card) || record, { kind: "followUp" });
-  tell("Sent to MANTRI as a follow-up.");
+  if (choice !== "type") return;
+  const box = ui.card && recordOf(ui.card) && closingAsk(recordOf(ui.card))?.reportID === reportID ? $("#reply-text") : $("#order-text");
+  setTimeout(() => box?.focus(), 0);
+  tell("Type your answer to MANTRI, then give it.");
 }
 
 /* ---------- Thread rows ---------- */

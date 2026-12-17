@@ -84,46 +84,35 @@ let answerEndingOnSayGo = """
         ("Shall I open the PR?\n\nLet me know if you have any questions.", "Shall I open the PR?"),
         ("Please confirm this is the right repo.\n\nAnything else?\n\nHope this helps.", "Please confirm this is the right repo."),
         ("Should I delete anything else?", "Should I delete anything else?"),
+        // A sign-off in the same paragraph does not hide the question either.
+        ("What name works for you? Let me know if you have any questions.", "What name works for you?"),
+        ("Where should the folder go? Anything else I can help with?", "Where should the folder go?"),
+        ("Which branch do you prefer? Hope this helps!", "Which branch do you prefer?"),
     ])
     func aRealQuestionIsNotLostToASignOffAfterIt(text: String, question: String) {
         #expect(ClosingQuestion.of("My King, the work is done.\n\n\(text)") == question)
     }
 
+    /// Four rounds of guessing from free text still offered Go ahead on questions it does not answer, so it
+    /// is never guessed: a question read from a report goes to the window as words alone, whatever its form.
     @Test(arguments: [
-        (reportEndingOnAGoAhead, true),
-        (answerEndingOnSayGo, true),
-        ("Shall I start on the README?", true),
-        ("Do you want me to add the tests too?", true),
-        ("Is this the repo you meant?", true),
-        ("Which one should ACHARYA review, callynix-leads or callynix-web?", false),
-        ("I can do either. Let me know which you prefer.", false),
-        ("It is ready. Should I merge it, or wait for your review?", false),
-        ("What should the new folder be called?", false),
-        ("Shall I go on?\n\nOr which part should come first?", false),
-        ("Should I update the README with what changed?", true),
-        ("Do you want me to open a PR when the review is done?", true),
-        ("Shall I also add tests for how the parser handles empty input?", true),
-        ("And where should the new folder go?", false),
-        ("Please confirm this is the right repo, and tell me if you need anything else.", true),
-        // Go ahead only for the known go-ahead forms, after an address or a small opening word.
-        ("My King, shall I go ahead?", true),
-        ("So, should I open the PR now?", true),
-        ("Is it OK to delete the old folder?", true),
-        ("My King, is this the repo you meant?", true),
-        ("Would you like me to start the review?", true),
-        ("My King, which branch should I use?", false),
-        ("If that is fine, which repo should I clone?", false),
-        ("Before I start, where should the new folder go?", false),
-        ("Should I proceed, and what should the folder be called?", false),
-        ("Can you tell me which branch to use?", false),
-        ("Is the build green on your side?", false),
-        ("Do you know where the old folder went?", false),
-        ("Should I delete anything else?", false),
+        reportEndingOnAGoAhead,
+        answerEndingOnSayGo,
+        "Shall I start on the README?",
+        "Is this the repo you meant?",
+        "My King, which branch should I use?",
+        "May I ask which branch you would like me to use?",
+        "Could I have the repo URL?",
+        "Please confirm the branch you want me to use.",
+        "I am waiting for your word on which branch to use.",
+        "Should I use main vs develop?",
+        "Shall I wait, if so how long?",
     ])
-    func onlyAQuestionAYesOrNoAnswersGetsGoAheadAndNo(text: String, isYesNo: Bool) throws {
-        let asking = try #require(ClosingQuestion.reading("My King, the work is done.\n\n\(text)"))
-        #expect(asking.isYesNo == isYesNo)
-        #expect(Report(id: "r", orderID: "o", text: text, createdAt: Date()).asksYesNo == isYesNo)
+    func aQuestionReadFromAReportNeverGetsAGuessedGoAhead(text: String) throws {
+        let report = Report(id: "r", orderID: "o", text: "My King, the work is done.\n\n\(text)", createdAt: Date(timeIntervalSince1970: 1000))
+        let json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(report)) as? [String: Any])
+        #expect(json.keys.sorted() == ["asks", "createdAt", "id", "orderID", "text"])
+        #expect(json["asks"] as? String == report.asks)
     }
 
     @Test func onlyTheLastTwoParagraphsThatAskAreTakenAndALongQuestionIsCut() throws {
@@ -138,7 +127,6 @@ let answerEndingOnSayGo = """
         let report = Report(id: "r", orderID: "o", text: answerEndingOnSayGo, createdAt: Date(timeIntervalSince1970: 1000))
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(report)) as? [String: Any]
         #expect(json?["asks"] as? String == report.asks)
-        #expect(json?["asksYesNo"] as? Bool == true)
         #expect(try JSONDecoder().decode(Report.self, from: JSONEncoder().encode(report)) == report)
         let plain = Report(id: "r", orderID: "o", text: "Done.", createdAt: Date(timeIntervalSince1970: 1000))
         let plainJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(plain)) as? [String: Any]
