@@ -25,10 +25,12 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older runs. Runs on main are never
-# cancelled, so every commit that lands there is tested on macOS.
+# A new push to a pull request cancels its older runs, queued or running.
+# Every other run (a push to main, a release) has a group of its own, keyed
+# by its commit, so nothing cancels it, not even while it waits in a queue:
+# every commit that lands on main is tested on macOS.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -51,6 +53,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'full-macos-tests') }}
         run: |
+          set -o pipefail
+          # The decision's own tests first: a broken rule fails this job,
+          # and a failed `changes` runs the macOS suite.
+          Scripts/test-ci-needs-macos.sh
           if [ "$EVENT" = pull_request ] && [ "$LABELLED" = true ]; then
             echo "the pull request carries the full-macos-tests label"
             echo "macos=true" >> "$GITHUB_OUTPUT"

@@ -12,11 +12,15 @@
 #   - the window and the app: Sources/MantriApp/, Sources/MantriAppUI/ and
 #     their tests, Tests/MantriAppUITests/ and Tests/AcceptanceTests/
 #   - MantriCore's platform layer: Sources/MantriCore/Platform/
+#   - CourtContract: Sources/CourtContract/, the only module the Mac window
+#     uses, so a change to it can break the window while Linux stays green
 #   - any Swift file, changed or deleted, with code for one platform only
 #     (`os(macOS)`, `os(Linux)` or `canImport(...)`)
 #   - Package.swift or Package.resolved, which list different targets on
 #     each platform
 #   - Scripts/ and .github/, which build, test and run CI
+#   - any path git has to quote (one with a `"`, a backslash, a tab or
+#     another control character), since it cannot be read as a path
 #
 # When it cannot tell, for example when a commit is missing, it answers true.
 set -u
@@ -46,9 +50,11 @@ needed=false
 for path in $changed; do
     reason=""
     case "$path" in
+        \"*) reason="path git had to quote; cannot read it" ;;
         Sources/MantriApp/* | Sources/MantriAppUI/*) reason="Mac app" ;;
         Tests/MantriAppUITests/* | Tests/AcceptanceTests/*) reason="Mac app tests" ;;
         Sources/MantriCore/Platform/*) reason="platform layer" ;;
+        Sources/CourtContract/*) reason="contract the Mac window uses" ;;
         Package.swift | Package.resolved) reason="package manifest" ;;
         Scripts/* | .github/*) reason="build, test or CI" ;;
         *.swift)
