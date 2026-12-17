@@ -3,7 +3,7 @@ import SwiftUI
 /// What the menu bar's own commands do. The raw values are the names the new
 /// window's page knows them by.
 enum MenuCommand: String, Codable, CaseIterable {
-    case tools, newOrder, stopOrder, chooseFolder, keptFolders
+    case tools, newOrder, stopOrder, chooseFolder, keptFolders, findPastWork
     /// Shows or hides the King's own terminal under the court. The new window only.
     case terminal
 }
@@ -26,6 +26,8 @@ extension CourtViewModel: CourtMenuTarget {
         case .chooseFolder: canChooseFolder
         case .keptFolders: canShowKeptFolders
         case .terminal: false
+        // Only the app's window can look through past work.
+        case .findPastWork: false
         }
     }
 
@@ -38,6 +40,7 @@ extension CourtViewModel: CourtMenuTarget {
         case .chooseFolder: isChoosingFolder = true
         case .keptFolders: sheet = .keptFolders
         case .terminal: break
+        case .findPastWork: break
         }
     }
 
@@ -83,6 +86,9 @@ public struct CourtCommands: Commands {
             Divider()
             CourtCommandButton("Choose Folder…", key: "o", .chooseFolder, target: target)
             CourtCommandButton("Kept Folders…", key: "k", modifiers: [.command, .shift], .keptFolders, target: target)
+        }
+        CommandGroup(after: .textEditing) {
+            CourtCommandButton("Find Past Work…", key: "f", modifiers: [.command, .shift], .findPastWork, target: target)
         }
         CommandGroup(after: .toolbar) {
             CourtCommandButton("Terminal", key: "`", modifiers: .control, .terminal, target: target)

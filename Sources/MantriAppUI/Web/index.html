@@ -10,9 +10,10 @@
 <link rel="stylesheet" href="cards.css">
 <link rel="stylesheet" href="xterm/xterm.css">
 <link rel="stylesheet" href="terminal.css">
+<link rel="stylesheet" href="finder.css">
 </head>
 <body>
-<!-- The window's fixed parts. draw.js and settings.js fill them. -->
+<!-- The window's fixed parts. draw.js, settings.js and finder.js fill them. -->
 <div id="app">
   <header id="bar"><div id="bar-left"></div><div id="bar-right"></div></header>
   <main id="court" aria-label="The court">
@@ -37,6 +38,7 @@
   <div id="page" hidden></div>
   <div id="news" role="region" aria-label="Reports ready" hidden></div>
   <div id="setup" hidden></div>
+  <div id="finder" tabindex="-1" hidden></div>
   <div id="scrim" hidden></div>
   <div id="toast" aria-hidden="true"></div>
   <div id="live" class="spoken" role="status" aria-live="polite"></div>
@@ -59,6 +61,7 @@
 <script src="thread.js"></script>
 <script src="exchange.js"></script>
 <script src="cards.js"></script>
+<script src="finder.js"></script>
 <script src="window.js"></script>
 <script src="xterm/xterm.js"></script>
 <script src="xterm/addon-fit.js"></script>

@@ -152,6 +152,7 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Choose Folder… | Cmd-O | File |
 | Kept Folders… | Shift-Cmd-K | File |
 | Terminal: show or hide [your own terminal](#your-own-terminal) under the court | Control-\` | View |
+| Find Past Work…: look through past orders, reports and tasks | Shift-Cmd-F | Edit |
 | Tools and Accounts… | Cmd-Comma | MANTRI AI Army |
 | Give the order typed in the box | Return or Cmd-Return | |
 | Close Tools and Accounts or Kept Folders | Return or Escape | |
@@ -163,6 +164,7 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Next question on a decision card | Cmd-J | |
 | Previous or next card in the stack | Shift-Cmd-[ or Shift-Cmd-] | |
 | Put the card in front aside | Shift-Cmd-M | |
+| Find Past Work: empty the search, then close it | Escape, then Escape again | |
 
 ### The window
 
@@ -177,6 +179,7 @@ The window's look and motion closely follow another product, so it must have a l
 - A GitHub action a member asks for waits as a card above the order box, with the exact command, until you run it or not. See [GitHub, through the app](#github-through-the-app).
 - [Your own terminal](#your-own-terminal) opens in a pane under the court.
 - The court stops moving when its window is hidden, when something is open in front of it, when you press **Hold the court still**, and when Reduce Motion is on in System Settings.
+- **Find Past Work** (Shift-Cmd-F) looks through every order, report and task on record, in every working folder, whether it finished, failed, was stopped or is still at work. Each word typed has to be found, in any order. Capitals and the style of quote marks make no difference: a curly quote finds a straight one.
 - It is always dark.
 
 The menu commands and shortcuts above work here; with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front.
