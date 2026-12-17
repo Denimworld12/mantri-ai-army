@@ -127,7 +127,13 @@ The main actions are in the menu bar too. A command can be used whenever its but
 swift test
 ```
 
-This runs the unit tests and skips the live acceptance tests.
+This runs the unit tests and skips the live acceptance tests. Each test removes the temporary folders it made (records, working folders, git repositories and task copies) when it ends, whether it passed, failed or was cancelled. To check that a run leaves nothing behind, run the tests through
+
+```sh
+Scripts/test-leaves-nothing.sh
+```
+
+which gives them a temporary folder of their own (`MANTRI_TEST_TEMP`) and fails if anything is left in it. CI runs the tests this way.
 
 ### Live acceptance tests
 
@@ -151,7 +157,10 @@ Set `MANTRI_ACCEPTANCE_DIR` to keep the working folders, records, window picture
 
 `mantri-court` is the same core with no window, useful for a quick check from a terminal. Only `order` carries work out, and it also takes up anything the app left unfinished. If that unfinished work belongs to a different working folder, the folder cannot change and the new order is refused. `check`, `backends`, `show` and `folder` only look: they start no session and leave every order as it is, though `check` may also let accounts resting at their limit be tried again (see [Choosing a tool per persona](#choosing-a-tool-per-persona)); an app that is already open does not see that, so use its own **Check Again**. `use` and `account` change which tool each persona runs on and which accounts there are; make those changes while the app is closed, since it reads them when it opens. Both exit 1 when the court refuses the change, so a script can tell; `use` shows the saved choice even while `MANTRI_BACKEND` is set. Only one process at a time may carry out work on the same records: while the app is open, `order` refuses to start with a plain message (and a second copy of the app will not open its court), so close the other one first. `show` works alongside it.
 
+`swift run` makes a debug build, which never opens the app's own records: give it a folder of its own with `MANTRI_DATA_DIR`, or set `MANTRI_USE_APP_RECORDS=1` when you do mean the app's records, for example to `show` them.
+
 ```sh
+export MANTRI_DATA_DIR=~/mantri-trial
 swift run mantri-court check
 swift run mantri-court order --workspace /path/to/folder "Have Acharya explain what is in this folder"
 swift run mantri-court show
@@ -272,7 +281,8 @@ Environment variables read at launch, all optional:
 
 | Variable | What it does | Default |
 |---|---|---|
-| `MANTRI_DATA_DIR` | Where the records and the task worktrees are kept. This folder, any folder inside it, or any folder that holds it cannot be the working folder. | `~/Library/Application Support/MANTRI AI Army` |
+| `MANTRI_DATA_DIR` | Where the records and the task worktrees are kept. This folder, any folder inside it, or any folder that holds it cannot be the working folder. | `~/Library/Application Support/MANTRI AI Army`, which a debug build refuses |
+| `MANTRI_USE_APP_RECORDS` | `1` lets a debug build (`swift run`, `swift test`, `Scripts/build-app.sh debug`) open the app's own records in `~/Library/Application Support/MANTRI AI Army`. Without it a debug build refuses them, so a test or a trial run cannot change them. A release build always opens them. | |
 | `MANTRI_STALL_SECONDS` | How long a session may be silent before SARATHI flags it. | 120 |
 | `MANTRI_TOOL_STALL_SECONDS` | How long a session may be silent while a command it started, such as a build or a test run, is still running. | 1800 |
 | `MANTRI_CLAUDE_PATH` | Use this exact `claude`. | |

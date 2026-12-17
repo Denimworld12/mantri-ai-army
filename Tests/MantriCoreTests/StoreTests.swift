@@ -4,7 +4,7 @@ import Testing
 
 @testable import MantriCore
 
-@Suite struct CourtStoreTests {
+@Suite(.removesItsFolders) struct CourtStoreTests {
     private let folder: URL
     private var databaseURL: URL { folder.appendingPathComponent("court.sqlite") }
 
@@ -339,7 +339,7 @@ import Testing
     }
 }
 
-@Suite struct SupervisorTests {
+@Suite(.removesItsFolders) struct SupervisorTests {
     private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
     /// A moment `seconds` in, on a Mac that has not slept: both clocks agree.
     private func at(_ seconds: TimeInterval) -> Supervisor.Moment { Supervisor.Moment(date: date(seconds), awake: seconds) }
@@ -497,10 +497,10 @@ import Testing
     }
 }
 
-@Suite struct WorkspaceTests {
+@Suite(.removesItsFolders) struct WorkspaceTests {
     @Test func aRealFolderIsAcceptedAndResolved() throws {
         let folder = try TestSupport.temporaryFolder()
-        let link = folder.deletingLastPathComponent().appendingPathComponent("mantri-link-\(UUID().uuidString)")
+        let link = try TestSupport.temporaryFolder().appendingPathComponent("link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
         #expect(try Workspace.validated(path: link.path).path == folder.path)
     }
@@ -516,7 +516,7 @@ import Testing
     }
 }
 
-@Suite struct SQLiteDatabaseTests {
+@Suite(.removesItsFolders) struct SQLiteDatabaseTests {
     /// Lets a test hand a connection to another thread. Each use is one at a time.
     private final class Connection: @unchecked Sendable {
         let database: SQLiteDatabase
@@ -545,7 +545,7 @@ import Testing
     }
 }
 
-@Suite struct DispatchTests {
+@Suite(.removesItsFolders) struct DispatchTests {
     @Test func theNotificationBodyIsOnePlainShortParagraph() {
         #expect(Dispatch.body(for: "My King,\n\n**Done.** See `todo.py`.") == "My King, Done. See todo.py.")
         let long = Dispatch.body(for: String(repeating: "word ", count: 100))
@@ -554,7 +554,7 @@ import Testing
     }
 }
 
-@Suite struct ContractTests {
+@Suite(.removesItsFolders) struct ContractTests {
     @Test func commandsAndEventsSurviveBeingSentAsJSON() throws {
         let commands: [CourtCommand] = [
             .refresh, .checkBackends, .checkBackendsAgain, .chooseWorkspace(path: "/work"), .issueOrder(text: "Go"), .stopOrder(orderID: "o1"),

@@ -5,7 +5,7 @@ import Testing
 @testable import MantriCore
 
 /// Only one process at a time may have a court at work on the same records.
-@Suite struct CourtLockTests {
+@Suite(.removesItsFolders) struct CourtLockTests {
     private let folder: URL
     private var databaseURL: URL { folder.appendingPathComponent("court.sqlite") }
 

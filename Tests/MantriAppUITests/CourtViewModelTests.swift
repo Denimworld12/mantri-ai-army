@@ -7,9 +7,34 @@ import Testing
 /// A court that only remembers what it was asked.
 private actor RecordingClient: CourtClient {
     private(set) var commands: [CourtCommand] = []
+    private var waiting: [(count: Int, CheckedContinuation<[CourtCommand], Never>)] = []
 
     func send(_ command: CourtCommand) async {
         commands.append(command)
+        let ready = waiting.filter { $0.count <= commands.count }
+        waiting.removeAll { $0.count <= commands.count }
+        for waiter in ready { waiter.1.resume(returning: Array(commands.prefix(waiter.count))) }
+    }
+
+    /// The first `count` commands, as soon as they have come and however
+    /// long that takes. The model sends from the main actor, which the
+    /// window suites running alongside can hold for longer than any fixed
+    /// limit, so the test's own time limit is what ends a wait that never
+    /// ends. Cancelled, it returns what has come.
+    func commands(reaching count: Int) async -> [CourtCommand] {
+        if commands.count >= count { return Array(commands.prefix(count)) }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { waiter in
+                if Task.isCancelled { waiter.resume(returning: commands) } else { waiting.append((count, waiter)) }
+            }
+        } onCancel: {
+            Task { await self.endWaits() }
+        }
+    }
+
+    private func endWaits() {
+        for waiter in waiting { waiter.1.resume(returning: commands) }
+        waiting = []
     }
 
     func events() async -> AsyncStream<CourtEvent> {
@@ -161,7 +186,7 @@ private actor RecordingClient: CourtClient {
         #expect(await client.commands(count: 1) == [.issueOrder(text: "An order")])
     }
 
-    @Test func stoppingDeletingAndRemovingAreSentToTheCourt() async {
+    @Test(.timeLimit(.minutes(1))) func stoppingDeletingAndRemovingAreSentToTheCourt() async {
         let client = RecordingClient()
         let model = CourtViewModel(client: client)
         model.apply(.snapshot(Self.snapshot([])))
@@ -171,8 +196,9 @@ private actor RecordingClient: CourtClient {
         model.deleteOrder("r")
         model.deleteOrder("old")
         model.removeKeptWorktree("t2")
+        // Sent in the order they were given, so one sent in error would be among the first three.
         #expect(
-            await client.commands(count: 3) == [
+            await client.commands(reaching: 3) == [
                 .stopTask(delegationID: "t1"), .deleteOrder(orderID: "old"), .removeKeptWorktree(delegationID: "t2"),
             ])
     }

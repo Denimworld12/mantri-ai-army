@@ -47,7 +47,7 @@ final class GitCrash: Sendable {
 
 /// A crash, a force quit or a power cut while a task's work is brought in,
 /// after the member handed it back and before the task was recorded as done.
-@Suite struct CrashRecoveryTests {
+@Suite(.removesItsFolders) struct CrashRecoveryTests {
     private let fixture: CourtFixture
     private var backend: FakeBackend { fixture.backend }
     private var workspace: URL { fixture.workspace }

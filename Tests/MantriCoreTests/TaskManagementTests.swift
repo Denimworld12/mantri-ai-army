@@ -6,7 +6,7 @@ import Testing
 
 /// Looking after the court's work and records: stopping one task, trying a
 /// failed turn again, the task folders kept aside, and removing old orders.
-@Suite struct TaskManagementTests {
+@Suite(.removesItsFolders) struct TaskManagementTests {
     private let fixture: CourtFixture
     private var backend: FakeBackend { fixture.backend }
     private var workspace: URL { fixture.workspace }
@@ -41,6 +41,9 @@ import Testing
         let seen = await log.events.count
         await core.send(.issueOrder(text: text))
         let task = try await log.delegation(.running, persona: .senapati, after: seen)
+        // The court starts the session in the same step as it says the task
+        // is at work, and the event can come before that step is over.
+        _ = try await log.settled(core)
         let folder = URL(fileURLWithPath: try #require(task.folder))
         try fixture.write("half", to: "half.txt", in: folder)
         try #require(backend.sessions(of: .senapati).last).push([fixture.ends])
@@ -104,10 +107,12 @@ import Testing
         let plan = try #require(await log.tasksGivenOut.first { $0.persona == .acharya })
         await core.send(.stopOrder(orderID: order.id))
         _ = try await log.order(.stopped)
-        let seen = await log.events.count
+        // Counted once all that stopping the order said has come.
+        let seen = try await log.settled(core)
         await core.send(.stopTask(delegationID: plan.id))
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(await log.events.dropFirst(seen).isEmpty)
+        // Nothing came of it but the snapshot asked for after it.
+        let after = try await log.settled(core)
+        #expect(after == seen + 1)
     }
 
     // MARK: - Trying a failed turn again
@@ -318,8 +323,9 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: root.path))
         #expect(branchExists(branch))
 
+        let seen = await log.events.count
         await core.send(.removeKeptWorktree(delegationID: task.id))
-        _ = try await log.first { event -> Bool? in
+        _ = try await log.first(after: seen) { event -> Bool? in
             guard case .keptWorktreesChanged(let list) = event else { return nil }
             return list.isEmpty ? true : nil
         }
@@ -332,10 +338,13 @@ import Testing
         #expect(fixture.read("half.txt", in: workspace) == nil)
         #expect(try await log.snapshot(from: core).orders.map(\.id) == [order.id])
 
-        // Removing it again, or something unknown, changes nothing.
+        // Removing it again, or something unknown, changes nothing: each
+        // only says again that nothing is kept.
+        let before = try await log.settled(core)
         await core.send(.removeKeptWorktree(delegationID: task.id))
         await core.send(.removeKeptWorktree(delegationID: "nothing"))
-        try await Task.sleep(for: .milliseconds(100))
+        let after = try await log.settled(core)
+        #expect(Array(await log.events[before..<(after - 1)]) == [.keptWorktreesChanged([]), .keptWorktreesChanged([])])
         #expect(await log.notices.isEmpty)
     }
 

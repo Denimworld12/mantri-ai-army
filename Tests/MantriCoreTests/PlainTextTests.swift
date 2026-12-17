@@ -3,7 +3,7 @@ import Testing
 
 @testable import MantriCore
 
-@Suite struct PlainTextTests {
+@Suite(.removesItsFolders) struct PlainTextTests {
     @Test(arguments: [
         // The two reports of issue 67.
         (

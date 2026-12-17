@@ -15,7 +15,8 @@ import MantriCore
 //   mantri-court folder <folder>
 //   mantri-court order --workspace <folder> "<order>"
 //
-// Records are kept where the app keeps them unless MANTRI_DATA_DIR is set.
+// Records are kept where the app keeps them unless MANTRI_DATA_DIR is set. A
+// debug build refuses the app's own records unless MANTRI_USE_APP_RECORDS=1.
 //
 // `use` and `account` change the court's settings; the app reads them when it
 // opens, so make them while it is closed. They exit 1 when the court refuses

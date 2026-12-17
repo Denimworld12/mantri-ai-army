@@ -22,6 +22,7 @@ final class CourtStore {
     private static let schemaVersion: Int64 = 6
 
     init(url: URL) throws {
+        try AppRecords.guardAgainstOpening(url)
         self.url = url
         database = try SQLiteDatabase(url: url)
         try migrate()

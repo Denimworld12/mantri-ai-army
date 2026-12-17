@@ -115,7 +115,7 @@ enum FakeCodex {
     }
 }
 
-@Suite(.serialized)
+@Suite(.serialized, .removesItsFolders)
 struct CodexBackendTests {
     let folder: URL
     let program: URL
@@ -288,7 +288,7 @@ struct CodexBackendTests {
 }
 
 /// The app-owned Codex folder for an account.
-struct CodexHomeTests {
+@Suite(.removesItsFolders) struct CodexHomeTests {
     @Test func theHomeLinksToTheSignInAndTakesBackARefreshedCopy() throws {
         let folder = try TestSupport.temporaryFolder()
         let signIn = folder.appendingPathComponent("sign-in")
@@ -323,7 +323,7 @@ struct CodexHomeTests {
 }
 
 /// Codex's notifications, as recorded from live runs, turned into session events.
-struct CodexEventParserTests {
+@Suite(.removesItsFolders) struct CodexEventParserTests {
     @Test func commandsEditsAndMessagesBecomeSessionEvents() {
         var parser = CodexEventParser()
         let command: [String: Any] = ["type": "commandExecution", "id": "c", "command": "/bin/zsh -lc 'echo hi > /etc/x'"]

@@ -4,7 +4,7 @@ import Testing
 
 @testable import MantriCore
 
-@Suite struct LineProcessTests {
+@Suite(.removesItsFolders) struct LineProcessTests {
     private let shell = URL(fileURLWithPath: "/bin/sh")
 
     private func collect(_ process: LineProcess) async -> (lines: [String], exit: Int32?, errorOutput: String) {
@@ -174,7 +174,7 @@ import Testing
     }
 }
 
-@Suite struct ClaudeLocatorTests {
+@Suite(.removesItsFolders) struct ClaudeLocatorTests {
     private func makeProgram(named name: String, in folder: URL, script: String = "#!/bin/sh\necho ok\n") throws -> URL {
         let url = folder.appendingPathComponent(name)
         try script.write(to: url, atomically: true, encoding: .utf8)
@@ -234,7 +234,7 @@ import Testing
     }
 }
 
-@Suite struct ClaudeLeftoversTests {
+@Suite(.removesItsFolders) struct ClaudeLeftoversTests {
     private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
     /// Stands in for what a session does: creates `.claude/.cc-writes`.

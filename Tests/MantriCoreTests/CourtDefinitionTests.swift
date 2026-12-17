@@ -4,7 +4,7 @@ import Testing
 
 @testable import MantriCore
 
-@Suite struct CourtDefinitionTests {
+@Suite(.removesItsFolders) struct CourtDefinitionTests {
     @Test func theBundledCourtHasAllFivePersonas() throws {
         let court = try TestSupport.court()
         #expect(court.infos.map(\.id) == [.mantri, .acharya, .senapati, .sarathi, .doot])
@@ -100,7 +100,7 @@ import Testing
     }
 }
 
-@Suite struct CourtToolBridgeTests {
+@Suite(.removesItsFolders) struct CourtToolBridgeTests {
     private func object(_ line: Data) throws -> [String: Any] {
         #expect(line.last == 0x0A)
         #expect(line.dropLast().firstIndex(of: 0x0A) == nil)
@@ -211,7 +211,7 @@ import Testing
     }
 }
 
-@Suite struct ClaudeCommandLineTests {
+@Suite(.removesItsFolders) struct ClaudeCommandLineTests {
     private func request(_ persona: PersonaID = .mantri, resume: String? = nil) throws -> SessionRequest {
         SessionRequest(
             persona: try #require(TestSupport.court().persona(persona)), message: "Build it",

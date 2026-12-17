@@ -115,7 +115,7 @@ struct FakeClaude {
 }
 
 /// Four ways work goes wrong, reproduced against the stand-in `claude`.
-@Suite struct FailureReproductionTests {
+@Suite(.removesItsFolders) struct FailureReproductionTests {
     let fixture: CourtFixture
     let claude: FakeClaude
 
@@ -283,7 +283,7 @@ struct FakeClaude {
 
 /// The same rules over scripted sessions: what happens during a wait, with
 /// more than one account or tool, and at the edges of each.
-@Suite struct FailureHandlingTests {
+@Suite(.removesItsFolders) struct FailureHandlingTests {
     private let fixture: CourtFixture
     private var backend: FakeBackend { fixture.backend }
 
@@ -464,7 +464,9 @@ struct FakeClaude {
         #expect(sessions.map(\.account.id) == ["claude:ordinary", second])
         #expect(sessions[1].message.hasPrefix(HandoffBrief.marker))
         #expect(sessions[1].message.hasSuffix("Plan the thing."))
-        try await TestSupport.eventually { fixture.notifier.posted.map(\.title) == ["Report from MANTRI"] }
+        // DOOT notes the delivery once the notification is posted.
+        try await fixture.delivered(log)
+        #expect(fixture.notifier.posted.map(\.title) == ["Report from MANTRI"])
     }
 
     @Test func aTaskWhoseSignInEndsWithNoOtherAccountFailsItsOrderWithTheWayToSignIn() async throws {

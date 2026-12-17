@@ -5,7 +5,7 @@ import Testing
 
 /// One at a time: each test blocks its thread while git runs, and there are
 /// enough of them to leave the suites beside this one without any.
-@Suite(.serialized) struct WorktreeTests {
+@Suite(.serialized, .removesItsFolders) struct WorktreeTests {
     private let folder: URL
     private let worktrees: URL
     private let workspace: Workspace
@@ -1302,7 +1302,7 @@ import Testing
 }
 
 /// What the court's first commit leaves out, and cutting it short.
-@Suite struct FirstCommitFolderTests {
+@Suite(.removesItsFolders) struct FirstCommitFolderTests {
     private let folder: URL
     private let worktrees: URL
     private let workspace: Workspace
