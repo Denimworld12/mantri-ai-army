@@ -1,0 +1,204 @@
+"use strict";
+/* The Orders panel's list, in groups: what needs the King, what is at work,
+   what is waiting and why, and what ended in the last week. Each row carries a
+   mark whose shape, not only its colour, says how the order stands, and an
+   order that is held says what holds it and since when.
+
+   Everything here is read from `court` (state.js) and `ui` (window.js); the
+   court has no word for a wait of its own, so each reason is worked out from
+   what it does send: the queue for MANTRI, SARATHI's flags, the accounts'
+   rests and sign-ins, and a member waiting to try again. Loaded after
+   window.js, so its one action joins the rest. */
+
+/** The groups, in the order they are listed. Ended orders are kept to the last week; the rest are on the Orders page. */
+const ORDER_GROUPS = [
+  { id: "needs", title: "Needs you" },
+  { id: "work", title: "At work" },
+  { id: "waiting", title: "Waiting" },
+  { id: "done", title: "Done", within: "last 7 days" },
+  { id: "dropped", title: "Stopped or failed", within: "last 7 days" },
+];
+const RECENT_DAYS = 7;
+
+/** Groups the King has folded away, by id. Kept while the window is open. */
+const foldedGroups = new Set();
+
+/* ---------- Marks ---------- */
+
+/** One small drawing per state, each a different shape, so a state is never told by colour alone. */
+const MARK_SHAPES = {
+  needs: '<path d="M6 .8 11.2 6 6 11.2.8 6Z" fill="currentColor"/>',
+  work: '<circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 1.4a4.6 4.6 0 0 1 0 9.2Z" fill="currentColor"/>',
+  wait: '<circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.1 1.5"/>',
+  done: '<path d="M1.8 6.4 4.8 9.2 10.2 2.9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  stop: '<rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.2" fill="currentColor"/>',
+  fail: '<path d="M2.6 2.6 9.4 9.4M9.4 2.6 2.6 9.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+};
+const statusMark = (kind) => `<svg class="mark is-${kind}" data-mark="${kind}" viewBox="0 0 12 12" aria-hidden="true">${MARK_SHAPES[kind]}</svg>`;
+
+/* ---------- Why an order waits ---------- */
+
+/** "Next in line", "2nd in line", "23rd in line". */
+function inLine(place) {
+  if (place === 1) return "Next in line";
+  const teen = place % 100 >= 11 && place % 100 <= 13;
+  return `${place}${teen ? "th" : { 1: "st", 2: "nd", 3: "rd" }[place % 10] || "th"} in line`;
+}
+const at = (date) => (isToday(date) ? clock(date) : dayAndClock(date));
+
+/** What stands in the way of a member's tool, when the court cannot take the work on to another tool that has room. */
+function toolHold(persona) {
+  const id = toolIDOf(persona);
+  const tool = toolWithID(id);
+  if (!tool) return null;
+  if (court.backendChoice.switchesTools && court.backends.some((b) => b.id !== id && b.abilities.canRemoveBuiltInTools && hasRoom(b))) return null;
+  const accounts = tool.accounts || [];
+  const signedIn = accounts.filter((a) => a.readiness.ready);
+  if (caseOf(tool.readiness) === "notSignedIn" || (accounts.length && !signedIn.length)) return { kind: "signIn", tool: tool.displayName };
+  if (signedIn.length && signedIn.every(isResting)) {
+    return { kind: "allowance", tool: tool.displayName, until: new Date(Math.min(...signedIn.map((a) => toDate(a.coolingUntil)))) };
+  }
+  return null;
+}
+
+/** Why a running order is not simply at work, if it is not: `{kind, words, since?, until?, needsYou?, holds?}`.
+    One that needs the King comes first, then one that holds the whole order, then a member's own pause. */
+function orderWait(record) {
+  const { order } = record;
+  if (order.status !== "running") return null;
+  const stalls = court.stalls.filter((s) => s.orderID === order.id);
+  if (stalls.length) {
+    const quietSince = new Date(Math.min(...stalls.map((s) => toDate(s.flaggedAt) - s.quietSeconds * 1000)));
+    const words = stalls.length > 1 ? `${stalls.length} sessions have gone quiet` : `${nameOf(stalls[0].persona)} has gone quiet`;
+    return { kind: "quiet", words, since: quietSince, needsYou: true };
+  }
+  const live = record.delegations.filter((t) => t.status === "running");
+  const personas = [...new Set(live.map((t) => t.persona))];
+  for (const persona of personas) {
+    const hold = toolHold(persona);
+    if (hold?.kind === "signIn") return { kind: "signIn", words: `${nameOf(persona)} needs a sign-in to ${hold.tool}`, needsYou: true };
+  }
+  if (isWaiting(record)) {
+    const freeAt = firstAccountFreeAt();
+    if (freeAt) return { kind: "allowance", words: `Waiting for ${toolName(toolIDOf("mantri"))} allowance`, until: freeAt, holds: true };
+    const place = court.waitingOrderIDs.indexOf(order.id) + 1;
+    return { kind: "queue", words: `${inLine(place)} for MANTRI`, since: toDate(order.createdAt), holds: true };
+  }
+  for (const persona of personas) {
+    const hold = toolHold(persona);
+    if (hold?.kind === "allowance") return { kind: "allowance", words: `${nameOf(persona)} is waiting for ${hold.tool} allowance`, until: hold.until };
+  }
+  const retrying = personas.find((p) => personaState(p).status === "waiting");
+  if (retrying) {
+    return { kind: "retry", words: `${nameOf(retrying)} is trying again after an error`, since: toDate(personaState(retrying).since) };
+  }
+  return null;
+}
+
+/** Why an order that has ended still needs the King: its report, or its failure, is unread. */
+function endedNeed(record) {
+  const { order } = record;
+  const words = order.status === "failed" ? "Ended with an error; read what happened" : "The report is ready to read";
+  return { kind: "unread", words, since: toDate(order.endedAt ?? order.createdAt) };
+}
+
+/** Where an order is listed. */
+function groupOf(record) {
+  const { order } = record;
+  if (ui.unread.includes(order.id)) return "needs";
+  if (order.status === "running") {
+    const wait = orderWait(record);
+    return wait?.needsYou ? "needs" : wait?.holds ? "waiting" : "work";
+  }
+  return order.status === "reported" ? "done" : "dropped";
+}
+
+/** The reason under a row, if it has one. */
+const reasonOf = (record, group) => (group === "needs" && record.order.status !== "running" ? endedNeed(record) : orderWait(record));
+
+/* ---------- Drawing ---------- */
+
+/** The orders by group, newest first; the waiting in the order they will be heard. Ended orders older than a week are left to the Orders page. */
+function groupedOrders() {
+  const recent = Date.now() - RECENT_DAYS * 86400000;
+  const groups = Object.fromEntries(ORDER_GROUPS.map((g) => [g.id, []]));
+  for (const record of [...court.records].reverse()) {
+    const group = groupOf(record);
+    const ended = toDate(record.order.endedAt ?? record.order.createdAt);
+    if ((group === "done" || group === "dropped") && ended < recent) continue;
+    groups[group].push(record);
+  }
+  groups.waiting.reverse();
+  return groups;
+}
+
+/** The counts in the panel's head: what is under way, by group. */
+function ordersSummary(groups) {
+  const parts = [
+    [groups.needs.length, "needs you", "need you"],
+    [groups.work.length, "at work", "at work"],
+    [groups.waiting.length, "waiting", "waiting"],
+  ];
+  const said = parts.filter(([n]) => n).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+  return said.join(" · ") || "Nothing under way";
+}
+
+function groupedRow(record, group) {
+  const { order } = record;
+  const state = orderState(record);
+  const created = toDate(order.createdAt);
+  const mark = { needs: "needs", work: "work", waiting: "wait", done: "done", dropped: order.status === "failed" ? "fail" : "stop" }[group];
+  const end = order.status === "running" ? running(created) : at(toDate(order.endedAt ?? order.createdAt));
+  const wait = reasonOf(record, group);
+  const time = !wait ? "" : wait.until ? `until ${at(wait.until)}` : wait.since ? `since ${at(wait.since)}` : "";
+  const when = time && ` · <span class="when">${time}</span>`;
+  const why = wait ? `<span class="why" data-wait="${wait.kind}">${escape(wait.words)}${when}</span>` : "";
+  return button(
+    "openCard",
+    order.id,
+    `${statusMark(mark)}<span class="what"><span class="clip">${escape(order.text)}</span>${why}</span><span class="spoken">, ${state.word}, </span><span class="mono">${end}</span>`,
+    { look: `row${why ? " has-why" : ""}`, tip: order.text, more: `aria-current="${ui.card === order.id}"` },
+  );
+}
+
+/** The panel's list, at most `limit` rows. Under way always shows in full; ended orders fill what room is left. */
+function ordersListHTML(groups, limit) {
+  drawnWaits = waitsNow();
+  let room = Math.max(0, limit - groups.needs.length - groups.work.length - groups.waiting.length);
+  let shown = 0;
+  const parts = ORDER_GROUPS.map(({ id, title, within }) => {
+    let records = groups[id];
+    if (id === "done" || id === "dropped") {
+      records = records.slice(0, room);
+      room -= records.length;
+    }
+    if (!groups[id].length) return "";
+    const isOpen = !foldedGroups.has(id);
+    if (isOpen) shown += records.length;
+    const head = button(
+      "foldGroup",
+      id,
+      `${ICONS.down}<span>${title}</span><span class="count">${groups[id].length}</span>${within ? `<span class="within">${within}</span>` : ""}`,
+      { look: "group-head", name: `${title}, ${groups[id].length}${within ? `, ${within}` : ""}`, more: `aria-expanded="${isOpen}" id="group-${id}"` },
+    );
+    const rows = isOpen ? records.map((r) => groupedRow(r, id)).join("") : "";
+    return `<div class="order-group is-${id}" role="group" aria-labelledby="group-${id}">${head}${rows}</div>`;
+  });
+  return { html: parts.join(""), shown };
+}
+
+Object.assign(ACTIONS, {
+  foldGroup(id) {
+    if (foldedGroups.has(id)) foldedGroups.delete(id);
+    else foldedGroups.add(id);
+  },
+});
+
+/* A rest ends, and an allowance comes back, by the clock, with no event to say so. */
+let drawnWaits = "";
+const waitsNow = () => court.records.filter((r) => r.order.status === "running").map((r) => `${r.order.id}:${groupOf(r)}:${orderWait(r)?.kind}`).join();
+/** Draws again when the clock alone has moved an order from one group or reason to another. */
+function redrawWhenWaitsMove() {
+  if (court.isLoaded && waitsNow() !== drawnWaits) draw();
+}
+setInterval(() => document.hidden || redrawWhenWaitsMove(), 1000);

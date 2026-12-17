@@ -499,18 +499,20 @@ function orderRow(record) {
   });
 }
 
+/** The orders in their groups (tasks.js), with what holds each one that waits. */
 function drawOrders() {
-  const waiting = court.waitingOrderIDs.length;
   const kept = court.keptWorktrees.length;
   const keptRow = kept
     ? button("openPage", "kept", `<span class="caps">Kept folders</span><span class="mono">${kept}</span><span class="spacer"></span>${ICONS.grow}`, { look: "panel-head kept" })
     : "";
-  const list = [...court.records].reverse();
-  const rows = list.slice(0, RECENT_ORDERS).map(orderRow).join("") || '<p class="none">No orders yet.</p>';
-  const more = list.length > RECENT_ORDERS ? button("openPage", "orders", `All ${list.length} orders`, { look: "text-button" }) : "";
+  const groups = groupedOrders();
+  const list = ordersListHTML(groups, RECENT_ORDERS);
+  const total = court.records.length;
+  const rows = list.html || `<p class="none">${total ? "Nothing in the last 7 days." : "No orders yet."}</p>`;
+  const more = total > list.shown ? button("openPage", "orders", `All ${total} orders`, { look: "text-button" }) : "";
   put(
     "#orders",
-    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${waiting} waiting · ${runningRecords().length - waiting} working</span><span class="spacer"></span>${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("toggleOrders", "", ui.showsOrders ? "Close the orders panel" : "Open the orders panel", ui.showsOrders ? "down" : "up", `aria-expanded="${ui.showsOrders}"`)}</div>${ui.showsOrders ? `<div class="scroll" data-scroll="orders">${rows}${more}</div>` : ""}</div>`,
+    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${ordersSummary(groups)}</span><span class="spacer"></span>${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("toggleOrders", "", ui.showsOrders ? "Close the orders panel" : "Open the orders panel", ui.showsOrders ? "down" : "up", `aria-expanded="${ui.showsOrders}"`)}</div>${ui.showsOrders ? `<div class="scroll" data-scroll="orders">${rows}${more}</div>` : ""}</div>`,
   );
   $("#orders").classList.toggle("has-kept", kept > 0);
 }
