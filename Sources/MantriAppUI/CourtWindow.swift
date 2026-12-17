@@ -1,12 +1,13 @@
 import CourtContract
 import SwiftUI
 
-/// The previous window: the court on the left, reports in the middle, the
-/// selected order on the right, and the order box along the bottom. The new
-/// window, `WebCourtWindow`, is shown unless the King turns this one on.
+/// The fallback window: the court on the left, reports in the middle, the
+/// selected order on the right, and the order box along the bottom. The app's
+/// window is `WebCourtWindow`; this one is shown only when the hidden setting
+/// below is turned on.
 public struct CourtWindow: View {
-    /// The setting that shows this window in place of `WebCourtWindow`.
-    public static let settingKey = "showsPreviousWindow"
+    /// The hidden setting that shows this window in place of `WebCourtWindow`.
+    public static let settingKey = "usesFallbackWindow"
 
     @Bindable private var model: CourtViewModel
 

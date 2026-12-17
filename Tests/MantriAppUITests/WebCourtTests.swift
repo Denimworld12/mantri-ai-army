@@ -24,7 +24,7 @@ private actor PretendCourt: CourtClient {
     }
 }
 
-/// The new window's page as it runs in the app: the shipped files, in a web
+/// The window's page as it runs in the app: the shipped files, in a web
 /// view, fed with real court events. The page is drawn on request, because a
 /// web view that is not on a screen draws nothing by itself.
 @MainActor
@@ -435,8 +435,8 @@ private let kept = KeptWorktree(
                 OrderRecord(order: order("b", "Second")),
             ]))
         try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openPage('tools'); draw()")
-        // The new window is the one on show unless the previous one was chosen.
-        CourtCommands.showOrder("a", model: nil, webCourt: page.web, showsPreviousWindow: false)
+        // The app's window is the one on show unless the fallback is turned on.
+        CourtCommands.showOrder("a", model: nil, webCourt: page.web, usesFallbackWindow: false)
         try await waitUntil("the card") { try await page.string("ui.card") == "a" }
         #expect(try await page.string("ui.page") == "null")
         #expect(try await page.bool("$('.card').contains(document.activeElement)"))

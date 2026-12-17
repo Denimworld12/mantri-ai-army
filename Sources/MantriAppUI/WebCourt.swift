@@ -4,7 +4,7 @@ import Observation
 import WebKit
 import os
 
-/// The new window's link to the court. The window is a web page shipped with
+/// The window's link to the court. The window is a web page shipped with
 /// the app, so that one window can later serve every system; this carries
 /// commands and events between the page and the court, inside the app. No port
 /// is opened and no server runs.

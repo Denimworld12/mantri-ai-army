@@ -10,12 +10,12 @@ import SwiftUI
 @main
 struct MantriApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @AppStorage(CourtWindow.settingKey) private var showsPreviousWindow = false
+    @AppStorage(CourtWindow.settingKey) private var usesFallbackWindow = false
 
     var body: some Scene {
         Window("MANTRI AI Army", id: CourtCommands.windowID) {
             switch delegate.launch {
-            case .ready(let model, _) where showsPreviousWindow:
+            case .ready(let model, _) where usesFallbackWindow:
                 CourtWindow(model: model)
             case .ready(_, let webCourt):
                 WebCourtWindow(court: webCourt)
@@ -31,7 +31,7 @@ struct MantriApp: App {
         .commands {
             CourtCommands(
                 model: delegate.launch.model, webCourt: delegate.launch.webCourt,
-                showsPreviousWindow: $showsPreviousWindow)
+                usesFallbackWindow: $usesFallbackWindow)
         }
     }
 }
@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         CourtCommands.showOrder(
             orderID, model: launch.model, webCourt: launch.webCourt,
-            showsPreviousWindow: UserDefaults.standard.bool(forKey: CourtWindow.settingKey))
+            usesFallbackWindow: UserDefaults.standard.bool(forKey: CourtWindow.settingKey))
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

@@ -121,7 +121,7 @@ The main actions are in the menu bar too. A command can be used whenever its but
 
 ### The window
 
-The app opens the window described in this section. **View > Previous Window** shows the earlier window instead, the one with the court, the orders and the open order side by side in the Mac's own look. The choice is remembered and you can go back at any time; both show the same court and the same records, and the work goes on while you change. Text typed in an order box stays in that window's box. The previous window stays until the new one is known to do everything it does; see [Not decided yet](#not-decided-yet) for what it still has that the new one does not.
+This is the app's window. It is one web page, made to be the same window, with the same look and motion, on every system: on the Mac now, and later in a browser on Windows and Linux and on a phone.
 
 The window's look and motion closely follow another product, so it must have a lawyer's review before any public release, demo or marketing picture.
 
@@ -131,7 +131,7 @@ The window's look and motion closely follow another product, so it must have a l
 - The court stops moving when its window is hidden, when something is open in front of it, when you press **Hold the court still**, and when Reduce Motion is on in System Settings.
 - It is always dark.
 
-The menu commands and shortcuts above work in both windows; in this one, with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front.
+The menu commands and shortcuts above work here; with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front.
 
 Everything in it can be reached with the keyboard: Tab goes through the top bar, the figures, the lines above the order box, the order box and the two panels. Return on a figure shows its details, and the focus goes to their first button if they have one; Escape puts them away and the focus goes back to the figure. Closing a report, a Settings page or a question puts the focus back on the button that opened it. VoiceOver reads a figure as its name, its role and what it is doing, and says aloud when a task starts or ends, an order ends, or a session goes quiet; it is not told when a figure only moves along its path.
 
@@ -190,7 +190,7 @@ swift run mantri-court account add codex Work ~/.codex-work
 
 ```text
 MantriApp      SwiftUI shell: builds the core, hands it to the window, nothing else
-MantriAppUI    the window as a web page (Web/), and the previous one in SwiftUI. Depends only on CourtContract
+MantriAppUI    the window as a web page (Web/), and a hidden SwiftUI fallback. Depends only on CourtContract
    |  commands in / events out
 CourtContract  the Codable shapes that cross the seam (versioned)
    |
@@ -297,6 +297,8 @@ Each persona can run on Claude Code or on Codex. **Tools and Accounts…** in th
 
 ### Developer settings
 
+The fallback window, an earlier window in SwiftUI with the court, the orders and the open order side by side, is hidden. If the page cannot open, the screen shown has a button for it; otherwise turn it on with `defaults write com.mantri.ai-army usesFallbackWindow -bool true`. While it is on, **View > Fallback Window** turns it off again. It shows the same court and the same records, and the work goes on while you change.
+
 Environment variables read at launch, all optional:
 
 | Variable | What it does | Default |
@@ -316,21 +318,21 @@ Environment variables read at launch, all optional:
 
 ## Not decided yet
 
-The persona prompts, the wording in the window, the window's look, the previous window kept beside it, the bundle identifier and ad hoc signing are working placeholders. Voice and wording, the royal-court visual design, licensing and distribution are open decisions and are not settled by this code.
+The persona prompts, the wording in the window, the window's look, the hidden fallback window, the bundle identifier and ad hoc signing are working placeholders. Voice and wording, the royal-court visual design, licensing and distribution are open decisions and are not settled by this code.
 
 Two things M2 does in the simplest way, which are also open:
 
 - SENAPATI's parallel tasks have no names of their own. Each is shown as SENAPATI with its task's summary and id.
 - A finished task's work is merged into your working folder straight away, as in M1 where SENAPATI wrote there directly. Holding it on its branch for you to review first would be a different choice.
 
-The previous window is still in the app, under **View > Previous Window**, until it is decided that nothing is missing from the new one. What it still has that the new one does not:
+The hidden [fallback window](#developer-settings) is still in the app until it is decided that it can go. What it has that the app's window does not:
 
-- The court, the list of orders and the open order on show side by side. In the new window an open report covers the court and the order box.
-- A light look, and the Mac's own controls, font and accent colour. The new window is always dark.
-- A court that stands still. The new window's figures move unless the court is held still or Reduce Motion is on.
-- Text selection and copying in the Mac's own text views. In the new window they are the web view's.
+- The court, the list of orders and the open order on show side by side. In the app's window an open report covers the court and the order box.
+- A light look, and the Mac's own controls, font and accent colour. The app's window is always dark.
+- A court that stands still. In the app's window the figures move unless the court is held still or Reduce Motion is on.
+- Text selection and copying in the Mac's own text views. In the app's window they are the web view's.
 
-The new window has not yet been tried with VoiceOver by a person; what it says, and where the keyboard goes, are checked by the tests and in a browser.
+The window has not yet been tried with VoiceOver by a person; what it says, and where the keyboard goes, are checked by the tests and in a browser.
 
 ## License
 

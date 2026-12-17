@@ -52,21 +52,21 @@ public struct CourtCommands: Commands {
 
     /// `nil` when the court could not open: every command is then disabled.
     private let target: (any CourtMenuTarget)?
-    @Binding private var showsPreviousWindow: Bool
+    @Binding private var usesFallbackWindow: Bool
 
-    /// For the window on show: `WebCourtWindow`, or `CourtWindow` when the King has gone back to it.
-    public init(model: CourtViewModel?, webCourt: WebCourt?, showsPreviousWindow: Binding<Bool>) {
-        target = Self.target(model: model, webCourt: webCourt, showsPreviousWindow: showsPreviousWindow.wrappedValue)
-        _showsPreviousWindow = showsPreviousWindow
+    /// For the window on show: `WebCourtWindow`, or `CourtWindow` when the fallback is turned on.
+    public init(model: CourtViewModel?, webCourt: WebCourt?, usesFallbackWindow: Binding<Bool>) {
+        target = Self.target(model: model, webCourt: webCourt, usesFallbackWindow: usesFallbackWindow.wrappedValue)
+        _usesFallbackWindow = usesFallbackWindow
     }
 
-    private static func target(model: CourtViewModel?, webCourt: WebCourt?, showsPreviousWindow: Bool) -> (any CourtMenuTarget)? {
-        showsPreviousWindow ? model : webCourt
+    private static func target(model: CourtViewModel?, webCourt: WebCourt?, usesFallbackWindow: Bool) -> (any CourtMenuTarget)? {
+        usesFallbackWindow ? model : webCourt
     }
 
     /// Puts an order on show in the window on show, as a click on its notification asks.
-    public static func showOrder(_ orderID: String, model: CourtViewModel?, webCourt: WebCourt?, showsPreviousWindow: Bool) {
-        target(model: model, webCourt: webCourt, showsPreviousWindow: showsPreviousWindow)?.showOrder(orderID)
+    public static func showOrder(_ orderID: String, model: CourtViewModel?, webCourt: WebCourt?, usesFallbackWindow: Bool) {
+        target(model: model, webCourt: webCourt, usesFallbackWindow: usesFallbackWindow)?.showOrder(orderID)
     }
 
     public var body: some Commands {
@@ -81,9 +81,14 @@ public struct CourtCommands: Commands {
             CourtCommandButton("Kept Folders…", key: "k", modifiers: [.command, .shift], .keptFolders, target: target)
         }
         CommandGroup(after: .toolbar) {
-            // Kept until the new window is known to do everything this one does.
-            Toggle("Previous Window", isOn: $showsPreviousWindow)
-                .disabled(target == nil)
+            // The fallback window is hidden: it is turned on with
+            // `defaults write com.mantri.ai-army usesFallbackWindow -bool true`,
+            // or from the screen shown when the page cannot open. While it is
+            // on, this is the way back to the app's window.
+            if usesFallbackWindow {
+                Toggle("Fallback Window", isOn: $usesFallbackWindow)
+                    .disabled(target == nil)
+            }
         }
     }
 }

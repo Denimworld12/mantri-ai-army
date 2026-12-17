@@ -112,18 +112,18 @@ private actor AskedCourt: CourtClient {
         #expect(enabled() == [true, true, true, true])
     }
 
-    @Test func aNotificationPutsItsOrderOnShowInThePreviousWindow() {
+    @Test func aNotificationPutsItsOrderOnShowInTheFallbackWindow() {
         let model = CourtViewModel(client: AskedCourt())
         model.apply(snapshot(readiness: ready))
         model.sheet = .tools
         #expect(model.selectedOrderID == "b")
         // An order the window does not know, deleted since, say, changes nothing.
-        CourtCommands.showOrder("gone", model: model, webCourt: nil, showsPreviousWindow: true)
+        CourtCommands.showOrder("gone", model: model, webCourt: nil, usesFallbackWindow: true)
         #expect(model.selectedOrderID == "b")
-        // The new window is the one on show unless the previous one was chosen.
-        CourtCommands.showOrder("a", model: model, webCourt: nil, showsPreviousWindow: false)
+        // The app's window is the one on show unless the fallback is turned on.
+        CourtCommands.showOrder("a", model: model, webCourt: nil, usesFallbackWindow: false)
         #expect(model.selectedOrderID == "b")
-        CourtCommands.showOrder("a", model: model, webCourt: nil, showsPreviousWindow: true)
+        CourtCommands.showOrder("a", model: model, webCourt: nil, usesFallbackWindow: true)
         #expect(model.selectedOrderID == "a")
         // What is open over the window, and what is typed there, stays.
         #expect(model.sheet == .tools)
