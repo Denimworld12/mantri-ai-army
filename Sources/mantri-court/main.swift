@@ -15,7 +15,7 @@ import MantriCore
 //   mantri-court account remove <account id>
 //   mantri-court show
 //   mantri-court folder <folder>
-//   mantri-court order --workspace <folder> "<order>"
+//   mantri-court order --workspace <folder> [--attach <file>]... "<order>"
 //
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set. A
 // debug build refuses the app's own records unless MANTRI_USE_APP_RECORDS=1.
@@ -44,6 +44,23 @@ func fail(_ message: String) -> Never {
     exit(2)
 }
 
+/// A file to send with an order, read whole. Its kind goes by its name and
+/// its bytes; the court checks it again.
+func attachment(at path: String) -> OrderAttachment {
+    let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+    guard let data = try? Data(contentsOf: url) else { fail("\(path) could not be read.") }
+    let ext = url.pathExtension.lowercased()
+    let pictures = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"]
+    if let type = pictures[ext] {
+        return OrderAttachment(name: url.lastPathComponent, kind: .picture, mimeType: type, data: data)
+    }
+    if ext == "pdf" {
+        return OrderAttachment(name: url.lastPathComponent, kind: .file, mimeType: "application/pdf", data: data)
+    }
+    let isText = data.count <= AttachmentLimits.textFile && !data.contains(0) && String(data: data, encoding: .utf8) != nil
+    return OrderAttachment(name: url.lastPathComponent, kind: isText ? .text : .file, mimeType: isText ? "text/plain" : "", data: data)
+}
+
 let usage = """
     usage:
       mantri-court check
@@ -55,7 +72,7 @@ let usage = """
       mantri-court account remove <account id>
       mantri-court show
       mantri-court folder <folder>
-      mantri-court order --workspace <folder> "<order>"
+      mantri-court order --workspace <folder> [--attach <file>]... "<order>"
     """
 
 var arguments = Array(CommandLine.arguments.dropFirst())
@@ -84,9 +101,11 @@ case "account":
 case "folder":
     guard arguments.count == 1 else { fail(usage) }
 case "order":
-    guard arguments.count == 3, arguments[0] == "--workspace" else { fail(usage) }
+    guard arguments.count >= 3, arguments.count % 2 == 1, arguments[0] == "--workspace",
+        stride(from: 2, to: arguments.count - 1, by: 2).allSatisfy({ arguments[$0] == "--attach" })
+    else { fail(usage) }
     // The court takes no blank order and says nothing of it, so there would be nothing to wait for.
-    guard !arguments[2].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+    guard !arguments[arguments.count - 1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         fail("The order is empty. Say what MANTRI is to do.")
     }
 default:
@@ -306,7 +325,8 @@ case "folder":
     }
 
 case "order":
-    let (folder, text) = (arguments[1], arguments[2])
+    let (folder, text) = (arguments[1], arguments[arguments.count - 1])
+    let attached = stride(from: 3, to: arguments.count - 1, by: 2).map { attachment(at: arguments[$0]) }
 
     await core.send(.checkBackends)
     await core.send(.chooseWorkspace(path: folder))
@@ -339,7 +359,7 @@ case "order":
                 fail("The working folder was not accepted.")
             }
             sent = true
-            await core.send(.issueOrder(text: text))
+            await core.send(.issueOrder(text: text, attachments: attached))
         case .orderChanged(let order):
             // Work left by an earlier launch is taken up again alongside this
             // order; only this order decides when the command is done.

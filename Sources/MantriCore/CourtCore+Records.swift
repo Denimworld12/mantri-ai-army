@@ -115,6 +115,7 @@ extension CourtCore {
             }
         }
         if persist({ try store.deleteOrder(id: orderID) }) {
+            attachments.remove(for: orderID)
             emit(.orderDeleted(orderID: orderID))
         }
         announceKeptWorktrees()

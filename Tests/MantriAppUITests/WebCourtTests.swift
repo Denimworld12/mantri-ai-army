@@ -691,16 +691,16 @@ private let kept = KeptWorktree(
         // control the focus leaves the page, and comes back in at the top.
         try await page.run("$('#order-text').focus()")
         var round: [String] = []
-        for _ in 0..<16 {
+        for _ in 0..<17 {
             try await press(tab.0, tab.1)
             round.append(try await focused())
         }
         #expect(
             round == [
-                "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:", "bar-right/hold:",
+                "order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:", "bar-right/hold:",
                 "bar-right/openPage:folder", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
                 "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "order-box/order-text",
-                "activity/toggleActivity:",
+                "order-box/clip",
             ])
         // Shift-Tab goes back the same way.
         try await press(tab.0, tab.1, .shift)

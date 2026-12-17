@@ -142,6 +142,7 @@ public final class WebCourt: NSObject {
             WKUserScript(source: "window.hostLocale = '\(Self.locale)';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = PageView(frame: .zero, configuration: configuration)
         view.navigationDelegate = self
+        view.uiDelegate = self
         view.underPageBackgroundColor = .black
         view.setAccessibilityIdentifier("webCourt")
         view.load(URLRequest(url: PageFiles.start))

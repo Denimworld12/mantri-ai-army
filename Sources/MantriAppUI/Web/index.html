@@ -5,6 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:">
 <title>MANTRI AI Army</title>
 <link rel="stylesheet" href="window.css">
+<link rel="stylesheet" href="attach.css">
 </head>
 <body>
 <!-- The window's fixed parts. draw.js and settings.js fill them. -->
@@ -20,7 +21,10 @@
       <div id="order-box">
         <label class="spoken" for="order-text">Your order for MANTRI</label>
         <span class="hint" aria-hidden="true">Your order for MANTRI</span>
+        <div id="attached" hidden></div>
         <textarea id="order-text" rows="1" aria-describedby="blocker"></textarea>
+        <button id="clip" aria-label="Add files" title="Add files: pictures, text, PDFs. Or drop or paste them here."></button>
+        <input id="files" type="file" multiple hidden tabindex="-1">
         <button id="give" aria-label="Give Order" title="Give Order (Return)"></button>
         <p class="keys" aria-hidden="true"><kbd>⏎</kbd> give · <kbd>⌥⏎</kbd> new line</p>
       </div>
@@ -33,6 +37,7 @@
   <div id="news" role="region" aria-label="Reports ready" hidden></div>
   <div id="setup" hidden></div>
   <div id="scrim" hidden></div>
+  <div id="attach-view" hidden></div>
   <div id="toast" aria-hidden="true"></div>
   <div id="live" class="spoken" role="status" aria-live="polite"></div>
 </div>
@@ -43,6 +48,7 @@
 <script src="icons.js"></script>
 <script src="scene.js"></script>
 <script src="draw.js"></script>
+<script src="attach.js"></script>
 <script src="settings.js"></script>
 <script src="window.js"></script>
 </body>

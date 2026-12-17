@@ -496,8 +496,8 @@ public actor CourtCore: CourtClient {
             removeAccount(accountID)
         case .chooseWorkspace(let path):
             await chooseWorkspace(path: path)
-        case .issueOrder(let text):
-            issueOrder(text: text)
+        case .issueOrder(let text, let attachments):
+            issueOrder(text: text, attachments: attachments ?? [])
         case .stopOrder(let orderID):
             stopOrder(orderID: orderID)
         case .stopTask(let delegationID):
@@ -641,7 +641,7 @@ public actor CourtCore: CourtClient {
         return true
     }
 
-    private func issueOrder(text: String) {
+    private func issueOrder(text: String, attachments given: [OrderAttachment] = []) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !shuttingDown else { return }
         func refuse(_ reason: String) { emit(.orderRefused(text: text, reason: reason)) }
@@ -678,15 +678,25 @@ public actor CourtCore: CourtClient {
 
         let order = Order(
             id: UUID().uuidString, text: text, workspacePath: workspace.path, status: .running, createdAt: now())
+        // Kept before the order is saved, so an order on record always has its files.
+        if !given.isEmpty, let refusal = keepAttachments(given, for: order.id) {
+            refuse(refusal)
+            return
+        }
         let saved = persist {
             try store.save(
                 order,
                 heardAs: CourtStore.InboxItem(
                     id: UUID().uuidString, orderID: order.id, delegationID: nil, text: text, createdAt: now()))
         }
-        guard saved else { return }
+        guard saved else {
+            attachments.remove(for: order.id)
+            return
+        }
         orders[order.id] = order
         emit(.orderChanged(order))
+        let kept = attachments.files(for: order.id)
+        if !kept.isEmpty { note(.mantri, Self.attachmentsLine(kept), orderID: order.id) }
         // MANTRI takes the order up at once if it is free, so the order is
         // shown waiting only when it really waits.
         pump()

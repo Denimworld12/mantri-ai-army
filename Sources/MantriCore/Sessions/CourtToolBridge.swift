@@ -57,9 +57,14 @@ enum CourtToolBridge {
 
     /// A message for the session, as one line of input.
     static func messageLine(_ text: String) -> Data {
+        messageLine(content: [["type": "text", "text": text]])
+    }
+
+    /// A message of several content blocks: words, pictures, documents.
+    static func messageLine(content: [[String: Any]]) -> Data {
         line([
             "type": "user",
-            "message": ["role": "user", "content": [["type": "text", "text": text]]],
+            "message": ["role": "user", "content": content],
         ])
     }
 

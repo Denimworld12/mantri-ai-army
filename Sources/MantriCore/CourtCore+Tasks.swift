@@ -106,6 +106,8 @@ extension CourtCore {
         if let kingsFolder = orders[delegation.orderID]?.workspacePath, kingsFolder != folder {
             request.kingsFolder = URL(fileURLWithPath: kingsFolder)
         }
+        // A session that continues its conversation has been handed them already.
+        if sessionID == nil { request.attachments = attachmentsForTask(delegation) }
         let run: SessionRun
         do {
             run = try place.backend.run(request)

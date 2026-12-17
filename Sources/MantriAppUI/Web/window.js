@@ -387,7 +387,8 @@ function giveOrder() {
   const text = ui.draft.trim();
   if (!text || orderBlocker()) return;
   ui.draft = "";
-  send({ issueOrder: { text } });
+  const attachments = takeAttachments(text);
+  send({ issueOrder: attachments ? { text, attachments } : { text } });
   draw();
   $("#order-text").focus();
 }
