@@ -11,6 +11,8 @@ enum MenuCommand: String, Codable, CaseIterable {
 protocol CourtMenuTarget {
     func canDo(_ command: MenuCommand) -> Bool
     func perform(_ command: MenuCommand)
+    /// Puts an order on show, as a click on its notification asks.
+    func showOrder(_ orderID: String)
 }
 
 extension CourtViewModel: CourtMenuTarget {
@@ -34,6 +36,12 @@ extension CourtViewModel: CourtMenuTarget {
         case .keptFolders: sheet = .keptFolders
         }
     }
+
+    /// Selects the order. A sheet stays open over it, with what is typed there.
+    func showOrder(_ orderID: String) {
+        guard state.records.contains(where: { $0.id == orderID }) else { return }
+        selectedOrderID = orderID
+    }
 }
 
 /// The window's main actions in the menu bar, each with a shortcut. A command
@@ -44,12 +52,26 @@ public struct CourtCommands: Commands {
 
     /// `nil` when the court could not open: every command is then disabled.
     private let target: (any CourtMenuTarget)?
-    @Binding private var showsNewWindow: Bool
+    @Binding private var usesFallbackWindow: Bool
 
-    /// For `CourtWindow`, or for the new window when it is the one on show.
-    public init(model: CourtViewModel?, webCourt: WebCourt?, showsNewWindow: Binding<Bool>) {
-        target = showsNewWindow.wrappedValue ? webCourt : model
-        _showsNewWindow = showsNewWindow
+    /// For the window on show: `WebCourtWindow`, or `CourtWindow` when the fallback is turned on.
+    public init(model: CourtViewModel?, webCourt: WebCourt?, usesFallbackWindow: Binding<Bool>) {
+        target = Self.target(model: model, webCourt: webCourt, usesFallbackWindow: usesFallbackWindow.wrappedValue)
+        _usesFallbackWindow = usesFallbackWindow
+    }
+
+    private static func target(model: CourtViewModel?, webCourt: WebCourt?, usesFallbackWindow: Bool) -> (any CourtMenuTarget)? {
+        usesFallbackWindow ? model : webCourt
+    }
+
+    /// Puts an order on show in the window on show, as a click on its notification asks.
+    public static func showOrder(_ orderID: String, model: CourtViewModel?, webCourt: WebCourt?, usesFallbackWindow: Bool) {
+        target(model: model, webCourt: webCourt, usesFallbackWindow: usesFallbackWindow)?.showOrder(orderID)
+    }
+
+    /// Whether the View menu has the way to the fallback window: only while it is on.
+    static func showsFallbackToggle(usesFallbackWindow: Bool) -> Bool {
+        usesFallbackWindow
     }
 
     public var body: some Commands {
@@ -64,8 +86,14 @@ public struct CourtCommands: Commands {
             CourtCommandButton("Kept Folders…", key: "k", modifiers: [.command, .shift], .keptFolders, target: target)
         }
         CommandGroup(after: .toolbar) {
-            Toggle("New Window (Preview)", isOn: $showsNewWindow)
-                .disabled(target == nil)
+            // The fallback window is hidden: it is turned on with
+            // `defaults write com.mantri.ai-army usesFallbackWindow -bool true`,
+            // or from the screen shown when the page cannot open. While it is
+            // on, this is the way back to the app's window.
+            if Self.showsFallbackToggle(usesFallbackWindow: usesFallbackWindow) {
+                Toggle("Fallback Window", isOn: $usesFallbackWindow)
+                    .disabled(target == nil)
+            }
         }
     }
 }

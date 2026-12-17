@@ -15,7 +15,8 @@ struct Dispatch: Sendable {
         return await poster.post(
             title: "Report from \(orchestrator.name)",
             body: Self.body(for: report.text),
-            identifier: report.id)
+            identifier: report.id,
+            orderID: order.id)
     }
 
     /// Posts a notification that `order` failed, and why. Returns `true` if the system took it.
@@ -24,7 +25,8 @@ struct Dispatch: Sendable {
         return await poster.post(
             title: "An order failed",
             body: "“\(ClaudeStreamParser.shorten(order.text, to: 80))”: \(Self.body(for: reason))",
-            identifier: order.id)
+            identifier: order.id,
+            orderID: order.id)
     }
 
     /// A text cut down to notification size: plain sentences, one paragraph.

@@ -934,9 +934,18 @@ public actor CourtCore: CourtClient {
             return "Stopped for safety: \(persona.info.name) was offered tools it should not have (\(extra.joined(separator: ", ")))."
         }
         if !sandboxed {
-            return "Stopped for safety: commands could not be confined to the working folder."
+            return Self.unconfinedFailure
         }
         return nil
+    }
+
+    /// Why a session whose commands would not be confined to its folder was stopped.
+    static let unconfinedFailure = "Stopped for safety: commands could not be confined to the working folder."
+
+    /// The same, for a tool that refused to start for that reason, with its
+    /// own words, which may say how to set its sandbox up.
+    static func unconfinedFailure(said: String) -> String {
+        said.isEmpty ? unconfinedFailure : "\(unconfinedFailure) Claude Code said: \(said)"
     }
 
     // MARK: - What the court panel shows
