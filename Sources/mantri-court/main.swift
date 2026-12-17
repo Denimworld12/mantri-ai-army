@@ -15,6 +15,7 @@ import MantriCore
 //   mantri-court show
 //   mantri-court folder <folder>
 //   mantri-court order --workspace <folder> "<order>"
+//   mantri-court serve --stdio
 //
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set. A
 // debug build refuses the app's own records unless MANTRI_USE_APP_RECORDS=1.
@@ -35,6 +36,10 @@ import MantriCore
 // Like the app, `order` holds the court's records while it runs, and refuses
 // to start while the app or another `order` is at work on them, so the same
 // unfinished work is never taken up twice. The others need no such hold.
+//
+// `serve --stdio` is the court for a window that holds this process: JSON
+// lines in and out, any number of orders, no network port. Serve.swift says
+// how it is spoken. It takes up work and holds the records as `order` does.
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
@@ -52,6 +57,7 @@ let usage = """
       mantri-court show
       mantri-court folder <folder>
       mantri-court order --workspace <folder> "<order>"
+      mantri-court serve --stdio
     """
 
 var arguments = Array(CommandLine.arguments.dropFirst())
@@ -83,6 +89,9 @@ case "order":
     guard !arguments[2].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         fail("The order is empty. Say what MANTRI is to do.")
     }
+case "serve":
+    guard arguments == ["--stdio"] else { fail(usage) }
+    await Serve.run()
 default:
     fail(usage)
 }

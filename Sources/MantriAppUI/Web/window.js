@@ -6,7 +6,8 @@
    `receive` and commands go out through `send`, both as the JSON that Swift's
    JSONEncoder makes of CourtEvent and CourtCommand. What only the app can do
    (the clipboard, Finder, the folder dialog, the menu bar) is asked for with a
-   message of its own; WebCourt.swift lists them all. */
+   message of its own; WebCourt.swift lists them all. transport.js picks the
+   way they travel: the Mac app, a Windows window, or a WebSocket. */
 
 const ui = {
   card: null, // the order whose card is open
@@ -28,7 +29,7 @@ const ui = {
 
 /* ---------- To and from the app ---------- */
 
-const post = (name, values = {}) => webkit.messageHandlers.court.postMessage(JSON.stringify({ [name]: values }));
+const post = Transport.post;
 const send = (command) => post("send", { _0: command });
 
 /** Takes one CourtEvent as JSON. */
