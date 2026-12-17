@@ -102,7 +102,7 @@ extension CourtCore {
         }
         var request = SessionRequest(
             persona: persona, message: message, folder: URL(fileURLWithPath: folder), resumeSessionID: sessionID,
-            account: place.account)
+            account: place.account, model: chosenModel(on: place.backend.id))
         if let kingsFolder = orders[delegation.orderID]?.workspacePath, kingsFolder != folder {
             request.kingsFolder = URL(fileURLWithPath: kingsFolder)
         }

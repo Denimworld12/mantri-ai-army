@@ -145,6 +145,7 @@ struct CourtFixture {
         try fixture.write("print('todo')", to: "todo.py", in: folder)
         #expect(fixture.read("todo.py", in: workspace) == nil)
 
+        try await TestSupport.eventually { backend.sessions(of: .senapati).first != nil }
         let senapati = try #require(backend.sessions(of: .senapati).first)
         senapati.push(
             [
