@@ -24,7 +24,7 @@ private actor PretendCourt: CourtClient {
     }
 }
 
-/// The new window's page as it runs in the app: the shipped files, in a web
+/// The window's page as it runs in the app: the shipped files, in a web
 /// view, fed with real court events. The page is drawn on request, because a
 /// web view that is not on a screen draws nothing by itself.
 @MainActor
@@ -64,6 +64,19 @@ private final class OpenPage {
         try await string("(document.querySelector(`\(selector)`)?.textContent ?? 'missing').replace(/\\s+/g, ' ').trim()")
     }
     func press(_ selector: String) async throws { try await run("document.querySelector(`\(selector)`).click()") }
+    /// Whether the King can see an element and press what is in it: it is drawn, nothing
+    /// covers it, and it is not in a part of the window that is put away or made inert.
+    func canUse(_ element: String) async throws -> Bool {
+        try await bool(
+            """
+            (() => {
+              const el = \(element);
+              if (!el || !el.checkVisibility({ visibilityProperty: true }) || el.closest("[inert], #court.covered")) return false;
+              const box = el.getBoundingClientRect();
+              return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+            })()
+            """)
+    }
     func press(key: String) async throws {
         try await run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: '\(key)', bubbles: true, cancelable: true}))")
     }
@@ -356,6 +369,91 @@ private let kept = KeptWorktree(
         #expect(try await page.string("$('#order-text').value") == "Half an ord")
     }
 
+    /// The King watches an order's card while MANTRI works on it: the report is put into that card when it comes.
+    @Test func aReplyComesIntoItsOwnOpenCard() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a")])]))
+        try await page.run("ui.isHeld = true; setStillness(); ui.draft = 'Next, the'; ACTIONS.openCard('a'); draw(); ui.opened.t1 = true; draw()")
+        #expect(try await page.text("#card-body").contains("MANTRI's report will be here when the order ends."))
+        try await page.run("$('#card-scroll').focus()")
+        try await page.say(
+            .delegationChanged(task("t1", of: "a", "Add the flag", .completed, result: "Done.")),
+            .orderChanged(order("a", "First", .reported)),
+            .reportArrived(Report(id: "r", orderID: "a", text: "It is **done**.", createdAt: start)))
+        #expect(try await page.string("ui.card") == "a")
+        #expect(try await page.string("$('#card-body .prose').innerHTML") == "<p>It is <b>done</b>.</p>")
+        #expect(try await page.text(".card .chip") == "Report")
+        #expect(try await page.text("#card-tasks summary").contains("finished"))
+        #expect(try await page.bool("$('#card-tasks details').open"))
+        #expect(try await page.string("document.activeElement.id") == "card-scroll")
+        #expect(try await page.string("ui.draft") == "Next, the")
+        #expect(try await page.string("ui.unread") == "")
+    }
+
+    /// A report that comes while something else is open is shown where the King is, and the
+    /// King keeps their place: what is open stays open, and the focus and the typing stay put.
+    @Test(arguments: ["another order's card", "the settings", "a member's details"])
+    func aReplyThatComesWhileSomethingIsOpenIsShownOverIt(open: String) async throws {
+        let page = try await OpenPage()
+        let first = OrderRecord(
+            order: order("a", "First", .reported), report: Report(id: "r1", orderID: "a", text: "The first report.", createdAt: start))
+        try await page.say(snapshot(orders: [first, OrderRecord(order: order("b", "Second"), delegations: [task("t1", of: "b")])]))
+        try await page.run("ui.isHeld = true; setStillness(); ui.draft = 'Half an ord'")
+        // How each is opened, and what is open once it is.
+        let opening = [
+            "another order's card": ("ACTIONS.openCard('a'); ACTIONS.resizeCard(); draw(); $('#card-scroll').focus()", "a,,"),
+            "the settings": ("ACTIONS.openPage('tools'); draw(); $('#page nav [aria-current=true]').focus()", ",tools,"),
+            "a member's details": ("ACTIONS.showDetails('t1'); draw(); $('#details button').focus()", ",,t1"),
+        ]
+        let (opens, isOpen) = opening[open]!
+        try await page.run(opens)
+        let focus = try await page.string("document.activeElement.dataset.key")
+        try await page.say(
+            .orderChanged(order("b", "Second", .reported)), .reportArrived(Report(id: "r2", orderID: "b", text: "Done.", createdAt: start)))
+
+        // What was open is still open, as the King left it.
+        #expect(try await page.string("[ui.card, ui.page, ui.member?.id]") == isOpen)
+        #expect(try await page.string("document.activeElement.dataset.key") == focus)
+        #expect(try await page.string("ui.draft") == "Half an ord")
+        // The report is said to be ready where it can be seen and read from.
+        let news = "[...document.querySelectorAll('.says')].find((s) => s.textContent.includes('The report is ready: Second'))"
+        #expect(try await page.canUse(news))
+        if open == "another order's card" {
+            // The card makes room for it, so nothing of the card is covered.
+            #expect(try await page.bool("$('.card').getBoundingClientRect().bottom <= $('#news').getBoundingClientRect().top"))
+            #expect(try await page.canUse("$('#card-foot [data-action=askToDelete]')"))
+        }
+        if open == "the settings" {
+            // The end of the page can be scrolled clear of it.
+            try await page.run("const s = $('#page > .scroll'); s.scrollTop = s.scrollHeight")
+            #expect(try await page.bool("$('#page > .scroll > div').getBoundingClientRect().bottom <= $('#news').getBoundingClientRect().top"))
+        }
+        try await page.run("\(news).querySelector('[data-action=openCard]').click()")
+        #expect(try await page.string("ui.card") == "b")
+        #expect(try await page.text("#card-body") == "Done.")
+        #expect(try await page.bool("$('.card').contains(document.activeElement)"))
+        #expect(try await page.string("ui.draft") == "Half an ord")
+    }
+
+    /// A question being asked stays in front. What came meanwhile is there once it is answered.
+    @Test func aReplyThatComesWhileAQuestionIsAskedIsThereOnceItIsAnswered() async throws {
+        let page = try await OpenPage()
+        let first = OrderRecord(
+            order: order("a", "First", .reported), report: Report(id: "r1", orderID: "a", text: "The first report.", createdAt: start))
+        try await page.say(snapshot(orders: [first, OrderRecord(order: order("b", "Second"))]))
+        try await page.run("ui.isHeld = true; setStillness()")
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        try await page.press("#card-foot [data-action=askToDelete]")
+        try await page.say(
+            .orderChanged(order("b", "Second", .reported)), .reportArrived(Report(id: "r2", orderID: "b", text: "Done.", createdAt: start)))
+        #expect(try await page.string("ui.dialog?.kind") == "deleteOrder")
+        #expect(try await page.bool("$('#scrim').contains(document.activeElement)"))
+        try await page.press("#scrim [data-action=cancel]")
+        #expect(try await page.string("ui.card") == "a")
+        let news = "[...document.querySelectorAll('.says')].find((s) => s.textContent.includes('The report is ready: Second'))"
+        #expect(try await page.canUse(news))
+    }
+
     @Test func aRefusedOrderGoesBackIntoItsBox() async throws {
         let page = try await OpenPage()
         try await page.say(snapshot())
@@ -468,8 +566,8 @@ private let kept = KeptWorktree(
                 OrderRecord(order: order("b", "Second")),
             ]))
         try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openPage('tools'); draw()")
-        // The new window is the one on show unless the previous one was chosen.
-        CourtCommands.showOrder("a", model: nil, webCourt: page.web, showsPreviousWindow: false)
+        // The app's window is the one on show unless the fallback is turned on.
+        CourtCommands.showOrder("a", model: nil, webCourt: page.web, usesFallbackWindow: false)
         try await waitUntil("the card") { try await page.string("ui.card") == "a" }
         #expect(try await page.string("ui.page") == "null")
         #expect(try await page.bool("$('.card').contains(document.activeElement)"))

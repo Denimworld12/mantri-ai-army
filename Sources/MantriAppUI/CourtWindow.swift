@@ -1,15 +1,13 @@
 import CourtContract
 import SwiftUI
 
-/// The previous window: the court on the left, reports in the middle, the
-/// selected order on the right, and the order box along the bottom. A hidden
-/// fallback: `WebCourtWindow` is the app's window, and this one is shown only
-/// when the setting below is on (the new window's failure view offers it, or
-/// `defaults write com.mantri.ai-army usesPreviousWindowFallback -bool true`).
+/// The fallback window: the court on the left, reports in the middle, the
+/// selected order on the right, and the order box along the bottom. The app's
+/// window is `WebCourtWindow`; this one is shown only when the hidden setting
+/// below is turned on.
 public struct CourtWindow: View {
-    /// The setting that shows this window in place of `WebCourtWindow`. No
-    /// menu item turns it on; while it is on, View offers the way back.
-    public static let settingKey = "usesPreviousWindowFallback"
+    /// The hidden setting that shows this window in place of `WebCourtWindow`.
+    public static let settingKey = "usesFallbackWindow"
 
     @Bindable private var model: CourtViewModel
 

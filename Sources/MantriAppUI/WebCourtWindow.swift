@@ -1,12 +1,12 @@
 import SwiftUI
 import WebKit
 
-/// The window: the court as a moving scene, on one web page that fills the
-/// window to its edges. `CourtWindow` is shown instead only as a hidden
-/// fallback, which the failure view below offers.
+/// The app's window: the court as a moving scene, on one web page that fills
+/// the window to its edges. `CourtWindow` takes its place only when its hidden
+/// setting is turned on.
 public struct WebCourtWindow: View {
     @Bindable private var court: WebCourt
-    @AppStorage(CourtWindow.settingKey) private var usesPreviousWindow = false
+    @AppStorage(CourtWindow.settingKey) private var usesFallbackWindow = false
 
     public init(court: WebCourt) {
         self.court = court
@@ -20,8 +20,10 @@ public struct WebCourtWindow: View {
                         .font(.title2.weight(.semibold))
                     Text(failure)
                         .textSelection(.enabled)
-                    Button("Use the Older Window") { usesPreviousWindow = true }
+                    Button("Use the Fallback Window") { usesFallbackWindow = true }
                         .padding(.top, 8)
+                    Text("It shows the same court. Turn it off in the View menu to come back.")
+                        .foregroundStyle(.secondary)
                 }
                 .padding(32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
