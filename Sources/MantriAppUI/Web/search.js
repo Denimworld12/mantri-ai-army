@@ -142,6 +142,13 @@ const COMMANDS = [
     run: () => ACTIONS.checkAgain(),
   },
   {
+    id: "sounds",
+    name: () => (looks.sounds ? "Turn sounds off" : "Turn sounds on"),
+    words: "chime sound audio bell mute quiet",
+    why: () => null,
+    run: () => ACTIONS.toggleSounds(),
+  },
+  {
     id: "tools",
     name: () => "Settings…",
     keys: "⌘,",

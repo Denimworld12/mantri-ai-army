@@ -20,6 +20,8 @@ const PAGE_ORDER = Object.keys(PAGES);
 const SETTINGS = [
   { page: "general", id: "opensAtLogin", name: "Open at login", words: "start startup launch log in login boot automatically" },
   { page: "general", id: "notifies", name: "Notifications", words: "notify alerts banners doot report ready failed sound" },
+  { page: "general", id: "sounds", name: "Sounds", words: "chime sound audio bell ding mute quiet merge waiting" },
+  { page: "general", id: "figureLabel", name: "Under each figure", words: "figure label caption tool task key title name nothing court members" },
   { page: "general", id: "version", name: "Version", words: "about build release number" },
   { page: "folder", id: "folder", name: "Working folder", words: "workspace project directory repository change choose" },
   { page: "folder", id: "merging", name: "Ask before merging", words: "merge card branch hold review discard approve" },
@@ -133,7 +135,7 @@ const toggle = (action, value, name, isOn, more = "") =>
 
 function generalPage() {
   const g = ui.general;
-  if (!g) return group("General", "", '<p class="note">Reading this Mac\'s settings\u2026</p>');
+  if (!g) return group("General", "", '<p class="note">Reading this Mac\'s settings\u2026</p>') + courtLooksGroup();
   const login = g.opensAtLogin;
   const loginNote = {
     waitingForApproval: `<div class="fact">${ICONS.info}<span>macOS is waiting for you to allow it, in System Settings under General, Login Items.</span>${button("openSystemSettings", "loginItems", "Open Login Items", { look: "button small" })}</div>`,
@@ -155,7 +157,7 @@ function generalPage() {
         "notifies",
       ) +
       item(`<div class="item-row"><div class="words"><span>Version</span><span class="note">MANTRI AI Army</span></div><span class="mono">${escape(g.version)}</span></div>`, "version"),
-  );
+  ) + courtLooksGroup();
 }
 const checkButton = (look = "button small") =>
   button("checkAgain", "", isChecking() ? "Checking…" : "Check again", { look, more: isChecking() ? "disabled" : "" });

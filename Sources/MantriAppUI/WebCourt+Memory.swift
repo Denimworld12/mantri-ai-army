@@ -8,12 +8,29 @@ extension WebCourt {
     /// page loads again, so it comes back with what was typed up to then.
     func installStartScript(in view: WKWebView) {
         let drafts = (try? JSONEncoder().encode(memory.drafts)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        let looks = (try? JSONEncoder().encode(Looks(sounds: memory.sounds, figureLabel: memory.figureLabel)))
+            .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         let controller = view.configuration.userContentController
         controller.removeAllUserScripts()
         controller.addUserScript(
             WKUserScript(
-                source: "window.hostLocale = '\(Self.locale)'; window.launchDrafts = \(drafts);", injectionTime: .atDocumentStart,
-                forMainFrameOnly: true))
+                source: "window.hostLocale = '\(Self.locale)'; window.launchDrafts = \(drafts); window.launchLooks = \(looks);",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    /// The window's own choices, as the page is given them: see `looks` in motion.js.
+    private struct Looks: Encodable {
+        var sounds: Bool
+        var figureLabel: FigureLabel
+    }
+
+    /// Keeps a change to the window's own choices. The page is given them again whenever it loads again.
+    func keepLooks(_ change: (inout WindowMemory) -> Void) {
+        var changed = memory
+        change(&changed)
+        guard changed != memory else { return }
+        memory = changed
+        memory.write(to: memoryFile)
     }
 
     /// Keeps the words in a box, or forgets them once the box is empty.

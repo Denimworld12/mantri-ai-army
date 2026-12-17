@@ -61,13 +61,18 @@ final class OpenPage {
     let web: WebCourt
     private(set) var copied: [String] = []
     private(set) var opened: [URL] = []
+    /// The sounds the app played, oldest first.
+    private(set) var rung: [Chime] = []
 
-    init() async throws {
+    init(memoryFile: URL? = nil) async throws {
         var copy: (String) -> Void = { _ in }
         var open: (URL) -> Void = { _ in }
-        web = WebCourt(client: court, copyText: { copy($0) }, openURL: { open($0) }, settings: mac)
+        var ring: (Chime) -> Void = { _ in }
+        web = WebCourt(
+            client: court, memoryFile: memoryFile, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, ring: { ring($0) })
         copy = { [unowned self] in copied.append($0) }
         open = { [unowned self] in opened.append($0) }
+        ring = { [unowned self] in rung.append($0) }
         web.webView.frame = NSRect(x: 0, y: 0, width: 1180, height: 760)
         try await waitUntil("the page to ask for the court") { await self.court.commands.contains(.refresh) }
     }
