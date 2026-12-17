@@ -192,7 +192,7 @@ import Testing
         await core.send(.answerQuestion(questionID: plan.id, choices: [], verdict: .critique, note: "Keep the old name as an alias."))
         try await TestSupport.eventually { senapati.answer(to: "plan-1") != nil }
         let critique = try #require(senapati.answer(to: "plan-1")?.text)
-        #expect(critique.contains("The King's critique:\n\nKeep the old name as an alias."))
+        #expect(critique.contains("The King's reasons:\n\nKeep the old name as an alias."))
         #expect(critique.contains("Propose it again with the propose tool"))
 
         // It proposes again, and this time the King abandons it.

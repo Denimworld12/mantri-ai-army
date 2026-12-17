@@ -254,7 +254,7 @@ extension CourtCore {
                     + (answer.note.map { " The King adds: \($0)" } ?? "")
                     + " Carry it out now, step by step, and hand back with the report tool when it is done."
             case .critique:
-                return "The King does not approve your plan \"\(question.title)\" as it stands. The King's critique:\n\n"
+                return "The King does not approve your plan \"\(question.title)\" as it stands. The King's reasons:\n\n"
                     + (answer.note ?? "")
                     + "\n\nChange the plan as the King says. Propose it again with the propose tool if it changes a lot; "
                     + "otherwise carry it out with the changes."

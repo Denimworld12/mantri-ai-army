@@ -4,10 +4,11 @@
 # OwnWordsTests scans the window's page (Web/*.js, index.html) and every
 # Swift source for them, so one cannot come back unnoticed.
 #
-# One phrase a line. A phrase of several words matches in any case; a single
-# word matches only as written. Neither matches inside a longer word, so the
-# court's own wire names (the verdicts "critique" and "abandon") and ordinary
-# prose stay free.
+# One phrase a line, matched in any case and never inside a longer word. A
+# single word in lower case is let pass only in its wire-name forms (directly
+# in quotes, after ".", "|", "{", "case " or "func ", or called with "("), in
+# comments, and in the model-facing Court/CourtTools.swift. A line starting
+# with "=" matches only as written: everyday words such as "new" and "chose".
 Waiting on you
 Put aside
 Save and defer
@@ -27,5 +28,5 @@ Close as done
 picked ·
 next question
 # The unseen-cards pill and the answer echo, quoted in the feature-gap report.
-NEW
-Chose
+=NEW
+=Chose

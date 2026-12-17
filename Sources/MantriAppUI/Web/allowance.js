@@ -245,7 +245,7 @@ function drawAllowanceOut(now = new Date()) {
   const moves = toolsToMoveTo(out)
     .map((b) => button("moveToTool", b.id, `Run ${escape(who)} on ${escape(b.displayName)}`, { look: "button small main" }))
     .join("");
-  const recheck = button("recheckAllowance", "", isChecking() ? "Checking…" : "Look again", {
+  const lookAgain = button("recheckAllowance", "", isChecking() ? "Checking…" : "Look again", {
     look: "button small",
     name: isChecking() ? "Checking the accounts" : `Look again at the ${toolName(out.backend)} accounts`,
     more: isChecking() ? "disabled" : "",
@@ -254,7 +254,7 @@ function drawAllowanceOut(now = new Date()) {
   put(
     el,
     `<article class="out-card" role="region" aria-labelledby="out-title"><header>${ICONS.warning}<h2 id="out-title">${escape(title)}</h2><span class="spacer"></span>${iconButton("closeAllowanceOut", "", "Close this", "remove")}</header>
-    <p>${escape(what)}</p><p class="note">${escape(when)}</p><div class="actions">${moves}${recheck}${open}</div></article>`,
+    <p>${escape(what)}</p><p class="note">${escape(when)}</p><div class="actions">${moves}${lookAgain}${open}</div></article>`,
   );
   $("#app").style.setProperty("--out", `${el.offsetHeight + 8}px`);
 }

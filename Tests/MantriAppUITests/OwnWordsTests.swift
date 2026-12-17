@@ -9,25 +9,52 @@ struct OwnWordsTests {
     private static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    /// One listed phrase and how it matches: several words in any case, one word
-    /// only as written; either way as whole words.
+    /// One listed phrase and how it matches: in any case, as whole words. A
+    /// single word in lower case passes in its wire-name forms ("critique",
+    /// .critique, case abandon, ${recheck}, abandon(...)), in comments and in
+    /// the model-facing tool text. A phrase listed with "=" matches only as written.
     struct Phrase {
         let text: String
-        let pattern: NSRegularExpression
+        /// The phrase as written, anywhere.
+        let exact: NSRegularExpression
+        /// A one-word phrase in any other case, outside its wire-name forms.
+        let anyCase: NSRegularExpression?
 
-        init(_ text: String) throws {
+        init(_ line: String) throws {
+            let asWritten = line.hasPrefix("=")
+            let text = asWritten ? String(line.dropFirst()) : line
             self.text = text
             let isOneWord = !text.contains(" ")
             // A word boundary only where the phrase starts or ends with a letter,
             // so a phrase ending in a mark ("picked ·") still matches.
             let edge = { (c: Character?) in c.map { $0.isLetter || $0.isNumber } == true ? "\\b" : "" }
-            pattern = try NSRegularExpression(
-                pattern: edge(text.first) + NSRegularExpression.escapedPattern(for: text) + edge(text.last),
-                options: isOneWord ? [] : [.caseInsensitive])
+            let body = edge(text.first) + NSRegularExpression.escapedPattern(for: text) + edge(text.last)
+            exact = try NSRegularExpression(pattern: body, options: isOneWord || asWritten ? [] : [.caseInsensitive])
+            anyCase = isOneWord && !asWritten
+                ? try NSRegularExpression(
+                    pattern: "(?<![\"'`.|{])(?<!case )(?<!func )" + body + "(?!\\()",
+                    options: [.caseInsensitive])
+                : nil
         }
 
-        func isIn(_ text: String) -> Bool {
+        /// Whether `text` shows the phrase; `modelFacing` text is checked only as written.
+        func isIn(_ text: String, modelFacing: Bool = false) -> Bool {
+            if Self.matches(exact, text) { return true }
+            guard let anyCase, !modelFacing else { return false }
+            return Self.matches(anyCase, Self.withoutComments(text))
+        }
+
+        private static func matches(_ pattern: NSRegularExpression, _ text: String) -> Bool {
             pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+        }
+
+        /// The text with comment lines and trailing ` // ` comments left out.
+        static func withoutComments(_ text: String) -> String {
+            text.split(separator: "\n", omittingEmptySubsequences: false).compactMap { line -> Substring? in
+                let start = line.drop { $0 == " " || $0 == "\t" }
+                if start.hasPrefix("//") || start.hasPrefix("/*") || start.hasPrefix("*") { return nil }
+                return line.range(of: " // ").map { line[..<$0.lowerBound] } ?? line
+            }.joined(separator: "\n")
         }
     }
 
@@ -60,7 +87,9 @@ struct OwnWordsTests {
         var found: [String] = []
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
-            for phrase in phrases where phrase.isIn(text) {
+            // The tools' text tells the model what the verdicts mean; it is never shown.
+            let modelFacing = file.lastPathComponent == "CourtTools.swift"
+            for phrase in phrases where phrase.isIn(text, modelFacing: modelFacing) {
                 found.append("\(file.path.replacingOccurrences(of: Self.root.path + "/", with: "")): \(phrase.text)")
             }
         }
@@ -78,7 +107,17 @@ struct OwnWordsTests {
         #expect(critique.isIn("`Critique${k(2)}`"))
         #expect(!critique.isIn("verdict === \"critique\""))
         #expect(!critique.isIn("Critiqued the plan"))
-        let fresh = try Phrase("NEW")
+        // In lower case in a sentence it is found; in its wire-name forms it is not.
+        #expect(critique.isIn("<p class=\"note\">Approve it, or write a critique below</p>"))
+        #expect(critique.isIn("print(\"Approve (a), critique (c) or abandon (x)?\")"))
+        #expect(!critique.isIn("case critique\n    if answer.verdict == .critique {}"))
+        #expect(!critique.isIn("    /// A critique of the plan, sent back to the member."))
+        #expect(!critique.isIn("Approve, critique or abandon the plan.", modelFacing: true))
+        let recheck = try Phrase("Recheck")
+        #expect(!recheck.isIn("`${moves}${recheck}${open}`"))
+        #expect(recheck.isIn("<button>recheck now</button>"))
+        #expect(recheck.isIn("note: \"Ask the tool again, or recheck\""))
+        let fresh = try Phrase("=NEW")
         #expect(fresh.isIn("`${fresh} NEW`"))
         #expect(!fresh.isIn("1 new. Open the first"))
         let counter = try Phrase("picked ·")

@@ -22,7 +22,7 @@ const SETTINGS = [
   { page: "general", id: "notifies", name: "Notifications", words: "notify alerts banners doot report ready failed sound" },
   { page: "general", id: "version", name: "Version", words: "about build release number" },
   { page: "folder", id: "folder", name: "Working folder", words: "workspace project directory repository change choose" },
-  { page: "folder", id: "merging", name: "Hold for my seal", words: "merge card branch hold seal ask review discard approve" },
+  { page: "folder", id: "merging", name: "Hold for my seal", words: "merge merging card branch hold seal before ask review discard approve" },
   { page: "tools", id: "courtDefault", name: "Court default tool", words: "backend claude code codex copilot" },
   { page: "tools", id: "memberTools", name: "Each member's tool", words: "mantri acharya senapati persona backend who runs" },
   { page: "tools", id: "switching", name: "When a tool runs out", words: "switch switching limit allowance fallback another tool" },

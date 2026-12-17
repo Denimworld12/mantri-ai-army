@@ -1223,6 +1223,9 @@ private let kept = KeptWorktree(
         try await page.press("#page nav [data-value=folder]")
         #expect(try await page.string("$('#page select[data-merging]').value") == "on")
         #expect(try await page.string("$('#page select[data-merging]').getAttribute('aria-label')") == "Hold for my seal")
+        // Found by the word the King knows it by, under its old name as well.
+        #expect(try await page.string("findSettings('merging').map(s => s.name).join('|')") == "Hold for my seal")
+        #expect(try await page.string("findSettings('ask before merging').map(s => s.name).join('|')") == "Hold for my seal")
         try await page.run("const s = $('#page select[data-merging]'); s.value = 'off'; s.dispatchEvent(new Event('change', {bubbles: true}))")
         try await page.waitForCommand(.setAskBeforeMerging(asks: false))
         try await page.say(.askBeforeMergingChanged(asks: false))
