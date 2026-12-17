@@ -6,8 +6,11 @@
 #
 # GitHub bills a macOS minute at about ten times a Linux one. The engine's
 # tests run on Linux for every pull request; the full macOS suite runs on
-# every push to main, and on a pull request only when Scripts/ci-needs-macos.sh
-# says the change needs it. Every job still reports on every pull request:
+# every push to main and every published release, and on a pull request only
+# when Scripts/ci-needs-macos.sh says the change needs it or the pull request
+# carries the `full-macos-tests` label. Adding that label to an open pull
+# request runs the suite at once through full-macos-tests.yml; later pushes
+# run it here. Every job still reports on every pull request:
 # a macOS job that is not needed is skipped, which GitHub counts as passing,
 # so it never waits forever if it is made a required check.
 name: CI
@@ -16,6 +19,8 @@ on:
   push:
     branches: ['main']
   pull_request:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -44,8 +49,12 @@ jobs:
         id: decide
         env:
           EVENT: ${{ github.event_name }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'full-macos-tests') }}
         run: |
-          if [ "$EVENT" = pull_request ]; then
+          if [ "$EVENT" = pull_request ] && [ "$LABELLED" = true ]; then
+            echo "the pull request carries the full-macos-tests label"
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = pull_request ]; then
             Scripts/ci-needs-macos.sh HEAD^1 HEAD | tee decision.txt
             tail -n 1 decision.txt >> "$GITHUB_OUTPUT"
           else

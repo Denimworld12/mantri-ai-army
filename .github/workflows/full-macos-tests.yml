@@ -1,0 +1,36 @@
+# The full macOS suite, run as soon as the `full-macos-tests` label is added to
+# a pull request. CI (ci.yml) runs the macOS suite on a pull request only when
+# the change needs it, or on later pushes once the label is there; this covers
+# the moment the label is added, without waiting for a push.
+#
+# It runs on any label event while the pull request carries the label, not
+# only on the event that added it: a skipped run here would otherwise hide an
+# earlier failed one, since GitHub shows the latest run of a check.
+name: Full macOS tests
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-macos-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  full-macos-tests:
+    if: ${{ contains(github.event.pull_request.labels.*.name, 'full-macos-tests') }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          swift --version
+
+      - name: Test
+        run: |
+          swift build && Scripts/test-leaves-nothing.sh
