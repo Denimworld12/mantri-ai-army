@@ -310,7 +310,8 @@ function drawTalk() {
   drawNews(isCovered ? ready : []);
   // Held work waiting on the King comes first, then GitHub actions waiting for a click (an open card
   // shows its own), then word of reports, then the last exchange.
-  const merges = court.waitingMerges;
+  // Work held on other held work is reviewed from the top of its stack.
+  const merges = court.waitingMerges.filter((m) => !mergesOver(m.delegationID).length);
   const rows = merges.slice(0, SHOWN_MERGES).map(mergeRow);
   if (merges.length > SHOWN_MERGES) {
     const next = merges[SHOWN_MERGES];
@@ -684,6 +685,15 @@ const lineCounts = (added, removed) => `<span class="plus">+${added}</span> <spa
 
 function mergeBody(merge) {
   const who = nameOf(merge.persona);
+  const under = mergesUnder(merge);
+  const over = mergesOver(merge.delegationID);
+  const others = (merges) => `<ul class="merge-list">${merges.map((m) => `<li>${button("openMerge", m.delegationID, escape(m.summary), { look: "text-button" })}</li>`).join("")}</ul>`;
+  const builtOn = under.length
+    ? `<section class="merge-part"><h3 class="label">Built on</h3><p class="note">This task started from earlier work of the same order that waits too, so merging it brings that in as well:</p>${others(under)}</section>`
+    : "";
+  const builtOver = over.length
+    ? `<div class="fact">${ICONS.tray}<span>Later work of this order was built on this, so it holds this work too. Merging here brings in only this, and that work stays waiting. Discarding this discards that too.</span></div>${others(over)}`
+    : "";
   const counted = merge.files.filter((f) => f.added != null);
   const added = counted.reduce((sum, f) => sum + f.added, 0);
   const removed = counted.reduce((sum, f) => sum + f.removed, 0);
@@ -692,10 +702,10 @@ function mergeBody(merge) {
     .join("");
   const list = (items, none) => (items.length ? `<ul class="merge-list">${items.map((i) => `<li>${inline(i)}</li>`).join("")}</ul>` : `<p class="note">${none}</p>`);
   const problem = merge.problem ? `<div class="fact bad">${ICONS.warning}<span>It could not be merged, and your folder was left as it was: ${escape(merge.problem)}</span></div>` : "";
-  return `${problem}
-  <div class="you-asked"><p class="label">You asked</p><p>${escape(merge.orderText)}</p></div>
+  return `${problem}${builtOver}
+  <div class="you-asked"><p class="label">The King asked</p><p>${escape(merge.orderText)}</p></div>${builtOn}
   <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${markdown(merge.why) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
-  <section class="merge-part"><h3 class="label">What changed <span class="mono">${plural(merge.files.length, "file")} · ${lineCounts(added, removed)}</span></h3>${files ? `<ul class="merge-files">${files}</ul>` : '<p class="note">No file is changed against what the task started from.</p>'}</section>
+  <section class="merge-part"><h3 class="label">What changed${under.length ? ", with the work it was built on" : ""} <span class="mono">${plural(merge.files.length, "file")} · ${lineCounts(added, removed)}</span></h3>${files ? `<ul class="merge-files">${files}</ul>` : '<p class="note">No file is changed against what the task started from.</p>'}</section>
   <section class="merge-part"><h3 class="label">Checked</h3>${list(merge.checked, `${escape(who)} did not say what it checked.`)}</section>
   <section class="merge-part"><h3 class="label">Not checked</h3>${list(merge.notChecked, `${escape(who)} did not say what it left unchecked.`)}</section>
   <p class="path">Commit ${escape(merge.commit)} on branch ${escape(merge.branch)}. Nothing is merged into your folder before you choose.</p>`;
@@ -706,10 +716,13 @@ function mergeFoot(merge) {
   const isAnswered = ui.answered.has(id);
   const busy = isAnswered ? "disabled" : "";
   const mergeWords = ui.answered.get(id) === "merge" ? "Merging…" : merge.problem ? "Try merging again" : "Merge the branch";
-  return `<span class="outcome">${dot(merge.problem ? "red" : "cyan")}<span>Merging brings it into ${escape(lastFolder(merge.workspacePath))}</span></span>${button("discardWork", id, "Discard", {
+  const under = mergesUnder(merge).length;
+  const what = under ? `it and the ${plural(under, "earlier task")} it was built on` : "it";
+  const over = mergesOver(id).length;
+  return `<span class="outcome">${dot(merge.problem ? "red" : "cyan")}<span>Merging brings ${what} into ${escape(lastFolder(merge.workspacePath))}</span></span>${button(over ? "askToDiscard" : "discardWork", id, "Discard", {
     look: "button ghost",
     name: "Discard: do not merge; keep the work under Kept folders",
-    tip: "Do not merge. The work stays on its branch, under Kept folders.",
+    tip: over ? "Do not merge this, nor the later work built on it. It all stays on its branches, under Kept folders." : "Do not merge. The work stays on its branch, under Kept folders.",
     more: busy,
   })}${button("mergeWork", id, mergeWords, { look: "button main", more: busy })}`;
 }

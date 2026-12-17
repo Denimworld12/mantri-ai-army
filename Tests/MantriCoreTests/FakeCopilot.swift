@@ -13,6 +13,8 @@ import Foundation
 /// - `no-policy`: it writes no sandbox policy.
 /// - `extra-tool`: it gives the model a tool the court did not ask for.
 /// - `tool-update`: it adds a tool by an update after its tool baseline.
+/// - `extra-tool-later`: from its second stretch of work on, it gives the
+///   model a tool the court did not ask for.
 ///
 /// As Copilot does, it records the tools it sends (`session.tool_baseline`)
 /// only when they change: a continued conversation records none of its own.
@@ -25,6 +27,8 @@ import Foundation
 /// - A prompt containing "wait" runs `ls -la` once allowed, has a file change
 ///   outside the folder refused by its own check, waits for a steering
 ///   message, then calls the court's `report` once allowed, and ends.
+/// - A prompt containing "change files" asks to change a file outside the
+///   folder, then one inside it, and ends whatever the answers.
 /// - A prompt saying it is in its own copy of the King's folder, as a
 ///   SENAPATI task's does, hands back "Built on Copilot." with `report`.
 /// - Any other prompt says hello and ends.
@@ -50,7 +54,7 @@ enum FakeCopilot {
         agent = args[args.index("--agent") + 1] if "--agent" in args else None
         backlog = []
         next_request = [3]
-        state = {"sid": None, "events": None, "child": None, "court": [], "sent": None}
+        state = {"sid": None, "events": None, "child": None, "court": [], "sent": None, "prompts": 0}
 
         def send(obj):
             sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
@@ -117,7 +121,8 @@ enum FakeCopilot {
                          "search": ["rg", "glob"], "edit": ["apply_patch"], "web": ["web_fetch"]}
                 for alias in json.loads(line[len("tools:"):]):
                     tools += state["court"] if alias == "court/*" else names[alias]
-            for extra in ["skill", "sql"] + (["mystery_tool"] if flag("extra-tool") else []):
+            later = flag("extra-tool-later") and state["prompts"] >= 2
+            for extra in ["skill", "sql"] + (["mystery_tool"] if flag("extra-tool") or later else []):
                 if extra not in excluded: tools.append(extra)
             return tools
         def stretch_begins():
@@ -177,6 +182,7 @@ enum FakeCopilot {
                 send({"jsonrpc": "2.0", "id": mid, "result": {"models": models()}})
             elif method == "session/prompt":
                 text = " ".join(p.get("text", "") for p in params["prompt"])
+                state["prompts"] += 1
                 stretch_begins()
                 if "wait" in text:
                     event("assistant.message", {"toolRequests": [{"toolCallId": "c1", "name": "bash"}]})
@@ -201,6 +207,13 @@ enum FakeCopilot {
                     update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": steer["params"]["prompt"][0]["text"]}})
                     report("c3", "All done.")
                     update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Reported."}})
+                elif "change files" in text:
+                    for call_id, path in [("e1", "/etc/mantri-outside"), ("e2", os.path.join(os.getcwd(), "inside.txt"))]:
+                        event("assistant.message", {"toolRequests": [{"toolCallId": call_id, "name": "apply_patch"}]})
+                        update({"sessionUpdate": "tool_call", "toolCallId": call_id, "title": "Create file", "kind": "edit",
+                                "status": "pending", "rawInput": {"fileName": path}})
+                        ok = allowed(permission(call_id, "edit", "Create file", {"fileName": path}))
+                        update({"sessionUpdate": "tool_call_update", "toolCallId": call_id, "status": "completed" if ok else "failed"})
                 elif "your own copy of the King's working folder" in text:
                     report("c4", "Built on Copilot.")
                     update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Reported."}})

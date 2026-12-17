@@ -357,6 +357,55 @@ private let pastWork: [OrderRecord] = [
         #expect(try await page.text("#lines").contains("The report is ready: Sort the harbour log"))
     }
 
+    @Test func aNotificationClickedWhileFindingBringsItsCardToTheFront() async throws {
+        let page = try await FinderPage()
+        try await page.say(snapshot(pastWork))
+        try await page.openFinder()
+        try await page.type("tide")
+
+        // As a click on the order's notification asks.
+        page.web.showOrder("a")
+        try await waitFor("the card") { try await page.string("ui.card") == "a" }
+        try await waitFor("the finder to close") { try await page.bool("$('#finder').hidden") }
+        #expect(try await page.bool("$('.card')"))
+        #expect(try await page.bool("!$('#card-room').inert"))
+        #expect(try await page.bool("!$('.card').closest('[inert]')"))
+        #expect(try await page.bool("!$('#finder').contains(document.activeElement)"))
+    }
+
+    @Test func eachTextIsReadOnceAndAgainOnlyWhenItChanges() async throws {
+        let page = try await FinderPage()
+        try await page.say(snapshot(pastWork))
+        try await page.openFinder()
+        try await page.type("tide")
+        // Four orders, one report and four tasks, each made ready once.
+        #expect(try await page.number("finder.parses") == 9)
+        // Typing more looks through what is ready and reads nothing again.
+        for words in ["tide t", "tide table", "harbour", "moons", "tide"] { try await page.type(words) }
+        #expect(try await page.finds() == ["order:c", "order:a", "report:a", "task:t4", "task:t1"])
+        #expect(try await page.number("finder.parses") == 9)
+
+        // What changes is read again, and found as it now is.
+        try await page.say(.delegationChanged(task("t4", of: "d", "Sort the log", .completed, brief: "Keep it in order.", result: "A kraken was in the log.", at: 31)))
+        try await page.type("kraken")
+        #expect(try await page.finds() == ["task:t4"])
+        try await page.say(.orderChanged(order("c", "Count the moons", .failed, at: 20, failure: "The tool gave up on the star data.")))
+        try await page.type("tide")
+        #expect(try await page.finds() == ["order:a", "report:a", "task:t1"])
+        try await page.say(.reportArrived(Report(id: "r2", orderID: "d", text: "The kraken log is sorted.", createdAt: start.addingTimeInterval(40 * 60))))
+        try await page.type("kraken")
+        #expect(try await page.finds() == ["report:d", "task:t4"])
+        #expect(try await page.number("finder.parses") == 12)
+
+        // A new snapshot brings new records, which are all read afresh.
+        try await page.say(snapshot([OrderRecord(order: order("z", "Chart the kraken", .reported, at: 50))]))
+        try await page.type("tide")
+        #expect(try await page.finds().isEmpty)
+        try await page.type("kraken")
+        #expect(try await page.finds() == ["order:z"])
+        #expect(try await page.number("finder.parses") == 13)
+    }
+
     @Test func whatIsFoundIsShownAsWrittenAndAtMostFortyOfAKind() async throws {
         let page = try await FinderPage()
         var orders = (1...45).map { OrderRecord(order: order("o\($0)", "Tide check \($0)", .reported, at: Double($0))) }

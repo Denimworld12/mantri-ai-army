@@ -2,7 +2,7 @@
 /* What the window knows of the court.
 
    Everything here comes from CourtEvents and nothing else, and keeps the shapes
-   of the Court Contract (version 12), so a field has the same name on both sides.
+   of the Court Contract (CourtContract.version), so a field has the same name on both sides.
    Dates arrive as Swift's JSONEncoder writes them: seconds since 2001. */
 
 const court = {
@@ -62,6 +62,14 @@ const waitingActions = (orderID) => court.githubActions.filter((a) => a.status =
 const actionsOfTask = (delegationID) => court.githubActions.filter((a) => a.delegationID === delegationID);
 /** The gh sign-in used for github.com, if one works. */
 const githubLogin = () => court.github.logins.find((l) => l.host === "github.com" && l.isActive && l.works) || null;
+/** The held work `merge` was built on, and what that was built on, nearest first: merging it brings them in. */
+function mergesUnder(merge) {
+  const below = [];
+  for (let next = mergeOf(merge.builtOn); next && !below.includes(next); next = mergeOf(next.builtOn)) below.push(next);
+  return below;
+}
+/** The held work built on this task's, directly or on work built on it: discarding it discards them too. */
+const mergesOver = (delegationID) => court.waitingMerges.filter((m) => mergesUnder(m).some((u) => u.delegationID === delegationID));
 
 /** The court is on show, not the setup screen: once MANTRI's tool is found ready, and while it is
     first looked for, so the King can begin typing at once. A later check leaves it there unless it
@@ -104,7 +112,8 @@ function orderBlocker() {
 }
 
 /** The "Tools used" part of an order's report: for each member, in the order it first worked,
-    the tools it ran on and any switch the court made. Empty for an order from before tools were
+    each change of the tool it ran on, in sequence (a switch back to its own tool is listed again),
+    and any switch the court made. Empty for an order from before tools were
     recorded. The same lines as ToolsUsed.lines in the Court Contract. */
 function toolsUsed(record) {
   const lines = [];
@@ -112,7 +121,7 @@ function toolsUsed(record) {
     let line = lines.find((l) => l.persona === use.persona);
     if (!line) lines.push((line = { persona: use.persona, tools: [], switches: [] }));
     const tool = toolName(use.backend) + (use.model ? ` (${use.model})` : "");
-    if (!line.tools.includes(tool)) line.tools.push(tool);
+    if (line.tools[line.tools.length - 1] !== tool) line.tools.push(tool);
     if (use.switchedFrom && use.switchReason) {
       const from = toolName(use.switchedFrom);
       const to = toolName(use.backend);
@@ -164,10 +173,18 @@ function setBackends(backends, choice) {
 
 const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [], questions: [] });
 
-/** Lets go of one order's activity and takes on another's. */
+/** Whether an order's activity is held: the loaded order's, or a follow-up's that began on the open card. */
+const holdsActivity = (record) => court.loadedOrderID === record.order.id || !!record.isHeldInThread;
+
+/** Lets go of one order's activity, and of its follow-ups', and takes on another's. */
 function holdActivity(record) {
   const left = recordOf(court.loadedOrderID);
   if (left && left.order.id !== record.order.id) left.activity = [];
+  for (const r of court.records) {
+    if (!r.isHeldInThread || isInThreadOf(record.order.id, r.order.id)) continue;
+    r.activity = [];
+    delete r.isHeldInThread;
+  }
   court.loadedOrderID = record.order.id;
 }
 
@@ -212,8 +229,12 @@ const TAKE = {
     if (!record) {
       const added = newRecord(order);
       court.records.push(added);
-      // A follow-up written on the open card is seen in its thread, and the card stays.
-      if (order.followUpOf && ui.card && isInThreadOf(ui.card, order.id)) return;
+      // A follow-up written on the open card is seen in its thread, and the card stays. It is new,
+      // so it has no activity yet: what it gets from now on is all of it, and the thread shows it.
+      if (order.followUpOf && ui.card && isInThreadOf(ui.card, order.id)) {
+        added.isHeldInThread = true;
+        return;
+      }
       // A new order has no activity yet, so it is all here.
       holdActivity(added);
       attachmentsGiven(order.text);
@@ -238,7 +259,8 @@ const TAKE = {
   },
   activity({ _0: line }) {
     // An order whose activity is not held gets it all when it is loaded.
-    if (line.orderID === court.loadedOrderID) recordOf(line.orderID)?.activity.push(line);
+    const record = recordOf(line.orderID);
+    if (record && holdsActivity(record)) record.activity.push(line);
   },
   reportArrived({ _0: report }) {
     const record = recordOf(report.orderID);
@@ -257,10 +279,15 @@ const TAKE = {
   orderLoaded({ _0: record }) {
     const i = court.records.findIndex((r) => r.order.id === record.order.id);
     court.askedFor.delete(record.order.id);
-    // Only the order on show holds its activity; the King may have moved on.
-    if (i < 0 || orderOnShow() !== court.records[i]) return;
-    court.records[i] = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [], questions: record.questions ?? [] };
-    holdActivity(court.records[i]);
+    if (i < 0) return;
+    const loaded = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [], questions: record.questions ?? [] };
+    // Only the order on show holds its activity, with the follow-ups in its card's thread; the King may have moved on.
+    if (orderOnShow() === court.records[i]) {
+      court.records[i] = loaded;
+      holdActivity(loaded);
+    } else if (ui.card && ui.card !== record.order.id && isInThreadOf(ui.card, record.order.id)) {
+      court.records[i] = Object.assign(loaded, { isHeldInThread: true });
+    }
   },
   toolUsed({ _0: use }) {
     recordOf(use.orderID)?.toolUses.push(use);

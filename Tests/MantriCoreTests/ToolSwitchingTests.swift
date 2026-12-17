@@ -132,6 +132,23 @@ import Testing
         #expect(await log.events.contains { if case .toolUsed(let use) = $0 { use.switchedFrom == .claude } else { false } })
     }
 
+    @Test func aSwitchBackToTheMembersOwnToolIsListedAgain() {
+        func use(_ persona: PersonaID, _ task: String?, _ backend: BackendID, from: BackendID? = nil) -> ToolUse {
+            ToolUse(
+                orderID: "o", persona: persona, delegationID: task, backend: backend, switchedFrom: from,
+                switchReason: from == nil ? nil : .limit, at: Date())
+        }
+        let uses = [
+            use(.mantri, nil, .claude), use(.senapati, "t1", .claude), use(.senapati, "t2", .codex, from: .claude),
+            use(.mantri, nil, .codex, from: .claude), use(.senapati, "t3", .claude), use(.mantri, nil, .claude),
+            use(.senapati, "t4", .claude),
+        ]
+        let lines = ToolsUsed.lines(uses) { $0 == .codex ? "Codex" : "Claude Code" }
+        #expect(lines.map(\.persona) == [.mantri, .senapati])
+        #expect(lines.map(\.tools) == ["Claude Code, then Codex, then Claude Code", "Claude Code, then Codex, then Claude Code"])
+        #expect(lines.map(\.switches) == Array(repeating: ["Claude Code reached its limit, so it went on on Codex."], count: 2))
+    }
+
     @Test func anOrderWithNoSwitchRecordsEachStepOnceWithItsModel() async throws {
         codex.defaultModel = "gpt-5.5"
         let (core, log) = try await core()
@@ -410,6 +427,14 @@ import Testing
         let record = try await lastRecord(log, core)
         #expect(record.delegations.map(\.status) == [.failed])
         #expect(await activity(log).filter { $0.contains("SENAPATI continues on") }.count == 1)
+    }
+
+    /// The court the app opens switches in the captain's order, not only a court built here.
+    @Test func theAppsOwnCourtGoesFromClaudeCodeToCodexThenCopilot() {
+        let configuration = CourtCore.Configuration(databaseURL: records.appendingPathComponent("court.sqlite"))
+        let backends = CourtCore.standardBackends(configuration, claude: ClaudeLocator(explicitPath: nil))
+        #expect(backends.map(\.id) == [.claude, .codex, .copilot])
+        #expect(BackendRegistry(backends).fallback == .claude)
     }
 
     @Test func workThatChangesFilesNeverMovesToAToolWithNoSandbox() async throws {

@@ -85,10 +85,10 @@ function exchangeRows() {
 function askedOn(record) {
   const { order } = record;
   const at = `<span class="mono"> · ${clock(toDate(order.createdAt))}</span>`;
-  if (!order.followUpOf) return `<p class="asked-on" id="card-asked">You asked${at}</p>`;
+  if (!order.followUpOf) return `<p class="asked-on" id="card-asked">The King asked${at}</p>`;
   const earlier = recordOf(order.followUpOf);
   const on = earlier
-    ? button("openCard", earlier.order.id, escape(earlier.order.text), { look: "link-button clip", name: `You replied on: ${earlier.order.text}. Open it` })
+    ? button("openCard", earlier.order.id, escape(earlier.order.text), { look: "link-button clip", name: `The King replied on: ${earlier.order.text}. Open it` })
     : '<span class="clip">an order since deleted</span>';
-  return `<p class="asked-on" id="card-asked"><span class="from">You replied on</span> ${on}${at}</p>`;
+  return `<p class="asked-on" id="card-asked"><span class="from">The King replied on</span> ${on}${at}</p>`;
 }
