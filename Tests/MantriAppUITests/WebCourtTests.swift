@@ -2810,6 +2810,31 @@ extension WebCourtTests {
         #expect(try await page.bool("!COMMANDS.find((c) => c.id === 'toggleThread').isShown()"))
     }
 
+    @Test func aFoldedThreadStaysFoldedWhenACardsRecordsComeIn() async throws {
+        let page = try await OpenPage()
+        let a = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a", "Add the flag")])
+        var b = OrderRecord(order: order("b", "Write the notes", .reported), report: Report(id: "r", orderID: "b", text: "Done.", createdAt: start))
+        b.activity = [
+            Activity(id: "x1", orderID: "b", persona: .mantri, kind: .said, text: "Looking at the notes.", at: start.addingTimeInterval(5)),
+            Activity(id: "x2", orderID: "b", persona: .mantri, kind: .said, text: "Writing them now.", at: start.addingTimeInterval(9)),
+        ]
+        try await page.say(snapshot(orders: [a, b]))
+        try await openLoaded(a, on: page)
+        try await page.press("#thread-head [data-action=toggleThread]")
+        #expect(try await page.bool("ui.foldsThread"))
+
+        // Another card opens folded, and its records coming in say nothing new: it stays folded.
+        try await page.run("ACTIONS.openCard('b'); draw()")
+        try await page.waitForCommand(.loadOrder(orderID: "b"))
+        #expect(try await page.bool("ui.foldsThread"))
+        try await page.say(.orderLoaded(b))
+        #expect(try await page.bool("ui.foldsThread && $('#thread-rows').hidden"))
+        #expect(try await page.text("#thread-head .thread-fold .count") == "4 entries")
+        // Something new said after that still opens it.
+        try await page.say(.activity(Activity(id: "x3", orderID: "b", persona: .mantri, kind: .said, text: "The notes are written.", at: start.addingTimeInterval(20))))
+        #expect(try await page.bool("!ui.foldsThread && !$('#thread-rows').hidden"))
+    }
+
     @Test func theProceedingsKeepTheKingsPlaceAndAMarkGoesToWhatIsNew() async throws {
         let page = try await OpenPage()
         var record = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")])

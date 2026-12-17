@@ -81,7 +81,7 @@ function answerParts(record, answer) {
   const isOpen = ui.readsWhole === order.id;
   const line = button("readWhole", order.id, escape(answer.words), {
     look: "clip answer-line",
-    name: `MANTRI: ${answer.words}. ${isOpen ? "Fold it away" : "Read all of it"}`,
+    name: `MANTRI: ${answer.words}. ${isOpen ? "Fold it away" : "Read the whole of it"}`,
     tip: answer.words,
     more: `aria-expanded="${isOpen}" aria-controls="whole-${escape(order.id)}"`,
   });

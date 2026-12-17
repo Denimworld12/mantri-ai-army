@@ -368,10 +368,12 @@ function drawThread(record) {
   const view = `${record.order.id}|${task?.id || ""}`;
   const log = $("#thread-rows");
   const isNewView = log.view !== view;
-  // A folded thread opens again when something new is said in it.
+  // A folded thread opens again when something new is said in it. Its records coming in, for
+  // the card or for a follow-up in it, bring old words, not new ones: the fold stays.
   const settled = rows.filter(isSettled).map((r) => r.id);
-  if (ui.foldsThread && !isNewView && settled.length > log.said) ui.foldsThread = false;
-  log.said = settled.length;
+  const held = [record, ...followUpsOf(record.order.id)].filter(holdsActivity).length;
+  if (ui.foldsThread && !isNewView && held === log.held && settled.length > log.said) ui.foldsThread = false;
+  Object.assign(log, { said: settled.length, held });
   const title = task ? `Proceedings · ${escape(nameOf(task.persona))}` : "Proceedings";
   const hadFocus = $("#card-thread").contains(document.activeElement);
   put("#thread-head", threadHead(rows, title));
