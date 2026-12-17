@@ -2167,6 +2167,8 @@ extension WebCourtTests {
         // While it is open the rest of the window and the menu bar wait for it.
         #expect(try await !page.canUse("$('#bar [data-action=hold]')"))
         try await waitUntil("only the search's own command") { Set(MenuCommand.allCases.filter(page.web.canDo)) == [.commandSearch] }
+        try await page.run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {code: 'Digit1', key: '1', metaKey: true, altKey: true, bubbles: true, cancelable: true}))")
+        #expect(try await !page.bool("ui.showsActivity"))
 
         // Words find commands, settings and orders, with any style of quote.
         try await type("kept", into: page)
