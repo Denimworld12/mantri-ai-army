@@ -334,6 +334,12 @@ extension CourtCore {
             closeDelegation(delegation, as: .failed, result: guardFailure, tellMantri: true)
             return
         }
+        // The King interrupted it: the task waits for the King's word, with
+        // its conversation and its folder as they are. Nothing is tried again.
+        if session.interruptedByKing, session.reported == nil {
+            interruptedSessionEnded(session)
+            return
+        }
         // The conversation it was to continue is gone: start the task over, once.
         if session.reported == nil, session.resumed, session.conversationLost {
             persist { try store.saveSessionID(nil, forDelegation: id) }
@@ -637,6 +643,7 @@ extension CourtCore {
         delegation.result = result
         delegation.endedAt = now()
         delegation.outcome = outcome
+        delegation.interruptedAt = nil
         // Unfinished work in a task's own copy is never thrown away.
         if outcome == nil, status != .completed, let worktree = worktree(of: delegation),
             FileManager.default.fileExists(atPath: worktree.root.path)
@@ -738,6 +745,14 @@ extension CourtCore {
             }
             guard let folder = delegation.folder, FileManager.default.fileExists(atPath: folder) else {
                 closeDelegation(delegation, as: .failed, result: Self.taskFolderGone, tellMantri: true)
+                continue
+            }
+            // The King had interrupted it: it goes on at the King's word.
+            if delegation.interruptedAt != nil {
+                note(
+                    delegation.persona,
+                    "The King had interrupted this task when the app closed. It carries on at the King's word on its card.",
+                    orderID: delegation.orderID, delegationID: delegation.id)
                 continue
             }
             // It was waiting for the King's answer: it goes on once the King answers.

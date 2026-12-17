@@ -137,7 +137,7 @@ function present() {
     return shown.map(({ record, task }) => {
       const isQuiet = !!stallOf(task.id);
       const asking = task.status === "running" && questionOf(task.id);
-      const state = TASK_STATES[task.status];
+      const state = taskState(task);
       return {
         id: task.id,
         persona,
@@ -730,7 +730,7 @@ function mergeFoot(merge) {
 /** One task: who did it, what was handed back and where its files are. Its details open in place. */
 function taskRow(record, task) {
   const stall = stallOf(task.id);
-  const state = TASK_STATES[task.status];
+  const state = taskState(task);
   const asking = questionOf(task.id);
   const colour = stall ? "red" : asking ? "cyan" : state.colour;
   const who = nameOf(task.persona);

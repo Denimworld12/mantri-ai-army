@@ -1313,8 +1313,12 @@ private let kept = KeptWorktree(
         let speakers = "[...document.querySelectorAll('#thread-rows .trow .who')].map((w) => w.textContent).join()"
         #expect(try await page.string(speakers) == "King,court,court,MANTRI,at work,at work")
         #expect(try await page.text("#thread-rows .trow.is-you .msg") == "Build and read")
-        #expect(try await page.text("#thread-rows .trow.is-working:nth-last-child(2) .msg") == "SENAPATI · Bash: pnpm test")
-        #expect(try await page.text("#thread-rows .trow.is-working:last-child .msg") == "ACHARYA · Read: README.md")
+        // Each task's live row shows its newest steps as they are taken, with a way into its work and a way to interrupt it.
+        #expect(try await page.text("#thread-rows .trow.is-working:nth-last-child(2) .msg > p") == "SENAPATI · at work")
+        let senapatiSteps = "[...document.querySelectorAll('#thread-rows .trow.is-working:nth-last-child(2) .live-steps li')].map((s) => s.textContent.replace(/\\s+/g, ' ').trim()).join(' | ')"
+        #expect(try await page.string(senapatiSteps) == "Bash: npm test | └ refused or failed npm: not found | Bash: pnpm test └ running…")
+        #expect(try await page.text("#thread-rows .trow.is-working:last-child .live-steps") == "Read: README.md └ running…")
+        #expect(try await page.string("[...document.querySelectorAll('#thread-rows .trow.is-working:last-child .live-actions button')].map((b) => b.textContent).join()") == "Open its work,Interrupt")
         // With two tasks at work, the card says how to reach one, and guesses at neither.
         #expect(try await page.bool("$('#reply-field').hidden"))
         #expect(try await page.text("#reply-note") == "2 tasks are at work. Open one's work to tell it something.")
@@ -1358,6 +1362,71 @@ private let kept = KeptWorktree(
         try await page.run("ACTIONS.closeCard(); draw()")
         try await page.press("#lines .echo:last-child")
         #expect(try await page.string("ui.card + '/' + ui.cardTask") == "a/t2")
+    }
+
+    @Test func aTasksLiveStepsShowInTheThreadAndItsTurnCanBeInterruptedAndTakenUpAgain() async throws {
+        let page = try await OpenPage()
+        let record = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a", by: .senapati, "Build it")])
+        try await page.say(snapshot(orders: [record]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+        try await page.waitForCommand(.loadOrder(orderID: "a"))
+        func step(_ id: String, _ kind: ActivityKind, _ text: String) -> Activity {
+            Activity(id: id, orderID: "a", persona: .senapati, delegationID: "t1", kind: kind, text: text, at: start)
+        }
+        var loaded = record
+        loaded.activity = (1...6).map { step("s\($0)", .tool, "Read: file\($0).md") }
+        try await page.say(.orderLoaded(loaded))
+        let live = "#thread-rows .trow.is-working"
+        func steps() async throws -> String {
+            try await page.string("[...document.querySelectorAll('\(live) .live-steps li .cmd')].map((s) => s.textContent).join()")
+        }
+        // Only the newest steps; the rest are a press away, in its work.
+        #expect(try await steps() == "Read: file3.md,Read: file4.md,Read: file5.md,Read: file6.md")
+        #expect(try await page.text("\(live) .live-actions [data-action=openTask]") == "2 earlier steps · Open its work")
+
+        // The King tells it something: from then on the row is its work on that word, with its heads-up first.
+        try await page.say(
+            .activity(step("t", .told, "Rename every file.")),
+            .activity(step("h", .said, "I will rename all 40 files; this takes a few minutes.")))
+        #expect(try await page.text("\(live) .msg > p") == "SENAPATI · at work on your word")
+        #expect(try await page.text("\(live) .heads-up") == "I will rename all 40 files; this takes a few minutes.")
+        #expect(try await page.bool("!$('\(live) .live-steps')"))
+        try await page.say(.activity(step("r1", .tool, "Bash: git mv a b")))
+        // A step arriving is drawn at once, without the card being opened again.
+        #expect(try await steps() == "Bash: git mv a b")
+        #expect(try await page.text("\(live) .live-steps") == "Bash: git mv a b └ running…")
+
+        // Interrupt, from the live row.
+        try await page.press("\(live) [data-action=interruptTask]")
+        try await page.waitForCommand(.interruptTask(delegationID: "t1"))
+        var held = task("t1", of: "a", by: .senapati, "Build it")
+        held.interruptedAt = start.addingTimeInterval(30)
+        try await page.say(.delegationChanged(held), .activity(step("i", .interrupted, "The King interrupted the work.")))
+        #expect(try await page.bool("!document.querySelector('\(live)')"))
+        #expect(try await page.text("#thread-rows .trow.is-held .msg > p") == "SENAPATI · waits for your word. Tell it what to do instead, or let it carry on where it stopped.")
+        #expect(try await page.text("#thread-rows .trow.is-held .who") == "interrupted")
+        #expect(try await page.string("[...document.querySelectorAll('#thread-rows .trow.is-you')].map((r) => (r.querySelector('.to')?.textContent ?? '') + ':' + r.querySelector('.msg p').textContent).join(' | ')") == ":Build it | to SENAPATI:Rename every file. | to SENAPATI:Interrupted the work.")
+        #expect(try await page.text("#card-tasks details[data-opens=t1] summary .mono") == "interrupted")
+        // The box says what the King's words now do: take the work up again.
+        #expect(try await page.string("$('#reply-text').placeholder") == "Tell SENAPATI what to do instead")
+        #expect(try await page.text("#reply-label") == "Tell SENAPATI what to do instead. SENAPATI takes up its work again with your words.")
+        try await page.run("const box = $('#reply-text'); box.focus(); box.value = 'Only the docs folder.'; box.dispatchEvent(new Event('input', {bubbles: true}))")
+        try await page.press(key: "Enter")
+        try await page.waitForCommand(.tellTask(delegationID: "t1", text: "Only the docs folder."))
+
+        // Its own work says so too, and lets it carry on with no new words.
+        try await page.press("#card-tasks details[data-opens=t1] [data-action=openTask]")
+        #expect(try await page.text(".work-steps .work-step.is-told:last-child") == "King › interrupted the work")
+        #expect(try await page.string("[...document.querySelectorAll('.work-steps .work-step.is-tool')].at(-1).textContent.replace(/\\s+/g, ' ').trim()") == "Bash: git mv a b └ done")
+        #expect(try await page.text(".report-block").contains("Interrupted. SENAPATI waits for your word"))
+        try await page.press(".session-top [data-action=carryOnTask]")
+        try await page.waitForCommand(.carryOnTask(delegationID: "t1"))
+
+        // Taken up again, it is at work once more and can be interrupted again from its work.
+        try await page.say(.delegationChanged(task("t1", of: "a", by: .senapati, "Build it")))
+        #expect(try await page.bool("$('.session-top [data-action=interruptTask]')"))
+        #expect(try await page.string("[...document.querySelectorAll('#thread-rows .trow.is-working .live-actions button')].map((b) => b.textContent).join()") == "Interrupt")
+        #expect(try await page.string("$('#reply-text').placeholder") == "Your command to SENAPATI")
     }
 
     @Test func aReplyOnAReportFollowsItUpAndTheAnswerComesIntoTheSameThread() async throws {

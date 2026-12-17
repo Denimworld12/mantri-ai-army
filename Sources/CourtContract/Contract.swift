@@ -13,8 +13,9 @@ public enum CourtContract {
     /// card and held merges; 11 questions and plans; 12 GitHub actions and
     /// sign-ins from the window; 13 held work built on held work
     /// (`WaitingMerge.builtOn`); 14 the order MANTRI's turn is on
-    /// (`PersonaState.orderID`).
-    public static let version = 14
+    /// (`PersonaState.orderID`); 15 interrupting a task's turn
+    /// (`CourtCommand.interruptTask`, `Delegation.interruptedAt`).
+    public static let version = 15
 }
 
 // MARK: - The court
@@ -155,11 +156,15 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
     public var outcome: String?
     public var startedAt: Date
     public var endedAt: Date?
+    /// When the King interrupted the task's turn, while it waits for the
+    /// King's word with no session at work. `nil` when it is not
+    /// interrupted. See `CourtCommand.interruptTask`.
+    public var interruptedAt: Date?
 
     public init(
         id: String, orderID: String, persona: PersonaID, summary: String, brief: String,
         status: DelegationStatus, result: String? = nil, folder: String? = nil, branch: String? = nil,
-        outcome: String? = nil, startedAt: Date, endedAt: Date? = nil
+        outcome: String? = nil, startedAt: Date, endedAt: Date? = nil, interruptedAt: Date? = nil
     ) {
         self.id = id
         self.orderID = orderID
@@ -173,6 +178,7 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
         self.outcome = outcome
         self.startedAt = startedAt
         self.endedAt = endedAt
+        self.interruptedAt = interruptedAt
     }
 }
 
@@ -210,6 +216,8 @@ public enum ActivityKind: String, Codable, Sendable {
     case asked
     /// The King answered a question or a plan. See `CourtCommand.answerQuestion`.
     case answered
+    /// The King interrupted the persona's turn. See `CourtCommand.interruptTask`.
+    case interrupted
     /// A tool use was refused or failed.
     case refused
     /// A note from the app itself (stall flagged, order stopped, ...).
@@ -1206,6 +1214,16 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// with the task's result. Other tasks are not told. Refused with
     /// `replyRefused` when the task cannot be told now.
     case tellTask(delegationID: String, text: String)
+    /// Interrupt one running task's turn at once, without ending the task.
+    /// Its session is stopped; its conversation, its folder and whatever it
+    /// wrote there stay, and the task stays at work with
+    /// `Delegation.interruptedAt` set, waiting for the King's word. The
+    /// King's next `tellTask` to it, or `carryOnTask`, takes it up again in
+    /// the same conversation. Refused with a `notice` when it cannot be
+    /// interrupted now.
+    case interruptTask(delegationID: String)
+    /// Let an interrupted task carry on where it stopped, with no new words.
+    case carryOnTask(delegationID: String)
     /// Answer the card of an order that has ended: MANTRI is given `text` as
     /// a new order that follows that one up, in the same conversation. The
     /// new order names the old one in `Order.followUpOf`. Refused with

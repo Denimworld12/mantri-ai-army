@@ -462,6 +462,26 @@ struct FakeClaude {
         #expect(second.notifier.posted.isEmpty)
     }
 
+    @Test func interruptingATaskBetweenTriesCallsOffTheNextTryUntilTheKingSaysSo() async throws {
+        // The wait is far longer than the test may take.
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [600])
+        let (order, task) = try await orderBetweenTries(core, log)
+        await core.send(.interruptTask(delegationID: task.id))
+        _ = try await log.first { event -> Delegation? in
+            if case .delegationChanged(let changed) = event, changed.id == task.id, changed.interruptedAt != nil { return changed }
+            return nil
+        }
+        #expect(await core.taskRetryWaits.isEmpty)
+        #expect(try await log.snapshot(from: core).runningOrderIDs == [order.id])
+
+        backend.script(.acharya, fixture.work(.acharya, session: "a-1", reporting: "The plan."))
+        backend.script(.mantri, fixture.turn(saying: "My King, the plan."))
+        await core.send(.carryOnTask(delegationID: task.id))
+        _ = try await log.order(.reported)
+        #expect(backend.sessions(of: .acharya).map(\.request.resumeSessionID) == [nil, "a-1"])
+        #expect(backend.sessions(of: .acharya).last?.request.message == CourtCore.carryOnMessage)
+    }
+
     @Test func aTaskBetweenTriesWhenTheAppQuitsIsTakenUpAgainAtTheNextLaunch() async throws {
         let (core, log) = try await fixture.readyCore(turnRetryDelays: [600])
         _ = try await orderBetweenTries(core, log)

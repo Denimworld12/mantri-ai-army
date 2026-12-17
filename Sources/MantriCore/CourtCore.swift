@@ -348,6 +348,13 @@ public actor CourtCore: CourtClient {
         var guardFailure: String?
         /// The King stopped this one task; the rest of its order goes on.
         var stoppedByKing = false
+        /// The King interrupted this session's turn: once it ends, the task
+        /// waits for the King's word. See `CourtCore+Interrupt`.
+        var interruptedByKing = false
+        /// What the task is to be told when it is taken up again as soon as
+        /// this interrupted session ends, because the King has already said
+        /// to go on. `nil` while it is to wait.
+        var carryOnWhenEnded: String?
         /// What the court member handed back with the `report` tool.
         var reported: String?
         /// The session's account said it reached its usage limit.
@@ -576,6 +583,10 @@ public actor CourtCore: CourtClient {
             stopTask(delegationID: delegationID)
         case .tellTask(let delegationID, let text):
             tellTask(delegationID: delegationID, text: text)
+        case .interruptTask(let delegationID):
+            interruptTask(delegationID: delegationID)
+        case .carryOnTask(let delegationID):
+            carryOnTask(delegationID: delegationID)
         case .followUp(let orderID, let text):
             followUp(orderID: orderID, text: text)
         case .answerQuestion(let questionID, let choices, let verdict, let note):
@@ -1081,12 +1092,15 @@ public actor CourtCore: CourtClient {
         let beingBroughtIn = landing.compactMap { delegations[$0] }
         let betweenTries = tasksBetweenTries()
         let parked = delegations.values.filter { isParked($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        let interrupted = delegations.values.filter { isInterrupted($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
 
         for persona in court.agents.map(\.info.id) {
             let mine = atWork.filter { $0.persona == persona }
             guard let newest = mine.last else {
                 if betweenTries.contains(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Retrying: the last session ended with an error")
+                } else if interrupted.contains(where: { $0.persona == persona }) {
+                    set(persona, .waiting, "Interrupted: waits for your word")
                 } else if let waiting = parked.first(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Waiting on you: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
                 } else {
@@ -1108,8 +1122,11 @@ public actor CourtCore: CourtClient {
                 set(.mantri, .waiting, "Retrying: the last turn ended with an error")
             } else {
                 var waitingOn: [String] = []
-                for delegation in atWork + betweenTries + parked {
-                    let who = openQuestion(of: delegation.id) == nil ? name(delegation.persona) : "your answer to \(name(delegation.persona))"
+                for delegation in atWork + betweenTries + parked + interrupted {
+                    let who =
+                        openQuestion(of: delegation.id) != nil
+                        ? "your answer to \(name(delegation.persona))"
+                        : isInterrupted(delegation.id) ? "your word to \(name(delegation.persona))" : name(delegation.persona)
                     if !waitingOn.contains(who) { waitingOn.append(who) }
                 }
                 if !beingBroughtIn.isEmpty { waitingOn.append("work being brought in") }

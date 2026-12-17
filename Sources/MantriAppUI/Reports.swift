@@ -564,6 +564,7 @@ extension ActivityKind {
         case .told: "person.wave.2"
         case .asked: "questionmark.bubble"
         case .answered: "checkmark.bubble"
+        case .interrupted: "pause.circle"
         case .refused: "xmark.octagon"
         case .note: "info.circle"
         }

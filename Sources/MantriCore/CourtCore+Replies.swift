@@ -25,6 +25,10 @@ extension CourtCore {
         guard !landing.contains(id) else {
             return refuse("\(who) has already handed this work back. Its result is on its way to \(name(.mantri)).")
         }
+        // Interrupted: the King's words take it up again.
+        if delegation.interruptedAt != nil {
+            return tellInterrupted(delegation, text: text)
+        }
         guard taskRetryWaits[id] == nil else {
             return refuse("\(who) is about to start this task again after an error. Say it again in a minute.")
         }
@@ -34,10 +38,7 @@ extension CourtCore {
         guard let session = tasks[id] else {
             return refuse("\(who) has no session at work on this task right now. Say it again in a moment.")
         }
-        let message =
-            "A message from the King, written on this task's card while you work. It comes straight from the King, "
-            + "not through \(name(.mantri)), and where it differs from your brief the King's word stands:\n\n\(text)"
-        guard session.run.send(message) else {
+        guard session.run.send(Self.kingsWords(text, mantri: name(.mantri))) else {
             return refuse("\(who) has already finished this work. Its result is on its way to \(name(.mantri)).")
         }
         record(delegation.persona, .told, text, orderID: delegation.orderID, delegationID: id)

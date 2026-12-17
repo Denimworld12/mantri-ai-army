@@ -27,6 +27,19 @@ final class CourtStore {
         database = try SQLiteDatabase(url: url)
         try migrate()
         try addAllowanceWindows()
+        try addInterruptions()
+    }
+
+    /// When the King interrupted a task that is still at work, beside the
+    /// rest of the task. Added when missing rather than by a numbered
+    /// migration, for the same reason as `account_windows`: a build without
+    /// it reads and writes the task as before, and only takes an
+    /// interrupted task up again at its next launch instead of waiting.
+    private func addInterruptions() throws {
+        let columns = try database.query("PRAGMA table_info(delegations)").compactMap { $0[1].string }
+        if !columns.contains("interrupted_at") {
+            try database.execute("ALTER TABLE delegations ADD COLUMN interrupted_at REAL")
+        }
     }
 
     /// Each account's allowance windows, beside `account_usage`. Made when
@@ -507,11 +520,11 @@ final class CourtStore {
             """
             INSERT INTO delegations
                 (id, order_id, persona, summary, brief, status, result, started_at, ended_at, folder, branch, outcome, worktree_root,
-                started_from, built_on)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                started_from, built_on, interrupted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 status = excluded.status, result = excluded.result, ended_at = excluded.ended_at,
-                outcome = excluded.outcome
+                outcome = excluded.outcome, interrupted_at = excluded.interrupted_at
             """,
             [
                 .text(delegation.id), .text(delegation.orderID), .text(delegation.persona.rawValue),
@@ -519,6 +532,7 @@ final class CourtStore {
                 Self.value(delegation.result), .real(delegation.startedAt.timeIntervalSinceReferenceDate),
                 Self.value(delegation.endedAt), Self.value(delegation.folder), Self.value(delegation.branch),
                 Self.value(delegation.outcome), Self.value(worktreeRoot), Self.value(startedFrom), Self.value(builtOn),
+                Self.value(delegation.interruptedAt),
             ])
     }
 
@@ -664,10 +678,10 @@ final class CourtStore {
         ).compactMap { row in
             Self.delegation(from: row).map {
                 TaskRecord(
-                    delegation: $0, sessionID: row[12].string, worktreeRoot: row[13].string,
-                    backend: row[14].string.map(BackendID.init(rawValue:)), accountID: row[15].string,
-                    startedFrom: row[16].string, handedBack: row[17].string, broughtIn: row[18].string,
-                    builtOn: row[19].string)
+                    delegation: $0, sessionID: row[13].string, worktreeRoot: row[14].string,
+                    backend: row[15].string.map(BackendID.init(rawValue:)), accountID: row[16].string,
+                    startedFrom: row[17].string, handedBack: row[18].string, broughtIn: row[19].string,
+                    builtOn: row[20].string)
             }
         }
     }
@@ -854,7 +868,7 @@ final class CourtStore {
             ORDER BY delegations.ended_at, delegations.rowid
             """
         ).compactMap { row in
-            guard let delegation = Self.delegation(from: row), let root = row[12].string, let workspace = row[13].string
+            guard let delegation = Self.delegation(from: row), let root = row[13].string, let workspace = row[14].string
             else { return nil }
             return EndedTaskFolder(delegation: delegation, worktreeRoot: root, workspacePath: workspace)
         }
@@ -949,17 +963,17 @@ final class CourtStore {
             """
         ).compactMap { row in
             guard let delegation = Self.delegation(from: row), let branch = delegation.branch, let folder = delegation.folder,
-                let root = row[12].string, let workspace = row[14].string, let orderText = row[15].string,
-                let commit = row[16].string, let created = row[21].double
+                let root = row[13].string, let workspace = row[15].string, let orderText = row[16].string,
+                let commit = row[17].string, let created = row[22].double
             else { return nil }
             return WaitingMergeRecord(
                 merge: WaitingMerge(
                     delegationID: delegation.id, orderID: delegation.orderID, persona: delegation.persona,
                     summary: delegation.summary, orderText: orderText, why: delegation.result ?? "", workspacePath: workspace,
-                    branch: branch, commit: commit, files: decoded(row[17], as: [ChangedFile].self) ?? [],
-                    checked: decoded(row[18], as: [String].self) ?? [], notChecked: decoded(row[19], as: [String].self) ?? [],
-                    problem: row[20].string, createdAt: Date(timeIntervalSinceReferenceDate: created)),
-                folder: folder, worktreeRoot: root, startedFrom: row[13].string, builtOn: row[22].string)
+                    branch: branch, commit: commit, files: decoded(row[18], as: [ChangedFile].self) ?? [],
+                    checked: decoded(row[19], as: [String].self) ?? [], notChecked: decoded(row[20], as: [String].self) ?? [],
+                    problem: row[21].string, createdAt: Date(timeIntervalSinceReferenceDate: created)),
+                folder: folder, worktreeRoot: root, startedFrom: row[14].string, builtOn: row[23].string)
         }
     }
 
@@ -1199,7 +1213,7 @@ final class CourtStore {
     /// The columns `delegation(from:)` reads, in the order it reads them.
     private static let delegationColumns = [
         "id", "order_id", "persona", "summary", "brief", "status", "result", "started_at", "ended_at",
-        "folder", "branch", "outcome",
+        "folder", "branch", "outcome", "interrupted_at",
     ].map { "delegations.\($0)" }.joined(separator: ", ")
 
     private static func delegation(from row: [SQLiteValue]) -> Delegation? {
@@ -1213,7 +1227,8 @@ final class CourtStore {
             id: id, orderID: orderID, persona: persona, summary: summary, brief: brief, status: status,
             result: row[6].string, folder: row[9].string, branch: row[10].string, outcome: row[11].string,
             startedAt: Date(timeIntervalSinceReferenceDate: startedAt),
-            endedAt: row[8].double.map(Date.init(timeIntervalSinceReferenceDate:)))
+            endedAt: row[8].double.map(Date.init(timeIntervalSinceReferenceDate:)),
+            interruptedAt: row[12].double.map(Date.init(timeIntervalSinceReferenceDate:)))
     }
 
     private static func value(_ date: Date?) -> SQLiteValue {
