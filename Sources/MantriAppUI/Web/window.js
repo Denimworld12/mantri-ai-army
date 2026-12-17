@@ -170,12 +170,20 @@ function bringCard(orderID) {
 
 /* ---------- Drawing ---------- */
 
-/** Asks for the activity of the order on show when it is not held. */
+/** Asks for the activity of the order on show when it is not held, and for that of each
+    follow-up in the open card's thread, so what was said on them is there when the card is reopened. */
 function loadActivity() {
-  const id = orderOnShow()?.order.id;
-  if (!id || id === court.loadedOrderID || court.askedFor.has(id)) return;
-  court.askedFor.add(id);
-  send({ loadOrder: { orderID: id } });
+  const record = orderOnShow();
+  if (!record) return;
+  const ask = (id) => {
+    if (court.askedFor.has(id)) return;
+    court.askedFor.add(id);
+    send({ loadOrder: { orderID: id } });
+  };
+  // The order on show is loaded even if a thread holds it, so that it is the loaded order.
+  if (record.order.id !== court.loadedOrderID) ask(record.order.id);
+  const card = recordOf(ui.card);
+  for (const r of card ? followUpsOf(card.order.id) : []) if (!holdsActivity(r)) ask(r.order.id);
 }
 
 let drawnBlocker = null;

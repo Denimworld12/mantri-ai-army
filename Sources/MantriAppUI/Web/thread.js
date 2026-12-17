@@ -298,30 +298,32 @@ function drawThread(record) {
   drawReply(record);
 }
 
-/** The keys of words written for a task of this card's thread that can no longer be told,
-    such as a reply refused because its task had just handed its work back. */
+/** Words written for a task of this card's thread that can no longer be told, such as a reply
+    refused because its task had just handed its work back: [{key, to}], `to` naming the member. */
 function strandedReplies(record, target) {
-  const keys = [];
+  const stranded = [];
   for (const r of [record, ...followUpsOf(record.order.id)]) {
     for (const t of r.delegations) {
       const key = `task:${t.id}`;
-      if (key !== target.key && ui.replies[key]?.trim() && !isTellable(r, t)) keys.push(key);
+      if (key !== target.key && ui.replies[key]?.trim() && !isTellable(r, t)) stranded.push({ key, to: nameOf(t.persona) });
     }
   }
-  return keys;
+  return stranded;
 }
 
 /** The box is made once with the card, so what is typed in it and the focus stay; only what it says changes. */
 function drawReply(record) {
   const target = replyTarget(record);
-  // The King's words are never lost when the task they were written for ends: the box takes
-  // them over once it can send them somewhere, and until then the note keeps them in view.
-  const stranded = strandedReplies(record, target);
-  if (stranded.length && target.kind !== "none") {
-    const words = [...stranded.map((key) => ui.replies[key]), ui.replies[target.key]].filter((w) => w?.trim());
+  // The King's words are never lost when the task they were written for ends, and never go to
+  // another member. Only a follow-up takes them over, since MANTRI reads it and decides; until
+  // the order can be followed up, they stay under their own task and the note keeps them in view.
+  let stranded = strandedReplies(record, target);
+  if (stranded.length && target.kind === "followUp") {
+    const words = [...stranded.map(({ key }) => ui.replies[key]), ui.replies[target.key]].filter((w) => w?.trim());
     ui.replies[target.key] = words.join("\n");
-    for (const key of stranded) delete ui.replies[key];
-    if (stranded.includes(ui.replyError?.key)) ui.replyError.key = target.key;
+    for (const { key } of stranded) delete ui.replies[key];
+    if (stranded.some(({ key }) => key === ui.replyError?.key)) ui.replyError.key = target.key;
+    stranded = [];
   }
   const box = $("#card-reply");
   const text = $("#reply-text");
@@ -330,17 +332,17 @@ function drawReply(record) {
   const isNone = target.kind === "none";
   box.dataset.target = isNone ? "" : target.key;
   box.classList.toggle("is-none", isNone);
-  note.hidden = !isNone;
-  const kept = isNone ? stranded.map((key) => ui.replies[key].trim()).join("\n") : "";
-  note.textContent = isNone ? target.words + (kept ? ` What you wrote is kept until it can be given: “${kept}”` : "") : "";
+  const kept = stranded.map(({ key, to }) => `What you wrote for ${to} is kept until it can be given: “${ui.replies[key].trim()}”`);
+  const said = [isNone ? target.words : "", ...kept].filter(Boolean).join(" ");
+  note.hidden = !said;
+  if (note.textContent !== said) note.textContent = said;
   $("#reply-field").hidden = isNone;
-  if (isNone) {
-    // Only a refusal of the words kept here is still worth showing.
-    const keptError = stranded.includes(ui.replyError?.key) ? ui.replyError.reason : "";
-    if (error.textContent !== keptError) error.textContent = keptError;
-    error.hidden = !keptError;
-    return;
-  }
+  // A refusal is shown with the words it refused: those in the box, or else those kept in the note.
+  const errorKey = !isNone && ui.replyError?.key === target.key ? target.key : stranded.find(({ key }) => key === ui.replyError?.key)?.key;
+  const shownError = errorKey ? ui.replyError.reason : "";
+  if (error.textContent !== shownError) error.textContent = shownError;
+  error.hidden = !shownError;
+  if (isNone) return;
   const draft = ui.replies[target.key] || "";
   if (text.value !== draft) text.value = draft;
   if (text.placeholder !== target.hint) {
@@ -350,9 +352,6 @@ function drawReply(record) {
   text.style.height = "auto";
   text.style.height = `${Math.min(140, Math.max(36, text.scrollHeight))}px`;
   $("#reply-send").disabled = !draft.trim();
-  const shownError = ui.replyError?.key === target.key ? ui.replyError.reason : "";
-  if (error.textContent !== shownError) error.textContent = shownError;
-  error.hidden = !shownError;
 }
 
 /** The parts of the card the thread needs, put in place with the card. */

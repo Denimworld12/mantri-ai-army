@@ -244,10 +244,15 @@ const TAKE = {
   orderLoaded({ _0: record }) {
     const i = court.records.findIndex((r) => r.order.id === record.order.id);
     court.askedFor.delete(record.order.id);
-    // Only the order on show holds its activity; the King may have moved on.
-    if (i < 0 || orderOnShow() !== court.records[i]) return;
-    court.records[i] = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [] };
-    holdActivity(court.records[i]);
+    if (i < 0) return;
+    const loaded = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [] };
+    // Only the order on show holds its activity, with the follow-ups in its card's thread; the King may have moved on.
+    if (orderOnShow() === court.records[i]) {
+      court.records[i] = loaded;
+      holdActivity(loaded);
+    } else if (ui.card && ui.card !== record.order.id && isInThreadOf(ui.card, record.order.id)) {
+      court.records[i] = Object.assign(loaded, { isHeldInThread: true });
+    }
   },
   toolUsed({ _0: use }) {
     recordOf(use.orderID)?.toolUses.push(use);
