@@ -471,6 +471,39 @@ private let kept = KeptWorktree(
         #expect(try await page.string("ui.draft") == "Half an ord")
     }
 
+    /// Many reports come while a card is open in the smallest window. Word of them takes only so
+    /// much room: the card stays big enough to read and use, and every report can still be reached.
+    @Test func manyRepliesWhileACardIsOpenLeaveTheCardRoomToBeUsed() async throws {
+        let page = try await OpenPage()
+        page.web.webView.frame = NSRect(x: 0, y: 0, width: 980, height: 620)
+        let others = (1...12).map { "o\($0)" }
+        let first = OrderRecord(
+            order: order("a", "First", .reported), report: Report(id: "r", orderID: "a", text: "The first report.", createdAt: start))
+        try await page.say(snapshot(orders: [first] + others.map { OrderRecord(order: order($0, "Order \($0)")) }))
+        try await waitUntil("the page to take the smallest size") { try await page.number("innerHeight") == 620 }
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); ACTIONS.resizeCard(); draw()")
+        for id in others {
+            try await page.say(
+                .orderChanged(order(id, "Order \(id)", .reported)),
+                .reportArrived(Report(id: "r-\(id)", orderID: id, text: "Done.", createdAt: start)))
+        }
+        #expect(try await page.number("$('#news').querySelectorAll('.says').length") == 12)
+        #expect(try await page.number("$('#news').getBoundingClientRect().height") <= 160)
+        #expect(try await page.number("$('.card').getBoundingClientRect().height") >= 300)
+        #expect(try await page.bool("$('.card').getBoundingClientRect().bottom <= $('#news').getBoundingClientRect().top"))
+        #expect(try await page.canUse("$('#card-foot [data-action=askToDelete]')"))
+        // The report at the far end of the list starts out of reach. Scrolling the list itself
+        // brings it in, and nothing else on the page moves.
+        let last = "[...$('#news').querySelectorAll('.says')].at(-1)"
+        let cardTop = try await page.number("$('.card').getBoundingClientRect().top")
+        #expect(try await !page.canUse(last))
+        try await page.run("$('#news').scrollTop = $('#news').scrollHeight")
+        #expect(try await page.number("$('#news').scrollTop") > 0)
+        #expect(try await page.number("$('#app').scrollTop") == 0)
+        #expect(try await page.number("$('.card').getBoundingClientRect().top") == cardTop)
+        #expect(try await page.canUse(last))
+    }
+
     /// A question being asked stays in front. What came meanwhile is there once it is answered.
     @Test func aReplyThatComesWhileAQuestionIsAskedIsThereOnceItIsAnswered() async throws {
         let page = try await OpenPage()
@@ -484,6 +517,7 @@ private let kept = KeptWorktree(
             .orderChanged(order("b", "Second", .reported)), .reportArrived(Report(id: "r2", orderID: "b", text: "Done.", createdAt: start)))
         #expect(try await page.string("ui.dialog?.kind") == "deleteOrder")
         #expect(try await page.bool("$('#scrim').contains(document.activeElement)"))
+        #expect(try await page.bool("$('#news').inert"))
         try await page.press("#scrim [data-action=cancel]")
         #expect(try await page.string("ui.card") == "a")
         let news = "[...document.querySelectorAll('.says')].find((s) => s.textContent.includes('The report is ready: Second'))"
