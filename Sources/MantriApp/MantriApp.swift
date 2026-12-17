@@ -10,11 +10,14 @@ import SwiftUI
 @main
 struct MantriApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @AppStorage(WebCourtWindow.settingKey) private var showsNewWindow = false
 
     var body: some Scene {
         Window("MANTRI AI Army", id: CourtCommands.windowID) {
             switch delegate.launch {
-            case .ready(let model):
+            case .ready(_, let webCourt) where showsNewWindow:
+                WebCourtWindow(court: webCourt)
+            case .ready(let model, _):
                 CourtWindow(model: model)
             case .failed(let reason):
                 LaunchFailureView(reason: reason)
@@ -25,18 +28,26 @@ struct MantriApp: App {
         // window closed makes the next launch come up with no window at all.
         .defaultLaunchBehavior(.presented)
         .restorationBehavior(.disabled)
-        .commands { CourtCommands(model: delegate.launch.model) }
+        .commands {
+            CourtCommands(
+                model: delegate.launch.model, webCourt: delegate.launch.webCourt, showsNewWindow: $showsNewWindow)
+        }
     }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     enum Launch {
-        case ready(CourtViewModel)
+        /// Either window can be shown; each starts listening to the court when it first is.
+        case ready(CourtViewModel, WebCourt)
         case failed(String)
 
         var model: CourtViewModel? {
-            if case .ready(let model) = self { model } else { nil }
+            if case .ready(let model, _) = self { model } else { nil }
+        }
+
+        var webCourt: WebCourt? {
+            if case .ready(_, let webCourt) = self { webCourt } else { nil }
         }
     }
 
@@ -48,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             let core = try CourtCore(configuration: .standard(), notifier: notifier)
             self.core = core
-            launch = .ready(CourtViewModel(client: core))
+            launch = .ready(CourtViewModel(client: core), WebCourt(client: core))
         } catch {
             core = nil
             launch = .failed("\(error)")

@@ -1,5 +1,41 @@
 import SwiftUI
 
+/// What the menu bar's own commands do. The raw values are the names the new
+/// window's page knows them by.
+enum MenuCommand: String, Codable, CaseIterable {
+    case tools, newOrder, stopOrder, chooseFolder, keptFolders
+}
+
+/// The window the menu bar's commands go to.
+@MainActor
+protocol CourtMenuTarget {
+    func canDo(_ command: MenuCommand) -> Bool
+    func perform(_ command: MenuCommand)
+}
+
+extension CourtViewModel: CourtMenuTarget {
+    func canDo(_ command: MenuCommand) -> Bool {
+        switch command {
+        case .tools: canShowTools
+        case .newOrder: canGoToOrderBox
+        case .stopOrder: canStopSelectedOrder
+        case .chooseFolder: canChooseFolder
+        case .keptFolders: canShowKeptFolders
+        }
+    }
+
+    func perform(_ command: MenuCommand) {
+        guard canDo(command) else { return }
+        switch command {
+        case .tools: sheet = .tools
+        case .newOrder: goToOrderBox()
+        case .stopOrder: stopSelectedOrder()
+        case .chooseFolder: isChoosingFolder = true
+        case .keptFolders: sheet = .keptFolders
+        }
+    }
+}
+
 /// The window's main actions in the menu bar, each with a shortcut. A command
 /// can be used exactly when its button in the window can.
 public struct CourtCommands: Commands {
@@ -7,66 +43,67 @@ public struct CourtCommands: Commands {
     public static let windowID = "court"
 
     /// `nil` when the court could not open: every command is then disabled.
-    private let model: CourtViewModel?
+    private let target: (any CourtMenuTarget)?
+    @Binding private var showsNewWindow: Bool
 
-    public init(model: CourtViewModel?) {
-        self.model = model
+    /// For `CourtWindow`, or for the new window when it is the one on show.
+    public init(model: CourtViewModel?, webCourt: WebCourt?, showsNewWindow: Binding<Bool>) {
+        target = showsNewWindow.wrappedValue ? webCourt : model
+        _showsNewWindow = showsNewWindow
     }
 
     public var body: some Commands {
         CommandGroup(replacing: .appSettings) {
-            CourtCommandButton("Tools and Accounts…", key: ",", model: model, isEnabled: \.canShowTools) { $0.sheet = .tools }
+            CourtCommandButton("Tools and Accounts…", key: ",", .tools, target: target)
         }
         CommandGroup(replacing: .newItem) {
-            CourtCommandButton("New Order", key: "n", model: model, isEnabled: \.canGoToOrderBox) { $0.goToOrderBox() }
-            CourtCommandButton("Stop Order", key: ".", model: model, isEnabled: \.canStopSelectedOrder, showsWindow: false) {
-                $0.stopSelectedOrder()
-            }
+            CourtCommandButton("New Order", key: "n", .newOrder, target: target)
+            CourtCommandButton("Stop Order", key: ".", .stopOrder, target: target, showsWindow: false)
             Divider()
-            CourtCommandButton("Choose Folder…", key: "o", model: model, isEnabled: \.canChooseFolder) {
-                $0.isChoosingFolder = true
-            }
-            CourtCommandButton(
-                "Kept Folders…", key: "k", modifiers: [.command, .shift], model: model, isEnabled: \.canShowKeptFolders
-            ) { $0.sheet = .keptFolders }
+            CourtCommandButton("Choose Folder…", key: "o", .chooseFolder, target: target)
+            CourtCommandButton("Kept Folders…", key: "k", modifiers: [.command, .shift], .keptFolders, target: target)
+        }
+        CommandGroup(after: .toolbar) {
+            Toggle("New Window (Preview)", isOn: $showsNewWindow)
+                .disabled(target == nil)
         }
     }
 }
 
-/// One menu command. A view of its own, so the menu follows the model.
+/// One menu command. A view of its own, so the menu follows the window.
 private struct CourtCommandButton: View {
     var title: String
     var key: KeyEquivalent
     var modifiers: EventModifiers
-    var model: CourtViewModel?
-    var isEnabled: KeyPath<CourtViewModel, Bool>
+    var command: MenuCommand
+    var target: (any CourtMenuTarget)?
     /// The command continues in the window, which may be minimized.
     var showsWindow: Bool
-    var action: (CourtViewModel) -> Void
     @Environment(\.openWindow) private var openWindow
 
     init(
-        _ title: String, key: KeyEquivalent, modifiers: EventModifiers = .command, model: CourtViewModel?,
-        isEnabled: KeyPath<CourtViewModel, Bool>, showsWindow: Bool = true, action: @escaping (CourtViewModel) -> Void
+        _ title: String, key: KeyEquivalent, modifiers: EventModifiers = .command, _ command: MenuCommand,
+        target: (any CourtMenuTarget)?, showsWindow: Bool = true
     ) {
         self.title = title
         self.key = key
         self.modifiers = modifiers
-        self.model = model
-        self.isEnabled = isEnabled
+        self.command = command
+        self.target = target
         self.showsWindow = showsWindow
-        self.action = action
     }
+
+    private var isEnabled: Bool { target?.canDo(command) == true }
 
     var body: some View {
         Button(title) {
-            guard let model, model[keyPath: isEnabled] else { return }
+            guard isEnabled else { return }
             // Brings forward the one window there is; it never makes another.
             if showsWindow { openWindow(id: CourtCommands.windowID) }
-            action(model)
+            target?.perform(command)
         }
         .keyboardShortcut(key, modifiers: modifiers)
-        .disabled(model?[keyPath: isEnabled] != true)
+        .disabled(!isEnabled)
     }
 }
 
