@@ -68,6 +68,17 @@ import Testing
         #expect(!extra.limitReached)
     }
 
+    @Test func aOneWindowReportLeavesTheRoomOfTheTighterWindow() throws {
+        let week = try room(
+            of: #"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"seven_day","utilization":0.95,"resetsAt":1800400000}}"#)
+        let first = AccountPicker.usage(after: week, was: nil, at: now)
+        let session = try room(
+            of: #"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","utilization":0.1,"resetsAt":1800003600}}"#)
+        let second = AccountPicker.usage(after: session, was: first, at: now)
+        #expect(second.week?.used == 0.95)
+        #expect(abs((second.room ?? 1) - 0.05) < 0.0001)
+    }
+
     @Test func codexsWindowsAreTheSessionAndTheWeek() {
         let room = CodexEventParser.room(from: [
             "primary": ["usedPercent": 42, "resetsAt": 1_800_003_600, "windowDurationMins": 300],

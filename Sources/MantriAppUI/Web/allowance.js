@@ -115,7 +115,7 @@ function accountFact(account, windows, now = new Date()) {
     .map((w) => emptiesAt(w, now))
     .filter(Boolean)
     .sort((a, b) => a - b)[0];
-  if (soonest) return { words: `empty in ${span(soonest - now)}`, colour: "warm" };
+  if (soonest) return { words: `lasts ${span(soonest - now)}`, colour: "warm" };
   if (!hasWindows(account)) {
     return account.room == null ? { words: "not reported yet", colour: "mute" } : { words: `${percent(account.room)} left`, colour: "mute" };
   }
