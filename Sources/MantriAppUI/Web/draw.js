@@ -686,7 +686,7 @@ function cardFoot(record) {
   const gotIt = !isEnded
     ? ""
     : asks
-      ? button("gotIt", order.id, "Not now <kbd>⌘1</kbd>", { look: "button", name: "Not now: the question waits above the order box" })
+      ? button("gotIt", order.id, "Not now <kbd>⌘1</kbd>", { look: "button", name: "Not now: answer it later, above the order box or on this card" })
       : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" });
   return `<span class="outcome">${orderMark(record)}<span>${state.ending}${count}</span></span>${end}${activity}${copy}${gotIt}`;
 }

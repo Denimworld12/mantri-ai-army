@@ -2936,6 +2936,83 @@ extension WebCourtTests {
         #expect(try await page.everyOneCanBePressed("#card-foot"))
     }
 
+    /// A question that asks to choose or to name something has only Type a reply, on the card and in the
+    /// talk: "Go ahead" would answer nothing MANTRI asked, so it is neither offered nor sent.
+    @Test func aQuestionToChooseIsAnsweredInWordsOnly() async throws {
+        let page = try await OpenPage()
+        let which = "Two repos match.\n\nWhich one should ACHARYA review, callynix-leads or callynix-web?"
+        let asking = OrderRecord(
+            order: order("a", "Copy it here", .reported), delegations: [task("t1", of: "a", "Clone it", .completed)],
+            report: Report(id: "r1", orderID: "a", text: which, createdAt: start))
+        try await page.say(snapshot(orders: [asking]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+        #expect(try await page.text("#card-ask .ask.closing .ask-what") == "Which one should ACHARYA review, callynix-leads or callynix-web?")
+        #expect(try await page.string("[...$('#card-ask .ask.closing').querySelectorAll('button')].map((b) => b.textContent).join('|')") == "Type a reply")
+        #expect(try await page.everyOneCanBePressed("#card-ask .ask.closing"))
+        try await page.run("ACTIONS.answerAsk('a|r1|yes'); draw()")
+        #expect(await !page.court.commands.contains { if case .followUp = $0 { true } else { false } })
+
+        try await page.run("ACTIONS.closeCard(); draw()")
+        #expect(try await page.string("[...$('#lines .ask.closing').querySelectorAll('button')].map((b) => b.textContent).join('|')") == "Type a reply")
+        try await page.press("#lines [data-action=answerAsk][data-value='a|r1|type']")
+        try await waitUntil("the order box to take the focus") { try await page.string("document.activeElement.id") == "order-text" }
+    }
+
+    /// MANTRI's answer to a reply the King gave in the talk is talk too: it stays above the order box and
+    /// no card rises for it, while it gives out no work. Work given out on such a reply still rises.
+    @Test func aReplyGivenInTheTalkIsAnsweredInTheTalk() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        try await page.run("ui.isHeld = true; setStillness()")
+        try await page.say(.orderChanged(order("q", "is that done")))
+        try await page.say(
+            .reportArrived(Report(id: "r", orderID: "q", text: "Not yet.\n\nShall I start the review?", createdAt: start)),
+            .orderChanged(order("q", "is that done", .reported)))
+        #expect(try await page.string("ui.card") == "null")
+        try await page.press("#lines [data-action=answerAsk][data-value='q|r|no']")
+        try await page.waitForCommand(.followUp(orderID: "q", text: "No, don't go ahead."))
+        var reply = Order(
+            id: "f", text: "No, don't go ahead.", workspacePath: "/work/almanac", status: .running, createdAt: start.addingTimeInterval(60), followUpOf: "q")
+        try await page.say(.orderChanged(reply))
+        reply.status = .reported
+        try await page.say(.reportArrived(Report(id: "rf", orderID: "f", text: "Understood, I will leave it.", createdAt: start)), .orderChanged(reply))
+        #expect(try await page.string("ui.card") == "null")
+        #expect(try await page.string("ui.unread.join()") == "")
+        #expect(try await page.text("#lines .round.talk .says.talk .prose") == "Understood, I will leave it.")
+
+        // A reply on which MANTRI gives out work is no longer talk: its card rises.
+        var work = Order(
+            id: "w", text: "Go ahead.", workspacePath: "/work/almanac", status: .running, createdAt: start.addingTimeInterval(120), followUpOf: "f")
+        try await page.say(.orderChanged(work), .delegationChanged(task("t1", of: "w", "Review it")))
+        work.status = .reported
+        try await page.say(
+            .delegationChanged(task("t1", of: "w", "Review it", .completed, result: "Reviewed.")),
+            .reportArrived(Report(id: "rw", orderID: "w", text: "Reviewed.", createdAt: start)), .orderChanged(work))
+        #expect(try await page.string("ui.card") == "w")
+    }
+
+    /// After Not now, the question still waits above the order box with its answers, even while a later
+    /// order is at work, and the list of what waits calls it a question, not a note.
+    @Test func notNowLeavesTheQuestionAboveTheOrderBox() async throws {
+        let page = try await OpenPage()
+        let asking = OrderRecord(
+            order: order("a", "Copy it here", .reported), delegations: [task("t1", of: "a", "Clone it", .completed)],
+            report: Report(id: "r1", orderID: "a", text: goAheadReport, createdAt: start))
+        var laterOrder = order("b", "Write the README")
+        laterOrder.createdAt = start.addingTimeInterval(60)
+        let later = OrderRecord(order: laterOrder, delegations: [task("t2", of: "b", "Write it")])
+        try await page.say(snapshot(orders: [asking, later]))
+        try await page.run("ui.isHeld = true; setStillness(); ui.unread = ['a']; draw()")
+        #expect(try await page.string("waitingItems().find((i) => i.orderID === 'a').pill") == "Asks you")
+
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        try await page.press("#card-foot [data-action=gotIt]")
+        #expect(try await page.string("ui.card") == "null")
+        #expect(try await page.string("$('#lines .ask.closing').dataset.report") == "r1")
+        try await page.press("#lines [data-action=answerAsk][data-value='a|r1|yes']")
+        try await page.waitForCommand(.followUp(orderID: "a", text: "Go ahead."))
+    }
+
     /// An ask that cannot show its buttons fails where it can be seen, with a way on, and never as an empty card.
     @Test func anAskThatCannotShowItsButtonsSaysSoWithAWayOn() async throws {
         let page = try await OpenPage()

@@ -7,8 +7,10 @@ import Foundation
 /// else records that question, so the window reads it from the report itself.
 /// A report's last paragraphs are read from the end. Each paragraph that asks
 /// is taken, up to two, and the reading stops at the first that does not ask.
-/// A paragraph asks when one of its sentences ends in a question mark, or when
-/// it asks for a go-ahead or a confirmation in so many words.
+/// A paragraph asks when its last sentence ends in a question mark, or when one
+/// of its sentences asks for a go-ahead or a confirmation in so many words. A
+/// question answered in place ("Why did it fail? The token had expired.") and
+/// a sign-off ("Let me know if you have any questions.") ask nothing.
 ///
 /// Its only use is to put the question, and a quick way to answer it, in
 /// front of the King. It never answers anything itself.
@@ -18,33 +20,81 @@ public enum ClosingQuestion {
     /// The question is cut to this many characters.
     public static let lengthLimit = 600
 
+    /// What a report ends on asking.
+    public struct Asking: Equatable, Sendable {
+        /// The question, as plain words.
+        public var words: String
+        /// Whether a plain yes or no answers it: a go-ahead, a confirmation or a
+        /// yes/no question, with no choice between things and nothing to name.
+        /// Only then can "Go ahead" or "No" be its answer.
+        public var isYesNo: Bool
+    }
+
     /// The question `markdown` ends on, as plain words, or nil when it ends on none.
-    public static func of(_ markdown: String) -> String? {
+    public static func of(_ markdown: String) -> String? { reading(markdown)?.words }
+
+    /// What `markdown` ends on asking, or nil when it ends on no question.
+    public static func reading(_ markdown: String) -> Asking? {
         var taken: [String] = []
+        var asked: [String] = []
         for paragraph in paragraphs(of: markdown).reversed() {
-            guard let words = paragraph, asks(words), taken.count < paragraphLimit else { break }
+            guard let words = paragraph, taken.count < paragraphLimit else { break }
+            let sentences = askingSentences(of: words)
+            guard !sentences.isEmpty else { break }
             taken.insert(words, at: 0)
+            asked += sentences
         }
         guard !taken.isEmpty else { return nil }
+        let isYesNo = asked.allSatisfy { !matches(choosing, $0) }
         let question = taken.joined(separator: " ")
-        guard question.count > lengthLimit else { return question }
-        return String(question.prefix(lengthLimit - 1)).trimmingCharacters(in: .whitespaces) + "…"
+        guard question.count > lengthLimit else { return Asking(words: question, isYesNo: isYesNo) }
+        return Asking(words: String(question.prefix(lengthLimit - 1)).trimmingCharacters(in: .whitespaces) + "…", isYesNo: isYesNo)
     }
 
     /// Whether plain words ask the King something.
-    static func asks(_ words: String) -> Bool {
-        let range = NSRange(words.startIndex..., in: words)
-        return askings.contains { $0.firstMatch(in: words, range: range) != nil }
+    static func asks(_ words: String) -> Bool { !askingSentences(of: words).isEmpty }
+
+    /// The sentences of one paragraph that ask: each that asks for a go-ahead in so many
+    /// words, and the last, if it is a question that is not a sign-off.
+    static func askingSentences(of words: String) -> [String] {
+        let all = sentences(of: words)
+        var found = all.filter { matches(goAhead, $0) }
+        if let last = all.last, matches(endsInQuestion, last), !matches(signOff, last), found.last != last { found.append(last) }
+        return found
     }
 
-    private static let askings: [NSRegularExpression] = [
-        // A sentence that ends in a question mark.
-        #"\?(?=["'”’)\]]*(\s|$))"#,
-        // A go-ahead or a confirmation asked for in so many words.
+    /// Plain words cut into sentences, at a full stop, a question or an exclamation mark
+    /// that is followed by a space. A question mark inside a link is not an end.
+    static func sentences(of words: String) -> [String] {
+        words.replacingOccurrences(of: #"([.!?…]["'”’)\]]*)\s+"#, with: "$1\n", options: .regularExpression)
+            .components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    private static func matches(_ pattern: NSRegularExpression, _ words: String) -> Bool {
+        pattern.firstMatch(in: words, range: NSRange(words.startIndex..., in: words)) != nil
+    }
+
+    private static func regex(_ pattern: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+    }
+
+    /// A sentence that ends in a question mark.
+    private static let endsInQuestion = regex(#"\?["'”’)\]]*$"#)
+
+    /// A go-ahead or a confirmation asked for in so many words.
+    private static let goAhead = regex(
         #"\b(please confirm|confirm (that|this|whether|which|if)|tell me (to|if|whether|which)|say "?(go|yes|go ahead)"?(\s|[.,!]|$)|"#
-            + #"shall i|should i|do you want|would you like|want me to|let me know (if|whether|which|what|how)|"#
-            + #"(waiting|wait) (for|on) your (go-ahead|answer|word|ok|okay|reply|decision)|your go-ahead)"#,
-    ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+            + #"shall i|should i|do you want|would you like|want me to|"#
+            + #"let me know (which|how|what(?! you think)|(if|whether) (i|we) should)|"#
+            + #"(waiting|wait) (for|on) your (go-ahead|answer|word|ok|okay|reply|decision)|your go-ahead)"#)
+
+    /// A closing question that only signs off, and waits on nothing.
+    private static let signOff = regex(
+        #"^(is there )?(anything else|any (other |more )?questions)\b|^(does (that|this)|that) (help|make sense)"#)
+
+    /// A question that asks the King to choose between things or to name something, which
+    /// a plain yes or no does not answer: "which one", "what name", "this or that".
+    private static let choosing = regex(#"\b(which|what|where|when|who|whom|whose|how|why)\b|\bor\b(?!\s+not\b)"#)
 
     /// The paragraphs of `markdown` as plain words. A code block, a table or a rule
     /// is a paragraph with no words (nil), so that reading backwards stops at it.

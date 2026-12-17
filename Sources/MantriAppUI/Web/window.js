@@ -214,8 +214,18 @@ function reportCarried(record) {
 }
 
 /** Whether an order is talk: the King said something in the order box and MANTRI answered it
-    without giving out any work. Its answer belongs in the talk, never on a card that rises by itself. */
-const isTalk = (record) => !record.order.followUpOf && record.delegations.length === 0;
+    without giving out any work. Its answer belongs in the talk, never on a card that rises by itself.
+    A reply given on talk (an answer pressed or typed under MANTRI's word there) is talk too, while it
+    gives out no work. */
+function isTalk(record) {
+  const seen = new Set();
+  for (let r = record; r && !seen.has(r.order.id); r = recordOf(r.order.followUpOf)) {
+    if (r.delegations.length) return false;
+    if (!r.order.followUpOf) return true;
+    seen.add(r.order.id);
+  }
+  return false;
+}
 
 /** MANTRI's answer stays in the talk above the order box. Only while something covers the talk is
     it also said to be ready, over what covers it, so that it is not missed. */

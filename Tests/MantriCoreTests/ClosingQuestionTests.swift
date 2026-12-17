@@ -65,10 +65,32 @@ let answerEndingOnSayGo = """
         "Done. See https://example.com/page?id=4 for the docs.",
         "Is it done? Yes.\n\nThe flag is added.",
         "What should change?\n\n```\nwhy?\n```",
+        "Done. I added the flag and the tests pass.\n\nLet me know if you have any questions.",
+        "Done.\n\nWhy did the build fail? The token had expired, so I renewed it.",
+        "The README is written.\n\nAnything else?",
+        "The page is up.\n\nLet me know what you think.",
         "",
     ])
     func aReportThatEndsOnNoQuestionAsksNothing(text: String) {
         #expect(ClosingQuestion.of(text) == nil)
+    }
+
+    @Test(arguments: [
+        (reportEndingOnAGoAhead, true),
+        (answerEndingOnSayGo, true),
+        ("Shall I start on the README?", true),
+        ("Do you want me to add the tests too?", true),
+        ("Is this the repo you meant?", true),
+        ("Which one should ACHARYA review, callynix-leads or callynix-web?", false),
+        ("I can do either. Let me know which you prefer.", false),
+        ("It is ready. Should I merge it, or wait for your review?", false),
+        ("What should the new folder be called?", false),
+        ("Shall I go on?\n\nOr which part should come first?", false),
+    ])
+    func onlyAQuestionAYesOrNoAnswersGetsGoAheadAndNo(text: String, isYesNo: Bool) throws {
+        let asking = try #require(ClosingQuestion.reading("My King, the work is done.\n\n\(text)"))
+        #expect(asking.isYesNo == isYesNo)
+        #expect(Report(id: "r", orderID: "o", text: text, createdAt: Date()).asksYesNo == isYesNo)
     }
 
     @Test func onlyTheLastTwoParagraphsThatAskAreTakenAndALongQuestionIsCut() throws {
@@ -83,6 +105,7 @@ let answerEndingOnSayGo = """
         let report = Report(id: "r", orderID: "o", text: answerEndingOnSayGo, createdAt: Date(timeIntervalSince1970: 1000))
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(report)) as? [String: Any]
         #expect(json?["asks"] as? String == report.asks)
+        #expect(json?["asksYesNo"] as? Bool == true)
         #expect(try JSONDecoder().decode(Report.self, from: JSONEncoder().encode(report)) == report)
         let plain = Report(id: "r", orderID: "o", text: "Done.", createdAt: Date(timeIntervalSince1970: 1000))
         let plainJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(plain)) as? [String: Any]

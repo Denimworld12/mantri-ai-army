@@ -206,6 +206,7 @@ function waitingItems() {
     .filter(Boolean)
     .map((r) => {
       const hasFailed = r.order.status === "failed";
+      const asks = !hasFailed && !!closingAsk(r);
       return {
         key: `order:${r.order.id}`,
         stamp: `${r.order.status}:${r.report?.id || ""}`,
@@ -214,7 +215,7 @@ function waitingItems() {
         taskID: null,
         persona: "mantri",
         title: r.order.text,
-        pill: hasFailed ? "Attention" : "Note",
+        pill: hasFailed ? "Attention" : asks ? "Asks you" : "Note",
         at: toDate(r.order.endedAt) || toDate(r.order.createdAt),
       };
     });
@@ -430,19 +431,26 @@ function closingAsk(record) {
   const latest = [record, ...followUpsOf(record.order.id)].at(-1);
   const { order, report } = latest;
   if (!report?.asks || order.status !== "reported" || report.orderID !== order.id) return null;
-  return { orderID: order.id, reportID: report.id, words: report.asks };
+  return { orderID: order.id, reportID: report.id, words: report.asks, isYesNo: report.asksYesNo === true };
 }
 
-/** MANTRI's question with quick answers: Go ahead, No, and Type a reply. Each answer goes to MANTRI
-    as a follow-up of the very order that asked. `inCard` says whether the card's own box takes a typed reply. */
+/** MANTRI's question with quick answers, bound to the very order that asked. Go ahead and No only for a
+    question a yes or no answers (Report.asksYesNo); Type a reply for every question, and alone for one that
+    asks to choose or to name something. `inCard` says whether the card's own box takes a typed reply. */
 function closingAskBlock(ask, { inCard }) {
   const value = `${ask.orderID}|${ask.reportID}`;
   const sent = ui.askSent[ask.orderID];
   const off = sent ? "disabled" : "";
   const type = button("answerAsk", `${value}|type`, "Type a reply", {
-    look: "button small ghost",
+    look: ask.isYesNo ? "button small ghost" : "button small main",
     name: inCard ? "Type a reply to MANTRI in the box below" : "Type a reply to MANTRI in the order box",
   });
+  if (!ask.isYesNo) {
+    return `<section class="ask closing" aria-label="MANTRI asks you" data-key="closing:${escape(ask.reportID)}" data-report="${escape(ask.reportID)}">
+    <div class="ask-top">${emblem("mantri", 0.08)}<b>MANTRI</b> <span class="note">asks you</span></div>
+    <p class="ask-what">${escape(ask.words)}</p>
+    <div class="actions"><span class="spacer"></span>${type}</div></section>`;
+  }
   const no = button("answerAsk", `${value}|no`, "No", { look: "button small", name: `No: ${ask.words}`, more: off });
   const yes = button("answerAsk", `${value}|yes`, sent ? "Sending…" : "Go ahead", { look: "button small main", name: `Go ahead: ${ask.words}`, more: off });
   return `<section class="ask closing" aria-label="MANTRI asks you" data-key="closing:${escape(ask.reportID)}" data-report="${escape(ask.reportID)}">
@@ -472,7 +480,8 @@ function answerAsk(value) {
     tell("Type your answer to MANTRI, then give it.");
     return;
   }
-  const text = ASK_ANSWERS[choice];
+  // Go ahead and No answer only a yes/no question; any other is answered in the King's own words.
+  const text = ask.isYesNo ? ASK_ANSWERS[choice] : null;
   if (!text || ui.askSent[orderID]) return;
   ui.askSent[orderID] = text;
   send({ followUp: { orderID, text } });

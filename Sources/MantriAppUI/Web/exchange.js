@@ -24,7 +24,11 @@ function lastRounds() {
     ...shown.filter((r) => isRunning(r) && isWaiting(r)).reverse(),
     ...shown.filter((r) => !isRunning(r)).reverse(),
   ];
-  const picked = byNeed.slice(0, SHOWN_ROUNDS);
+  // The question MANTRI's newest word ends on stays in sight, after the order MANTRI is on, until it is
+  // answered or a newer order has ended (its card still has it).
+  const newest = shown.filter((r) => !isRunning(r)).at(-1);
+  if (newest && closingAsk(newest)?.orderID === newest.order.id) byNeed.splice(byNeed.findIndex((r) => !isRunning(r) || isWaiting(r)), 0, newest);
+  const picked = [...new Set(byNeed)].slice(0, SHOWN_ROUNDS);
   return shown.filter((r) => picked.includes(r));
 }
 
@@ -63,8 +67,8 @@ function answerOf(record) {
   return { words: order.failure || "Stopped by you.", colour: "mute" };
 }
 
-/** One order and MANTRI's word on it. */
-function roundRow(record, { isOlder }) {
+/** One order and MANTRI's word on it. `asking` is the order shown whose question waits on the King. */
+function roundRow(record, { isOlder, asking }) {
   const { order } = record;
   const isRunning = order.status === "running";
   const created = toDate(order.createdAt);
@@ -77,8 +81,8 @@ function roundRow(record, { isOlder }) {
   const said = isTalkAnswer
     ? `<div class="says answer talk">${emblem("mantri")}<div class="prose" tabindex="0" role="note" data-key="answer:${escape(order.id)}">${markdown(record.report.text)}</div></div>`
     : `<div class="says answer ${answer.colour}">${emblem("mantri")}<p class="clip" tabindex="0" role="note" data-key="answer:${escape(order.id)}" data-tip="${escape(answer.words)}">${escape(answer.words)}</p></div>`;
-  // The question MANTRI's newest word ends on, with its quick answers, bound to this order's report.
-  const ask = !isOlder && closingAsk(record);
+  // The question MANTRI's newest asking word ends on, with its quick answers, bound to this order's report.
+  const ask = asking === record && closingAsk(record);
   const asks = ask && ask.orderID === order.id ? askingPart(() => closingAskBlock(ask, { inCard: false })) : "";
   return `<div class="${looks}" data-round="${escape(order.id)}"><div class="asked">${stop}<span class="mono mute">${when}</span>${button(
     "openCard",
@@ -94,7 +98,10 @@ function exchangeRows() {
   const rounds = lastRounds();
   const hidden = runningRecords().filter((r) => !rounds.includes(r)).length;
   const rows = hidden ? [`<div class="asked">${button("toggleOrders", "", `${hidden} more under way`, { look: "text-button" })}</div>`] : [];
-  rounds.forEach((record, i) => rows.push(roundRow(record, { isOlder: i < rounds.length - 1 })));
+  // The newest of them that has ended carries its question, if it ends on one (see lastRounds).
+  const ended = rounds.filter((r) => r.order.status !== "running").at(-1);
+  const asking = ended && closingAsk(ended)?.orderID === ended.order.id ? ended : null;
+  rounds.forEach((record, i) => rows.push(roundRow(record, { isOlder: i < rounds.length - 1, asking })));
   return { rows, rounds };
 }
 
