@@ -5,7 +5,9 @@
    the right in a soft bubble, and MANTRI's word on it on the left, beside its
    mark. An order stays there after it ends, with the first line of MANTRI's
    report or why it ended. Those that have ended rest dim until the pointer or
-   the focus comes to them, and the older one dimmer still.
+   the focus comes to them, and the older one dimmer still. MANTRI's line on an
+   order that has ended opens, when pressed, to the whole of it: the report or
+   why the order ended, under the line, in front of the court.
 
    Under a card's title, a grey bubble says when the King gave the order, or, for
    a follow-up written on another card, which card that was. */
@@ -59,6 +61,36 @@ function answerOf(record) {
   return { words: order.failure || "Stopped by you.", colour: "mute" };
 }
 
+/** The whole of MANTRI's word on an ended order, as HTML, when there is more of it than its line; or "". */
+function wholeAnswer(record) {
+  const { order, report } = record;
+  if (order.status === "running") return "";
+  if (report) return `<div class="prose">${markdown(report.text)}</div>`;
+  return order.failure ? `<p>${escape(order.failure)}</p>` : "";
+}
+
+/** MANTRI's line on an order, and the whole of it under the line when the King has opened it.
+    On an ended order with more to say, the line is a button that opens and folds the whole. */
+function answerParts(record, answer) {
+  const { order } = record;
+  const whole = wholeAnswer(record);
+  if (!whole) {
+    const line = `<p class="clip" tabindex="0" role="note" data-key="answer:${escape(order.id)}" data-tip="${escape(answer.words)}">${escape(answer.words)}</p>`;
+    return { line, whole: "" };
+  }
+  const isOpen = ui.readsWhole === order.id;
+  const line = button("readWhole", order.id, escape(answer.words), {
+    look: "clip answer-line",
+    name: `MANTRI: ${answer.words}. ${isOpen ? "Fold it away" : "Read all of it"}`,
+    tip: answer.words,
+    more: `aria-expanded="${isOpen}" aria-controls="whole-${escape(order.id)}"`,
+  });
+  const shown = isOpen
+    ? `<div class="whole" id="whole-${escape(order.id)}" role="region" aria-label="MANTRI's whole word on: ${escape(order.text)}" tabindex="0" data-key="whole:${escape(order.id)}" data-scroll="whole">${whole}</div>`
+    : "";
+  return { line, whole: shown };
+}
+
 /** One order and MANTRI's word on it. */
 function roundRow(record, { isOlder }) {
   const { order } = record;
@@ -67,15 +99,22 @@ function roundRow(record, { isOlder }) {
   const when = isRunning ? (isWaiting(record) ? "waiting" : running(created)) : isToday(created) ? clock(created) : dayAndClock(created);
   const stop = isRunning ? button("stopOrder", order.id, "Stop order", { look: "text-button", name: `Stop order: ${order.text}` }) : "";
   const answer = answerOf(record);
-  const looks = ["round", isRunning ? "" : "ended", isOlder ? "older" : ""].filter(Boolean).join(" ");
+  const { line, whole } = answerParts(record, answer);
+  const looks = ["round", isRunning ? "" : "ended", isOlder ? "older" : "", ui.readsWhole === order.id ? "reads-whole" : ""].filter(Boolean).join(" ");
   return `<div class="${looks}" data-round="${escape(order.id)}"><div class="asked">${stop}<span class="mono mute">${when}</span>${button(
     "openCard",
     order.id,
     escape(order.text),
     // When it was given, to the second, for the keyboard as for the pointer (access.js).
     { look: "bubble clip", name: `${order.text} (your order, given ${exactTime(created)}; open it)`, tip: `${order.text}\ngiven ${exactTime(created)}` },
-  )}</div><div class="says answer ${answer.colour}">${emblem("mantri")}<p class="clip" tabindex="0" role="note" data-key="answer:${escape(order.id)}" data-tip="${escape(answer.words)}">${escape(answer.words)}</p></div></div>`;
+  )}</div><div class="says answer ${answer.colour}">${emblem("mantri")}${line}</div>${whole}</div>`;
 }
+
+const EXCHANGE_ACTIONS = {
+  readWhole(orderID) {
+    ui.readsWhole = ui.readsWhole === orderID ? null : orderID;
+  },
+};
 
 /** The rows of the last exchange, after a count of the orders at work not among them; and the orders it shows. */
 function exchangeRows() {
