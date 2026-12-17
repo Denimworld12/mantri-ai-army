@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="allowance.css">
 <link rel="stylesheet" href="attach.css">
 <link rel="stylesheet" href="search.css">
+<link rel="stylesheet" href="access.css">
 </head>
 <body>
 <!-- The window's fixed parts. draw.js, settings.js and finder.js fill them. -->
@@ -33,9 +34,9 @@
         <span class="hint" aria-hidden="true">Your order for MANTRI</span>
         <div id="attached" hidden></div>
         <textarea id="order-text" rows="1" aria-describedby="blocker"></textarea>
-        <button id="clip" aria-label="Add files" title="Add files: pictures, text, PDFs. Or drop or paste them here."></button>
+        <button id="clip" aria-label="Add files" data-tip="Add files: pictures, text, PDFs. Or drop or paste them here."></button>
         <input id="files" type="file" multiple hidden tabindex="-1">
-        <button id="give" aria-label="Give Order" title="Give Order (Return)"></button>
+        <button id="give" aria-label="Give Order (Return)" data-tip="Give Order (Return)"></button>
         <p class="keys" aria-hidden="true"><kbd>⏎</kbd> give · <kbd>⌥⏎</kbd> new line</p>
       </div>
     </div>
@@ -75,6 +76,7 @@
 <script src="words.js"></script>
 <script src="figures.js"></script>
 <script src="icons.js"></script>
+<script src="access.js"></script>
 <script src="scene.js"></script>
 <script src="draw.js"></script>
 <script src="github.js"></script>

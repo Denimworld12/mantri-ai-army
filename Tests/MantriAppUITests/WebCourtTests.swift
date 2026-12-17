@@ -7,7 +7,7 @@ import WebKit
 @testable import MantriAppUI
 
 /// A court that remembers what it was asked and says what it is told to say.
-private actor PretendCourt: CourtClient {
+actor PretendCourt: CourtClient {
     private(set) var commands: [CourtCommand] = []
     private var listeners: [AsyncStream<CourtEvent>.Continuation] = []
 
@@ -28,7 +28,7 @@ private actor PretendCourt: CourtClient {
 /// view, fed with real court events. The page is drawn on request, because a
 /// web view that is not on a screen draws nothing by itself.
 @MainActor
-private final class OpenPage {
+final class OpenPage {
     let court = PretendCourt()
     let web: WebCourt
     private(set) var copied: [String] = []
@@ -86,7 +86,7 @@ private final class OpenPage {
     }
 }
 
-private struct Late: Error, CustomStringConvertible {
+struct Late: Error, CustomStringConvertible {
     var description: String
 }
 
@@ -133,7 +133,7 @@ extension OpenPage {
 }
 
 @MainActor
-private func waitUntil(_ what: String, _ isSo: () async throws -> Bool) async throws {
+func waitUntil(_ what: String, _ isSo: () async throws -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(30))
     while try await !isSo() {
         guard ContinuousClock.now < deadline else { throw Late(description: "Waited too long for \(what)") }
@@ -799,7 +799,11 @@ private let kept = KeptWorktree(
         ("run `a --dry-run`", "<p>run <code>a <span class=\"no-wrap\">--dry-run</span></code></p>"),
         ("snake_case_name, 2 * 3 * 4 and \\*this\\*", "<p>snake_case_name, 2 * 3 * 4 and *this*</p>"),
         ("**open and `open", "<p>**open and `open</p>"),
-        ("[site](https://a.b/c?d=1&e) ", "<p><a href=\"https://a.b/c?d=1&amp;e\" title=\"https://a.b/c?d=1&amp;e\">site</a> </p>"),
+        (
+            "[site](https://a.b/c?d=1&e) ",
+            "<p><a href=\"https://a.b/c?d=1&amp;e\" data-tip=\"https://a.b/c?d=1&amp;e\">site<span class=\"spoken\"> (https://a.b/c?d=1&amp;e)</span></a> </p>"
+        ),
+        ("<https://a.b/>", "<p><a href=\"https://a.b/\" data-tip=\"https://a.b/\">https://a.b/</a></p>"),
         ("[no](javascript:alert(1)) [no](file:///etc)", "<p>[no](javascript:alert(1)) [no](file:///etc)</p>"),
     ])
     func markdownIsDrawnByTheSameRulesAsTodaysWindow(text: String, html: String) async throws {

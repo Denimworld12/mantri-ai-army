@@ -74,14 +74,16 @@ function putEach(target, parts) {
   return true;
 }
 
-/** A button that does `action` (an entry of ACTIONS) to `value`. `label` is HTML; `name` is read aloud in its place. */
+/** A button that does `action` (an entry of ACTIONS) to `value`. `label` is HTML; `name` is read aloud in its place; `tip` is a fact the name or the label already says. */
 function button(action, value, label, { look = "button", name, tip, more = "" } = {}) {
   const v = escape(value ?? "");
   const spoken = name ? ` aria-label="${escape(name)}"` : "";
-  const title = tip ? ` title="${escape(tip)}"` : "";
-  return `<button class="${look}" data-action="${action}" data-value="${v}" data-key="${action}:${v}"${spoken}${title} ${more}>${label}</button>`;
+  // Shown on hover and on the keyboard's focus (access.js); the name or the label says it too.
+  const shown = tip ? ` data-tip="${escape(tip)}"` : "";
+  return `<button class="${look}" data-action="${action}" data-value="${v}" data-key="${action}:${v}"${spoken}${shown} ${more}>${label}</button>`;
 }
 const iconButton = (action, value, name, icon, more) => button(action, value, ICONS[icon], { look: "icon-button", name, tip: name, more });
+/** A coloured dot with no shape of its own. A state is shown with statusMark (access.js) instead, which has one. */
 const dot = (colour = "") => `<span class="dot ${colour}"></span>`;
 const isNarrow = () => $("#app").clientWidth < 1180;
 
@@ -226,6 +228,7 @@ function drawDetails() {
   const state = personaState(persona);
   const word = x.word || { idle: "Idle", working: "Working", waiting: "Waiting", flagged: "Flagged" }[state.status];
   const colour = { work: "warm", fail: "red", flag: "red", wait: "cyan", done: "cyan" }[x.state] || "mute";
+  const mark = lookMark(x.state, colour);
   const row = (name, html, isStrong) => (html ? `<dt>${name}</dt><dd class="${isStrong ? "strong" : ""}">${html}</dd>` : "");
   const now = !task
     ? escape(state.detail || "Nothing in hand")
@@ -245,7 +248,7 @@ function drawDetails() {
   put(
     el,
     `<div class="stem"></div>
-    <h3 id="details-title">${task ? `<span class="mono">${escape(task.id)}</span>` : `<b>${escape(nameOf(persona))}</b>`}${dot(colour)}<span>${word} ${running(x.since)}</span></h3>
+    <h3 id="details-title">${task ? `<span class="mono">${escape(task.id)}</span>` : `<b>${escape(nameOf(persona))}</b>`}${mark}<span>${word} ${running(x.since)}</span></h3>
     <dl>${task ? row("Task", escape(task.summary), true) : row("Role", escape(member(persona).title), true)}${record ? row("Order", escape(record.order.text)) : ""}${row("Now", now)}</dl>
     ${tool ? `<hr><dl>${row("Tool", tool)}</dl>` : ""}
     ${actions ? `<div class="actions">${actions}</div>` : ""}`,
@@ -442,9 +445,11 @@ function drawPanels() {
 
 function drawLatestActivity(latest) {
   const words = latest && `${escape(nameOf(latest.persona))} · ${escape(plainText(latest.text.slice(0, 200)))}`;
+  const at = latest && escape(exactTime(toDate(latest.at)));
+  const isLive = !!latest && runningRecords().length > 0;
   put(
     "#activity",
-    `<button class="panel-head" data-action="toggleActivity" data-key="toggleActivity:" aria-expanded="false">${dot(latest && runningRecords().length ? "warm" : "mute")}${words ? '<span class="spoken">Activity. Latest: </span>' : ""}<span class="clip">${words || "Activity"}</span><span class="spacer"></span>${latest ? `<time>${clock(toDate(latest.at))}</time>` : ""}${ICONS.up}</button>`,
+    `<button class="panel-head" data-action="toggleActivity" data-key="toggleActivity:" aria-expanded="false"${at ? ` data-tip="Latest line at ${at}"` : ""}>${statusMark(isLive ? "dot" : "dash", isLive ? "warm" : "mute")}${words ? '<span class="spoken">Activity. Latest: </span>' : ""}<span class="clip">${words || "Activity"}</span><span class="spacer"></span>${latest ? `<time>${clock(toDate(latest.at))}</time><span class="spoken">, latest line at ${at}</span>` : ""}${ICONS.up}</button>`,
   );
 }
 
@@ -496,9 +501,10 @@ function orderRow(record) {
   const created = toDate(order.createdAt);
   const isAtWork = order.status === "running" && !isWaiting(record);
   const end = isAtWork ? running(created) : order.status === "reported" ? (isToday(created) ? clock(created) : dayAndClock(created)) : state.word.toLowerCase();
-  return button("openCard", order.id, `${dot(state.colour)}<span class="clip">${escape(order.text)}</span><span class="spoken">, ${state.word}, </span><span class="mono">${end}</span>`, {
+  const given = `Given ${exactTime(created)}`;
+  return button("openCard", order.id, `${orderMark(record)}<span class="clip">${escape(order.text)}</span><span class="spoken">, ${state.word}, </span><span class="mono">${end}</span><span class="spoken">. ${given}</span>`, {
     look: "row",
-    tip: order.text,
+    tip: `${order.text}\n${given}`,
     more: `aria-current="${ui.card === order.id}"`,
   });
 }
@@ -587,7 +593,9 @@ function cardHead(record) {
   const created = toDate(order.createdAt);
   const size = ui.isCardFull ? iconButton("resizeCard", "", "Make this smaller", "shrink") : iconButton("resizeCard", "", "Fill the window", "grow");
   const { kind, pager } = cardStackParts(record);
-  return `<div class="card-top"><span class="chip ${state.colour}">${dot()}${state.word}</span>${kind ? ` ${kind} ` : ""}<span class="mono clip" title="${escape(order.workspacePath)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${pager}${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
+  // When and where, to the second and in full, for the keyboard as for the pointer.
+  const when = `Given ${exactTime(created)}\nin ${order.workspacePath}`;
+  return `<div class="card-top"><span class="chip ${state.colour}">${orderMark(record, "")}${state.word}</span>${kind ? ` ${kind} ` : ""}<span class="mono clip" tabindex="0" role="note" data-key="card-when" aria-label="${escape(when)}" data-tip="${escape(when)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${pager}${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
   <h2 id="card-title"><span class="spoken">Your order: </span>${escape(order.text)}</h2>${askedOn(record)}`;
 }
 
@@ -633,12 +641,12 @@ function cardFoot(record) {
     order.status === "running"
       ? button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
       : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
-  const activity = ui.showsActivity ? "" : button("toggleActivity", "", "Activity", { tip: "Show what happened, line by line" });
+  const activity = ui.showsActivity ? "" : button("toggleActivity", "", "Activity", { name: "Activity: show what happened, line by line", tip: "Show what happened, line by line" });
   // A report read from the stack is a Note: Got it is its one main button, at the right.
   const isNote = !!report && order.status !== "running" && ui.front === `order:${order.id}`;
   const copy = report ? button("copyReport", order.id, "Copy report <kbd>⇧⌘C</kbd>", { look: isNote ? "button" : "button main", name: "Copy report" }) : "";
   const gotIt = isNote ? button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" }) : "";
-  return `<span class="outcome">${dot(state.colour)}<span>${state.ending}${count}</span></span>${end}${activity}${copy}${gotIt}`;
+  return `<span class="outcome">${orderMark(record)}<span>${state.ending}${count}</span></span>${end}${activity}${copy}${gotIt}`;
 }
 
 /* ---------- The Merge card: a task's work held on its branch until the King merges or discards it ---------- */

@@ -67,7 +67,8 @@ function roundRow(record, { isOlder }) {
     "openCard",
     order.id,
     escape(order.text),
-    { look: "bubble clip", name: `${order.text} (your order; open it)` },
+    // When it was given, to the second, for the keyboard as for the pointer (access.js).
+    { look: "bubble clip", name: `${order.text} (your order, given ${exactTime(created)}; open it)`, tip: `${order.text}\ngiven ${exactTime(created)}` },
   )}</div><div class="says answer ${answer.colour}">${emblem("mantri")}<p class="clip" title="${escape(answer.words)}">${escape(answer.words)}</p></div></div>`;
 }
 
