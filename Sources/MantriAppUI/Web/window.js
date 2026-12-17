@@ -36,6 +36,7 @@ const ui = {
   cardTaskIsInner: false, // it was opened from inside the card, so Escape goes back to the order, not out
   replies: {}, // what is written in a card's reply box and not yet sent, by where it goes (see replyTarget)
   replyError: null, // {key, reason}: why the court refused the last reply
+  replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
   echoes: [], // the King's last words on cards, newest last (see echoRow)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
@@ -253,12 +254,20 @@ function bringCard(orderID) {
 
 /* ---------- Drawing ---------- */
 
-/** Asks for the activity of the order on show when it is not held. */
+/** Asks for the activity of the order on show when it is not held, and for that of each
+    follow-up in the open card's thread, so what was said on them is there when the card is reopened. */
 function loadActivity() {
-  const id = orderOnShow()?.order.id;
-  if (!id || id === court.loadedOrderID || court.askedFor.has(id)) return;
-  court.askedFor.add(id);
-  send({ loadOrder: { orderID: id } });
+  const record = orderOnShow();
+  if (!record) return;
+  const ask = (id) => {
+    if (court.askedFor.has(id)) return;
+    court.askedFor.add(id);
+    send({ loadOrder: { orderID: id } });
+  };
+  // The order on show is loaded even if a thread holds it, so that it is the loaded order.
+  if (record.order.id !== court.loadedOrderID) ask(record.order.id);
+  const card = recordOf(ui.card);
+  for (const r of card ? followUpsOf(card.order.id) : []) if (!holdsActivity(r)) ask(r.order.id);
 }
 
 let drawnBlocker = null;
@@ -455,6 +464,7 @@ const ACTIONS = {
     ui.front = null;
     ui.cardTask = null;
     ui.replyError = null;
+    ui.replyMoved = null;
     ui.isCardFull = false;
   },
   resizeCard() {
