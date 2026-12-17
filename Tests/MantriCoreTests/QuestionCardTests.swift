@@ -146,8 +146,10 @@ import Testing
         let (core, log) = try await fixture.readyCore()
         let (acharya, senapati) = try await twoAtWork(core, log)
         acharya.push([asks("a-ask", "Which sources", questions: #"[{"question": "Read the wiki too?", "options": ["Yes", "No"]}]"#)])
-        senapati.push([proposes("s-plan", "Rename the module")])
+        // The two sessions run side by side, so which question is recorded first is a race:
+        // ACHARYA's is on record before SENAPATI asks, and both are then open at once.
         let reading = try await question(log, .open, persona: .acharya)
+        senapati.push([proposes("s-plan", "Rename the module")])
         let renaming = try await question(log, .open, persona: .senapati)
         #expect(renaming.kind == .plan)
         #expect(renaming.steps == [PlanStep(title: "Rename", detail: "git mv"), PlanStep(title: "Fix the imports")])
