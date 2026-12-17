@@ -122,7 +122,7 @@ The main actions are in the menu bar too. A command can be used whenever its but
 
 ### The window
 
-The app opens the window described in this section. **View > Previous Window** shows the earlier window instead, the one with the court, the orders and the open order side by side in the Mac's own look. The choice is remembered and you can go back at any time; both show the same court and the same records, and the work goes on while you change. Text typed in an order box stays in that window's box. The previous window stays until the new one is known to do everything it does; see [Not decided yet](#not-decided-yet) for what it still has that the new one does not.
+The app's one window is the one described in this section. The earlier window, with the court, the orders and the open order side by side in the Mac's own look, is kept only as a hidden fallback with no menu item: the window offers **Use the Older Window** if its page cannot be opened, and `defaults write com.mantri.ai-army usesPreviousWindowFallback -bool true` turns it on while the app is closed. While it is on show, **View > Back to the New Window** returns. Both show the same court and the same records, and the work goes on while you change; see [Not decided yet](#not-decided-yet) for what it still has that the new one does not.
 
 The window's look and motion closely follow another product, so it must have a lawyer's review before any public release, demo or marketing picture.
 
@@ -342,7 +342,7 @@ Two things M2 does in the simplest way, which are also open:
 - SENAPATI's parallel tasks have no names of their own. Each is shown as SENAPATI with its task's summary and id.
 - A finished task's work is merged into your working folder straight away, as in M1 where SENAPATI wrote there directly. Holding it on its branch for you to review first would be a different choice.
 
-The previous window is still in the app, under **View > Previous Window**, until it is decided that nothing is missing from the new one. What it still has that the new one does not:
+The previous window is still in the app as a hidden fallback (see [The window](#the-window)) until it is decided that nothing is missing from the new one. What it still has that the new one does not:
 
 - The court, the list of orders and the open order on show side by side. In the new window an open report covers the court and the order box.
 - A light look, and the Mac's own controls, font and accent colour. The new window is always dark.

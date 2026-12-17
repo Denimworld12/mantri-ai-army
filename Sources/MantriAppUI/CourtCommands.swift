@@ -81,9 +81,11 @@ public struct CourtCommands: Commands {
             CourtCommandButton("Kept Folders…", key: "k", modifiers: [.command, .shift], .keptFolders, target: target)
         }
         CommandGroup(after: .toolbar) {
-            // Kept until the new window is known to do everything this one does.
-            Toggle("Previous Window", isOn: $showsPreviousWindow)
-                .disabled(target == nil)
+            // The previous window is a hidden fallback with no menu item of
+            // its own; once it is on show, this is the way back.
+            if showsPreviousWindow {
+                Button("Back to the New Window") { showsPreviousWindow = false }
+            }
         }
     }
 }

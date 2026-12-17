@@ -2,10 +2,11 @@ import SwiftUI
 import WebKit
 
 /// The window: the court as a moving scene, on one web page that fills the
-/// window to its edges. Shown unless the King goes back to `CourtWindow`
-/// from the View menu.
+/// window to its edges. `CourtWindow` is shown instead only as a hidden
+/// fallback, which the failure view below offers.
 public struct WebCourtWindow: View {
     @Bindable private var court: WebCourt
+    @AppStorage(CourtWindow.settingKey) private var usesPreviousWindow = false
 
     public init(court: WebCourt) {
         self.court = court
@@ -15,12 +16,12 @@ public struct WebCourtWindow: View {
         Group {
             if let failure = court.failure {
                 VStack(spacing: 8) {
-                    Text("The new window could not be opened")
+                    Text("The window could not be opened")
                         .font(.title2.weight(.semibold))
                     Text(failure)
                         .textSelection(.enabled)
-                    Text("Choose Previous Window in the View menu to go on with the other one.")
-                        .foregroundStyle(.secondary)
+                    Button("Use the Older Window") { usesPreviousWindow = true }
+                        .padding(.top, 8)
                 }
                 .padding(32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
