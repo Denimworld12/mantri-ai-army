@@ -343,24 +343,59 @@ struct GitHubRequest: Sendable, Equatable {
     }
 
     /// Whether the King's own words name `repository` (`owner/name`) exactly:
-    /// written as `owner/name` or as its address on github.com. The owner and
-    /// the name as two loose words do not count, since almost any two words of
-    /// an order would then name some repository. Case is not minded.
-    /// Words are cut only at plain (ASCII) spaces and marks, so a letter from
-    /// another alphabet stays inside its word: a look-alike such as the
-    /// Cyrillic `е` in `rеalorg/tool` keeps the whole word from naming
-    /// anything, rather than leaving `alorg/tool` behind it. Curly quotes
-    /// around a name likewise stay part of it; a missed name only waits for a click.
+    /// written as `owner/name` or as `https://github.com/owner/name`. The owner
+    /// and the name as two loose words do not count, since almost any two words
+    /// of an order would then name some repository. Case is not minded.
+    /// This is an allow-list. The words are cut only at a plain space, tab or
+    /// line break, and only a short fixed list of marks is trimmed from either
+    /// end of a word (quotes and brackets, and a closing `.`, `,`, `;`, `:`,
+    /// `!` or `?`). What is left must be made of nothing but ASCII letters,
+    /// digits and `-` for the owner and `.`, `_` and `-` too for the name.
+    /// Any other character anywhere in the word, whether a look-alike letter, an
+    /// invisible control or format character, or a curly quote, means the
+    /// word names nothing, so the step waits for the King's click.
     static func isNamed(_ repository: String, inKingsWords words: [String]) -> Bool {
         let wanted = repository.lowercased()
         guard wanted.split(separator: "/").count == 2 else { return false }
-        let token = CharacterSet(charactersIn: Unicode.Scalar(0)...Unicode.Scalar(127))
-            .subtracting(CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789._-/:@"))
-        for text in words.map({ $0.lowercased() }) {
-            let tokens = text.components(separatedBy: token).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".:")) }
-            if tokens.contains(where: { self.repository($0)?.lowercased() == wanted }) { return true }
+        let breaks: Set<Unicode.Scalar> = [" ", "\t", "\n", "\r"]
+        for text in words {
+            var word: [Unicode.Scalar] = []
+            for scalar in text.unicodeScalars + [" "] {
+                guard breaks.contains(scalar) else { word.append(scalar); continue }
+                if let named = namedRepository(word), named == wanted { return true }
+                word.removeAll()
+            }
         }
         return false
+    }
+
+    /// The `owner/name` (lowercased) that one word of the King's names, by the
+    /// allow-list `isNamed` describes, or nil.
+    private static func namedRepository(_ word: [Unicode.Scalar]) -> String? {
+        let around: Set<Unicode.Scalar> = ["\"", "'", "`", "(", ")", "[", "]", "{", "}", "<", ">"]
+        let closing = around.union([".", ",", ";", ":", "!", "?"])
+        var scalars = word[...]
+        while let first = scalars.first, around.contains(first) { scalars.removeFirst() }
+        while let last = scalars.last, closing.contains(last) { scalars.removeLast() }
+        func isLetterOrDigit(_ scalar: Unicode.Scalar) -> Bool {
+            ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar) || ("0"..."9").contains(scalar)
+        }
+        guard !scalars.isEmpty, scalars.allSatisfy({ isLetterOrDigit($0) || "-._/:".unicodeScalars.contains($0) }) else {
+            return nil
+        }
+        var text = String(String.UnicodeScalarView(scalars)).lowercased()
+        let address = "https://github.com/"
+        if text.hasPrefix(address) {
+            text.removeFirst(address.count)
+            if text.hasSuffix("/") { text.removeLast() }
+        }
+        if text.hasSuffix(".git") { text.removeLast(4) }
+        let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, let owner = parts.first, let name = parts.last, !owner.isEmpty, !name.isEmpty,
+              owner.unicodeScalars.allSatisfy({ isLetterOrDigit($0) || $0 == "-" }),
+              name.unicodeScalars.allSatisfy({ isLetterOrDigit($0) || "._-".unicodeScalars.contains($0) })
+        else { return nil }
+        return text
     }
 
     /// Whether `folder` is one folder directly inside `workspace`, once

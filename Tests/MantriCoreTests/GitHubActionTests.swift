@@ -262,6 +262,34 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         #expect(!named("callynixai/callynix-leads"))
     }
 
+    /// Only an allow-list names a repository: a word is cut at a plain space, tab or line break, a few
+    /// marks are trimmed from its ends, and anything else in it, seen or unseen, means it names nothing.
+    @Test func onlyPlainLettersDigitsAndMarksNameARepository() {
+        func named(_ repository: String, _ words: String...) -> Bool { GitHubRequest.isNamed(repository, inKingsWords: words) }
+        // The owner's real order, and the ordinary ways of writing a name, still name it.
+        #expect(named("callynixai/callynix-leads", "Copy callynixai/callynix-leads into your working folder, as callynix-leads-repo"))
+        #expect(named("callynixai/callynix-leads", "callynixai/callynix-leads"))
+        #expect(named("callynixai/callynix-leads", "copy\tcallynixai/callynix-leads\r\nthen run it"))
+        #expect(named("callynixai/callynix-leads", "is it (`callynixai/callynix-leads`), or \"callynixai/callynix-leads\"?"))
+        #expect(named("callynixai/callynix-leads", "see [callynixai/callynix-leads]!"))
+        #expect(named("callynixai/callynix-leads", "clone HTTPS://GitHub.com/CallynixAI/Callynix-Leads/ please"))
+        #expect(named("callynixai/callynix-leads", "copy callynixai/callynix-leads.git;"))
+        // An invisible control or format character never cuts a word, before, inside or after a name.
+        let unseen = ["\u{00}", "\u{01}", "\u{1B}", "\u{1F}", "\u{7F}", "\u{0B}", "\u{0C}", "\u{85}", "\u{A0}", "\u{AD}",
+                      "\u{200B}", "\u{200D}", "\u{2028}", "\u{2060}", "\u{202E}", "\u{FEFF}"]
+        for mark in unseen {
+            #expect(!named("org/tool", "copy real\(mark)org/tool"), "split at U+\(String(mark.unicodeScalars.first!.value, radix: 16))")
+            #expect(!named("org/tool", "copy org/tool\(mark)"), "trailing U+\(String(mark.unicodeScalars.first!.value, radix: 16))")
+            #expect(!named("org/tool", "copy \(mark)org/tool"), "leading U+\(String(mark.unicodeScalars.first!.value, radix: 16))")
+        }
+        // A sign that folds into a plain letter is still not one, and only the exact github.com address counts.
+        #expect(!named("k/n", "copy \u{212A}/n"))
+        #expect(!named("org/tool", "copy https://github.com.evil/org/tool"))
+        #expect(!named("org/tool", "copy git@github.com:org/tool"))
+        #expect(!named("org/tool", "copy org/tool/"))
+        #expect(!named("org/tool", "copy \u{201C}org/tool\u{201D}"))
+    }
+
     @Test func whoIsSignedInIsReadWithoutTheToken() async throws {
         let gh = try StandInGitHub()
         let status = await gh.cli.status(now: Date())
