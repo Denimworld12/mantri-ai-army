@@ -1,5 +1,12 @@
-import Darwin
 import Foundation
+
+#if os(macOS)
+import Darwin
+#elseif os(Linux)
+import Glibc
+#else
+#error("Import this platform's C library.")
+#endif
 
 /// What the system knows of running processes: who started whom, and when
 /// each one started. Used to stop a session together with every command it
@@ -17,33 +24,19 @@ enum ProcessTree {
 
     /// When `pid` started, or `nil` if there is no such process.
     static func startTime(of pid: pid_t) -> TimeInterval? {
-        info(of: pid).map(startTime(of:))
+        look(at: pid)?.entry.startTime
     }
 
     /// Whether `pid` is the very process that started at `startTime`, and
     /// is still running: one that has exited but not been reaped is not.
     static func isAlive(_ pid: pid_t, startedAt startTime: TimeInterval) -> Bool {
-        guard let info = info(of: pid), info.kp_proc.p_stat != SZOMB else { return false }
-        return abs(Self.startTime(of: info) - startTime) < 0.001
+        guard let seen = look(at: pid), !seen.exited else { return false }
+        return abs(seen.entry.startTime - startTime) < 0.001
     }
 
     /// Every process on the system, or an empty list if they cannot be read.
     static func all() -> [Entry] {
-        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
-        var size = 0
-        guard sysctl(&name, u_int(name.count), nil, &size, nil, 0) == 0, size > 0 else { return [] }
-        // Room for processes started between the two calls.
-        size += size / 8
-        let capacity = size / MemoryLayout<kinfo_proc>.stride
-        var infos = [kinfo_proc](repeating: kinfo_proc(), count: capacity)
-        guard sysctl(&name, u_int(name.count), &infos, &size, nil, 0) == 0 else { return [] }
-        let count = size / MemoryLayout<kinfo_proc>.stride
-        return infos.prefix(count).compactMap { info in
-            guard info.kp_proc.p_stat != SZOMB else { return nil }
-            return Entry(
-                pid: info.kp_proc.p_pid, parent: info.kp_eproc.e_ppid, group: info.kp_eproc.e_pgid,
-                startTime: Self.startTime(of: info))
-        }
+        lookAtAll().compactMap { $0.exited ? nil : $0.entry }
     }
 
     /// Every living process started by `root`, by its children, and so on,
@@ -104,6 +97,39 @@ enum ProcessTree {
         return all().contains { $0.group == group } ? group : 0
     }
 
+    /// A process as it was seen. One that has `exited` waits to be reaped.
+    struct Seen: Equatable {
+        var entry: Entry
+        var exited: Bool
+    }
+
+    #if os(macOS)
+    private static func look(at pid: pid_t) -> Seen? {
+        info(of: pid).map(seen(from:))
+    }
+
+    private static func lookAtAll() -> [Seen] {
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
+        var size = 0
+        guard sysctl(&name, u_int(name.count), nil, &size, nil, 0) == 0, size > 0 else { return [] }
+        // Room for processes started between the two calls.
+        size += size / 8
+        let capacity = size / MemoryLayout<kinfo_proc>.stride
+        var infos = [kinfo_proc](repeating: kinfo_proc(), count: capacity)
+        guard sysctl(&name, u_int(name.count), &infos, &size, nil, 0) == 0 else { return [] }
+        let count = size / MemoryLayout<kinfo_proc>.stride
+        return infos.prefix(count).map(seen(from:))
+    }
+
+    private static func seen(from info: kinfo_proc) -> Seen {
+        let time = info.kp_proc.p_un.__p_starttime
+        return Seen(
+            entry: Entry(
+                pid: info.kp_proc.p_pid, parent: info.kp_eproc.e_ppid, group: info.kp_eproc.e_pgid,
+                startTime: TimeInterval(time.tv_sec) + TimeInterval(time.tv_usec) / 1_000_000),
+            exited: info.kp_proc.p_stat == SZOMB)
+    }
+
     private static func info(of pid: pid_t) -> kinfo_proc? {
         guard pid > 0 else { return nil }
         var info = kinfo_proc()
@@ -114,9 +140,70 @@ enum ProcessTree {
         }
         return info
     }
+    #elseif os(Linux)
+    // Linux: each process is a folder in /proc, and its `stat` file says
+    // who started it, its group, and when it started, in clock ticks since
+    // the system started.
 
-    private static func startTime(of info: kinfo_proc) -> TimeInterval {
-        let time = info.kp_proc.p_un.__p_starttime
-        return TimeInterval(time.tv_sec) + TimeInterval(time.tv_usec) / 1_000_000
+    private static func look(at pid: pid_t) -> Seen? {
+        guard pid > 0 else { return nil }
+        return seen(pid: pid)
     }
+
+    private static func lookAtAll() -> [Seen] {
+        guard let directory = opendir("/proc") else { return [] }
+        defer { closedir(directory) }
+        var found: [Seen] = []
+        while let item = readdir(directory) {
+            guard let pid = pid_t(FileSystem.name(of: item)), pid > 0, let seen = seen(pid: pid) else { continue }
+            found.append(seen)
+        }
+        return found
+    }
+
+    private static func seen(pid: pid_t) -> Seen? {
+        guard let stat = FileSystem.readSmallFile("/proc/\(pid)/stat") else { return nil }
+        return parse(stat: stat, of: pid)
+    }
+
+    /// Reads a line of /proc/<pid>/stat. The program's name comes second,
+    /// in brackets, and may itself hold spaces and brackets, so the fields
+    /// are counted from the last closing bracket.
+    static func parse(stat: String, of pid: pid_t) -> Seen? {
+        guard let close = stat.lastIndex(of: ")") else { return nil }
+        let fields = stat[stat.index(after: close)...].split(separator: " ", omittingEmptySubsequences: true)
+        // After the name: state (3), parent (4), group (5), ... start time (22).
+        guard fields.count > 19, let parent = pid_t(fields[1]), let group = pid_t(fields[2]),
+            let ticks = UInt64(fields[19])
+        else { return nil }
+        let state = fields[0]
+        return Seen(
+            entry: Entry(
+                pid: pid, parent: parent, group: group,
+                startTime: bootTime + TimeInterval(ticks) / clockTicksPerSecond),
+            exited: state == "Z" || state == "X")
+    }
+
+    /// When the system started, in seconds since 1970, read once. Read
+    /// again later it can differ, by as much as the clock is set forward or
+    /// back, so it is kept: every start time this process works out must
+    /// match the one it worked out for the same process before. A session
+    /// a later launch finds on record is then only recognised if the clock
+    /// was not set in between, so at worst it is left running, never
+    /// mistaken for another process.
+    private static let bootTime: TimeInterval = {
+        guard let stat = FileSystem.readSmallFile("/proc/stat") else { return 0 }
+        for line in stat.split(separator: "\n") where line.hasPrefix("btime ") {
+            return TimeInterval(line.dropFirst("btime ".count).trimmingCharacters(in: .whitespaces)) ?? 0
+        }
+        return 0
+    }()
+
+    private static let clockTicksPerSecond: TimeInterval = {
+        let ticks = sysconf(Int32(_SC_CLK_TCK))
+        return ticks > 0 ? TimeInterval(ticks) : 100
+    }()
+    #else
+    #error("List this platform's processes, with who started each, its group and its start time.")
+    #endif
 }

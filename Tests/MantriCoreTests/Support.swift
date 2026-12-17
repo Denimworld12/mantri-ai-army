@@ -240,6 +240,15 @@ enum TestSupport {
     /// parallel, can take many times longer than a local machine.
     static let timeout: TimeInterval = 120
 
+    /// The built `mantri-court`, beside the tests. On the Mac the tests are
+    /// a bundle in that folder; on Linux they are a program in it.
+    static var courtCommand: URL {
+        let tests = Bundle(for: FakeBackend.self).bundleURL
+        let besideBundle = tests.deletingLastPathComponent().appendingPathComponent("mantri-court")
+        return FileManager.default.isExecutableFile(atPath: besideBundle.path)
+            ? besideBundle : tests.appendingPathComponent("mantri-court")
+    }
+
     /// A new empty folder, removed when the test ends. See `Scratch`.
     static func temporaryFolder() throws -> URL {
         try Scratch.folder()

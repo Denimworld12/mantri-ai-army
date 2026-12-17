@@ -1,0 +1,5 @@
+module CLinuxSystem [system] {
+    header "shim.h"
+    link "sqlite3"
+    export *
+}

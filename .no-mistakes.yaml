@@ -11,8 +11,11 @@
 # Tests/AcceptanceTests need a signed-in `claude` CLI and skip themselves unless
 # MANTRI_LIVE_ACCEPTANCE=1, so they stay a local-only check.
 #
-# The generator assumes a Linux runner with a Go toolchain. This is a macOS-only
-# Swift package, so ci.yml is corrected by hand after generation: a macOS runner
-# and no setup-go step. After `no-mistakes ci-workflow --force`, reapply both.
+# The generator assumes a Linux runner with a Go toolchain. This is a Swift
+# package whose app is macOS-only, so ci.yml is corrected by hand after
+# generation: a macOS runner, no setup-go step, and a second job,
+# `linux-engine`, that builds and tests the engine in the official Swift image
+# for Ubuntu as an ordinary user. After `no-mistakes ci-workflow --force`,
+# reapply all three.
 commands:
   test: 'swift build && Scripts/test-leaves-nothing.sh'

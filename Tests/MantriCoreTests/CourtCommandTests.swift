@@ -1,0 +1,149 @@
+import CourtContract
+import Foundation
+import Testing
+
+@testable import MantriCore
+
+/// `mantri-court order` as the King uses it from a terminal, against the
+/// stand-in `claude`: what happens when the terminal goes, and what it says
+/// when Claude Code cannot confine its sessions.
+@Suite(.removesItsFolders) struct CourtCommandTests {
+    let fixture: CourtFixture
+    let claude: FakeClaude
+    let output: URL
+
+    init() throws {
+        fixture = try CourtFixture()
+        claude = try FakeClaude()
+        output = claude.folder.appendingPathComponent("output.txt")
+    }
+
+    /// Starts `mantri-court order` on `text`, printing to `output`.
+    private func startOrder(_ text: String) throws -> Process {
+        _ = FileManager.default.createFile(atPath: output.path, contents: nil)
+        let process = Process()
+        process.executableURL = TestSupport.courtCommand
+        process.arguments = ["order", "--workspace", fixture.workspace.path, text]
+        process.environment = [
+            "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin",
+            "HOME": claude.folder.path,
+            "MANTRI_DATA_DIR": fixture.records.path,
+            "MANTRI_CLAUDE_PATH": claude.folder.appendingPathComponent("claude").path,
+            "MANTRI_CODEX_PATH": claude.folder.appendingPathComponent("no-codex").path,
+            "MANTRI_CONTEXT_MODE": "off",
+        ]
+        process.standardInput = FileHandle.nullDevice
+        let printed = try FileHandle(forWritingTo: output)
+        process.standardOutput = printed
+        process.standardError = printed
+        try process.run()
+        return process
+    }
+
+    /// A closed terminal sends SIGHUP, Ctrl-C SIGINT, and `kill` SIGTERM.
+    /// None reaches a session, which runs in a process group of its own.
+    @Test(arguments: [SIGHUP, SIGINT, SIGTERM])
+    func theOrderCommandStopsTheSessionsItStartedWhenItIsEnded(by number: Int32) async throws {
+        try claude.plan(.mantri, [["delegate": ["senapati"], "say": "At work."]])
+        try claude.plan(.senapati, [["wait": 120]])
+        let process = try startOrder("Build")
+        defer { if process.isRunning { process.terminate() } }
+
+        let waiting = claude.folder.appendingPathComponent("waiting-senapati")
+        try await TestSupport.eventually { FileManager.default.fileExists(atPath: waiting.path) }
+        let member = try #require(pid_t(try String(contentsOf: waiting, encoding: .utf8)))
+        let started = try #require(ProcessTree.startTime(of: member))
+        #expect(ProcessTree.isAlive(member, startedAt: started))
+
+        kill(process.processIdentifier, number)
+        try await TestSupport.eventually(within: 30) { !process.isRunning }
+        let printed = (try? String(contentsOf: output, encoding: .utf8)) ?? ""
+        #expect(process.terminationStatus == 128 + number, "\(printed)")
+        #expect(!ProcessTree.isAlive(member, startedAt: started))
+        if ProcessTree.isAlive(member, startedAt: started) { kill(member, SIGKILL) }
+    }
+
+    @Test func aSessionWithoutItsSandboxIsStoppedAndOnLinuxTheKingIsToldWhatIsMissing() async throws {
+        _ = FileManager.default.createFile(atPath: claude.folder.appendingPathComponent("unconfined").path, contents: nil)
+        try claude.plan(.mantri, [["say": "My King."]])
+        let process = try startOrder("Think")
+        defer { if process.isRunning { process.terminate() } }
+        try await TestSupport.eventually(within: 30) { !process.isRunning }
+
+        let printed = try String(contentsOf: output, encoding: .utf8)
+        #expect(process.terminationStatus == 1)
+        #expect(printed.contains("[ORDER] \(SandboxHelp.notConfined)"))
+        #if os(Linux)
+        let help = try #require(SandboxHelp.afterStop())
+        #expect(printed.contains("[HELP] \(help)"))
+        #else
+        #expect(!printed.contains("[HELP]"))
+        #endif
+    }
+}
+
+@Suite(.removesItsFolders) struct SandboxHelpTests {
+    @Test func whatToInstallNamesEachMissingPackage() {
+        #expect(SandboxHelp.advice(missing: []) == nil)
+        #expect(
+            SandboxHelp.advice(missing: ["bubblewrap", "socat"])
+                == "Claude Code's sandbox needs bubblewrap and socat, which are not installed. "
+                + "Until they are, MANTRI stops every Claude session for safety. "
+                + "Install them with: sudo apt-get install bubblewrap socat")
+        #expect(
+            SandboxHelp.advice(missing: ["socat"])
+                == "Claude Code's sandbox needs socat, which is not installed. "
+                + "Until it is, MANTRI stops every Claude session for safety. Install it with: sudo apt-get install socat")
+    }
+
+    @Test func nothingIsMissingWhereBothProgramsAreFound() throws {
+        let folder = try TestSupport.temporaryFolder()
+        for program in ["bwrap", "socat"] {
+            let url = folder.appendingPathComponent(program)
+            try "#!/bin/sh\n".write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        #expect(SandboxHelp.missingForClaude(path: folder.path).isEmpty)
+        #expect(SandboxHelp.whatToInstall(path: folder.path) == nil)
+    }
+}
+
+#if os(Linux)
+@Suite(.removesItsFolders) struct LinuxProcessTreeTests {
+    @Test func aProcessIsReadFromItsStatLineWhateverItsNameHolds() throws {
+        let line = "4242 (a) b (c) S 17 4242 4242 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 3150 1000 100 18446744073709551615"
+        let seen = try #require(ProcessTree.parse(stat: line, of: 4242))
+        #expect(seen.entry.pid == 4242)
+        #expect(seen.entry.parent == 17)
+        #expect(seen.entry.group == 4242)
+        #expect(!seen.exited)
+        let zombie = try #require(ProcessTree.parse(stat: line.replacingOccurrences(of: ") S ", with: ") Z "), of: 4242))
+        #expect(zombie.exited)
+        #expect(zombie.entry.startTime == seen.entry.startTime)
+        #expect(ProcessTree.parse(stat: "4242 (cut", of: 4242) == nil)
+    }
+
+    @Test func thisProcessIsFoundWithItsParentAndStartTime() throws {
+        let me = getpid()
+        let found = try #require(ProcessTree.all().first { $0.pid == me })
+        #expect(found.parent == getppid())
+        #expect(found.group == getpgrp())
+        #expect(ProcessTree.isAlive(me, startedAt: found.startTime))
+        #expect(!ProcessTree.isAlive(me, startedAt: found.startTime + 1))
+        // Not in the future.
+        #expect(found.startTime <= Date().timeIntervalSince1970 + 1)
+    }
+
+    @Test func windowsDrivesAreNeitherSearchedNorPassedOn() throws {
+        let windows = try TestSupport.temporaryFolder()
+        #expect(Host.isWindowsDrive("/mnt/c/Users/king/AppData/Roaming/npm"))
+        #expect(Host.isWindowsDrive("/mnt/d"))
+        #expect(!Host.isWindowsDrive("/mnt/data/bin"))
+        #expect(!Host.isWindowsDrive("/home/king/.local/bin"))
+        let locator = ProgramLocator(
+            program: "claude", environment: ["PATH": "/usr/bin:/mnt/c/Windows/System32:/mnt/c/Users/king/npm"],
+            homeDirectory: windows)
+        #expect(!locator.searchPath(for: URL(fileURLWithPath: "/usr/local/bin/claude")).contains("/mnt/c"))
+    }
+}
+#endif

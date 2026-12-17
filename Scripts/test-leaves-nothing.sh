@@ -26,7 +26,7 @@ count() {
 }
 
 if [ -z "${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-}" ]; then
-    processors="$(sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+    processors="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 2)"
     SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$((processors * 2))
 fi
 export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH

@@ -12,6 +12,10 @@ import Testing
 /// with nobody signed in, whatever was planned; the plan is kept for later.
 /// A step with `limited` reports the account's limit reached until that
 /// time, as the CLI's `rate_limit_event` does, and fails as the refusal does.
+/// With an `unconfined` file beside it, every session says its sandbox is
+/// off, as the real CLI does on Linux without bubblewrap and socat. A step
+/// with `wait` writes the session's process id to `waiting-<agent>` and
+/// then waits that many seconds, as a long command would.
 struct FakeClaude {
     let folder: URL
     let backend: ClaudeCLIBackend
@@ -42,7 +46,8 @@ struct FakeClaude {
         with open(os.path.join(here, "calls.jsonl"), "a") as f:
             f.write(json.dumps({"agent": agent, "resume": resumed, "session": session, "account": account,
                                 "message": message["content"][0]["text"]}) + "\n")
-        send({"type": "system", "subtype": "init", "session_id": session, "sandbox_enabled": True,
+        sandboxed = not os.path.exists(os.path.join(here, "unconfined"))
+        send({"type": "system", "subtype": "init", "session_id": session, "sandbox_enabled": sandboxed,
               "tools": [t for t in option("--allowedTools").split(",") if t]})
         send({"type": "user", "message": message, "isReplay": True})
         def fail(text, error="server_error", api_error=None, status=None):
@@ -57,6 +62,9 @@ struct FakeClaude {
         steps = open(plan).read().splitlines() if os.path.exists(plan) else []
         step = json.loads(steps[0]) if steps else {"say": "Nothing was planned."}
         with open(plan, "w") as f: f.write("\n".join(steps[1:]))
+        if "wait" in step:
+            with open(os.path.join(here, "waiting-" + agent), "w") as f: f.write(str(os.getpid()))
+            import time; time.sleep(step["wait"])
         def call(tool, arguments):
             rid = str(uuid.uuid4())
             send({"type": "control_request", "request_id": rid, "request": {"subtype": "mcp_message", "server_name": "court",
@@ -217,7 +225,7 @@ struct FakeClaude {
         let errors = claude.folder.appendingPathComponent("errors.txt")
         FileManager.default.createFile(atPath: errors.path, contents: nil)
         let process = Process()
-        process.executableURL = Bundle(for: FakeBackend.self).bundleURL.deletingLastPathComponent().appendingPathComponent("mantri-court")
+        process.executableURL = TestSupport.courtCommand
         process.arguments = ["order", "--workspace", fixture.workspace.path, "Build"]
         process.environment = [
             "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin",
