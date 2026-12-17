@@ -472,6 +472,8 @@ private let kept = KeptWorktree(
         try await page.run(
             """
             Object.defineProperty(document, "hidden", { get: () => window.pretendsHidden === true });
+            // A Mac set to reduce motion would keep the court still whatever the test does.
+            Object.defineProperty(prefersStillness, "matches", { get: () => false });
             window.asked = [];
             window.requestAnimationFrame = (f) => asked.push(f);
             """)
