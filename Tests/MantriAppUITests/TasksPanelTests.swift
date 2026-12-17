@@ -265,6 +265,32 @@ private func snapshot(
         #expect(try await page.reason("a") == "SENAPATI is waiting for Codex allowance · until \(try await page.at(freeAt))")
     }
 
+    @Test func anAccountStillBeingCheckedIsNotSaidToNeedASignIn() async throws {
+        let page = try await PanelPage()
+        let noSwitching = BackendChoice(courtDefault: .claude, overrides: [:], switchesTools: false)
+        let record = OrderRecord(order: order("a"), delegations: [task("t1", of: "a")])
+        for readiness in [BackendReadiness.checking, .unknown] {
+            try await page.say(
+                snapshot(
+                    backends: [tool(accounts: [account("claude:work", on: .claude, readiness: readiness)])], choice: noSwitching,
+                    orders: [record]))
+            #expect(try await page.groups() == "At work1: a")
+        }
+    }
+
+    @Test func aPageOpenOverTheCourtDoesNotRedrawTheWindowEveryTick() async throws {
+        let page = try await PanelPage()
+        let record = OrderRecord(order: order("a"), delegations: [task("t1", of: "a")])
+        try await page.say(snapshot(orders: [record]))
+        #expect(try await page.groups() == "At work1: a")
+        // With a page open the panel is not drawn; the order ends meanwhile.
+        try await page.run("ui.page = 'folder'; draw()")
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", .reported), delegations: [task("t1", of: "a", .completed)])]))
+        let draws = try await page.run(
+            "let n = 0; const real = draw; draw = (...a) => { n += 1; return real(...a); }; for (let i = 0; i < 5; i++) redrawWhenWaitsMove(); draw = real; return n")
+        #expect((draws as? Int ?? -1) <= 1)
+    }
+
     @Test func aGroupFoldsAwayAndKeepsItsCount() async throws {
         let page = try await PanelPage()
         try await page.say(
