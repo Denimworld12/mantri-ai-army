@@ -101,7 +101,7 @@ import Testing
         #expect(senapati.answer(to: "ask-1") == nil)
         var snapshot = try await log.snapshot(from: core)
         #expect(snapshot.orders.first?.questions.map(\.id) == [asked.id])
-        #expect(snapshot.personas.first { $0.persona == .senapati }?.detail == "Waiting on you: How to install")
+        #expect(snapshot.personas.first { $0.persona == .senapati }?.detail == "Awaits your word: How to install")
         try await TestSupport.eventually {
             fixture.notifier.posted.contains(.init(title: "SENAPATI asks you", body: "“How to install”. Answer it on its card."))
         }
@@ -130,14 +130,14 @@ import Testing
         senapati.push(fixture.reports("Built with pnpm."))
         _ = try await log.order(.reported)
         let heard = backend.sessions(of: .mantri).last?.request.message ?? ""
-        #expect(heard.contains("While it worked, SENAPATI put this to the King on the task's card:\n- asked \"How to install\": Chose “pnpm”, “Only if it is small” (your own words). Thanks."))
+        #expect(heard.contains("While it worked, SENAPATI put this to the King on the task's card:\n- asked \"How to install\": Picked “pnpm”, “Only if it is small” (your own words). Thanks."))
 
         // All of it is on record.
         snapshot = try await log.snapshot(from: core)
         let record = try await log.record(of: try #require(snapshot.orders.first).id, from: core)
         #expect(record.questions.map(\.status) == [.answered])
         #expect(record.activity.filter { $0.kind == .asked }.map(\.text) == ["How to install"])
-        #expect(record.activity.filter { $0.kind == .answered }.map(\.text) == ["Chose “pnpm”, “Only if it is small” (your own words). Thanks."])
+        #expect(record.activity.filter { $0.kind == .answered }.map(\.text) == ["Picked “pnpm”, “Only if it is small” (your own words). Thanks."])
         #expect(await refusals(log).isEmpty)
         await core.shutdown()
     }
@@ -177,7 +177,7 @@ import Testing
         await core.shutdown()
     }
 
-    @Test func aPlanIsCritiquedOnlyWithWordsAndAbandonedWithAWayToHandBack() async throws {
+    @Test func aPlanIsSentBackOnlyWithWordsAndLetGoWithAWayToHandBack() async throws {
         let (core, log) = try await fixture.readyCore()
         let (_, senapati) = try await twoAtWork(core, log)
         senapati.push([proposes("plan-1", "Rename the module")])
@@ -186,7 +186,7 @@ import Testing
         await core.send(.answerQuestion(questionID: plan.id, choices: [], verdict: nil, note: nil))
         await core.send(.answerQuestion(questionID: plan.id, choices: [], verdict: .critique, note: "   "))
         try await TestSupport.eventually { await refusals(log).count == 2 }
-        #expect(await refusals(log) == ["Approve, critique or abandon the plan.", "Say what to change in the plan, then send the critique."])
+        #expect(await refusals(log) == ["Approve the plan, send it back or let it go.", "Say what to change in the plan, then send it back."])
         #expect(senapati.answer(to: "plan-1") == nil)
 
         await core.send(.answerQuestion(questionID: plan.id, choices: [], verdict: .critique, note: "Keep the old name as an alias."))
@@ -205,6 +205,10 @@ import Testing
         try await TestSupport.eventually { senapati.answer(to: "plan-2") != nil }
         #expect(senapati.answer(to: "plan-2")?.text.contains("Do not carry it out.") == true)
         #expect(senapati.answer(to: "plan-2")?.text.contains("hand back with the report tool") == true)
+        // The thread keeps each answer in the court's words.
+        let snapshot = try await log.snapshot(from: core)
+        let record = try await log.record(of: try #require(snapshot.orders.first).id, from: core)
+        #expect(record.activity.filter { $0.kind == .answered }.map(\.text) == ["Sent the plan back: Keep the old name as an alias.", "Let the plan go"])
         await core.shutdown()
     }
 
@@ -282,7 +286,7 @@ import Testing
         senapati.push([asks("ask-1", "How to install")])
         let asked = try await question(log, .open)
         try await TestSupport.eventually {
-            try await log.snapshot(from: core).personas.first { $0.persona == .senapati }?.detail.hasPrefix("Waiting on you") == true
+            try await log.snapshot(from: core).personas.first { $0.persona == .senapati }?.detail.hasPrefix("Awaits your word") == true
         }
 
         // Both are silent. Only the one that is not waiting on the King is flagged.
@@ -339,7 +343,7 @@ import Testing
         #expect(backend.sessions(of: .senapati).count == 1)
         snapshot = try await log.snapshot(from: core)
         #expect(snapshot.personas.first { $0.persona == .senapati }?.status == .waiting)
-        #expect(snapshot.personas.first { $0.persona == .senapati }?.detail == "Waiting on you: How to install")
+        #expect(snapshot.personas.first { $0.persona == .senapati }?.detail == "Awaits your word: How to install")
 
         // MANTRI can tell it is waiting, and cannot steer a task with no session.
         backend.script(

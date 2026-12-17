@@ -144,7 +144,7 @@ function present() {
         record,
         task,
         state: isQuiet ? "flag" : asking ? "wait" : state.look,
-        word: isQuiet ? "Gone quiet" : asking ? "Waiting on you" : state.word,
+        word: isQuiet ? "Gone quiet" : asking ? "Awaits your word" : state.word,
         since: task.status === "running" ? toDate(task.startedAt) : null,
         about: task.summary,
       };
@@ -346,7 +346,7 @@ function unreadRow({ order }) {
     order.id,
     "Read",
     { look: "button small main", name: `Read about: ${order.text}` },
-  )}${iconButton("setAside", order.id, "Put this aside; it stays in Orders", "remove")}</div>`;
+  )}${iconButton("setAside", order.id, "Clear this; it stays in Orders", "remove")}</div>`;
 }
 
 /** Work held on its branch, waiting for the King to merge or discard it. */
@@ -715,7 +715,7 @@ function mergeFoot(merge) {
   const id = merge.delegationID;
   const isAnswered = ui.answered.has(id);
   const busy = isAnswered ? "disabled" : "";
-  const mergeWords = ui.answered.get(id) === "merge" ? "Merging…" : merge.problem ? "Try merging again" : "Merge the branch";
+  const mergeWords = ui.answered.get(id) === "merge" ? "Merging…" : merge.problem ? "Try merging again" : "Seal and merge";
   const under = mergesUnder(merge).length;
   const what = under ? `it and the ${plural(under, "earlier task")} it was built on` : "it";
   const over = mergesOver(id).length;
@@ -754,7 +754,7 @@ function taskRow(record, task) {
     name: `Open its work: ${who}, ${task.summary}`,
   });
   const actions = open + copy + (isRunning ? stopTaskButton(task) : "");
-  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "waiting on you" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
+  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "awaits your word" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
     ${flag}${result}${outcome}${taskActions(task)}
     <div><p class="label">The brief</p><p class="note brief">${escape(task.brief)}</p></div>
     <p class="path">Task ${escape(task.id)}${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p>

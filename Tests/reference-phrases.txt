@@ -1,0 +1,26 @@
+# Labels MANTRI must not show: each appears word for word in the reference
+# app's public docs (parity checklist, section A2, and the feature-gap
+# report). MANTRI says these things in the court's own words instead.
+# OwnWordsTests scans the window's page (Web/*.js, index.html) and every
+# Swift source for them, so one cannot come back unnoticed.
+#
+# One phrase a line. A phrase of several words matches in any case; a single
+# word matches only as written, as a whole word, so the court's own wire
+# names (the verdicts "critique" and "abandon") and ordinary prose stay free.
+Waiting on you
+Put aside
+Save and defer
+Critique
+Abandon
+Something else
+Ask before merging
+Merge the branch
+Recheck
+# The next three are only in open PRs not yet in preview-4 (#112, #114);
+# they must be reworded there before those land.
+Nudge
+Keep waiting
+Close as done
+# The unseen-cards pill and the answer echo, quoted in the feature-gap report.
+NEW
+Chose

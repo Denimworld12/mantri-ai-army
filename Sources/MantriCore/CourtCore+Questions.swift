@@ -71,7 +71,7 @@ extension CourtCore {
         emit(.questionChanged(question))
         record(delegation.persona, .asked, question.title, orderID: delegation.orderID, delegationID: id)
         if supervisor.waitOnKing(key: id, true, at: moment()) { emit(.stallsChanged(supervisor.flags)) }
-        latestLine[id] = "Waiting on you: \(question.title)"
+        latestLine[id] = "Awaits your word: \(question.title)"
         refreshCourt()
         Task { await deliverQuestion(question) }
     }
@@ -153,8 +153,8 @@ extension CourtCore {
                 }
             }
         case .plan:
-            guard let verdict else { return refuse("Approve, critique or abandon the plan.") }
-            if verdict == .critique, note == nil { return refuse("Say what to change in the plan, then send the critique.") }
+            guard let verdict else { return refuse("Approve the plan, send it back or let it go.") }
+            if verdict == .critique, note == nil { return refuse("Say what to change in the plan, then send it back.") }
             answer.verdict = verdict
         }
 
@@ -275,12 +275,12 @@ extension CourtCore {
                 if let option = choice.option, item.options.indices.contains(option) { return "“\(item.options[option].label)”" }
                 return "“\(choice.other ?? "")” (your own words)"
             }
-            return "Chose " + picks.joined(separator: ", ") + (answer.note.map { ". \($0)" } ?? "")
+            return "Picked " + picks.joined(separator: ", ") + (answer.note.map { ". \($0)" } ?? "")
         case .plan:
             switch answer.verdict ?? .approve {
             case .approve: return "Approved the plan" + (answer.note.map { ". \($0)" } ?? "")
-            case .critique: return "Critiqued the plan: \(answer.note ?? "")"
-            case .abandon: return "Abandoned the plan" + (answer.note.map { ". \($0)" } ?? "")
+            case .critique: return "Sent the plan back: \(answer.note ?? "")"
+            case .abandon: return "Let the plan go" + (answer.note.map { ". \($0)" } ?? "")
             }
         }
     }

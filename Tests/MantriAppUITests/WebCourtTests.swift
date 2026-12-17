@@ -504,7 +504,7 @@ private let kept = KeptWorktree(
         #expect(try await page.canUse(last))
     }
 
-    /// The strip's height limit (above) holds the Waiting on you list too, and its head stays in view
+    /// The strip's height limit (above) holds the Awaits your word list too, and its head stays in view
     /// while the rows under it are scrolled.
     @Test func theWaitingOnYouHeadStaysInViewWhenTheShortStripScrolls() async throws {
         let page = try await OpenPage()
@@ -1189,6 +1189,7 @@ private let kept = KeptWorktree(
         #expect(body.contains("Not checkedSENAPATI did not say what it left unchecked."))
         #expect(body.contains("Commit abc1234 on branch mantri/task-t1. Nothing is merged into your folder before you choose."))
 
+        #expect(try await page.text("#card-foot [data-action=mergeWork]") == "Seal and merge")
         try await page.press("#card-foot [data-action=mergeWork]")
         try await page.waitForCommand(.mergeWork(delegationID: "t1"))
         #expect(try await page.text("#card-foot [data-action=mergeWork]") == "Merging…")
@@ -1221,6 +1222,7 @@ private let kept = KeptWorktree(
         try await page.run("runCommand('tools')")
         try await page.press("#page nav [data-value=folder]")
         #expect(try await page.string("$('#page select[data-merging]').value") == "on")
+        #expect(try await page.string("$('#page select[data-merging]').getAttribute('aria-label')") == "Hold for my seal")
         try await page.run("const s = $('#page select[data-merging]'); s.value = 'off'; s.dispatchEvent(new Event('change', {bubbles: true}))")
         try await page.waitForCommand(.setAskBeforeMerging(asks: false))
         try await page.say(.askBeforeMergingChanged(asks: false))
@@ -1749,7 +1751,7 @@ extension WebCourtTests {
         // Its member waits on the King; the other works on.
         do {
             let value = try await page.string("cast.find((x) => x.id === 't1').word")
-            #expect(value == "Waiting on you")
+            #expect(value == "Awaits your word")
         }
         do {
             let value = try await page.string("cast.find((x) => x.id === 't2').word")
@@ -1757,7 +1759,7 @@ extension WebCourtTests {
         }
         do {
             let value = try await page.text("#card-tasks details summary")
-            #expect(value.contains("waiting on you"))
+            #expect(value.contains("awaits your word"))
         }
         do {
             let value = try await page.text("#thread-rows .trow.is-ask .msg")
@@ -1805,7 +1807,7 @@ extension WebCourtTests {
         }
         do {
             let value = try await page.text("#thread-rows [data-row=\"answered:q1\"] .msg")
-            #expect(value == "to SENAPATIChose “pnpm”, “Yes”")
+            #expect(value == "to SENAPATIPicked “pnpm”, “Yes”")
         }
         do {
             let value = try await page.string("cast.find((x) => x.id === 't1').word")
@@ -1862,7 +1864,7 @@ extension WebCourtTests {
         try await page.waitForCommand(.answerQuestion(questionID: "q1", choices: [QuestionChoice(other: "tap")], verdict: nil, note: nil))
     }
 
-    @Test func aPlanIsApprovedCritiquedOrAbandonedFromItsCard() async throws {
+    @Test func aPlanIsApprovedSentBackOrLetGoFromItsCard() async throws {
         let page = try await OpenPage()
         let record = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")], questions: [plan("p1", of: "a", task: "t1")])
         try await page.say(snapshot(orders: [record]))
@@ -1882,17 +1884,17 @@ extension WebCourtTests {
         }
         #expect(
             try await page.string("[...document.querySelectorAll('#card-ask .decision-foot button')].map((b) => b.textContent).join(' | ')")
-                == "Abandon ⌘3 | Save and defer ⌘4 | Critique ⌘2 | Approve and carry out ⌘1")
+                == "Let it go ⌘3 | Keep for later ⌘4 | Send back ⌘2 | Approve and carry out ⌘1")
         do {
             let value = try await page.string("$('#reply-text').placeholder")
             #expect(value == "What should change in SENAPATI's plan?")
         }
 
-        // A critique needs words, from the box below the thread.
+        // Sending it back needs words, from the box below the thread.
         try await page.command("2", code: "Digit2")
         do {
             let value = try await page.text("#card-ask [role=alert]")
-            #expect(value == "Say in the box below what should change, then critique.")
+            #expect(value == "Say in the box below what should change, then send it back.")
         }
         #expect(await !page.court.commands.contains { if case .answerQuestion = $0 { true } else { false } })
         try await page.type("Keep an alias.", into: "#reply-text")
@@ -1910,9 +1912,15 @@ extension WebCourtTests {
 
         try await page.command("1", code: "Digit1")
         try await page.waitForCommand(.answerQuestion(questionID: "p1", choices: [], verdict: .approve, note: nil))
+
+        // The thread tells each answer in the court's words, as the court records it.
+        let line = { (verdict: String, note: String) in "answerLine({ kind: 'plan', answer: { verdict: '\(verdict)', note: \(note) } })" }
+        #expect(try await page.string(line("critique", "'Keep an alias.'")) == "Sent the plan back: Keep an alias.")
+        #expect(try await page.string(line("abandon", "null")) == "Let the plan go")
+        #expect(try await page.string(line("approve", "'Go.'")) == "Approved the plan. Go.")
     }
 
-    @Test func whatWaitsOnTheKingIsOneStackWithAPagerANewPillAndCardsPutAside() async throws {
+    @Test func whatWaitsOnTheKingIsOneStackWithAPagerAnUnseenPillAndCardsKeptForLater() async throws {
         let page = try await OpenPage()
         let first = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")])
         let second = OrderRecord(order: order("b", "Read it"), delegations: [task("t2", of: "b", by: .acharya, "Read it")])
@@ -1936,7 +1944,7 @@ extension WebCourtTests {
         }
         do {
             let value = try await page.text(".card-top .new-pill")
-            #expect(value == "1 NEW")
+            #expect(value == "1 unseen")
         }
         #expect(try await page.bool("$('.card').classList.contains('stacked')"))
         do {
@@ -1974,7 +1982,7 @@ extension WebCourtTests {
         #expect(try await page.bool("!$('.card-top .pager')"))
         do {
             let value = try await page.text("#news .wait-head")
-            #expect(value == "Waiting on you 1 1 put aside")
+            #expect(value == "Awaits your word 1 1 kept for later")
         }
         // When it changes, it comes back by itself.
         try await page.say(

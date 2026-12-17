@@ -245,9 +245,9 @@ function drawAllowanceOut(now = new Date()) {
   const moves = toolsToMoveTo(out)
     .map((b) => button("moveToTool", b.id, `Run ${escape(who)} on ${escape(b.displayName)}`, { look: "button small main" }))
     .join("");
-  const recheck = button("recheckAllowance", "", isChecking() ? "Checking…" : "Recheck", {
+  const recheck = button("recheckAllowance", "", isChecking() ? "Checking…" : "Look again", {
     look: "button small",
-    name: isChecking() ? "Checking the accounts" : `Recheck the ${toolName(out.backend)} accounts`,
+    name: isChecking() ? "Checking the accounts" : `Look again at the ${toolName(out.backend)} accounts`,
     more: isChecking() ? "disabled" : "",
   });
   const open = ui.card === out.orderID ? "" : button("openCard", out.orderID, "Open the order", { look: "button small ghost" });
