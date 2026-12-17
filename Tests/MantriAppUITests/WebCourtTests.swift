@@ -381,6 +381,14 @@ private let kept = KeptWorktree(
         #expect(
             try await page.text("#card-tools li:last-child")
                 == "SENAPATI Claude Code (claude-opus-5-5), then Codex (gpt-5.5) Claude Code reached its limit, so it went on on Codex.")
+
+        // The limit freed up and the next task went back on Claude Code: the list ends where the work did.
+        try await page.say(
+            .toolUsed(ToolUse(orderID: "a", persona: .senapati, delegationID: "t2", backend: .claude, model: "claude-opus-5-5", at: start)))
+        #expect(
+            try await page.text("#card-tools li:last-child")
+                == "SENAPATI Claude Code (claude-opus-5-5), then Codex (gpt-5.5), then Claude Code (claude-opus-5-5)"
+                + " Claude Code reached its limit, so it went on on Codex.")
     }
 
     @Test func aReportWaitsQuietlyWhileTheKingIsWriting() async throws {

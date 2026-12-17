@@ -295,6 +295,28 @@ import Testing
         #expect(value(after: "--resume", in: arguments) == "abc-123")
     }
 
+    @Test func theModelRecordedForAStepIsTheOneTheSessionIsGiven() throws {
+        func given(_ request: SessionRequest, override: String? = nil) throws -> String? {
+            let model = try agents(in: ClaudeCLIBackend.arguments(for: request, modelOverride: override)).values.first?["model"] as? String
+            return model?.isEmpty == true ? nil : model
+        }
+        for persona in [PersonaID.mantri, .acharya, .senapati] {
+            var tiered = try request(persona)
+            tiered.persona.models[.claude] = nil
+            tiered.persona.tier = .fast
+            var named = tiered
+            named.persona.models[.claude] = "claude-haiku-5-5"
+            var untiered = tiered
+            untiered.persona.tier = nil
+            for request in [try self.request(persona), tiered, named, untiered] {
+                #expect(ClaudeCLIBackend().modelInUse(for: request) == (try given(request)))
+                #expect(ClaudeCLIBackend(modelOverride: "haiku").modelInUse(for: request) == (try given(request, override: "haiku")))
+            }
+            #expect(ClaudeCLIBackend().modelInUse(for: tiered) == "claude-sonnet-5-5")
+            #expect(ClaudeCLIBackend().modelInUse(for: named) == "claude-haiku-5-5")
+        }
+    }
+
     @Test func aModelOverrideAppliesToWhicheverPersonaRuns() throws {
         for persona in [PersonaID.mantri, .acharya, .senapati] {
             let arguments = try ClaudeCLIBackend.arguments(for: request(persona), modelOverride: "haiku")
