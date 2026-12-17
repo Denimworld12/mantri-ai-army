@@ -19,7 +19,7 @@ This is a Rust crate of its own. It is not part of a Cargo workspace: the Window
 | MANTRI's engine | - | Sent on standard input (no Windows drive needed) and checked against its SHA-256 before it replaces the old one |
 | Claude Code, Codex, GitHub Copilot | - | Each from its maker, for the `mantri` user: Claude's installer, Codex's release for Linux, GitHub's Copilot installer. Copilot must be 1.0.125 or later (the first that takes instructions mid-task); an older one is updated |
 | Project toolchains | - | Git comes with the Linux programs. Node.js (the long-term support line, from nodejs.org, checked against its published SHA-256) and Python 3 with venv and pip, each only when missing; the frame can leave either out (`Config::toolchains`). Building work has no internet, so a project's own packages must already be in its folder |
-| Protection check | - | See below; again each time MANTRI opens and after Claude or Codex is updated |
+| Protection check | - | See below; its Windows-programs part again each time MANTRI opens; the whole of it again after Claude, Codex or Copilot is updated and after a session was stopped for safety |
 | Sign-ins | you | A window with the tool's own sign-in; Codex and Copilot with a code, since MANTRI's Linux system cannot open a browser. One signed-in tool is enough to start |
 
 Each step is checked first and skipped when it is already done; after each step everything is checked again. A fresh PC sees one approval and one restart.
@@ -58,7 +58,8 @@ let facts = installer.detect();
 let cards = installer.assess(&facts);      // the "Getting ready" screen
 let report = installer.run_setup(approved); // when the user presses Continue
 let window = installer.sign_in_command("codex"); // run it in a visible window
-let check = launch_check(&mut installer);   // each time MANTRI opens
+let check = launch_check(&mut installer);   // each time MANTRI opens: the cheap checks
+// launch_check_after_stop(&mut installer) after a session was stopped for safety: the full probe
 ```
 
 Each `Card` has a step, a title, a state (`ready`, `missing`, `needs_approval`, `needs_restart`, `needs_you`, `cant_fix`, `waiting`), one sentence on why it is needed, what will happen or what to do, and its one button. A `Report` says how the run ended (`ready`, `needs_sign_in`, `needs_approval`, `needs_restart`, `cant_fix`, `failed`), what ran, and the protection found. Every program runs through a `Runner`; every command run is kept in `installer.details` for a "Details" view.
@@ -70,7 +71,7 @@ mantri-installer detect             what the PC has, as JSON
 mantri-installer plan               the setup screen's cards, as JSON
 mantri-installer run [--approve] [--engine <file>] [--resume-setup]
 mantri-installer probe              the protection check, as JSON
-mantri-installer launch-check       what MANTRI checks each time it opens
+mantri-installer launch-check       what MANTRI checks each time it opens (--after-stop: with the full probe)
 mantri-installer provision-script   the script run inside Linux
 ```
 

@@ -27,8 +27,11 @@
 //!   cannot be fixed here;
 //! - [`Installer::sign_in_command`] to open a visible window for a sign-in;
 //! - [`launch_check`] each time MANTRI opens: MANTRI's Linux system starts,
-//!   and the protection probe still passes. When it fails, SENAPATI is
-//!   refused with a plain message. The engine makes the same proof itself
+//!   and the engine's proof that Windows programs are shut out still
+//!   passes. The tools' sandbox probe is repeated only when a tool's
+//!   version changed since it last ran; after a session was stopped for
+//!   safety the frame calls [`launch_check_after_stop`], which repeats it
+//!   always. When it fails, SENAPATI is refused with a plain message. The engine makes the same proof itself
 //!   when it opens and refuses SENAPATI on its own.
 //!
 //! Every program runs through a [`Runner`], so all of it is tested with
@@ -44,6 +47,6 @@ pub mod state;
 pub mod text;
 
 pub use detect::Facts;
-pub use plan::{launch_check, Card, Config, EngineBundle, Installer, LaunchCheck, Outcome, Report, Status, StepId};
+pub use plan::{launch_check, launch_check_after_stop, Card, Config, EngineBundle, Installer, LaunchCheck, Outcome, Report, Status, StepId};
 pub use protection::Protection;
 pub use runner::{Command, Output, RecordedRunner, Runner, SystemRunner};

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::detect::{self, ConfState, DistroState, Facts, WslError, WslErrorKind, WslPresence};
-use crate::protection::Protection;
+use crate::protection::{parse_windows_programs, Protection};
 use crate::resume;
 use crate::runner::{Command, Output, Runner};
 use crate::state::SavedState;
@@ -859,28 +859,49 @@ impl<'r> Installer<'r> {
         }
     }
 
-    /// Runs the protection probe and remembers what it found, with the tool
-    /// versions it was run against. For setup, each launch, and Check again.
+    /// Runs the full protection probe and remembers what it found, with the
+    /// tool versions it was run against. For setup, after a tool is
+    /// updated, after a session was stopped for safety, and Check again.
     pub fn probe(&mut self) -> Protection {
+        let check = self.check_command();
+        let inside = self.run(&check).map(|o| detect::parse_distro_state(&o)).filter(|d| d.reachable);
+        self.probe_against(inside.as_ref())
+    }
+
+    fn probe_against(&mut self, inside: Option<&DistroState>) -> Protection {
         let engine = self.engine_probe_command();
         let sandboxes = self.provision("probe", &[&self.config.linux_user.clone(), &self.config.system_drive.clone()]);
         let engine_output = self.run(&engine);
         let sandbox_output = self.run(&sandboxes);
         let protection = Protection::from_outputs(engine_output.as_ref(), sandbox_output.as_ref());
-        // The tool versions it ran against: an update of either means probing again.
-        let check = self.check_command();
-        let inside = self.run(&check).map(|o| detect::parse_distro_state(&o)).filter(|d| d.reachable);
-        self.state.probed_claude = inside.as_ref().and_then(|d| d.claude.clone());
-        self.state.probed_codex = inside.as_ref().and_then(|d| d.codex.clone());
-        self.state.probed_copilot = inside.as_ref().and_then(|d| d.copilot.clone());
+        self.state.probed_claude = inside.and_then(|d| d.claude.clone());
+        self.state.probed_codex = inside.and_then(|d| d.codex.clone());
+        self.state.probed_copilot = inside.and_then(|d| d.copilot.clone());
         self.state.last_probe = Some(protection.clone());
         self.save();
         protection
     }
+
+    /// The cheap proof a launch makes: only the engine's Windows-programs
+    /// proof is run again, and the sandbox checks of the last full probe are kept.
+    fn probe_windows_programs(&mut self, last: &Protection) -> Protection {
+        let engine = self.engine_probe_command();
+        let output = self.run(&engine);
+        let protection = Protection::from_parts(output.as_ref().and_then(parse_windows_programs), last.sandboxes.clone());
+        self.state.last_probe = Some(protection.clone());
+        self.save();
+        protection
+    }
+
+    fn probed_tools_are_current(&self, inside: &DistroState) -> bool {
+        self.state.probed_claude == inside.claude && self.state.probed_codex == inside.codex && self.state.probed_copilot == inside.copilot
+    }
 }
 
 /// What the frame checks each time MANTRI opens on the WSL route: that
-/// MANTRI's Linux system starts, and that the protection still holds.
+/// MANTRI's Linux system starts, and that Windows programs are still shut
+/// out. The tools' sandbox probe is repeated only when a tool's version
+/// changed since it last ran (or it never ran); see [`launch_check_after_stop`].
 /// The engine makes the same Windows-programs proof itself when it opens
 /// and refuses SENAPATI on its own; this tells the frame what to show.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -894,17 +915,30 @@ pub struct LaunchCheck {
 }
 
 pub fn launch_check(installer: &mut Installer) -> LaunchCheck {
+    launch(installer, false)
+}
+
+/// The launch check after a session was stopped for safety: the full
+/// protection probe is run again whatever the tool versions are.
+pub fn launch_check_after_stop(installer: &mut Installer) -> LaunchCheck {
+    launch(installer, true)
+}
+
+fn launch(installer: &mut Installer, full: bool) -> LaunchCheck {
     let facts = installer.detect();
-    let starts = installer.distro_state(&facts).is_some();
-    if !starts {
+    let Some(inside) = installer.distro_state(&facts).cloned() else {
         return LaunchCheck {
             distro_starts: false,
             protection: None,
             senapati_allowed: false,
             message: "MANTRI's Linux system did not start. Open setup to check it again.".into(),
         };
-    }
-    let protection = installer.probe();
+    };
+    let last = installer.state.last_probe.clone().filter(|_| !full && installer.probed_tools_are_current(&inside));
+    let protection = match last {
+        Some(last) => installer.probe_windows_programs(&last),
+        None => installer.probe_against(Some(&inside)),
+    };
     let message = protection.statements.join(" ");
     LaunchCheck { distro_starts: true, senapati_allowed: protection.senapati_allowed, protection: Some(protection), message }
 }

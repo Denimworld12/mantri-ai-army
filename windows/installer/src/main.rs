@@ -18,9 +18,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use mantri_installer::plan::PROVISION_SCRIPT;
-use mantri_installer::{launch_check, Config, EngineBundle, Installer, Outcome, SystemRunner};
+use mantri_installer::{launch_check, launch_check_after_stop, Config, EngineBundle, Installer, Outcome, SystemRunner};
 
-const USAGE: &str = "usage: mantri-installer <detect|plan|run [--approve] [--engine <file>] [--resume-setup]|probe|launch-check|provision-script>";
+const USAGE: &str = "usage: mantri-installer <detect|plan|run [--approve] [--engine <file>] [--resume-setup]|probe|launch-check [--after-stop]|provision-script>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,12 +30,14 @@ fn main() -> ExitCode {
     };
     let mut approve = false;
     let mut resumed = false;
+    let mut after_stop = false;
     let mut engine: Option<PathBuf> = None;
     let mut rest = args[1..].iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--approve" => approve = true,
             "--resume-setup" => resumed = true,
+            "--after-stop" => after_stop = true,
             "--engine" => match rest.next() {
                 Some(path) => engine = Some(PathBuf::from(path)),
                 None => {
@@ -92,7 +94,7 @@ fn main() -> ExitCode {
             ExitCode::from(if protection.senapati_allowed { 0 } else { 1 })
         }
         "launch-check" => {
-            let check = launch_check(&mut installer);
+            let check = if after_stop { launch_check_after_stop(&mut installer) } else { launch_check(&mut installer) };
             json(&check);
             ExitCode::from(if check.senapati_allowed { 0 } else { 1 })
         }
