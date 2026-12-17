@@ -57,6 +57,15 @@ function toolMenu(persona, chosen, name) {
   return `<select data-persona="${persona}" data-key="tool:${persona}" aria-label="${escape(name)}">${options.join("")}</select>`;
 }
 
+/** The model a tool runs every session on, for a tool that takes a choice. */
+function modelMenu(backend) {
+  const ids = backend.models.map((m) => m.id);
+  if (backend.chosenModel && !ids.includes(backend.chosenModel)) ids.unshift(backend.chosenModel);
+  const options = ids.map((id) => `<option value="${escape(id)}" ${id === backend.chosenModel ? "selected" : ""}>${escape(id)}</option>`);
+  options.unshift(`<option value="" ${backend.chosenModel ? "" : "selected"}>Default (${escape(backend.defaultModel)})</option>`);
+  return `<select data-model="${escape(backend.id)}" data-key="model:${escape(backend.id)}" aria-label="${escape(backend.displayName)}'s model">${options.join("")}</select>`;
+}
+
 /** Whether a member whose tool runs out goes on on another tool. */
 function switchingMenu() {
   const on = court.backendChoice.switchesTools;
@@ -70,7 +79,10 @@ function toolsPage() {
   const tools = court.backends.map((b) => {
     const version = b.readiness.ready ? `<span class="mono mute">${escape(shortVersion(b.readiness.ready.version))}</span>` : "";
     return item(
-      `<div class="item-row"><div class="words"><span>${escape(b.displayName)} ${version}</span><span class="note">${abilityWords(b.abilities)}</span></div><span class="chip ${b.readiness.ready ? "cyan" : "warm"}">${readinessWords(b.readiness)}</span></div>`,
+      `<div class="item-row"><div class="words"><span>${escape(b.displayName)} ${version}</span><span class="note">${abilityWords(b.abilities)}</span></div><span class="chip ${b.readiness.ready ? "cyan" : "warm"}">${readinessWords(b.readiness)}</span></div>` +
+        (b.defaultModel
+          ? `<div class="item-row"><div class="words"><span>Model</span><span class="note">Every member on ${escape(b.displayName)} runs on it</span></div>${modelMenu(b)}</div>`
+          : ""),
     );
   });
   return (

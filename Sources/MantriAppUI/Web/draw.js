@@ -510,7 +510,7 @@ function drawCard() {
     put(
       room,
       `<article class="card rises" role="dialog" aria-labelledby="card-title" tabindex="-1" data-key="card"><header id="card-head"></header>
-      <div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-body"></div><div id="card-tasks"></div></div>
+      <div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>
       <footer id="card-foot"></footer></article>`,
     );
     room.orderID = record.order.id;
@@ -518,6 +518,7 @@ function drawCard() {
   if (ui.task) ui.opened[ui.task] = true;
   put("#card-head", cardHead(record));
   put("#card-body", cardBody(record));
+  put("#card-tools", cardTools(record));
   const tasks = record.delegations.map((task) => taskRow(record, task)).join("");
   put("#card-tasks", tasks && `<fieldset class="tasks"><legend>The court's work</legend>${tasks}</fieldset>`);
   put("#card-foot", cardFoot(record));
@@ -558,6 +559,19 @@ function cardBody(record) {
     ? `<div class="fact">${ICONS.tray}<span>Work its tasks had written was kept aside, not brought into your folder.</span>${button("openPage", "kept", "Kept folders", { look: "button small" })}</div>`
     : "";
   return `${why}<p class="note">${note}</p>${kept}`;
+}
+
+/** Which tool each member ran on, and why the court switched one, if it did. Nothing for an order from before this was recorded. */
+function cardTools(record) {
+  const lines = toolsUsed(record);
+  if (!lines.length) return "";
+  const rows = lines
+    .map(
+      (l) =>
+        `<li><b>${escape(nameOf(l.persona))}</b> <span class="mono">${escape(l.tools)}</span>${l.switches.map((s) => ` <span class="note">${escape(s)}</span>`).join("")}</li>`,
+    )
+    .join("");
+  return `<fieldset class="tools-used"><legend>Tools used</legend><ul>${rows}</ul></fieldset>`;
 }
 
 function cardFoot(record) {

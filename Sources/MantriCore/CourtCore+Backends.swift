@@ -155,6 +155,34 @@ extension CourtCore {
         backendChoiceChanged()
     }
 
+    /// The model the King chose for `backend`, if any.
+    func chosenModel(on backend: BackendID) -> String? {
+        chosenModels[backend]
+    }
+
+    static func modelSettingKey(_ backend: BackendID) -> String { "backend.model.\(backend.rawValue)" }
+
+    /// Runs every session on `backend` on `model`, or on its default with `nil`.
+    func chooseModel(_ model: String?, for backendID: BackendID) {
+        guard let backend = registry.backend(backendID) else {
+            emit(.notice("There is no tool named \(backendID.rawValue) in this app."))
+            return
+        }
+        guard backend.defaultModel != nil else {
+            emit(.notice("\(backend.displayName) runs each member on the model the court names for it; there is no model to choose."))
+            return
+        }
+        let model = model.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        // A model the account is known not to offer would fail every session.
+        if let model, let offered = backendModels[backendID], !offered.isEmpty, !offered.contains(where: { $0.id == model }) {
+            emit(.notice("\(backend.displayName) does not offer the model \(model) to the signed-in account."))
+            return
+        }
+        guard persist({ try store.setSetting(Self.modelSettingKey(backendID), model) }) else { return }
+        chosenModels[backendID] = model
+        announceBackends()
+    }
+
     private func backendChoiceChanged() {
         if backendOverride != nil {
             emit(.notice("MANTRI_BACKEND is set, so every persona runs on \(backendOverride!.rawValue) until it is removed."))
@@ -405,7 +433,8 @@ extension CourtCore {
             return BackendStatus(
                 id: backend.id, displayName: backend.displayName, readiness: readiness(of: backend.id),
                 abilities: backend.abilities, models: backendModels[backend.id] ?? [], accounts: accounts,
-                signInHint: backend.signInHint(folder: folder))
+                signInHint: backend.signInHint(folder: folder), defaultModel: backend.defaultModel,
+                chosenModel: backend.defaultModel == nil ? nil : chosenModel(on: backend.id))
         }
     }
 
@@ -607,6 +636,26 @@ extension CourtCore {
     func switchesNote(for orderID: String) -> String? {
         guard let told = toolSwitches[orderID], !told.isEmpty else { return nil }
         return "Court note: " + told.joined(separator: " ")
+    }
+
+    /// Records which tool and model a step of an order runs on now, and
+    /// tells the clients when that is new for the step. `away` is set when
+    /// the court switched the step off its member's own tool.
+    func recordToolUse(
+        on place: SessionPlace, request: SessionRequest, away: ToolSwitch?, orderID: String, delegationID: String?
+    ) {
+        let use = ToolUse(
+            orderID: orderID, persona: request.persona.info.id, delegationID: delegationID, backend: place.backend.id,
+            model: place.backend.modelInUse(for: request), switchedFrom: away?.from,
+            switchReason: away.map {
+                switch $0.why {
+                case .limit: .limit
+                case .signedOut: .signedOut
+                }
+            }, at: now())
+        var recorded = false
+        persist { recorded = try store.save(use) }
+        if recorded { emit(.toolUsed(use)) }
     }
 
     static func switchKey(task id: String) -> String { "task:" + id }

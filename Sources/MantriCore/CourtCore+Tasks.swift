@@ -102,7 +102,7 @@ extension CourtCore {
         }
         var request = SessionRequest(
             persona: persona, message: message, folder: URL(fileURLWithPath: folder), resumeSessionID: sessionID,
-            account: place.account)
+            account: place.account, model: chosenModel(on: place.backend.id))
         if let kingsFolder = orders[delegation.orderID]?.workspacePath, kingsFolder != folder {
             request.kingsFolder = URL(fileURLWithPath: kingsFolder)
         }
@@ -113,6 +113,8 @@ extension CourtCore {
             return "\(error)"
         }
         noteUse(of: place.account)
+        recordToolUse(
+            on: place, request: request, away: resolution.away, orderID: delegation.orderID, delegationID: delegation.id)
         // Written now, so a task taken up again returns to this account even
         // if its session never got as far as starting a conversation.
         persist { try store.savePlace(backend: place.backend.id, accountID: place.account.id, forDelegation: delegation.id) }

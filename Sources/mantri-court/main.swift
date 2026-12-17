@@ -4,13 +4,14 @@ import MantriCore
 
 // A second, windowless client of the court seam. It sends the same commands
 // the Mac app sends and prints the events that come back, which makes it the
-// quickest way to check the core against a real `claude` or `codex` install.
+// quickest way to check the core against a real `claude`, `codex` or `copilot` install.
 //
 //   mantri-court check
 //   mantri-court backends
-//   mantri-court use <court|mantri|acharya|senapati> <claude|codex|default>
+//   mantri-court use <court|mantri|acharya|senapati> <claude|codex|copilot|default>
 //   mantri-court switching <on|off>
-//   mantri-court account add <claude|codex> <label> <folder>
+//   mantri-court model <copilot> <model id|default>
+//   mantri-court account add <claude|codex|copilot> <label> <folder>
 //   mantri-court account remove <account id>
 //   mantri-court show
 //   mantri-court folder <folder>
@@ -19,12 +20,14 @@ import MantriCore
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set. A
 // debug build refuses the app's own records unless MANTRI_USE_APP_RECORDS=1.
 //
-// `use`, `switching` and `account` change the court's settings; the app reads
-// them when it opens, so make them while it is closed. They exit 1 when the
+// `use`, `switching`, `model` and `account` change the court's settings; the app
+// reads them when it opens, so make them while it is closed. They exit 1 when the
 // court refuses the change, and `use` and `switching` show the saved choice
 // even while MANTRI_BACKEND is set. `switching` lets a persona whose tool has
 // no account left to use (every one at its limit, or none signed in) go on on
-// another tool, or keeps every persona on its own tool.
+// another tool, or keeps every persona on its own tool. `model` sets the model
+// every session on a tool that takes a choice of model (GitHub Copilot) runs
+// on; `default` goes back to the tool's own default.
 //
 // Only `order` carries work out. `check`, `show` and `folder` look and never
 // take up what the app left unfinished: that would start sessions this
@@ -45,9 +48,10 @@ let usage = """
     usage:
       mantri-court check
       mantri-court backends
-      mantri-court use <court|mantri|acharya|senapati> <claude|codex|default>
+      mantri-court use <court|mantri|acharya|senapati> <claude|codex|copilot|default>
       mantri-court switching <on|off>
-      mantri-court account add <claude|codex> <label> <folder>
+      mantri-court model <copilot> <model id|default>
+      mantri-court account add <claude|codex|copilot> <label> <folder>
       mantri-court account remove <account id>
       mantri-court show
       mantri-court folder <folder>
@@ -71,6 +75,8 @@ case "use":
     guard arguments.count == 2 else { fail(usage) }
 case "switching":
     guard arguments.count == 1, ["on", "off"].contains(arguments[0]) else { fail(usage) }
+case "model":
+    guard arguments.count == 2 else { fail(usage) }
 case "account":
     guard (arguments.first == "add" && arguments.count == 4) || (arguments.first == "remove" && arguments.count == 2) else {
         fail(usage)
@@ -126,6 +132,10 @@ func printRecord(_ record: OrderRecord, names: [PersonaID: String]) {
         line("REPORT", "")
         print(report.text)
     }
+    let toolNames: [BackendID: String] = [.claude: "Claude Code", .codex: "Codex", .copilot: "GitHub Copilot"]
+    for used in ToolsUsed.lines(record.toolUses, toolName: { toolNames[$0] ?? $0.rawValue }) {
+        line("TOOLS", "\(names[used.persona] ?? "?"): \(used.tools)" + used.switches.map { " " + $0 }.joined())
+    }
     if let failure = record.order.failure { line("ENDED", failure) }
 }
 
@@ -140,6 +150,9 @@ func printBackends(_ backends: [BackendStatus], _ choice: BackendChoice, court: 
             line("ACCOUNT", detail)
         }
         if !backend.models.isEmpty { line("MODELS", backend.models.map(\.id).joined(separator: ", ")) }
+        if let defaultModel = backend.defaultModel {
+            line("MODEL", backend.chosenModel.map { "\($0) (chosen)" } ?? "\(defaultModel) (default)")
+        }
     }
     line("DEFAULT", choice.courtDefault.rawValue)
     for persona in court where persona.kind != .service {
@@ -221,6 +234,19 @@ case "switching":
             line("NOTICE", "MANTRI_BACKEND is set, so every persona runs on \(set), and switches to no other tool, until it is removed.")
         }
         exit(snapshot.backendChoice.switchesTools == allowed ? 0 : 1)
+    }
+
+case "model":
+    let backendID = BackendID(arguments[0].lowercased())
+    let chosen = arguments[1] == "default" ? nil : arguments[1]
+    await core.send(.chooseModel(backend: backendID, model: chosen))
+    await core.send(.refresh)
+    for await event in events {
+        if case .notice(let text) = event { line("NOTICE", text) }
+        guard case .snapshot(let snapshot) = event else { continue }
+        printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
+        let backend = snapshot.backends.first { $0.id == backendID }
+        exit(backend?.defaultModel != nil && backend?.chosenModel == chosen ? 0 : 1)
     }
 
 case "account":
@@ -362,6 +388,11 @@ case "order":
             if !kept.isEmpty { line("KEPT", "\(kept.count) task folder(s) kept aside") }
         case .waitingOrdersChanged(let orderIDs):
             if let orderID, orderIDs.contains(orderID) { line("ORDER", "waiting for \(names[.mantri] ?? "MANTRI")") }
+        case .toolUsed(let use):
+            line(
+                "TOOL",
+                "\(names[use.persona] ?? "?") on \(use.backend.rawValue)" + (use.model.map { " (\($0))" } ?? "")
+                    + (use.switchedFrom.map { ", switched from \($0.rawValue)" } ?? ""))
         case .readinessChanged(.notSignedIn) where orderID != nil:
             await core.send(.refresh)
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted:

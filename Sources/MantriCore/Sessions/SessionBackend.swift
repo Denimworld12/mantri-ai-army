@@ -22,6 +22,9 @@ struct SessionRequest: Sendable {
     /// task. The runtime treats the two as one project and may leave its
     /// housekeeping in either, so both are tidied when the session ends.
     var kingsFolder: URL? = nil
+    /// The model the King chose for this tool, if any. A tool that takes no
+    /// choice of model ignores it.
+    var model: String? = nil
 }
 
 /// Who an event in the stream belongs to.
@@ -130,6 +133,12 @@ protocol SessionBackend: Sendable {
     func ordinarySignInFolder() -> URL?
     /// The Context Mode its sessions run with, in a few words, or `nil` if none.
     func contextModeInUse() async -> String?
+    /// The model its sessions run on unless the King chooses another, or
+    /// `nil` when the tool takes no choice of model.
+    var defaultModel: String? { get }
+    /// The model a session started with `request` runs on, as far as the
+    /// court can tell. `nil` when the tool picks its own.
+    func modelInUse(for request: SessionRequest) -> String?
 }
 
 extension SessionBackend {
@@ -142,6 +151,8 @@ extension SessionBackend {
     /// configuration kept in `folder`.
     func signInHint(folder: String) -> String { "In the Terminal, run: \(signInCommand(folder: folder))" }
     func ordinarySignInFolder() -> URL? { nil }
+    var defaultModel: String? { nil }
+    func modelInUse(for request: SessionRequest) -> String? { request.model ?? defaultModel }
 }
 
 /// One sign-in on one tool, as a session is run under it.

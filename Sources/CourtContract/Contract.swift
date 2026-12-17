@@ -6,7 +6,7 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
-    public static let version = 7
+    public static let version = 9
 }
 
 // MARK: - The court
@@ -220,6 +220,46 @@ public struct Activity: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+/// Which tool, and which model, ran one step of an order: MANTRI's part in
+/// it, or one task. A step is recorded when its first session starts, and
+/// again only when a later session of it runs on another tool or model.
+public struct ToolUse: Codable, Sendable, Hashable {
+    /// Why a step ran on a tool other than the one chosen for its member.
+    public enum SwitchReason: String, Codable, Sendable {
+        /// Every signed-in account of the chosen tool was at its limit.
+        case limit
+        /// No account of the chosen tool was signed in.
+        case signedOut
+    }
+
+    public var orderID: String
+    public var persona: PersonaID
+    /// The task the step is. `nil` for MANTRI's part in the order.
+    public var delegationID: String?
+    public var backend: BackendID
+    /// The model the session ran on, when it is known. `nil` when the tool
+    /// chose its own default.
+    public var model: String?
+    /// The member's own tool, when the court switched away from it.
+    public var switchedFrom: BackendID?
+    public var switchReason: SwitchReason?
+    public var at: Date
+
+    public init(
+        orderID: String, persona: PersonaID, delegationID: String? = nil, backend: BackendID, model: String? = nil,
+        switchedFrom: BackendID? = nil, switchReason: SwitchReason? = nil, at: Date
+    ) {
+        self.orderID = orderID
+        self.persona = persona
+        self.delegationID = delegationID
+        self.backend = backend
+        self.model = model
+        self.switchedFrom = switchedFrom
+        self.switchReason = switchReason
+        self.at = at
+    }
+}
+
 /// An order together with everything that happened under it.
 ///
 /// In a snapshot `activity` is left empty: an order's activity can run to
@@ -230,14 +270,71 @@ public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
     public var delegations: [Delegation]
     public var activity: [Activity]
     public var report: Report?
+    /// Which tool ran each step, oldest first. Empty for an order from
+    /// before this was recorded.
+    public var toolUses: [ToolUse]
 
     public var id: String { order.id }
 
-    public init(order: Order, delegations: [Delegation] = [], activity: [Activity] = [], report: Report? = nil) {
+    public init(
+        order: Order, delegations: [Delegation] = [], activity: [Activity] = [], report: Report? = nil,
+        toolUses: [ToolUse] = []
+    ) {
         self.order = order
         self.delegations = delegations
         self.activity = activity
         self.report = report
+        self.toolUses = toolUses
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case order, delegations, activity, report, toolUses
+    }
+
+    /// A record written before tools were recorded has none.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        order = try container.decode(Order.self, forKey: .order)
+        delegations = try container.decode([Delegation].self, forKey: .delegations)
+        activity = try container.decode([Activity].self, forKey: .activity)
+        report = try container.decodeIfPresent(Report.self, forKey: .report)
+        toolUses = try container.decodeIfPresent([ToolUse].self, forKey: .toolUses) ?? []
+    }
+}
+
+/// The "Tools used" part of an order's report: for each member, in the order
+/// it first worked, the tools it ran on and any switch the court made.
+public enum ToolsUsed {
+    public struct Line: Sendable, Hashable {
+        public var persona: PersonaID
+        /// "Claude Code (claude-opus-5-5), then Codex (gpt-5.5)".
+        public var tools: String
+        /// "Claude Code reached its limit, so it went on on Codex.", one per switch.
+        public var switches: [String]
+    }
+
+    /// The lines for `uses`, naming each tool with `toolName`. Empty when
+    /// nothing was recorded.
+    public static func lines(_ uses: [ToolUse], toolName: (BackendID) -> String) -> [Line] {
+        var order: [PersonaID] = []
+        var tools: [PersonaID: [String]] = [:]
+        var switches: [PersonaID: [String]] = [:]
+        for use in uses {
+            if tools[use.persona] == nil { order.append(use.persona) }
+            let name = toolName(use.backend) + (use.model.map { " (\($0))" } ?? "")
+            if tools[use.persona, default: []].contains(name) == false { tools[use.persona, default: []].append(name) }
+            if let from = use.switchedFrom, let why = use.switchReason {
+                let said =
+                    switch why {
+                    case .limit: "\(toolName(from)) reached its limit, so it went on on \(toolName(use.backend))."
+                    case .signedOut: "No \(toolName(from)) account was signed in, so it went on on \(toolName(use.backend))."
+                    }
+                if switches[use.persona, default: []].contains(said) == false { switches[use.persona, default: []].append(said) }
+            }
+        }
+        return order.map {
+            Line(persona: $0, tools: (tools[$0] ?? []).joined(separator: ", then "), switches: switches[$0] ?? [])
+        }
     }
 }
 
@@ -396,10 +493,17 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
     public var accounts: [AccountStatus]
     /// How to sign in to another account on it, in one line.
     public var signInHint: String
+    /// The model every session on the tool runs on unless the King chooses
+    /// another. `nil` for a tool that takes no choice of model, whose
+    /// personas run on the models the court names for them.
+    public var defaultModel: String?
+    /// The model the King chose for the tool, if any. See `CourtCommand.chooseModel`.
+    public var chosenModel: String?
 
     public init(
         id: BackendID, displayName: String, readiness: BackendReadiness, abilities: BackendAbilities,
-        models: [ModelChoice] = [], accounts: [AccountStatus] = [], signInHint: String = ""
+        models: [ModelChoice] = [], accounts: [AccountStatus] = [], signInHint: String = "",
+        defaultModel: String? = nil, chosenModel: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -408,7 +512,12 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
         self.models = models
         self.accounts = accounts
         self.signInHint = signInHint
+        self.defaultModel = defaultModel
+        self.chosenModel = chosenModel
     }
+
+    /// The model the tool's sessions run on: the King's choice, or the default.
+    public var modelInUse: String? { chosenModel ?? defaultModel }
 }
 
 /// Which tool each persona runs on: one court-wide default, and an
@@ -568,6 +677,10 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Let a persona whose tool has no account left to use go on on another
     /// tool, or keep every persona on its own tool. See `BackendChoice.switchesTools`.
     case allowToolSwitching(allowed: Bool)
+    /// Run every session on `backend` on `model`, or on the tool's default
+    /// model when it is `nil`. Only for a tool that takes a choice of model
+    /// (`BackendStatus.defaultModel`).
+    case chooseModel(backend: BackendID, model: String?)
     /// Register another sign-in on a tool, kept in `configPath`, a folder
     /// of the tool's own configuration. The app makes the folder if needed.
     case addAccount(backend: BackendID, label: String, configPath: String)
@@ -613,6 +726,8 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case waitingOrdersChanged([String])
     /// One order's whole record, activity included, as `loadOrder` asked.
     case orderLoaded(OrderRecord)
+    /// A step of an order started on a tool or model it had not run on yet.
+    case toolUsed(ToolUse)
     /// An order was removed from the records.
     case orderDeleted(orderID: String)
     /// The full list of kept task folders, whenever it changes.

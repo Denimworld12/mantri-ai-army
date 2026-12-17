@@ -228,6 +228,10 @@ struct CodexAppServerBackend: SessionBackend {
         modelOverride ?? persona.models[.codex]
     }
 
+    func modelInUse(for request: SessionRequest) -> String? {
+        Self.model(for: request.persona, modelOverride: modelOverride)
+    }
+
     /// The parameters of `thread/start`, or of `thread/resume` when the
     /// request continues a thread.
     static func threadParameters(for request: SessionRequest, modelOverride: String? = nil) -> [String: Any] {
@@ -322,8 +326,10 @@ enum CodexRPC {
         return line(object)
     }
 
-    static func notification(_ method: String) -> Data {
-        line(["jsonrpc": "2.0", "method": method])
+    static func notification(_ method: String, _ params: [String: Any]? = nil) -> Data {
+        var object: [String: Any] = ["jsonrpc": "2.0", "method": method]
+        if let params { object["params"] = params }
+        return line(object)
     }
 
     static func response(id: Any, result: [String: Any]) -> Data {

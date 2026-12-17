@@ -416,6 +416,12 @@ document.addEventListener("change", (event) => {
     send({ allowToolSwitching: { allowed: event.target.value === "on" } });
     return;
   }
+  if (event.target.dataset.model !== undefined) {
+    const command = { backend: event.target.dataset.model };
+    if (event.target.value) command.model = event.target.value;
+    send({ chooseModel: command });
+    return;
+  }
   const { persona } = event.target.dataset;
   if (persona === undefined) return;
   const command = {};
