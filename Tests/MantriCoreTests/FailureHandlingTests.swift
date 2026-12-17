@@ -12,6 +12,10 @@ import Testing
 /// with nobody signed in, whatever was planned; the plan is kept for later.
 /// A step with `limited` reports the account's limit reached until that
 /// time, as the CLI's `rate_limit_event` does, and fails as the refusal does.
+///
+/// A persona named in the `no-sandbox` folder runs where the sandbox cannot
+/// be applied: asked to fail without it, it refuses to start, as the real
+/// CLI does; otherwise it starts with its commands unconfined.
 struct FakeClaude {
     let folder: URL
     let backend: ClaudeCLIBackend
@@ -38,11 +42,18 @@ struct FakeClaude {
             sys.exit(0)
         agent, resumed = option("--agent"), option("--resume")
         session = resumed or str(uuid.uuid4())
+        no_sandbox = os.path.exists(os.path.join(here, "no-sandbox", agent))
+        if no_sandbox and json.loads(option("--settings"))["sandbox"].get("failIfUnavailable"):
+            with open(os.path.join(here, "calls.jsonl"), "a") as f:
+                f.write(json.dumps({"agent": agent, "resume": resumed, "session": session, "account": account,
+                                    "message": "", "refused": True}) + "\n")
+            sys.stderr.write("Refusing to start without a working sandbox (see sandbox.failIfUnavailable).\n")
+            sys.exit(1)
         message = read("user")["message"]
         with open(os.path.join(here, "calls.jsonl"), "a") as f:
             f.write(json.dumps({"agent": agent, "resume": resumed, "session": session, "account": account,
                                 "message": message["content"][0]["text"]}) + "\n")
-        send({"type": "system", "subtype": "init", "session_id": session, "sandbox_enabled": True,
+        send({"type": "system", "subtype": "init", "session_id": session, "sandbox_enabled": not no_sandbox,
               "tools": [t for t in option("--allowedTools").split(",") if t]})
         send({"type": "user", "message": message, "isReplay": True})
         def fail(text, error="server_error", api_error=None, status=None):
@@ -82,6 +93,7 @@ struct FakeClaude {
         try Self.script.write(to: program, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("signed-out"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("no-sandbox"), withIntermediateDirectories: true)
         backend = ClaudeCLIBackend(
             locator: ClaudeLocator(explicitPath: program.path, environment: ["PATH": "/usr/bin:/bin"], homeDirectory: folder))
     }
@@ -103,12 +115,19 @@ struct FakeClaude {
         }
     }
 
+    /// Makes the persona's sessions run where the sandbox cannot be applied.
+    func withoutSandbox(_ persona: PersonaID) {
+        FileManager.default.createFile(atPath: folder.appendingPathComponent("no-sandbox/\(persona.rawValue)").path, contents: nil)
+    }
+
     struct Call: Decodable {
         var agent: String
         var resume: String?
         var session: String
         var account: String
         var message: String
+        /// Refused to start for want of the sandbox.
+        var refused: Bool?
     }
 
     /// Every session started so far, or those of one persona, in order.
@@ -239,6 +258,35 @@ struct FakeClaude {
         let order = try #require(try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")).loadRecords().first)
         #expect(order.order.status == .running)
         #expect(order.delegations.map(\.status) == [.completed])
+    }
+
+    // MARK: Claude Code refuses to start without its sandbox
+
+    @Test func mantriRefusedForWantOfTheSandboxStopsTheOrderForSafetyWithoutTryingAgain() async throws {
+        let (core, log) = try await readyCore()
+        claude.withoutSandbox(.mantri)
+        try claude.plan(.mantri, [["say": "Unconfined."]])
+        await core.send(.issueOrder(text: "Think"))
+
+        let failed = try await ended("Think", log)
+        #expect(failed.status == .failed)
+        #expect(failed.failure == CourtCore.unconfinedFailure)
+        #expect(try claude.calls(of: .mantri).map(\.refused) == [true])
+    }
+
+    @Test func aMemberRefusedForWantOfTheSandboxFailsForSafetyAndMantriIsTold() async throws {
+        let (core, log) = try await readyCore()
+        claude.withoutSandbox(.senapati)
+        try claude.plan(.mantri, [["delegate": ["senapati"], "say": "At work."], ["say": "It was stopped."]])
+        try claude.plan(.senapati, [["report": "Built unconfined."]])
+        await core.send(.issueOrder(text: "Build"))
+
+        #expect(try await ended("Build", log).status == .reported)
+        let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
+        #expect(task.status == .failed)
+        #expect(task.result == CourtCore.unconfinedFailure)
+        #expect(try claude.calls(of: .senapati).map(\.refused) == [true])
+        #expect(try claude.calls(of: .mantri).last?.message.contains(CourtCore.unconfinedFailure) == true)
     }
 
     // MARK: #57
