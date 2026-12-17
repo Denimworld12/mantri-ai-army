@@ -10,15 +10,15 @@ import SwiftUI
 @main
 struct MantriApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @AppStorage(WebCourtWindow.settingKey) private var showsNewWindow = false
+    @AppStorage(CourtWindow.settingKey) private var showsPreviousWindow = false
 
     var body: some Scene {
         Window("MANTRI AI Army", id: CourtCommands.windowID) {
             switch delegate.launch {
-            case .ready(_, let webCourt) where showsNewWindow:
-                WebCourtWindow(court: webCourt)
-            case .ready(let model, _):
+            case .ready(let model, _) where showsPreviousWindow:
                 CourtWindow(model: model)
+            case .ready(_, let webCourt):
+                WebCourtWindow(court: webCourt)
             case .failed(let reason):
                 LaunchFailureView(reason: reason)
             }
@@ -30,7 +30,8 @@ struct MantriApp: App {
         .restorationBehavior(.disabled)
         .commands {
             CourtCommands(
-                model: delegate.launch.model, webCourt: delegate.launch.webCourt, showsNewWindow: $showsNewWindow)
+                model: delegate.launch.model, webCourt: delegate.launch.webCourt,
+                showsPreviousWindow: $showsPreviousWindow)
         }
     }
 }
@@ -68,8 +69,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        notifier.openOrder = { [weak self] orderID in self?.showOrder(orderID) }
         notifier.prepare()
         NSApp.activate()
+    }
+
+    /// Brings the window forward, out of the Dock if need be, with the order on show.
+    private func showOrder(_ orderID: String) {
+        NSApp.activate()
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        }
+        CourtCommands.showOrder(
+            orderID, model: launch.model, webCourt: launch.webCourt,
+            showsPreviousWindow: UserDefaults.standard.bool(forKey: CourtWindow.settingKey))
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

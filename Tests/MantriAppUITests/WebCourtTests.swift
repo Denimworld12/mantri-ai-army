@@ -427,6 +427,200 @@ private let kept = KeptWorktree(
         try await waitUntil("the tools") { try await page.string("ui.page") == "tools" }
     }
 
+    @Test func aClickOnANotificationOpensItsOrder() async throws {
+        let page = try await OpenPage()
+        try await page.say(
+            snapshot(orders: [
+                OrderRecord(order: order("a", "First", .reported), report: Report(id: "r", orderID: "a", text: "Done.", createdAt: start)),
+                OrderRecord(order: order("b", "Second")),
+            ]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openPage('tools'); draw()")
+        // The new window is the one on show unless the previous one was chosen.
+        CourtCommands.showOrder("a", model: nil, webCourt: page.web, showsPreviousWindow: false)
+        try await waitUntil("the card") { try await page.string("ui.card") == "a" }
+        #expect(try await page.string("ui.page") == "null")
+        #expect(try await page.bool("$('.card').contains(document.activeElement)"))
+        #expect(try await page.text("#card-body") == "Done.")
+
+        // An order deleted since changes nothing.
+        page.web.showOrder("gone")
+        try await page.say()
+        #expect(try await page.string("ui.card") == "a")
+        // A question being asked is answered first.
+        try await page.run("ACTIONS.askToDelete('a'); draw()")
+        page.web.showOrder("b")
+        try await page.say()
+        #expect(try await page.string("ui.card") == "a")
+        try await page.run("ACTIONS.cancel(); draw()")
+        page.web.showOrder("b")
+        try await waitUntil("the other card") { try await page.string("ui.card") == "b" }
+    }
+
+    @Test func theFocusGoesBackToWhereItWasAndNeverToWhatIsCovered() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a")])]))
+        try await page.run("ui.isHeld = true; setStillness()")
+        /// The part of the window the focus is in, and what has it there.
+        func focused() async throws -> String {
+            try await page.string("(document.activeElement.parentElement?.closest('[id]')?.id ?? '') + '/' + (document.activeElement.dataset.key || document.activeElement.id)")
+        }
+        func expectFocus(_ key: String) async throws {
+            try await waitUntil("the focus on \(key), not \(try await focused())") { try await focused() == key }
+        }
+
+        // A card goes back to the button it was opened from: its line, or its row in Orders.
+        // It goes there in one move, so a screen reader reads out one place, not two.
+        try await page.run("$('#lines .bubble').focus()")
+        try await page.press("#lines .bubble")
+        #expect(try await page.bool("$('.card').contains(document.activeElement)"))
+        try await page.run("window.moves = 0; document.addEventListener('focusin', () => moves++)")
+        try await page.press(key: "Escape")
+        try await expectFocus("lines/openCard:a")
+        #expect(try await page.number("moves") == 1)
+        try await page.run("ACTIONS.toggleOrders(); draw(); $('#orders .row').focus()")
+        try await page.press("#orders .row")
+        try await page.press(key: "Escape")
+        try await expectFocus("orders/openCard:a")
+
+        // A member's work goes back to the member, since the button it was opened from went with the details.
+        try await page.run("$('[data-body=t1]').focus()")
+        try await page.press("[data-body=t1]")
+        try await page.run("$('#details [data-action=openWork]').focus()")
+        try await page.press("#details [data-action=openWork]")
+        #expect(try await page.string("ui.card") == "a")
+        try await page.press(key: "Escape")
+        try await expectFocus("bodies/showDetails:t1")
+
+        // Escape puts the details away, and they stay away while the focus is on the member.
+        try await page.press("[data-body=t1]")
+        try await page.run("$('#details [data-action=openWork]').focus()")
+        try await page.press(key: "Escape")
+        try await expectFocus("bodies/showDetails:t1")
+        #expect(try await page.bool("$('#details').hidden"))
+        try await page.press("[data-body=t1]")
+        try await page.press(key: "Escape")
+        #expect(try await page.bool("$('#details').hidden"))
+        #expect(try await page.string("$('[data-body=t1]').getAttribute('aria-expanded')") == "false")
+
+        // Stopping a task from its details goes back to the member too.
+        try await page.press("[data-body=t1]")
+        try await page.run("$('#details [data-action=stopTask]').focus()")
+        try await page.press("#details [data-action=stopTask]")
+        try await page.waitForCommand(.stopTask(delegationID: "t1"))
+        try await expectFocus("bodies/showDetails:t1")
+        #expect(try await page.bool("$('#details').hidden"))
+
+        // When the court is covered by the setup screen, the focus goes to it.
+        try await page.run("$('#order-text').focus()")
+        try await page.say(.readinessChanged(.notInstalled))
+        try await expectFocus("setup/checkAgain:")
+    }
+
+    /// Keys as the Mac sends them: AppKit key events into the web view, which
+    /// moves the focus and presses buttons by WebKit's own rules.
+    @Test func theKeyboardReachesEveryControlWithRealKeyPresses() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "Add a flag"), delegations: [task("t1", of: "a")])]))
+        try await page.run("ui.isHeld = true; setStillness()")
+        let window = NSWindow(contentRect: page.web.webView.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = page.web.webView
+        defer { window.close() }
+        #expect(window.makeFirstResponder(page.web.webView))
+
+        func press(_ characters: String, _ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) async throws {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                window.sendEvent(
+                    try #require(
+                        NSEvent.keyEvent(
+                            with: type, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                            windowNumber: window.windowNumber, context: nil, characters: characters,
+                            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)))
+            }
+            // The web view takes a key in its own process. A round trip there and
+            // back waits for it, and an event on the way draws the window, as the
+            // court's events do all the time while it works.
+            try await page.say()
+        }
+        let tab = ("\t", UInt16(48)), enter = ("\r", UInt16(36)), escape = ("\u{1b}", UInt16(53))
+        func focused() async throws -> String {
+            try await page.string("(document.activeElement.parentElement?.closest('[id]')?.id ?? '') + '/' + (document.activeElement.dataset.key || document.activeElement.id)")
+        }
+
+        // Once round the window with Tab, from the order box. Past the last
+        // control the focus leaves the page, and comes back in at the top.
+        try await page.run("$('#order-text').focus()")
+        var round: [String] = []
+        for _ in 0..<16 {
+            try await press(tab.0, tab.1)
+            round.append(try await focused())
+        }
+        #expect(
+            round == [
+                "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:", "bar-right/hold:",
+                "bar-right/openPage:folder", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
+                "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "order-box/order-text",
+                "activity/toggleActivity:",
+            ])
+        // Shift-Tab goes back the same way.
+        try await press(tab.0, tab.1, .shift)
+        #expect(try await focused() == "order-box/order-text")
+
+        // Return on a member brings out its details with the focus on their first button; Escape takes it back.
+        try await page.run("$('[data-body=t1]').focus()")
+        try await press(enter.0, enter.1)
+        try await waitUntil("the details' first button") { try await focused() == "details/openWork:a|t1" }
+        try await press(tab.0, tab.1)
+        #expect(try await focused() == "details/stopTask:t1")
+        try await press(escape.0, escape.1)
+        #expect(try await focused() == "bodies/showDetails:t1")
+        #expect(try await page.bool("$('#details').hidden"))
+
+        // Return on the order's line opens its card; Escape closes it and goes back to the line.
+        try await page.run("$('#lines .bubble').focus()")
+        try await press(enter.0, enter.1)
+        #expect(try await page.bool("$('.card').contains(document.activeElement)"))
+        try await press(escape.0, escape.1)
+        try await waitUntil("the order's line") { try await focused() == "lines/openCard:a" }
+
+        // Option-Return adds a line, Return gives the order.
+        try await page.run("$('#order-text').focus()")
+        try await page.run("document.execCommand('insertText', false, 'one')")
+        try await press(enter.0, enter.1, .option)
+        try await page.run("document.execCommand('insertText', false, 'two')")
+        try await press(enter.0, enter.1)
+        try await page.waitForCommand(.issueOrder(text: "one\ntwo"))
+        #expect(try await focused() == "order-box/order-text")
+    }
+
+    @Test func aFigureThatHasNotChangedIsLeftAsItIs() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a")])]))
+        try await page.run(
+            """
+            ui.isHeld = true; setStillness();
+            window.doot = $('[data-body=doot]'); window.acharya = $('[data-body=acharya]');
+            doot.focus();
+            window.moves = 0; document.addEventListener("focusin", () => moves++);
+            """)
+        // Another member's change leaves the one with the focus alone, so a screen reader is not told of it again.
+        try await page.say(.personaChanged(PersonaState(persona: .acharya, status: .working, detail: "Reading theme.css", since: start)))
+        #expect(try await page.bool("$('[data-body=doot]') === doot && document.activeElement === doot"))
+        #expect(try await page.number("moves") == 0)
+        // The one that changed is changed where it stands.
+        #expect(try await page.bool("$('[data-body=acharya]') === acharya"))
+        #expect(try await page.string("acharya.ariaLabel") == "ACHARYA, Scholar. Working: Reading theme.css. Show details")
+        #expect(try await page.text("[data-body=acharya] .about") == "Reading theme.css")
+        // And so is the one with the focus, which keeps it.
+        try await page.say(.personaChanged(PersonaState(persona: .doot, status: .working, detail: "Carrying the report", since: start)))
+        #expect(try await page.bool("$('[data-body=doot]') === doot && document.activeElement === doot"))
+        #expect(try await page.string("doot.ariaLabel") == "DOOT, Messenger. Carrying: Carrying the report. Show details")
+        #expect(try await page.number("moves") == 0)
+        // A figure that leaves is gone, and one that comes is added in its place among the rest.
+        try await page.say(.delegationChanged(task("t2", of: "a", by: .acharya, "Read the theme")))
+        #expect(try await page.string("[...$('#bodies').children].map((b) => b.dataset.value).join()") == "mantri,t2,sarathi,t1,doot")
+    }
+
     @Test func textFromAModelIsDrawnAndNeverRun() async throws {
         let page = try await OpenPage()
         let hostile = "<img src=x onerror=\"window.ran=1\"> </p><script>window.ran=1</script> 'q' \"q\" &amp;"

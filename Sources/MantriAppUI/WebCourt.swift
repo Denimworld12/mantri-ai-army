@@ -165,6 +165,11 @@ extension WebCourt: CourtMenuTarget {
         webView.window?.makeFirstResponder(webView)
         webView.callAsyncJavaScript("runCommand(name)", arguments: ["name": command.rawValue], in: nil, in: .page)
     }
+
+    func showOrder(_ orderID: String) {
+        webView.window?.makeFirstResponder(webView)
+        webView.callAsyncJavaScript("showOrder(id)", arguments: ["id": orderID], in: nil, in: .page)
+    }
 }
 
 /// Everything the page may ask of the app. It is written in the page as

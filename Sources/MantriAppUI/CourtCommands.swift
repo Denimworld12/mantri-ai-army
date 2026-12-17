@@ -11,6 +11,8 @@ enum MenuCommand: String, Codable, CaseIterable {
 protocol CourtMenuTarget {
     func canDo(_ command: MenuCommand) -> Bool
     func perform(_ command: MenuCommand)
+    /// Puts an order on show, as a click on its notification asks.
+    func showOrder(_ orderID: String)
 }
 
 extension CourtViewModel: CourtMenuTarget {
@@ -34,6 +36,12 @@ extension CourtViewModel: CourtMenuTarget {
         case .keptFolders: sheet = .keptFolders
         }
     }
+
+    /// Selects the order. A sheet stays open over it, with what is typed there.
+    func showOrder(_ orderID: String) {
+        guard state.records.contains(where: { $0.id == orderID }) else { return }
+        selectedOrderID = orderID
+    }
 }
 
 /// The window's main actions in the menu bar, each with a shortcut. A command
@@ -44,12 +52,21 @@ public struct CourtCommands: Commands {
 
     /// `nil` when the court could not open: every command is then disabled.
     private let target: (any CourtMenuTarget)?
-    @Binding private var showsNewWindow: Bool
+    @Binding private var showsPreviousWindow: Bool
 
-    /// For `CourtWindow`, or for the new window when it is the one on show.
-    public init(model: CourtViewModel?, webCourt: WebCourt?, showsNewWindow: Binding<Bool>) {
-        target = showsNewWindow.wrappedValue ? webCourt : model
-        _showsNewWindow = showsNewWindow
+    /// For the window on show: `WebCourtWindow`, or `CourtWindow` when the King has gone back to it.
+    public init(model: CourtViewModel?, webCourt: WebCourt?, showsPreviousWindow: Binding<Bool>) {
+        target = Self.target(model: model, webCourt: webCourt, showsPreviousWindow: showsPreviousWindow.wrappedValue)
+        _showsPreviousWindow = showsPreviousWindow
+    }
+
+    private static func target(model: CourtViewModel?, webCourt: WebCourt?, showsPreviousWindow: Bool) -> (any CourtMenuTarget)? {
+        showsPreviousWindow ? model : webCourt
+    }
+
+    /// Puts an order on show in the window on show, as a click on its notification asks.
+    public static func showOrder(_ orderID: String, model: CourtViewModel?, webCourt: WebCourt?, showsPreviousWindow: Bool) {
+        target(model: model, webCourt: webCourt, showsPreviousWindow: showsPreviousWindow)?.showOrder(orderID)
     }
 
     public var body: some Commands {
@@ -64,7 +81,8 @@ public struct CourtCommands: Commands {
             CourtCommandButton("Kept Folders…", key: "k", modifiers: [.command, .shift], .keptFolders, target: target)
         }
         CommandGroup(after: .toolbar) {
-            Toggle("New Window (Preview)", isOn: $showsNewWindow)
+            // Kept until the new window is known to do everything this one does.
+            Toggle("Previous Window", isOn: $showsPreviousWindow)
                 .disabled(target == nil)
         }
     }

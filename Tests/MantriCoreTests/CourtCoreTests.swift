@@ -192,6 +192,8 @@ struct CourtFixture {
         #expect(record.activity.filter { $0.persona == .senapati }.allSatisfy { $0.delegationID == building.id })
 
         #expect(fixture.notifier.posted == [.init(title: "Report from MANTRI", body: "My King, the to-do app is built.")])
+        // A click on it opens this order.
+        #expect(fixture.notifier.orderIDs == [order.id])
 
         // What each session was started with.
         let turns = backend.sessions(of: .mantri)
@@ -1170,6 +1172,7 @@ struct CourtFixture {
         #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.status) == [.completed, .stopped])
         try await TestSupport.eventually { !fixture.notifier.posted.isEmpty }
         #expect(fixture.notifier.posted == [.init(title: "An order failed", body: "“Plan and build”: API Error: overloaded")])
+        #expect(fixture.notifier.orderIDs == [order.id])
     }
 
     @Test func aTurnThatEndsWithoutAWordFailsWithItsReason() async throws {

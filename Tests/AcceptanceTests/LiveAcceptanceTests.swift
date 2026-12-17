@@ -628,7 +628,7 @@ final class RecordingNotifier: NotificationPosting, @unchecked Sendable {
     private var _posted: [String] = []
     var posted: [String] { lock.withLock { _posted } }
 
-    func post(title: String, body: String, identifier: String) async -> Bool {
+    func post(title: String, body: String, identifier: String, orderID: String) async -> Bool {
         lock.withLock { _posted.append("\(title): \(body)") }
         return true
     }
