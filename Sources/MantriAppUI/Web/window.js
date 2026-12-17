@@ -207,10 +207,35 @@ function orderEnded(record) {
   if (status === "failed") bringCard(id);
 }
 
-/** The card was brought by the court, not opened from a button. */
+/** The card was brought by the court, not opened from a button. MANTRI's own answer to what the King
+    asked, with no work given out, is not: it is part of the talk above the order box (see isTalk). */
 function reportCarried(record) {
   fly("mid", "doot", true);
-  bringCard(record.order.id);
+  if (isTalk(record)) keepInTalk(record);
+  else bringCard(record.order.id);
+}
+
+/** Whether an order is talk: the King said something in the order box and MANTRI answered it
+    without giving out any work. Its answer belongs in the talk, never on a card that rises by itself.
+    A reply given on talk (an answer pressed or typed under MANTRI's word there) is talk too, while it
+    gives out no work. */
+function isTalk(record) {
+  const seen = new Set();
+  for (let r = record; r && !seen.has(r.order.id); r = recordOf(r.order.followUpOf)) {
+    if (r.delegations.length) return false;
+    if (!r.order.followUpOf) return true;
+    seen.add(r.order.id);
+  }
+  return false;
+}
+
+/** MANTRI's answer stays in the talk above the order box. Only while something covers the talk is
+    it also said to be ready, over what covers it, so that it is not missed. */
+function keepInTalk(record) {
+  const { id } = record.order;
+  const isCovered = ui.card || ui.page || ui.dialog || finder.isOpen || ui.search;
+  if (isCovered && ui.card !== id && !isInThreadOf(ui.card, id)) ui.unread = [...ui.unread.filter((u) => u !== id), id];
+  draw();
 }
 
 function stallFlagged() {

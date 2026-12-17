@@ -26,7 +26,11 @@ function lastRounds() {
     ...shown.filter((r) => isRunning(r) && isWaiting(r)).reverse(),
     ...shown.filter((r) => !isRunning(r)).reverse(),
   ];
-  const picked = byNeed.slice(0, SHOWN_ROUNDS);
+  // The question MANTRI's newest word ends on stays in sight, after the order MANTRI is on, until it is
+  // answered or a newer order has ended (its card still has it).
+  const newest = shown.filter((r) => !isRunning(r)).at(-1);
+  if (newest && closingAsk(newest)?.orderID === newest.order.id) byNeed.splice(Math.min(1, byNeed.indexOf(newest)), 0, newest);
+  const picked = [...new Set(byNeed)].slice(0, SHOWN_ROUNDS);
   return shown.filter((r) => picked.includes(r));
 }
 
@@ -56,7 +60,11 @@ function answerOf(record) {
     if (atWork.length) return { words: `With ${atWork.join(", ")}`, colour: "" };
     return { words: "MANTRI has the order", colour: "" };
   }
-  if (order.status === "reported") return { words: (report && firstLine(report.text)) || "MANTRI reported.", colour: "" };
+  if (order.status === "reported") {
+    // A report that ends on a question is told by its question, which is what waits on the King.
+    if (report?.asks) return { words: `Asks: ${report.asks}`, colour: "" };
+    return { words: (report && firstLine(report.text)) || "MANTRI reported.", colour: "" };
+  }
   if (order.status === "failed") return { words: order.failure || "The order failed.", colour: "red" };
   return { words: order.failure || "Stopped by you.", colour: "mute" };
 }
@@ -91,23 +99,36 @@ function answerParts(record, answer) {
   return { line, whole: shown };
 }
 
-/** One order and MANTRI's word on it. */
-function roundRow(record, { isOlder }) {
+/** One order and MANTRI's word on it. `asking` is the order shown whose question waits on the King. */
+function roundRow(record, { isOlder, asking }) {
   const { order } = record;
   const isRunning = order.status === "running";
   const created = toDate(order.createdAt);
   const when = isRunning ? (isWaiting(record) ? "waiting" : running(created)) : isToday(created) ? clock(created) : dayAndClock(created);
   const stop = isRunning ? button("stopOrder", order.id, "Stop order", { look: "text-button", name: `Stop order: ${order.text}` }) : "";
   const answer = answerOf(record);
-  const { line, whole } = answerParts(record, answer);
-  const looks = ["round", isRunning ? "" : "ended", isOlder ? "older" : "", ui.readsWhole === order.id ? "reads-whole" : ""].filter(Boolean).join(" ");
+  // MANTRI's answer to talk is read here, in full, not on a card; the newest one is not dimmed, and it has
+  // nothing more to open. Any other ended order's line opens to the whole of its word (answerParts).
+  const isTalkAnswer = !isOlder && order.status === "reported" && !!record.report && isTalk(record);
+  const { line, whole } = isTalkAnswer ? { line: "", whole: "" } : answerParts(record, answer);
+  const readsWhole = !!whole;
+  const looks = ["round", isRunning ? "" : "ended", isOlder ? "older" : "", isTalkAnswer ? "talk" : "", readsWhole ? "reads-whole" : ""]
+    .filter(Boolean)
+    .join(" ");
+  const said = isTalkAnswer
+    ? `<div class="says answer talk">${emblem("mantri")}<div class="prose" tabindex="0" role="note" data-key="answer:${escape(order.id)}">${markdown(record.report.text)}</div></div>`
+    : `<div class="says answer ${answer.colour}">${emblem("mantri")}${line}</div>${whole}`;
+  // The question MANTRI's newest asking word ends on, with its quick answers, bound to this order's report:
+  // after the whole of the word, when the King has opened it.
+  const ask = asking === record && closingAsk(record);
+  const asks = ask && ask.orderID === order.id ? askingPart(() => closingAskBlock(ask, { inCard: false })) : "";
   return `<div class="${looks}" data-round="${escape(order.id)}"><div class="asked">${stop}<span class="mono mute">${when}</span>${button(
     "openCard",
     order.id,
     escape(order.text),
     // When it was given, to the second, for the keyboard as for the pointer (access.js).
     { look: "bubble clip", name: `${order.text} (your order, given ${exactTime(created)}; open it)`, tip: `${order.text}\ngiven ${exactTime(created)}` },
-  )}</div><div class="says answer ${answer.colour}">${emblem("mantri")}${line}</div>${whole}</div>`;
+  )}</div>${said}${asks}</div>`;
 }
 
 const EXCHANGE_ACTIONS = {
@@ -121,7 +142,10 @@ function exchangeRows() {
   const rounds = lastRounds();
   const hidden = runningRecords().filter((r) => !rounds.includes(r)).length;
   const rows = hidden ? [`<div class="asked">${button("toggleOrders", "", `${hidden} more under way`, { look: "text-button" })}</div>`] : [];
-  rounds.forEach((record, i) => rows.push(roundRow(record, { isOlder: i < rounds.length - 1 })));
+  // The newest of them that has ended carries its question, if it ends on one (see lastRounds).
+  const ended = rounds.filter((r) => r.order.status !== "running").at(-1);
+  const asking = ended && closingAsk(ended)?.orderID === ended.order.id ? ended : null;
+  rounds.forEach((record, i) => rows.push(roundRow(record, { isOlder: i < rounds.length - 1, asking })));
   return { rows, rounds };
 }
 
