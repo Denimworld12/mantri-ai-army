@@ -459,7 +459,11 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         try await TestSupport.eventually {
             await log.activity.contains { $0.text == "Ran by itself, without a click (Auto for safe steps): \(command)" }
         }
-        try await TestSupport.eventually { await actions(log).count == 3 }
+        // The log hears events a moment after they happen, so wait for the copy's own end to reach it.
+        try await TestSupport.eventually {
+            let all = await actions(log)
+            return all.count == 3 && all[0].status == .done
+        }
         let all = await actions(log)
         #expect(all[0].ranByItself && all[0].status == .done)
         // It never waited for a click.
