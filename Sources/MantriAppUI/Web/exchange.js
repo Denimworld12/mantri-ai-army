@@ -7,8 +7,8 @@
    report or why it ended. Those that have ended rest dim until the pointer or
    the focus comes to them, and the older one dimmer still.
 
-   Under a card's title, a grey bubble says when the King asked for it, or, for
-   an order written as a reply on another card, which card that was. */
+   Under a card's title, a grey bubble says when the King gave the order, or, for
+   a follow-up written on another card, which card that was. */
 
 /** How many of the King's orders are shown above the order box. */
 const SHOWN_ROUNDS = 2;
@@ -39,15 +39,20 @@ function firstLine(text) {
   ).trim();
 }
 
-/** MANTRI's word on one order: {words, colour}. While MANTRI is on it, what it is doing now. */
+/** MANTRI's word on one order: {words, colour}. MANTRI's live line is shown only on the order its turn is on;
+    another order whose tasks are at work says who has them. */
 function answerOf(record) {
   const { order, report } = record;
   if (order.status === "running") {
     if (isWaiting(record)) return { words: "Waiting for MANTRI, who hears one order at a time.", colour: "mute" };
     const { status, detail } = personaState("mantri");
-    if (status === "idle" || !detail) return { words: "MANTRI has the order", colour: "" };
-    const isWorking = status === "working";
-    return { words: `${detail}${isWorking ? "…" : ""}`, colour: isWorking ? "warm" : "" };
+    if (isMantrisTurnOn(order) && status !== "idle" && detail) {
+      const isWorking = status === "working";
+      return { words: `${detail}${isWorking ? "…" : ""}`, colour: isWorking ? "warm" : "" };
+    }
+    const atWork = [...new Set(record.delegations.filter((d) => d.status === "running").map((d) => nameOf(d.persona)))];
+    if (atWork.length) return { words: `With ${atWork.join(", ")}`, colour: "" };
+    return { words: "MANTRI has the order", colour: "" };
   }
   if (order.status === "reported") return { words: (report && firstLine(report.text)) || "MANTRI reported.", colour: "" };
   if (order.status === "failed") return { words: order.failure || "The order failed.", colour: "red" };
@@ -81,14 +86,14 @@ function exchangeRows() {
   return { rows, rounds };
 }
 
-/** The grey bubble under a card's title: when the King asked, or which card this order was a reply on. */
+/** The grey bubble under a card's title: when the King gave the order, or which card it was a follow-up on. */
 function askedOn(record) {
   const { order } = record;
   const at = `<span class="mono"> · ${clock(toDate(order.createdAt))}</span>`;
-  if (!order.followUpOf) return `<p class="asked-on" id="card-asked">The King asked${at}</p>`;
+  if (!order.followUpOf) return `<p class="asked-on" id="card-asked">Your order${at}</p>`;
   const earlier = recordOf(order.followUpOf);
   const on = earlier
-    ? button("openCard", earlier.order.id, escape(earlier.order.text), { look: "link-button clip", name: `The King replied on: ${earlier.order.text}. Open it` })
+    ? button("openCard", earlier.order.id, escape(earlier.order.text), { look: "link-button clip", name: `A follow-up on: ${earlier.order.text}. Open it` })
     : '<span class="clip">an order since deleted</span>';
-  return `<p class="asked-on" id="card-asked"><span class="from">The King replied on</span> ${on}${at}</p>`;
+  return `<p class="asked-on" id="card-asked"><span class="from">A follow-up on</span> ${on}${at}</p>`;
 }

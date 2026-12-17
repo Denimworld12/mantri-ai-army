@@ -320,7 +320,7 @@ private let kept = KeptWorktree(
         try await page.run("ui.isHeld = true; setStillness()")
         try await page.say(
             .orderChanged(order("a", "Add a flag")),
-            .personaChanged(PersonaState(persona: .mantri, status: .working, detail: "Considering the order", since: start)))
+            .personaChanged(PersonaState(persona: .mantri, status: .working, detail: "Considering the order", since: start, orderID: "a")))
         #expect(try await page.text("#lines .bubble") == "Add a flag")
         #expect(try await page.text("#lines .says") == "Considering the order…")
 
@@ -1377,7 +1377,7 @@ private let kept = KeptWorktree(
         let followUp = Order(id: "b", text: "Document it too.", workspacePath: "/work/almanac", status: .running, createdAt: start.addingTimeInterval(60), followUpOf: "a")
         try await page.say(
             .orderChanged(followUp),
-            .personaChanged(PersonaState(persona: .mantri, status: .working, detail: "Considering the order", since: start)))
+            .personaChanged(PersonaState(persona: .mantri, status: .working, detail: "Considering the order", since: start, orderID: "b")))
         #expect(try await page.string("ui.card") == "a")
         #expect(try await page.text("#thread-rows .trow:last-child .msg") == "MANTRI · Considering the order")
         #expect(try await page.text("#reply-note").hasPrefix("MANTRI is considering the order."))
@@ -1438,7 +1438,7 @@ private let kept = KeptWorktree(
         try await page.say(
             snapshot(
                 orders: [first, failed, atWork],
-                personas: [PersonaState(persona: .mantri, status: .working, detail: "Considering the order", since: start)]))
+                personas: [PersonaState(persona: .mantri, status: .working, detail: "Considering the order", since: start, orderID: "c")]))
         try await page.run("ui.isHeld = true; setStillness(); draw()")
         let rounds = "[...document.querySelectorAll('#lines .round')].map((r) => r.dataset.round + ':' + r.className).join()"
         let opacities = "[...document.querySelectorAll('#lines .round')].map((r) => getComputedStyle(r).opacity).join()"
@@ -1524,6 +1524,61 @@ private let kept = KeptWorktree(
         }
     }
 
+    @Test func mantrisLiveLineShowsOnlyOnTheOrderItsTurnIsOn() async throws {
+        let page = try await OpenPage()
+        let delegated = OrderRecord(order: order("a", "Add a flag"), delegations: [task("t1", of: "a")])
+        let heard = OrderRecord(order: order("b", "Write the README"))
+        try await page.say(
+            snapshot(
+                orders: [delegated, heard],
+                personas: [PersonaState(persona: .mantri, status: .working, detail: "Considering the order", since: start, orderID: "b")]))
+        let answers = "[...document.querySelectorAll('#lines .round')].map((r) => r.dataset.round + '=' + r.querySelector('.answer').textContent.trim()).join('|')"
+        // The order whose work is with SENAPATI says so; only the other carries MANTRI's live line.
+        #expect(try await page.string(answers) == "a=With SENAPATI|b=Considering the order…")
+        #expect(try await page.bool("$('#lines .round[data-round=b] .answer').classList.contains('warm')"))
+        #expect(try await page.bool("!$('#lines .round[data-round=a] .answer').classList.contains('warm')"))
+
+        // Between turns MANTRI's line is on no order, so no order claims it.
+        try await page.say(
+            .delegationChanged(task("t1", of: "a", "Add the flag", .completed, result: "Done.")),
+            .personaChanged(PersonaState(persona: .mantri, status: .waiting, detail: "Waiting", since: start)))
+        #expect(try await page.string(answers) == "a=MANTRI has the order|b=MANTRI has the order")
+    }
+
+    /// MANTRI reads one task's result while a sibling task is still at work, and another order's result waits.
+    @Test func mantrisLiveLineFollowsItsTurnWhileASiblingTaskRuns() async throws {
+        let page = try await OpenPage()
+        let reading = OrderRecord(
+            order: order("a", "Add a flag"),
+            delegations: [task("t1", of: "a", "Add the flag", .completed, result: "Done."), task("t2", of: "a", "Test the flag")])
+        let handedBack = OrderRecord(
+            order: order("b", "Write the README"), delegations: [task("t3", of: "b", "Write it", .completed, result: "Written.")])
+        try await page.say(
+            snapshot(
+                orders: [reading, handedBack],
+                personas: [
+                    PersonaState(persona: .mantri, status: .working, detail: "Reading what the court handed back", since: start, orderID: "a")
+                ]))
+        let answers = "[...document.querySelectorAll('#lines .round')].map((r) => r.dataset.round + '=' + r.querySelector('.answer').textContent.trim()).join('|')"
+        #expect(try await page.string(answers) == "a=Reading what the court handed back…|b=MANTRI has the order")
+        #expect(try await page.bool("$('#lines .round[data-round=a] .answer').classList.contains('warm')"))
+        #expect(try await page.bool("!$('#lines .round[data-round=b] .answer').classList.contains('warm')"))
+
+        // When MANTRI's next turn takes up the other order, the line moves to it.
+        let onA = PersonaState(persona: .mantri, status: .working, detail: "Reading what the court handed back", since: start, orderID: "a")
+        var onB = onA
+        onB.orderID = "b"
+        try await page.say(.personaChanged(onB))
+        #expect(try await page.string(answers) == "a=With SENAPATI|b=Reading what the court handed back…")
+
+        // A card carries MANTRI's line only while MANTRI's turn is on its order.
+        try await page.say(.personaChanged(onA))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('b'); draw()")
+        #expect(try await page.text("#thread-rows .trow:last-child .msg") == "MANTRI · Has the order")
+        try await page.say(.personaChanged(onB))
+        #expect(try await page.text("#thread-rows .trow:last-child .msg") == "MANTRI · Reading what the court handed back")
+    }
+
     @Test func aCardSaysWhenItWasAskedForOrWhichCardItWasAReplyOn() async throws {
         let page = try await OpenPage()
         let first = OrderRecord(
@@ -1537,21 +1592,21 @@ private let kept = KeptWorktree(
 
         // Under the title, when the King asked; the day and the folder stay above it.
         #expect(try await page.text("#card-title") == "Your order: Add a flag")
-        #expect(try await page.text("#card-asked") == (try await page.string("('The King asked · ' + clock(toDate(recordOf('a').order.createdAt))).replace(/\\s+/g, ' ')")))
+        #expect(try await page.text("#card-asked") == (try await page.string("('Your order · ' + clock(toDate(recordOf('a').order.createdAt))).replace(/\\s+/g, ' ')")))
         #expect(try await page.text(".card-top .mono") == (try await page.string("(dayName(toDate(recordOf('a').order.createdAt)) + ' · almanac').replace(/\\s+/g, ' ')")))
         #expect(try await page.string("$('.card').getAttribute('aria-describedby')") == "card-asked")
 
         // A reply on another card says which card, with a way back to it.
         try await page.run("ACTIONS.openCard('b'); draw()")
-        #expect(try await page.text("#card-asked") == (try await page.string("('The King replied on Add a flag · ' + clock(toDate(recordOf('b').order.createdAt))).replace(/\\s+/g, ' ')")))
-        #expect(try await page.string("$('#card-asked [data-action=openCard]').ariaLabel") == "The King replied on: Add a flag. Open it")
+        #expect(try await page.text("#card-asked") == (try await page.string("('A follow-up on Add a flag · ' + clock(toDate(recordOf('b').order.createdAt))).replace(/\\s+/g, ' ')")))
+        #expect(try await page.string("$('#card-asked [data-action=openCard]').ariaLabel") == "A follow-up on: Add a flag. Open it")
         try await page.press("#card-asked [data-action=openCard]")
         #expect(try await page.string("ui.card") == "a")
 
         // Once that card is deleted, it says so, and links nowhere.
         try await page.say(.orderDeleted(orderID: "a"))
         try await page.run("ACTIONS.openCard('b'); draw()")
-        #expect(try await page.text("#card-asked").hasPrefix("The King replied on an order since deleted · "))
+        #expect(try await page.text("#card-asked").hasPrefix("A follow-up on an order since deleted · "))
         #expect(try await !page.bool("$('#card-asked button')"))
     }
 

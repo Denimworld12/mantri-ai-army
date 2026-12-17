@@ -52,6 +52,8 @@ const runningRecords = () => court.records.filter((r) => r.order.status === "run
 /** Running, but not taken up yet: MANTRI hears one order at a time. */
 const isWaiting = (record) => court.waitingOrderIDs.includes(record.order.id);
 const personaState = (id) => court.personas[id] || { persona: id, status: "idle", detail: "", since: null };
+/** Whether MANTRI's turn is on the order, as the court says: only then is MANTRI's live line about it. */
+const isMantrisTurnOn = (order) => personaState("mantri").orderID === order.id;
 const member = (id) => court.members.find((m) => m.id === id) || { id, name: id.toUpperCase(), title: "", kind: "agent" };
 const nameOf = (id) => member(id).name;
 const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === delegationID) || null;

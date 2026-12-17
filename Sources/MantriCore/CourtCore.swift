@@ -1178,10 +1178,12 @@ public actor CourtCore: CourtClient {
         court.persona(persona)?.info.name ?? persona.rawValue.uppercased()
     }
 
-    func set(_ persona: PersonaID, _ status: PersonaStatus, _ detail: String) {
-        guard let current = personas[persona], current.status != status || current.detail != detail else { return }
+    func set(_ persona: PersonaID, _ status: PersonaStatus, _ detail: String, orderID: String? = nil) {
+        guard let current = personas[persona],
+            current.status != status || current.detail != detail || current.orderID != orderID
+        else { return }
         let since = current.status == status ? current.since : now()
-        let state = PersonaState(persona: persona, status: status, detail: detail, since: since)
+        let state = PersonaState(persona: persona, status: status, detail: detail, since: since, orderID: orderID)
         personas[persona] = state
         emit(.personaChanged(state))
     }

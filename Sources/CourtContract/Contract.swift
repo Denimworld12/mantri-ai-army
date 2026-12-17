@@ -12,8 +12,9 @@ public enum CourtContract {
     /// 7 main; 8 GitHub Copilot; 9 the tool each step ran on; 10 replies on a
     /// card and held merges; 11 questions and plans; 12 GitHub actions and
     /// sign-ins from the window; 13 held work built on held work
-    /// (`WaitingMerge.builtOn`).
-    public static let version = 13
+    /// (`WaitingMerge.builtOn`); 14 the order MANTRI's turn is on
+    /// (`PersonaState.orderID`).
+    public static let version = 14
 }
 
 // MARK: - The court
@@ -68,14 +69,18 @@ public struct PersonaState: Codable, Sendable, Hashable, Identifiable {
     /// One line saying what the persona is doing right now.
     public var detail: String
     public var since: Date
+    /// The order the line is about, when it is about one: for MANTRI, the
+    /// order its turn is on. `nil` between turns and for the other members.
+    public var orderID: String?
 
     public var id: PersonaID { persona }
 
-    public init(persona: PersonaID, status: PersonaStatus, detail: String, since: Date) {
+    public init(persona: PersonaID, status: PersonaStatus, detail: String, since: Date, orderID: String? = nil) {
         self.persona = persona
         self.status = status
         self.detail = detail
         self.since = since
+        self.orderID = orderID
     }
 }
 
