@@ -39,23 +39,20 @@ function firstLine(text) {
   ).trim();
 }
 
-/** The running orders with no task at work and not waiting: the one MANTRI's turn is on is among them. */
-const atMantri = () => runningRecords().filter((r) => !isWaiting(r) && !r.delegations.some((d) => d.status === "running"));
-
-/** MANTRI's word on one order: {words, colour}. MANTRI's live line has no order on it, so it is shown only on
-    the one order MANTRI's turn can be on; an order whose tasks are at work says who has them. */
+/** MANTRI's word on one order: {words, colour}. MANTRI's live line is shown only on the order its turn is on;
+    another order whose tasks are at work says who has them. */
 function answerOf(record) {
   const { order, report } = record;
   if (order.status === "running") {
     if (isWaiting(record)) return { words: "Waiting for MANTRI, who hears one order at a time.", colour: "mute" };
+    const { status, detail } = personaState("mantri");
+    if (isMantrisTurnOn(order) && status !== "idle" && detail) {
+      const isWorking = status === "working";
+      return { words: `${detail}${isWorking ? "…" : ""}`, colour: isWorking ? "warm" : "" };
+    }
     const atWork = [...new Set(record.delegations.filter((d) => d.status === "running").map((d) => nameOf(d.persona)))];
     if (atWork.length) return { words: `With ${atWork.join(", ")}`, colour: "" };
-    const mine = atMantri();
-    if (mine.length !== 1 || mine[0] !== record) return { words: "MANTRI has the order", colour: "" };
-    const { status, detail } = personaState("mantri");
-    if (status === "idle" || !detail) return { words: "MANTRI has the order", colour: "" };
-    const isWorking = status === "working";
-    return { words: `${detail}${isWorking ? "…" : ""}`, colour: isWorking ? "warm" : "" };
+    return { words: "MANTRI has the order", colour: "" };
   }
   if (order.status === "reported") return { words: (report && firstLine(report.text)) || "MANTRI reported.", colour: "" };
   if (order.status === "failed") return { words: order.failure || "The order failed.", colour: "red" };

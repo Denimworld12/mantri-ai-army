@@ -211,7 +211,7 @@ function orderThread(record) {
       rows.push(
         isWaiting(r)
           ? { id: `waiting:${order.id}`, kind: "app", who: "app", at: Infinity, since: null, text: "Waiting for MANTRI, who hears one order at a time." }
-          : { id: `working:${order.id}`, kind: "working", who: "working", at: Infinity, since: toDate(since), html: `<p><b>MANTRI</b> · ${escape(detail || "Considering the order")}</p>` },
+          : { id: `working:${order.id}`, kind: "working", who: "working", at: Infinity, since: toDate(since), html: `<p><b>MANTRI</b> · ${escape((isMantrisTurnOn(order) && detail) || "Has the order")}</p>` },
       );
     }
   }
