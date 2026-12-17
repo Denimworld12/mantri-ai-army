@@ -15,6 +15,11 @@ const ui = {
   task: null, // the task to open in the card when it is next drawn
   page: null, // the settings page, one of PAGES
   pageOpener: null, // the same for the settings page
+  findQuery: "", // what is typed in Find a setting
+  sought: null, // the setting the King found, to bring into view at the next drawing
+  general: null, // the Mac's own settings, as the app last said: see MacSettings.swift
+  refusals: {}, // what the court said of a setting just changed, by the key of its control
+  saving: null, // {key, until}: the setting whose answer from the court is awaited
   dialog: null, // {kind: "deleteOrder" or "removeKept", id}
   dialogOpener: null,
   member: null, // {id, isPinned}: whose details are out
@@ -49,6 +54,9 @@ function drawNow() {
   drawing = 0;
   draw();
 }
+/** What macOS has may have been changed in System Settings while the King was there. */
+window.addEventListener("focus", () => ui.page === "general" && post("loadGeneral"));
+
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden || !drawing) return;
   cancelAnimationFrame(drawing);
@@ -101,7 +109,39 @@ function showOrder(id) {
   return true;
 }
 
+/** Takes the General settings as the app has them: see GeneralSettings in MacSettings.swift. */
+function generalChanged(json) {
+  const before = ui.general?.refusals || {};
+  ui.general = JSON.parse(json);
+  for (const [name, text] of Object.entries(ui.general.refusals)) if (before[name] !== text) tell(text);
+  draw();
+}
+
 /* ---------- What events mean for the window ---------- */
+
+/** How long the court may take to answer a change to a setting. An account is checked before it is answered. */
+const ANSWER_WAIT = 8000;
+const ACCOUNT_WAIT = 30000;
+
+/** Waits for the court's answer to a change made on the settings page, to say it beside the setting. */
+function awaitAnswer(key, wait = ANSWER_WAIT) {
+  delete ui.refusals[key];
+  ui.saving = { key, until: performance.now() + wait };
+}
+const isCheckingAnAccount = () => court.backends.some((b) => b.accounts.some((a) => caseOf(a.readiness) === "checking"));
+/** A notice that answers a setting just changed is said beside it, since the settings cover the court's notices. */
+function sayBesideSetting(text) {
+  const { saving } = ui;
+  if (!saving || !ui.page || performance.now() > saving.until) return false;
+  ui.refusals[saving.key] = ui.refusals[saving.key] ? `${ui.refusals[saving.key]} ${text}` : text;
+  if (!isCheckingAnAccount()) ui.saving = null;
+  tell(text);
+  return true;
+}
+/** The court has said what its settings are now; an account it is still checking may yet have something to say. */
+function settingsAnswered() {
+  if (ui.saving && !isCheckingAnAccount()) ui.saving = null;
+}
 
 /** Sparks to send at the next drawing, once the bodies they fly between are there. */
 let flights = [];
@@ -275,12 +315,36 @@ const ACTIONS = {
     setStillness();
   },
   openPage(page) {
-    if (!ui.page) ui.pageOpener = placeOf(document.activeElement);
+    if (!ui.page) Object.assign(ui, { pageOpener: placeOf(document.activeElement), findQuery: "", refusals: {}, saving: null });
     ui.page = page;
     ui.member = null;
+    if (page === "general") post("loadGeneral");
   },
   closePage() {
     ui.page = null;
+  },
+  goToSetting(value) {
+    const [page, id] = value.split("/");
+    ACTIONS.openPage(page);
+    ui.findQuery = "";
+    ui.sought = id;
+  },
+  toggleGeneral(name) {
+    const g = ui.general;
+    if (!g) return;
+    delete g.refusals[name];
+    if (name === "notifies") {
+      g.notifies = !g.notifies;
+      post("setNotifies", { isOn: g.notifies });
+    } else {
+      const isOn = !["on", "waitingForApproval"].includes(g.opensAtLogin);
+      // Shown at once; the app says what macOS made of it.
+      g.opensAtLogin = isOn ? "on" : "off";
+      post("setOpensAtLogin", { isOn });
+    }
+  },
+  openSystemSettings(pane) {
+    post("openSystemSettings", { pane });
   },
   chooseFolder() {
     if (runningRecords().length) toast("The working folder cannot change while an order is running.");
@@ -374,6 +438,8 @@ const ACTIONS = {
     send({ chooseBackend: { backend } });
   },
   removeAccount(accountID) {
+    const tool = court.backends.find((b) => b.accounts.some((a) => a.id === accountID));
+    if (tool) awaitAnswer(`accounts:${tool.id}`);
     send({ removeAccount: { accountID } });
   },
 };
@@ -412,6 +478,8 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("change", (event) => {
+  // A menu's choice is sent at once; what is typed in a field is not, until its form is.
+  if (event.target.matches("#page select[data-key]")) awaitAnswer(event.target.dataset.key);
   if (event.target.dataset.switching !== undefined) {
     send({ allowToolSwitching: { allowed: event.target.value === "on" } });
     return;
@@ -436,6 +504,7 @@ document.addEventListener("submit", (event) => {
   const { backend } = form.dataset;
   const configPath = form.folder.value.trim();
   if (!configPath) return form.folder.focus();
+  awaitAnswer(`accounts:${backend}`, ACCOUNT_WAIT);
   send({ addAccount: { backend, label: form.label.value.trim(), configPath } });
   form.reset();
   form.closest("details").open = false;
@@ -448,6 +517,54 @@ document.addEventListener(
   },
   true,
 );
+
+/* ---------- Find a setting ---------- */
+
+document.addEventListener("input", ({ target }) => {
+  if (target.id !== "find-setting") return;
+  ui.findQuery = target.value;
+  draw();
+  const query = ui.findQuery.trim();
+  if (query) {
+    const count = findSettings(query).length;
+    tell(count ? plural(count, "setting") + " found" : "No setting found");
+  }
+});
+
+/** The setting buttons the find field has found, or the page buttons, down the left. */
+const listButtons = () => [...document.querySelectorAll("#page-list button")];
+
+/** Arrow keys in the settings: up and down along the list on the left, and left
+    and right from page to page anywhere but in a field that takes them itself. */
+function arrowInPage(key) {
+  const el = document.activeElement;
+  const list = listButtons();
+  const inList = list.includes(el);
+  const isFind = el?.id === "find-setting";
+  if ((key === "ArrowDown" || key === "ArrowUp") && (inList || isFind)) {
+    if (ui.findQuery.trim()) {
+      const next = isFind ? (key === "ArrowDown" ? 0 : -1) : list.indexOf(el) + (key === "ArrowDown" ? 1 : -1);
+      if (next < 0 || next >= list.length) $("#find-setting").focus();
+      else list[next].focus();
+      return true;
+    }
+    if (isFind) return key === "ArrowDown" ? (list.find((b) => b.ariaCurrent === "true")?.focus(), true) : false;
+    return turnPage(key === "ArrowDown" ? 1 : -1, true);
+  }
+  if (key === "ArrowLeft" || key === "ArrowRight") {
+    if (el?.matches("input, textarea, select") || ui.findQuery.trim()) return false;
+    return turnPage(key === "ArrowRight" ? 1 : -1, inList);
+  }
+  return false;
+}
+function turnPage(step, keepsFocusInList) {
+  const next = PAGE_ORDER[PAGE_ORDER.indexOf(ui.page) + step];
+  if (!next) return true;
+  ACTIONS.openPage(next);
+  draw();
+  if (keepsFocusInList) $("#page-list [aria-current=true]").focus();
+  return true;
+}
 
 /* ---------- The order box ---------- */
 
@@ -512,6 +629,8 @@ document.addEventListener("pointerdown", (event) => {
 /** Closes what is in front, one thing at a time. */
 function escapeKey() {
   if (ui.dialog) ui.dialog = null;
+  // The first Escape clears what is typed in Find a setting; the next leaves the settings.
+  else if (ui.page && document.activeElement?.id === "find-setting" && ui.findQuery) ui.findQuery = "";
   else if (ui.page) ui.page = null;
   else if (ui.member) {
     const { id } = ui.member;
@@ -537,6 +656,11 @@ document.addEventListener("keydown", (event) => {
   let isHandled = true;
   if (key === "Escape") isHandled = escapeKey();
   else if (key === "Tab" && ui.dialog) turnInDialog(shiftKey);
+  else if (ui.page && !ui.dialog && !metaKey && !altKey && !event.ctrlKey && !shiftKey && key.startsWith("Arrow")) isHandled = arrowInPage(key);
+  else if (ui.page && !ui.dialog && key === "Enter" && event.target.id === "find-setting") {
+    const first = findSettings(ui.findQuery)[0];
+    if (first) ACTIONS.goToSetting(`${first.page}/${first.id}`);
+  } else if (ui.page && !ui.dialog && metaKey && code === "KeyF") $("#find-setting").focus();
   else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
   else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();
   else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && recordOf(ui.card)?.report) ACTIONS.copyReport(ui.card);

@@ -22,6 +22,10 @@ const ICONS = {
   remove: icon('<path d="M5 5l10 10M15 5L5 15"/>', 1.8),
   tray: icon('<path d="M10 3v8M7 8.5l3 3 3-3M3.5 12v4.5h13V12"/>'),
   clock: icon('<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/>'),
+  tools: icon('<path d="M3.5 16.5l7-7M12 3.5l4.5 4.5M10.5 5l4.5 4.5M13.5 6.5l-3 3"/>'),
+  person: icon('<circle cx="10" cy="7" r="3"/><path d="M4 16.5c.8-2.8 3.2-4.3 6-4.3s5.2 1.5 6 4.3"/>'),
+  list: icon('<path d="M7.5 5.5h9M7.5 10h9M7.5 14.5h9M3.5 5.5h.5M3.5 10h.5M3.5 14.5h.5"/>'),
+  find: icon('<circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3l4.2 4.2"/>'),
 };
 
 /** One of the FIGURES, held still and drawn as a small picture. */

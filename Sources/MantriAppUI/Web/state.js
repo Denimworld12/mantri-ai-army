@@ -175,6 +175,7 @@ const TAKE = {
   },
   backendsChanged({ _0: backends, _1: choice }) {
     setBackends(backends, choice);
+    settingsAnswered();
   },
   workspaceChanged({ path }) {
     court.workspacePath = path ?? null;
@@ -250,6 +251,7 @@ const TAKE = {
     court.keptWorktrees = kept;
   },
   notice({ _0: text }) {
+    if (sayBesideSetting(text)) return;
     addNotice(text);
     tell(text);
   },

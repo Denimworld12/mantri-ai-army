@@ -25,6 +25,9 @@ public final class WebCourt: NSObject {
     @ObservationIgnored private let client: any CourtClient
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
+    @ObservationIgnored private let settings: any MacSettings
+    /// Why the last change to a Mac setting did not take, by the setting's name.
+    @ObservationIgnored private var refusals: [String: String] = [:]
     @ObservationIgnored private var listening: Task<Void, Never>?
     @ObservationIgnored private let commands: AsyncStream<CourtCommand>.Continuation
     @ObservationIgnored private(set) lazy var webView = makeWebView()
@@ -38,14 +41,19 @@ public final class WebCourt: NSObject {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
             },
-            openURL: { NSWorkspace.shared.open($0) })
+            openURL: { NSWorkspace.shared.open($0) },
+            settings: SystemMacSettings())
     }
 
-    /// Tests put copied text and opened links elsewhere.
-    init(client: any CourtClient, copyText: @escaping @MainActor (String) -> Void, openURL: @escaping @MainActor (URL) -> Void) {
+    /// Tests put copied text, opened links and the Mac's settings elsewhere.
+    init(
+        client: any CourtClient, copyText: @escaping @MainActor (String) -> Void, openURL: @escaping @MainActor (URL) -> Void,
+        settings: any MacSettings
+    ) {
         self.client = client
         self.copyText = copyText
         self.openURL = openURL
+        self.settings = settings
         // One at a time, so the court hears them in the order the King gave them.
         let (stream, continuation) = AsyncStream<CourtCommand>.makeStream()
         commands = continuation
@@ -112,6 +120,49 @@ public final class WebCourt: NSObject {
             guard let url = URL(string: address), ["http", "https", "mailto"].contains(url.scheme?.lowercased()) else { return }
             openURL(url)
         case .titleBarPressed(let clicks): titleBarPressed(clicks: clicks)
+        case .loadGeneral: Task { await tellGeneral() }
+        case .setOpensAtLogin(let isOn): setOpensAtLogin(isOn)
+        case .setNotifies(let isOn):
+            refusals["notifies"] = nil
+            settings.notifies = isOn
+            Task { await tellGeneral() }
+        case .openSystemSettings(let pane): settings.open(pane)
+        }
+    }
+
+    // MARK: The Mac's own settings
+
+    /// A refusal is said beside the setting, and the switch shows what macOS has now.
+    private func setOpensAtLogin(_ isOn: Bool) {
+        refusals["opensAtLogin"] = nil
+        do {
+            try settings.setOpensAtLogin(isOn)
+        } catch {
+            refusals["opensAtLogin"] = Self.refusalWords(error, turningOn: isOn)
+        }
+        Task { await tellGeneral() }
+    }
+
+    static func refusalWords(_ error: any Error, turningOn isOn: Bool) -> String {
+        if let refusal = error as? MacSettingRefusal { return refusal.localizedDescription }
+        let reason = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attempt = isOn ? "macOS did not add MANTRI AI Army to the apps that open at login" : "macOS did not take MANTRI AI Army off the apps that open at login"
+        guard !reason.isEmpty else { return "\(attempt)." }
+        return reason.hasSuffix(".") ? "\(attempt): \(reason)" : "\(attempt): \(reason)."
+    }
+
+    func generalSettings() async -> GeneralSettings {
+        GeneralSettings(
+            opensAtLogin: settings.opensAtLogin, notifies: settings.notifies,
+            permission: await settings.notificationPermission(), version: settings.version, refusals: refusals)
+    }
+
+    private func tellGeneral() async {
+        do {
+            let json = String(decoding: try JSONEncoder().encode(await generalSettings()), as: UTF8.self)
+            _ = try await webView.callAsyncJavaScript("generalChanged(json)", arguments: ["json": json], contentWorld: .page)
+        } catch {
+            Self.log.error("The General settings did not reach the window: \(error)")
         }
     }
 
@@ -197,6 +248,11 @@ enum PageMessage: Decodable {
     case reveal(path: String)
     case openLink(String)
     case titleBarPressed(clicks: Int)
+    /// The General settings are on show, or have been looked at again: say what they are.
+    case loadGeneral
+    case setOpensAtLogin(isOn: Bool)
+    case setNotifies(isOn: Bool)
+    case openSystemSettings(pane: SystemPane)
 }
 
 extension WebCourt: WKScriptMessageHandler {
