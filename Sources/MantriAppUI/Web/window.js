@@ -21,7 +21,8 @@ const ui = {
   showsActivity: false,
   showsOrders: false,
   isHeld: false, // the King has asked the court to hold still
-  draft: "",
+  draft: "", // what is in the order box; typing.js keeps it through a restart
+  waitsToGo: false, // the draft was given while the court was starting, and goes once it can
   unread: [], // orders that ended while the King was busy with something else
   lastEnded: null,
   opened: {}, // tasks, lines and forms whose details are open, by id
@@ -77,7 +78,7 @@ document.addEventListener("visibilitychange", () => {
 function usableCommands() {
   if (!court.isLoaded || ui.dialog) return [];
   if (!showsCourt()) return ["tools", "terminal"];
-  const commands = ["tools", "newOrder", "findPastWork", "terminal"];
+  const commands = ["tools", "newOrder", "orderBox", "findPastWork", "terminal"];
   if (!runningRecords().length) commands.push("chooseFolder");
   if (court.keptWorktrees.length) commands.push("keptFolders");
   if (orderToStop()) commands.push("stopOrder");
@@ -108,9 +109,10 @@ function runCommand(name) {
   if (name === "chooseFolder") ACTIONS.chooseFolder();
   if (name === "stopOrder") ACTIONS.stopOrder(orderToStop().order.id);
   if (name === "terminal") ACTIONS.toggleTerminal();
-  if (name === "newOrder") Object.assign(ui, { page: null, card: null, cardOpener: null, member: null });
+  const toBox = name === "newOrder" || name === "orderBox";
+  if (toBox) Object.assign(ui, { page: null, card: null, cardOpener: null, member: null });
   draw();
-  if (name === "newOrder") $("#order-text").focus();
+  if (toBox) $("#order-text").focus();
 }
 
 /** Opens an order's card, as a click on its notification asks. A question being asked is left to be answered first. */
@@ -214,6 +216,7 @@ function loadActivity() {
 let drawnBlocker = null;
 function draw() {
   if (!court.isLoaded) return;
+  sendWhenReady();
   loadActivity();
   drawnBlocker = orderBlocker();
   drawSetup();
@@ -466,7 +469,12 @@ function copy(text) {
 
 function giveOrder() {
   const text = ui.draft.trim();
-  if (!text || orderBlocker()) return;
+  if (!text) return;
+  if (orderBlocker()) {
+    if (holdUntilReady()) draw();
+    return;
+  }
+  ui.waitsToGo = false;
   ui.draft = "";
   send({ issueOrder: { text } });
   draw();

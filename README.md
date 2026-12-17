@@ -148,12 +148,15 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Action | Shortcut | Menu |
 |---|---|---|
 | New Order: go to the order box | Cmd-N | File |
+| Go to Order Box, from anywhere in the window | Cmd-L | File |
 | Stop Order: stop the order on show, while it runs | Cmd-Period | File |
 | Choose Folder… | Cmd-O | File |
 | Kept Folders… | Shift-Cmd-K | File |
 | Terminal: show or hide [your own terminal](#your-own-terminal) under the court | Control-\` | View |
 | Find Past Work…: look through past orders, reports and tasks | Shift-Cmd-F | Edit |
 | Tools and Accounts… | Cmd-Comma | MANTRI AI Army |
+| Actual Size, Zoom In, Zoom Out: show the window from 80% to 150% | Cmd-0, Cmd-Plus (or Cmd-Equals), Cmd-Minus | View |
+| Bring back your last order into the empty order box | Up Arrow | |
 | Give the order typed in the box | Return or Cmd-Return | |
 | Close Tools and Accounts or Kept Folders | Return or Escape | |
 | On a decision card: choose option 1 to 4 of the question marked › (the Recommended option is listed first, so it is Cmd-1) | Cmd-1 to Cmd-4 | |
@@ -185,6 +188,7 @@ The window's look and motion closely follow another product, so it must have a l
 - The court stops moving when its window is hidden, when something is open in front of it, when you press **Hold the court still**, and when Reduce Motion is on in System Settings.
 - **Find Past Work** (Shift-Cmd-F) looks through every order, report and task on record, in every working folder, whether it finished, failed, was stopped or is still at work. Each word typed has to be found, in any order. Capitals and the style of quote marks make no difference: a curly quote finds a straight one.
 - It is always dark.
+- The order box has the keyboard from the moment the window opens. What you type in it is kept, and is still there after the app quits or the window has to load again. An order given while the app is still looking for its tool waits in the box and goes as soon as the tool is ready; type in the box again and it waits for Return. The page size is kept as well.
 
 The menu commands and shortcuts above work here; with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front.
 

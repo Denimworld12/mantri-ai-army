@@ -26,11 +26,16 @@ public final class WebCourt: NSObject {
     @ObservationIgnored private var losses: [Date] = []
     /// When the page last stopped, until the page loaded again has been told.
     @ObservationIgnored private var lostAt: Date?
+    /// The size the page is shown at, as a share of its own: one of `PageSize.steps`. Set by `changePageSize`.
+    var pageSize: Double
 
     @ObservationIgnored private let client: any CourtClient
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
     @ObservationIgnored private var listening: Task<Void, Never>?
+    /// What the window keeps between launches, and the file it is kept in.
+    @ObservationIgnored var memory: WindowMemory
+    @ObservationIgnored let memoryFile: URL?
     @ObservationIgnored private var commands: AsyncStream<CourtCommand>.Continuation
     /// The King's own shells, shown in the page's terminal pane. Never the court's.
     @ObservationIgnored let terminals: TerminalRoom
@@ -41,9 +46,11 @@ public final class WebCourt: NSObject {
     static let lossLimit = 3
     static let lossWindow: TimeInterval = 60
 
-    public convenience init(client: any CourtClient) {
+    /// `memoryFile` is where the window keeps unsent words and its page size
+    /// between launches; with none, it keeps them only while the app runs.
+    public convenience init(client: any CourtClient, memoryFile: URL? = nil) {
         self.init(
-            client: client,
+            client: client, memoryFile: memoryFile,
             copyText: { text in
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
@@ -53,10 +60,14 @@ public final class WebCourt: NSObject {
 
     /// Tests put copied text and opened links elsewhere, and may give the terminal pane shells of their own.
     init(
-        client: any CourtClient, copyText: @escaping @MainActor (String) -> Void, openURL: @escaping @MainActor (URL) -> Void,
-        terminals: TerminalRoom = TerminalRoom()
+        client: any CourtClient, memoryFile: URL? = nil, copyText: @escaping @MainActor (String) -> Void,
+        openURL: @escaping @MainActor (URL) -> Void, terminals: TerminalRoom = TerminalRoom()
     ) {
         self.client = client
+        self.memoryFile = memoryFile
+        let memory = WindowMemory.read(from: memoryFile)
+        self.memory = memory
+        pageSize = memory.pageSize
         self.copyText = copyText
         self.openURL = openURL
         self.terminals = terminals
@@ -137,6 +148,8 @@ public final class WebCourt: NSObject {
         failure = nil
         losses = []
         usableCommands = []
+        // The page comes back with what was typed in it, as after a stop.
+        installStartScript(in: webView)
         webView.load(URLRequest(url: PageFiles.start))
     }
 
@@ -183,6 +196,8 @@ public final class WebCourt: NSObject {
         case .closeTerminal(let id): terminals.close(id: id)
         case .reconnect: reconnect()
         case .reloadWindow: tryAgain()
+        case .keepDraft(let box, let text): keepDraft(text, in: box)
+        case .changePageSize(let change): changePageSize(change)
         }
     }
 
@@ -209,9 +224,9 @@ public final class WebCourt: NSObject {
         configuration.setURLSchemeHandler(PageFiles(), forURLScheme: PageFiles.scheme)
         configuration.preferences.tabFocusesLinks = true
         configuration.userContentController.add(WeakHandler(self), name: "court")
-        configuration.userContentController.addUserScript(
-            WKUserScript(source: "window.hostLocale = '\(Self.locale)';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = PageView(frame: .zero, configuration: configuration)
+        installStartScript(in: view)
+        view.pageZoom = pageSize
         view.navigationDelegate = self
         view.underPageBackgroundColor = .black
         view.setAccessibilityIdentifier("webCourt")
@@ -280,6 +295,10 @@ enum PageMessage: Decodable {
     case reconnect
     /// Load the page again.
     case reloadWindow
+    /// The words in a box changed: kept so that they are there after a restart.
+    case keepDraft(box: String, text: String)
+    /// A key for the page size that the menu bar does not hold.
+    case changePageSize(PageSize.Change)
 }
 
 extension WebCourt: WKScriptMessageHandler {
@@ -312,6 +331,8 @@ extension WebCourt: WKNavigationDelegate {
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         usableCommands = []
         terminals.closeAll()
+        // The page comes back with what was typed in it up to the moment it was lost.
+        installStartScript(in: webView)
         let now = Date()
         losses = losses.filter { now.timeIntervalSince($0) < Self.lossWindow } + [now]
         guard losses.count < Self.lossLimit else {

@@ -532,7 +532,7 @@ private let kept = KeptWorktree(
         // The King's own terminal can be opened even before the court can work, to sign in from it.
         try await expectUsable([.tools, .terminal])
         try await page.say(snapshot(kept: [kept]))
-        try await expectUsable([.tools, .newOrder, .findPastWork, .chooseFolder, .keptFolders, .terminal])
+        try await expectUsable([.tools, .newOrder, .orderBox, .findPastWork, .chooseFolder, .keptFolders, .terminal])
         page.web.perform(.chooseFolder)
         try await waitUntil("the folder dialog") { page.web.isChoosingFolder }
         #expect(usable().isEmpty)
@@ -544,11 +544,11 @@ private let kept = KeptWorktree(
 
         // Stop Order acts on the one order at work, or the one whose card is open, and never guesses.
         try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"))]))
-        try await expectUsable([.tools, .newOrder, .findPastWork, .stopOrder, .terminal])
+        try await expectUsable([.tools, .newOrder, .orderBox, .findPastWork, .stopOrder, .terminal])
         try await page.say(.orderChanged(order("b", "Second")))
-        try await expectUsable([.tools, .newOrder, .findPastWork, .terminal])
+        try await expectUsable([.tools, .newOrder, .orderBox, .findPastWork, .terminal])
         try await page.run("ACTIONS.openCard('a'); draw()")
-        try await expectUsable([.tools, .newOrder, .findPastWork, .stopOrder, .terminal])
+        try await expectUsable([.tools, .newOrder, .orderBox, .findPastWork, .stopOrder, .terminal])
         page.web.perform(.stopOrder)
         try await page.waitForCommand(.stopOrder(orderID: "a"))
         #expect(await !page.court.commands.contains(.stopOrder(orderID: "b")))

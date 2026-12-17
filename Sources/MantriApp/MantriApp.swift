@@ -58,9 +58,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     override init() {
         do {
-            let core = try CourtCore(configuration: .standard(), notifier: notifier, desktop: MacDesktop())
+            let configuration = CourtCore.Configuration.standard()
+            let core = try CourtCore(configuration: configuration, notifier: notifier, desktop: MacDesktop())
             self.core = core
-            launch = .ready(CourtViewModel(client: core), WebCourt(client: core))
+            // Beside the records, which the core has made sure are there.
+            let memory = configuration.databaseURL.deletingLastPathComponent().appendingPathComponent("window.json")
+            launch = .ready(CourtViewModel(client: core), WebCourt(client: core, memoryFile: memory))
         } catch {
             core = nil
             launch = .failed("\(error)")

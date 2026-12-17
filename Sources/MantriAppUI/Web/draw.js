@@ -367,7 +367,8 @@ function mantriRow() {
     return `<div class="says wraps red">${ICONS.warning}<p>${escape(stallWords(court.stalls))} You can wait, or ${choice}.</p></div>`;
   }
   const blocker = orderBlocker();
-  if (blocker) return `<div class="says wraps warm">${ICONS.clock}<p id="blocker">${escape(blocker)}</p></div>`;
+  const waits = ui.waitsToGo ? ` ${WAITING_WORDS}` : "";
+  if (blocker) return `<div class="says wraps warm">${ICONS.clock}<p id="blocker">${escape(blocker)}${waits}</p></div>`;
   // With nothing under way, MANTRI greets the King with starters (states.js).
   return runningRecords().length ? "" : greeting();
 }
@@ -376,8 +377,10 @@ function drawOrderBox() {
   const box = $("#order-box");
   const text = $("#order-text");
   const give = $("#give");
-  const isBlocked = !!orderBlocker();
+  // While the court starts, an order can still be given: it goes once the court is ready.
+  const isBlocked = !!orderBlocker() && !isStarting();
   if (text.value !== ui.draft) text.value = ui.draft;
+  keepDraft(ORDER_BOX, ui.draft);
   box.classList.toggle("has-text", !!ui.draft);
   box.classList.toggle("blocked", isBlocked);
   // Measured as one line first, so the box can shrink again.
