@@ -82,7 +82,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Toolchain
-        uses: compnerd/gha-setup-swift@main
+        uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
         with:
           swift-version: swift-6.4.4-release
           swift-build: 6.4.4-RELEASE
@@ -93,6 +93,12 @@ jobs:
           swift --version
           swift build --build-tests
 
+      # Only a subset of suites runs on Windows. The Claude Code CLI backend,
+      # Codex backend, court-core and the other suites that play `claude` or
+      # `codex` with POSIX shell, Python and Perl stand-ins are compiled by the
+      # Build step but not run here, because they need those stand-ins.
+      # Running them on Windows is follow-up work. The full suite runs on macOS
+      # and, on Linux, in the linux-engine job.
       - name: Test
         shell: pwsh
         run: |
