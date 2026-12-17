@@ -180,6 +180,7 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Next question on a decision card | Cmd-J | |
 | Previous or next card in the stack | Shift-Cmd-[ or Shift-Cmd-] | |
 | Put the card in front aside | Shift-Cmd-M | |
+| Find words in the open card; next and previous match | Cmd-F; Cmd-G and Shift-Cmd-G | |
 | Find Past Work: empty the search, then close it | Escape, then Escape again | |
 
 ### The window
