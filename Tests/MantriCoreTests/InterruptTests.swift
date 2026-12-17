@@ -69,6 +69,11 @@ import Testing
         #expect(snapshot.runningOrderIDs == [task.orderID])
         #expect(snapshot.orders.first?.delegations.first?.interruptedAt != nil)
         #expect(snapshot.orders.first?.delegations.first?.status == .running)
+        // With its session gone, the member waits on the King, and so does MANTRI.
+        let senapati = try #require(snapshot.personas.first { $0.persona == .senapati })
+        #expect(senapati.status == .waiting)
+        #expect(senapati.detail == "Interrupted: waits for your word")
+        #expect(snapshot.personas.first { $0.persona == .mantri }?.detail == "Waiting for your word to SENAPATI")
 
         // The King's next words take it up again, in the same conversation and folder.
         backend.script(.senapati, fixture.work(.senapati, session: "s-1", reporting: "Built app.py as a list."))
@@ -132,6 +137,8 @@ import Testing
         backend.stopDelay = nil
         await core.send(.interruptTask(delegationID: task.id))
         _ = try await interrupted(log, task.id)
+        // Pressed again while it winds down: once is enough.
+        await core.send(.interruptTask(delegationID: task.id))
         await core.send(.tellTask(delegationID: task.id, text: "Use a list."))
         _ = try await log.settled(core)
         // Nothing is sent into the session that is going, and no second one runs beside it.
@@ -146,6 +153,8 @@ import Testing
         #expect(resumed.request.resumeSessionID == "s-1")
         #expect(resumed.request.message.hasSuffix("\n\nUse a list."))
         #expect(await log.activity.filter { $0.kind == .told }.map(\.text) == ["Use a list."])
+        #expect(await log.activity.filter { $0.kind == .interrupted }.count == 1)
+        #expect(first.stopCount == 1)
     }
 
     @Test func workHandedBackAsTheInterruptionArrivesIsBroughtInAndNotLost() async throws {
@@ -215,7 +224,7 @@ import Testing
         steering.push([.toolCalled(callID: "steer", tool: .steer, arguments: ["task": task.id, "instruction": "Use Python 3."])])
         try await TestSupport.eventually { steering.answer(to: "steer") != nil }
         #expect(steering.answer(to: "steer")?.isError == true)
-        #expect(steering.answer(to: "steer")?.text.contains("interrupted by the King") == true)
+        #expect(steering.answer(to: "steer")?.text.hasPrefix("Task \(task.id) was interrupted by the King and waits for the King's word.") == true)
         #expect(backend.sessions(of: .senapati).count == 1)
         steering.push([.said(.orchestrator, text: "My King, it waits for you."), .turnResult(text: "", isError: false), fixture.ends])
 
