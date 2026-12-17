@@ -5,6 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:">
 <title>MANTRI AI Army</title>
 <link rel="stylesheet" href="window.css">
+<link rel="stylesheet" href="search.css">
 </head>
 <body>
 <!-- The window's fixed parts. draw.js and settings.js fill them. -->
@@ -33,6 +34,15 @@
   <div id="news" role="region" aria-label="Reports ready" hidden></div>
   <div id="setup" hidden></div>
   <div id="scrim" hidden></div>
+  <dialog id="search" aria-label="Find a command">
+    <div class="search-box">
+      <input id="search-text" type="text" role="combobox" aria-expanded="true" aria-controls="search-list" aria-autocomplete="list" aria-label="Find a command, a setting or an order" placeholder="Find a command, a setting or an order" autocomplete="off" spellcheck="false">
+      <kbd aria-hidden="true">esc</kbd>
+    </div>
+    <div id="search-list" role="listbox" aria-label="Found"></div>
+    <p class="keys" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>⏎</kbd> do it · <kbd>⌘K</kbd> close</p>
+    <p id="search-said" class="spoken" role="status" aria-live="polite"></p>
+  </dialog>
   <div id="toast" aria-hidden="true"></div>
   <div id="live" class="spoken" role="status" aria-live="polite"></div>
 </div>
@@ -44,6 +54,7 @@
 <script src="scene.js"></script>
 <script src="draw.js"></script>
 <script src="settings.js"></script>
+<script src="search.js"></script>
 <script src="window.js"></script>
 </body>
 </html>

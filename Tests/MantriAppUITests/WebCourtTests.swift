@@ -529,9 +529,9 @@ private let kept = KeptWorktree(
         }
         #expect(usable().isEmpty)
         try await page.say(snapshot(readiness: .notInstalled))
-        try await expectUsable([.tools])
+        try await expectUsable([.tools, .commandSearch])
         try await page.say(snapshot(kept: [kept]))
-        try await expectUsable([.tools, .newOrder, .chooseFolder, .keptFolders])
+        try await expectUsable([.tools, .commandSearch, .newOrder, .chooseFolder, .keptFolders])
         page.web.perform(.chooseFolder)
         try await waitUntil("the folder dialog") { page.web.isChoosingFolder }
         #expect(usable().isEmpty)
@@ -543,11 +543,11 @@ private let kept = KeptWorktree(
 
         // Stop Order acts on the one order at work, or the one whose card is open, and never guesses.
         try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"))]))
-        try await expectUsable([.tools, .newOrder, .stopOrder])
+        try await expectUsable([.tools, .commandSearch, .newOrder, .stopOrder])
         try await page.say(.orderChanged(order("b", "Second")))
-        try await expectUsable([.tools, .newOrder])
+        try await expectUsable([.tools, .commandSearch, .newOrder])
         try await page.run("ACTIONS.openCard('a'); draw()")
-        try await expectUsable([.tools, .newOrder, .stopOrder])
+        try await expectUsable([.tools, .commandSearch, .newOrder, .stopOrder])
         page.web.perform(.stopOrder)
         try await page.waitForCommand(.stopOrder(orderID: "a"))
         #expect(await !page.court.commands.contains(.stopOrder(orderID: "b")))
@@ -691,14 +691,14 @@ private let kept = KeptWorktree(
         // control the focus leaves the page, and comes back in at the top.
         try await page.run("$('#order-text').focus()")
         var round: [String] = []
-        for _ in 0..<16 {
+        for _ in 0..<17 {
             try await press(tab.0, tab.1)
             round.append(try await focused())
         }
         #expect(
             round == [
-                "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:", "bar-right/hold:",
-                "bar-right/openPage:folder", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
+                "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:", "bar-right/findCommand:",
+                "bar-right/hold:", "bar-right/openPage:folder", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
                 "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "order-box/order-text",
                 "activity/toggleActivity:",
             ])
@@ -1079,5 +1079,212 @@ private let kept = KeptWorktree(
         #expect(try await page.string("LOCALE") == WebCourt.locale)
         let cycle = try await page.string("new Intl.DateTimeFormat(LOCALE, {hour: 'numeric'}).resolvedOptions().hourCycle")
         #expect(WebCourt.locale.hasSuffix(cycle))
+    }
+}
+
+// MARK: - The command search (⌘K)
+
+extension WebCourtTests {
+    /// What the search lists, as "name | keys | why or detail", one per row.
+    private func foundRows(_ page: OpenPage) async throws -> [String] {
+        let rows = try await page.string(
+            """
+            [...document.querySelectorAll('#search-list [data-found]')].map((row) =>
+              [row.querySelector('.clip').textContent, row.querySelector('kbd')?.textContent ?? '',
+               row.querySelector('.why, .detail')?.textContent ?? ''].join(' | ')).join('\\n')
+            """)
+        return rows.isEmpty ? [] : rows.components(separatedBy: "\n")
+    }
+
+    private func type(_ text: String, into page: OpenPage) async throws {
+        try await page.run("const box = $('#search-text'); box.value = \(String(reflecting: text)); box.dispatchEvent(new Event('input'))")
+    }
+
+    @Test func theCommandSearchListsEveryCommandWithItsKeysAndSaysWhyOneCannotRun() async throws {
+        let page = try await OpenPage()
+        let ended = OrderRecord(
+            order: order("b", "Mend the README’s intro", .reported), report: Report(id: "r", orderID: "b", text: "Mended.", createdAt: start))
+        try await page.say(snapshot(orders: [ended, OrderRecord(order: order("a", "Add a flag"), delegations: [task("t1", of: "a")])]))
+        try await page.run("ui.isHeld = true; setStillness(); $('#order-text').focus()")
+
+        // The menu bar's ⌘K opens it, in front of everything, with the focus in its box.
+        page.web.perform(.commandSearch)
+        try await waitUntil("the search") { try await page.bool("$('#search').open") }
+        #expect(try await page.string("document.activeElement.id") == "search-text")
+        let rows = try await foundRows(page)
+        #expect(
+            Array(rows.prefix(9)) == [
+                "New order | ⌘N | ",
+                "Stop order | ⌘. | ",
+                "Copy report | ⇧⌘C | No card is open. Open an order's card first.",
+                "Choose folder… | ⌘O | The working folder cannot change while an order is running.",
+                "Kept folders… | ⇧⌘K | No task folder is kept aside.",
+                "Show the Activity panel | ⌥⌘1 | ",
+                "Show the Orders panel | ⌥⌘2 | ",
+                "Let the court move |  | ",
+                "Check the tools again |  | ",
+            ])
+        #expect(rows.contains("Settings… | ⌘, | "))
+        #expect(rows.contains("Settings: Accounts |  | "))
+        // The latest orders come last, newest first.
+        #expect(rows.suffix(2).map { $0.components(separatedBy: " | ")[0] } == ["Add a flag", "Mend the README’s intro"])
+        #expect(try await page.text("#search-list [role=group]:last-child .caps") == "Recent orders")
+        // A screen reader hears the keys, whether a row can be used, and which row is chosen.
+        #expect(try await page.string("$('[data-found=\"command:newOrder\"]').getAttribute('aria-keyshortcuts')") == "Meta+N")
+        #expect(try await page.string("$('[data-found=\"command:keptFolders\"]').getAttribute('aria-keyshortcuts')") == "Shift+Meta+K")
+        #expect(try await page.string("$('[data-found=\"command:copyReport\"]').ariaDisabled") == "true")
+        #expect(try await page.string("$('#search-text').getAttribute('aria-activedescendant')") == "found-0")
+        // While it is open the rest of the window and the menu bar wait for it.
+        #expect(try await !page.canUse("$('#bar [data-action=hold]')"))
+        try await waitUntil("only the search's own command") { Set(MenuCommand.allCases.filter(page.web.canDo)) == [.commandSearch] }
+
+        // Words find commands, settings and orders, with any style of quote.
+        try await type("kept", into: page)
+        #expect(try await foundRows(page).map { $0.components(separatedBy: " | ")[0] } == ["Kept folders…", "Settings: Kept folders"])
+        try await type("readme's", into: page)
+        let when = try await page.string("orderState(recordOf('b')).word + ' · ' + dayAndClock(toDate(recordOf('b').order.createdAt))")
+        #expect(try await foundRows(page) == ["Mend the README’s intro |  | \(when)"])
+        #expect(try await page.text("#search-said") == "1 result")
+        try await type("no such thing", into: page)
+        #expect(try await foundRows(page).isEmpty)
+        #expect(try await page.text("#search-list") == "Nothing matches “no such thing”.")
+
+        // ⌘K again closes it, and the focus is back where it was.
+        page.web.perform(.commandSearch)
+        try await waitUntil("the search to close") { try await !page.bool("$('#search').open") }
+        #expect(try await page.string("document.activeElement.id") == "order-text")
+        #expect(try await page.string("ui.search") == "null")
+    }
+
+    /// The search's commands are the menu bar's: one can be used from the search exactly when its menu item can.
+    @Test func aCommandInTheSearchIsUsableExactlyWhenItsMenuItemIs() async throws {
+        let page = try await OpenPage()
+        let menu = MenuCommand.allCases.filter { $0 != .commandSearch }.map { "'\($0.rawValue)'" }.joined(separator: ", ")
+        func agrees() async throws -> Bool {
+            try await page.bool(
+                "COMMANDS.filter((c) => [\(menu)].includes(c.id)).every((c) => (c.why() === null) === usableCommands().includes(c.id))")
+        }
+        let running = OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a")])
+        let states: [(String, CourtEvent)] = [
+            ("the setup screen", snapshot(readiness: .notInstalled, kept: [kept])),
+            ("a quiet court", snapshot(kept: [kept])),
+            ("one order at work", snapshot(orders: [running])),
+            ("two orders at work", snapshot(orders: [running, OrderRecord(order: order("b", "Second"))])),
+        ]
+        for (name, state) in states {
+            try await page.say(state)
+            #expect(try await agrees(), "\(name)")
+        }
+        try await page.run("ACTIONS.openCard('b'); draw()")
+        #expect(try await agrees())
+        try await page.run("ACTIONS.openPage('tools'); draw()")
+        #expect(try await agrees())
+        #expect(try await page.string("stopOrderBlocker()") == "Settings is open. Go back to the court to stop an order.")
+        try await page.run("ACTIONS.closePage(); ACTIONS.closeCard(); draw()")
+        #expect(try await page.string("stopOrderBlocker()") == "2 orders are running. Open the card of the one to stop.")
+    }
+
+    @Test func whatIsChosenInTheSearchIsDoneAndWhatCannotBeIsExplained() async throws {
+        let page = try await OpenPage()
+        let ended = OrderRecord(
+            order: order("b", "Write the notes", .reported), report: Report(id: "r", orderID: "b", text: "Written.", createdAt: start))
+        try await page.say(snapshot(orders: [ended, OrderRecord(order: order("a", "Add a flag"), delegations: [task("t1", of: "a")])]))
+        try await page.run("ui.isHeld = true; setStillness(); $('#order-text').focus()")
+
+        // Return does the chosen command, and the focus goes back where it was.
+        try await page.run("toggleSearch(); draw()")
+        try await type("activity", into: page)
+        try await page.press(key: "Enter")
+        #expect(try await page.bool("ui.showsActivity"))
+        #expect(try await !page.bool("$('#search').open"))
+        #expect(try await page.string("document.activeElement.id") == "order-text")
+
+        // One that cannot be done now stays chosen and says why, and nothing is done.
+        try await page.run("toggleSearch(); draw()")
+        try await type("choose folder", into: page)
+        try await page.press(key: "Enter")
+        #expect(try await page.bool("$('#search').open"))
+        #expect(try await page.text("#search-said") == "The working folder cannot change while an order is running.")
+        #expect(!page.web.isChoosingFolder)
+
+        // The arrows move the choice, round from the end; Return on an order opens its card.
+        try await type("", into: page)
+        try await page.press(key: "ArrowUp")
+        #expect(try await page.string("ui.search.chosen") == "order:b")
+        try await page.press(key: "ArrowDown")
+        #expect(try await page.string("ui.search.chosen") == "command:newOrder")
+        try await type("notes", into: page)
+        try await page.press(key: "Enter")
+        #expect(try await page.string("ui.card") == "b")
+        #expect(try await page.bool("$('.card').contains(document.activeElement)"))
+        #expect(try await page.text("#card-body") == "Written.")
+        // With a card open, the search has the card's own commands.
+        try await page.run("toggleSearch(); draw()")
+        #expect(try await foundRows(page).contains("Close the card | Esc | "))
+        #expect(try await foundRows(page).contains("Copy report | ⇧⌘C | "))
+        try await type("copy report", into: page)
+        try await page.press(key: "Enter")
+        try await waitUntil("the copy") { page.copied == ["Written."] }
+
+        // A click does the same as Return; Escape closes the search, and only the search.
+        try await page.run("toggleSearch(); draw()")
+        try await type("accounts", into: page)
+        try await page.press("#search-list [data-found='page:accounts']")
+        #expect(try await page.string("ui.page") == "accounts")
+        try await page.run("toggleSearch(); draw()")
+        try await page.press(key: "Escape")
+        #expect(try await !page.bool("$('#search').open"))
+        #expect(try await page.string("ui.page") == "accounts")
+        #expect(try await page.string("document.activeElement.textContent") == "Accounts")
+
+        // A report that comes while the search is open waits for it to close.
+        try await page.run("ACTIONS.closePage(); ACTIONS.closeCard(); draw(); toggleSearch(); draw()")
+        try await page.say(
+            .orderChanged(order("a", "Add a flag", .reported)), .reportArrived(Report(id: "r2", orderID: "a", text: "Done.", createdAt: start)))
+        #expect(try await page.bool("$('#search').open"))
+        #expect(try await page.string("ui.card") == "null")
+        #expect(try await page.string("ui.unread") == "a")
+        // A click on its notification is a choice: the search gives way to the card.
+        page.web.showOrder("a")
+        try await waitUntil("the card") { try await page.string("ui.card") == "a" }
+        #expect(try await !page.bool("$('#search').open"))
+    }
+
+    /// ⌘K as the Mac sends it, into the web view: it opens the search from anywhere and closes it again.
+    @Test func commandKOpensTheSearchWithARealKeyPress() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        try await page.run("ui.isHeld = true; setStillness()")
+        let window = NSWindow(contentRect: page.web.webView.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = page.web.webView
+        defer { window.close() }
+        #expect(window.makeFirstResponder(page.web.webView))
+        func press(_ characters: String, _ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) async throws {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                window.sendEvent(
+                    try #require(
+                        NSEvent.keyEvent(
+                            with: type, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                            windowNumber: window.windowNumber, context: nil, characters: characters,
+                            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)))
+            }
+            try await page.say()
+        }
+        try await page.run("$('#order-text').focus()")
+        try await press("k", 40, .command)
+        try await waitUntil("the search") { try await page.string("document.activeElement.id") == "search-text" }
+        #expect(try await page.bool("$('#search').open"))
+        try await press("\u{1b}", 53)
+        try await waitUntil("the order box") { try await page.string("document.activeElement.id") == "order-text" }
+        #expect(try await !page.bool("$('#search').open"))
+
+        // From the settings too; and ⌘K again closes it.
+        try await page.run("ACTIONS.openPage('tools'); draw()")
+        try await press("k", 40, .command)
+        try await waitUntil("the search") { try await page.string("document.activeElement.id") == "search-text" }
+        try await press("k", 40, .command)
+        try await waitUntil("the search to close") { try await !page.bool("$('#search').open") }
+        #expect(try await page.string("ui.page") == "tools")
     }
 }

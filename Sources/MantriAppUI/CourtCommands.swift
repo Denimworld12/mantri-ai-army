@@ -4,6 +4,8 @@ import SwiftUI
 /// window's page knows them by.
 enum MenuCommand: String, Codable, CaseIterable {
     case tools, newOrder, stopOrder, chooseFolder, keptFolders
+    /// The command search (⌘K). Only the app's window has it.
+    case commandSearch
 }
 
 /// The window the menu bar's commands go to.
@@ -23,6 +25,7 @@ extension CourtViewModel: CourtMenuTarget {
         case .stopOrder: canStopSelectedOrder
         case .chooseFolder: canChooseFolder
         case .keptFolders: canShowKeptFolders
+        case .commandSearch: false
         }
     }
 
@@ -34,6 +37,7 @@ extension CourtViewModel: CourtMenuTarget {
         case .stopOrder: stopSelectedOrder()
         case .chooseFolder: isChoosingFolder = true
         case .keptFolders: sheet = .keptFolders
+        case .commandSearch: break
         }
     }
 
@@ -81,6 +85,7 @@ public struct CourtCommands: Commands {
             CourtCommandButton("Kept Folders…", key: "k", modifiers: [.command, .shift], .keptFolders, target: target)
         }
         CommandGroup(after: .toolbar) {
+            CourtCommandButton("Find a Command…", key: "k", .commandSearch, target: target)
             // The fallback window is hidden: it is turned on with
             // `defaults write com.mantri.ai-army usesFallbackWindow -bool true`,
             // or from the screen shown when the page cannot open. While it is
