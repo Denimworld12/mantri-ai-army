@@ -3013,6 +3013,28 @@ extension WebCourtTests {
         try await page.waitForCommand(.followUp(orderID: "a", text: "Go ahead."))
     }
 
+    /// After Not now, the question stays above the order box however many later orders are at work or
+    /// waiting for MANTRI: it is shown right after the order MANTRI is on, not after all of them.
+    @Test(arguments: [false, true])
+    func notNowKeepsTheQuestionInSightBesideTwoLaterOrders(isLastWaiting: Bool) async throws {
+        let page = try await OpenPage()
+        let asking = OrderRecord(
+            order: order("a", "Copy it here", .reported), delegations: [task("t1", of: "a", "Clone it", .completed)],
+            report: Report(id: "r1", orderID: "a", text: goAheadReport, createdAt: start))
+        var b = order("b", "Write the README")
+        b.createdAt = start.addingTimeInterval(60)
+        var c = order("c", "Fix the tests")
+        c.createdAt = start.addingTimeInterval(120)
+        let later = OrderRecord(order: b, delegations: [task("t2", of: "b", "Write it")])
+        let latest = OrderRecord(order: c, delegations: isLastWaiting ? [] : [task("t3", of: "c", "Fix them")])
+        try await page.say(snapshot(orders: [asking, later, latest], waiting: isLastWaiting ? ["c"] : []))
+        try await page.run("ui.isHeld = true; setStillness(); ui.unread = ['a']; draw()")
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        try await page.press("#card-foot [data-action=gotIt]")
+        #expect(try await page.string("ui.card") == "null")
+        #expect(try await page.string("$('#lines .ask.closing')?.dataset.report") == "r1")
+    }
+
     /// An ask that cannot show its buttons fails where it can be seen, with a way on, and never as an empty card.
     @Test func anAskThatCannotShowItsButtonsSaysSoWithAWayOn() async throws {
         let page = try await OpenPage()

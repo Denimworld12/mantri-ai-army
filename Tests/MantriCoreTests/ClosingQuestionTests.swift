@@ -69,6 +69,9 @@ let answerEndingOnSayGo = """
         "Done.\n\nWhy did the build fail? The token had expired, so I renewed it.",
         "The README is written.\n\nAnything else?",
         "The page is up.\n\nLet me know what you think.",
+        "Done.\n\nWould you like me to do anything else?",
+        "Done.\n\nDo you have any other questions?",
+        "Done.\n\nIs there anything else I can help with?",
         "",
     ])
     func aReportThatEndsOnNoQuestionAsksNothing(text: String) {
@@ -86,6 +89,11 @@ let answerEndingOnSayGo = """
         ("It is ready. Should I merge it, or wait for your review?", false),
         ("What should the new folder be called?", false),
         ("Shall I go on?\n\nOr which part should come first?", false),
+        ("Should I update the README with what changed?", true),
+        ("Do you want me to open a PR when the review is done?", true),
+        ("Shall I also add tests for how the parser handles empty input?", true),
+        ("And where should the new folder go?", false),
+        ("Please confirm this is the right repo, and tell me if you need anything else.", true),
     ])
     func onlyAQuestionAYesOrNoAnswersGetsGoAheadAndNo(text: String, isYesNo: Bool) throws {
         let asking = try #require(ClosingQuestion.reading("My King, the work is done.\n\n\(text)"))

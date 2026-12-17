@@ -55,12 +55,18 @@ public enum ClosingQuestion {
     static func asks(_ words: String) -> Bool { !askingSentences(of: words).isEmpty }
 
     /// The sentences of one paragraph that ask: each that asks for a go-ahead in so many
-    /// words, and the last, if it is a question that is not a sign-off.
+    /// words, and the last, if it is a question. A sign-off is neither.
     static func askingSentences(of words: String) -> [String] {
         let all = sentences(of: words)
-        var found = all.filter { matches(goAhead, $0) }
-        if let last = all.last, matches(endsInQuestion, last), !matches(signOff, last), found.last != last { found.append(last) }
+        var found = all.filter { matches(goAhead, $0) && !isSignOff($0) }
+        if let last = all.last, matches(endsInQuestion, last), !isSignOff(last), found.last != last { found.append(last) }
         return found
+    }
+
+    /// Whether a sentence only signs off ("Would you like me to do anything else?"), and so
+    /// waits on nothing. One that asks for a confirmation or a go-ahead never only signs off.
+    private static func isSignOff(_ sentence: String) -> Bool {
+        matches(signOff, sentence) && !matches(confirming, sentence)
     }
 
     /// Plain words cut into sentences, at a full stop, a question or an exclamation mark
@@ -88,13 +94,23 @@ public enum ClosingQuestion {
             + #"let me know (which|how|what(?! you think)|(if|whether) (i|we) should)|"#
             + #"(waiting|wait) (for|on) your (go-ahead|answer|word|ok|okay|reply|decision)|your go-ahead)"#)
 
-    /// A closing question that only signs off, and waits on nothing.
+    /// A closing question that only signs off, and waits on nothing: it offers more ("anything
+    /// else", "any other questions") as its last words, or asks whether that helped.
     private static let signOff = regex(
-        #"^(is there )?(anything else|any (other |more )?questions)\b|^(does (that|this)|that) (help|make sense)"#)
+        #"\b(anything else|any (other |more |further )?questions)( (i|we) can (help( you)?|do)( with| for you)?| for (me|us)| (on|about) (this|that|it))?\s*[.?!]*["'”’)\]]*$"#
+            + #"|^(is there )?(anything else|any (other |more |further )?questions)\b|^(does (that|this)|that) (help|make sense)"#)
+
+    /// A confirmation or a go-ahead asked for in so many words, which a sign-off never is.
+    private static let confirming = regex(#"\b(please confirm|confirm (that|this|whether|which|if)|go[- ]ahead|tell me to)\b"#)
 
     /// A question that asks the King to choose between things or to name something, which
-    /// a plain yes or no does not answer: "which one", "what name", "this or that".
-    private static let choosing = regex(#"\b(which|what|where|when|who|whom|whose|how|why)\b|\bor\b(?!\s+not\b)"#)
+    /// a plain yes or no does not answer: "which one", "what name", "this or that". A
+    /// wh-word asks for a choice only where it leads the question, or right after "tell me",
+    /// "let me know" or "confirm"; inside a clause ("update the README with what changed")
+    /// it does not.
+    private static let choosing = regex(
+        #"^((and|so|also|then|but|now|ok|okay),?\s+)?(which|what|where|when|who|whom|whose|how|why)\b"#
+            + #"|\b(tell me|let me know|confirm)\s+(which|what|where|when|who|whom|whose|how|why)\b|\bor\b(?!\s+not\b)"#)
 
     /// The paragraphs of `markdown` as plain words. A code block, a table or a rule
     /// is a paragraph with no words (nil), so that reading backwards stops at it.

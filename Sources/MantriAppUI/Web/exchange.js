@@ -27,7 +27,7 @@ function lastRounds() {
   // The question MANTRI's newest word ends on stays in sight, after the order MANTRI is on, until it is
   // answered or a newer order has ended (its card still has it).
   const newest = shown.filter((r) => !isRunning(r)).at(-1);
-  if (newest && closingAsk(newest)?.orderID === newest.order.id) byNeed.splice(byNeed.findIndex((r) => !isRunning(r) || isWaiting(r)), 0, newest);
+  if (newest && closingAsk(newest)?.orderID === newest.order.id) byNeed.splice(Math.min(1, byNeed.indexOf(newest)), 0, newest);
   const picked = [...new Set(byNeed)].slice(0, SHOWN_ROUNDS);
   return shown.filter((r) => picked.includes(r));
 }
