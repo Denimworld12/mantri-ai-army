@@ -329,6 +329,9 @@ struct GitHubRequest: Sendable, Equatable {
             guard let repository = request.arguments.dropFirst(2).first, let folder = request.folder else {
                 return "It is not a copy the court can check."
             }
+            guard !holdsHiddenCharacters(kingsWords) else {
+                return "Your order holds hidden characters that can change how it reads, so it waits for your click."
+            }
             guard isNamed(repository, inKingsWords: kingsWords) else {
                 return "You did not name \(repository) in the order, so it waits for your click."
             }
@@ -354,9 +357,11 @@ struct GitHubRequest: Sendable, Equatable {
     /// Any other character anywhere in the word, whether a look-alike letter, an
     /// invisible control or format character, or a curly quote, means the
     /// word names nothing, so the step waits for the King's click.
+    /// A direction or other format character can change how later words show,
+    /// across spaces, so if any of the King's words holds one, nothing is named.
     static func isNamed(_ repository: String, inKingsWords words: [String]) -> Bool {
         let wanted = repository.lowercased()
-        guard wanted.split(separator: "/").count == 2 else { return false }
+        guard wanted.split(separator: "/").count == 2, !holdsHiddenCharacters(words) else { return false }
         let breaks: Set<Unicode.Scalar> = [" ", "\t", "\n", "\r"]
         for text in words {
             var word: [Unicode.Scalar] = []
@@ -367,6 +372,15 @@ struct GitHubRequest: Sendable, Equatable {
             }
         }
         return false
+    }
+
+    /// Whether any of the King's words holds a Unicode format character
+    /// (general category Cf): the direction controls U+202A-202E and
+    /// U+2066-2069, the marks U+200E, U+200F and U+061C, zero-width characters
+    /// and the like. One of these can show a later word reversed or moved, so
+    /// what the King sees may not be what the court reads.
+    static func holdsHiddenCharacters(_ words: [String]) -> Bool {
+        words.contains { text in text.unicodeScalars.contains { $0.properties.generalCategory == .format } }
     }
 
     /// The `owner/name` (lowercased) that one word of the King's names, by the

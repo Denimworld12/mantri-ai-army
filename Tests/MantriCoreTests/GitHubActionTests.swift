@@ -285,9 +285,45 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         // A sign that folds into a plain letter is still not one, and only the exact github.com address counts.
         #expect(!named("k/n", "copy \u{212A}/n"))
         #expect(!named("org/tool", "copy https://github.com.evil/org/tool"))
+        // Only the exact https://github.com/ address names a repository: no look-alike or other host, no userinfo.
+        for address in ["https://evilgithub.com/org/tool", "http://github.com/org/tool", "https://gist.github.com/org/tool",
+                        "https://www.github.com/org/tool", "https://github.co/org/tool", "https://gitlab.com/org/tool",
+                        "https://user@github.com/org/tool", "https://github.com@evil.com/org/tool",
+                        "https://evil.com/github.com/org/tool", "https://github.com.evil.com/org/tool", "ftp://github.com/org/tool",
+                        "github.com/org/tool", "//github.com/org/tool"] {
+            #expect(!named("org/tool", "copy \(address)"), "\(address)")
+        }
         #expect(!named("org/tool", "copy git@github.com:org/tool"))
         #expect(!named("org/tool", "copy org/tool/"))
         #expect(!named("org/tool", "copy \u{201C}org/tool\u{201D}"))
+    }
+
+    /// A direction or other format character anywhere in the King's words can show a later word reversed or
+    /// moved: "copy \u{202E} loot/grolaer" shows as "copy realorg/tool". So such words name nothing at all.
+    @Test func aHiddenDirectionOrFormatCharacterAnywhereNamesNothing() throws {
+        func named(_ repository: String, _ words: String...) -> Bool { GitHubRequest.isNamed(repository, inKingsWords: words) }
+        let hidden: [Unicode.Scalar] = [0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069,
+                                        0x200E, 0x200F, 0x061C, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD]
+            .map { Unicode.Scalar($0)! }
+        for scalar in hidden {
+            let mark = String(scalar)
+            let code = "U+" + String(scalar.value, radix: 16, uppercase: true)
+            #expect(!named("loot/grolaer", "copy \(mark) loot/grolaer"), "\(code) in a word of its own")
+            #expect(!named("loot/grolaer", "copy \(mark)into it, then loot/grolaer"), "\(code) earlier in the order")
+            #expect(!named("callynixai/callynix-leads", "copy callynixai/callynix-leads \(mark)"), "\(code) after the name")
+            // In an earlier order this one follows up, it still counts: they are all the King's words.
+            #expect(!named("callynixai/callynix-leads", "see \(mark) here", "copy callynixai/callynix-leads"), "\(code) in an earlier order")
+        }
+        // Without one, the same orders name it.
+        #expect(named("loot/grolaer", "copy loot/grolaer"))
+        #expect(named("callynixai/callynix-leads", "see here", "copy callynixai/callynix-leads"))
+
+        // The step waits, and the card says why in one plain line.
+        let workspace = try TestSupport.temporaryFolder()
+        let clone = try make(["action": "clone_repo", "repository": "loot/grolaer"], workspace: workspace.path).get()
+        #expect(GitHubRequest.whyItWaits(clone, kingsWords: ["copy loot/grolaer"], workspace: workspace.path) == nil)
+        #expect(GitHubRequest.whyItWaits(clone, kingsWords: ["copy \u{202E} loot/grolaer"], workspace: workspace.path)
+            == "Your order holds hidden characters that can change how it reads, so it waits for your click.")
     }
 
     @Test func whoIsSignedInIsReadWithoutTheToken() async throws {
