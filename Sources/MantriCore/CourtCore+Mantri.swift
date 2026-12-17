@@ -124,7 +124,9 @@ extension CourtCore {
         supervisor.begin(
             key: Supervisor.orchestratorKey, orderID: order.id, delegationID: nil, persona: .mantri, at: moment())
         let hearsResults = items.contains { $0.delegationID != nil }
-        set(.mantri, .working, hearsResults ? "Reading what the court handed back" : "Considering the order")
+        set(
+            .mantri, .working, hearsResults ? "Reading what the court handed back" : "Considering the order",
+            orderID: order.id)
         refreshCourt()
 
         let token = started.token

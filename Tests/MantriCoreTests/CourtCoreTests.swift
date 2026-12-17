@@ -301,6 +301,12 @@ struct CourtFixture {
         #expect(state(.sarathi)?.detail == "Watching: SENAPATI ×2 at work")
         #expect(state(.mantri)?.detail == "Waiting for SENAPATI")
         #expect(snapshot.runningOrderIDs.count == 1)
+        // MANTRI's line names the order its turn is on, and no order between turns.
+        #expect(state(.mantri)?.orderID == nil)
+        let turnLines = await log.events.compactMap { event -> PersonaState? in
+            if case .personaChanged(let state) = event, state.persona == .mantri, state.status == .working { state } else { nil }
+        }
+        #expect(!turnLines.isEmpty && turnLines.allSatisfy { $0.orderID == snapshot.runningOrderIDs.first })
 
         // The client finishes first. MANTRI starts hearing of it while the server is still at work.
         client.push(fixture.reports("The client is built."))
