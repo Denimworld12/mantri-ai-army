@@ -62,14 +62,36 @@ import Testing
         }
         #expect(shown == ReplyDraft(orderID: task.orderID, persona: .acharya, delegationID: task.id, text: "The file says"))
 
-        // The session ends part-way through: what it was writing will never be finished.
+        // Said whole: the draft is over, though the session goes on.
         let session = try #require(backend.sessions(of: .acharya).first)
-        session.push([.ended(exitCode: 1, errorOutput: "gone")])
-        let over = try await log.first { event -> ReplyDraft? in
+        session.push([.said(.orchestrator, text: "The file says three things.")])
+        let said = try await log.first { event -> ReplyDraft? in
             if case .replyWriting(let draft) = event, draft.persona == .acharya, draft.text.isEmpty { draft } else { nil }
         }
-        #expect(over.delegationID == task.id)
+        #expect(said.delegationID == task.id)
+
+        // The session ends part-way through the next: what it was writing will never be finished.
+        session.push([.saying(.orchestrator, text: "Next"), .ended(exitCode: 1, errorOutput: "gone")])
+        try await TestSupport.eventually {
+            await log.events.filter { if case .replyWriting(let draft) = $0 { draft.persona == .acharya } else { false } }.count == 4
+        }
+        #expect(await drafts(log).filter { $0.persona == .acharya }.map(\.text) == ["The file says", "", "Next", ""])
         _ = core
+    }
+
+    @Test func aMessageSaidWholeEndsItsDraftWhileTheSessionGoesOn() async throws {
+        let (core, log) = try await fixture.readyCore()
+        // Left open after the message, as a session still at work.
+        backend.script(
+            .mantri,
+            [fixture.mantriStarts, .saying(.orchestrator, text: "First"), .said(.orchestrator, text: "First thing.")])
+
+        await core.send(.issueOrder(text: "Begin"))
+        let over = try await log.first { event -> ReplyDraft? in
+            if case .replyWriting(let draft) = event, draft.text.isEmpty { draft } else { nil }
+        }
+        #expect(over.persona == .mantri)
+        #expect(await drafts(log).map(\.text) == ["First", ""])
     }
 
     @Test func aStretchThatEndsPartWayThroughAMessageEndsItsDraft() async throws {
