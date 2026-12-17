@@ -36,9 +36,9 @@ private func saved(_ id: String, _ name: String, _ text: String) -> OrderTemplat
 }
 
 private let rules = FolderRules(
-    files: [RulesFile(path: "AGENTS.md", characters: 1_200)],
+    files: [RulesFile(path: "AGENTS.md", characters: 1_200, text: "Run the tests with make check.\n<b>Never</b> edit generated/.")],
     skills: [FolderSkill(name: "release", summary: "Cut a release.", path: ".claude/skills/release/SKILL.md")], given: true,
-    checkedAt: start)
+    isDecided: true, checkedAt: start)
 
 extension OpenPage {
     /// Types into a box of the settings page as a person does: the box changes and says so.
@@ -124,6 +124,8 @@ extension OpenPage {
         #expect(try await page.text("[data-setting=rules] .item-row .note") == "Found AGENTS.md and 1 skill; each task is given them")
         #expect(try await page.text("[data-setting=rules] .found-rules").contains("Cut a release."))
         #expect(try await page.text("[data-setting=rules] .found-rules li .note").contains("1,200 characters"))
+        // The words a task would be given can be read, as words.
+        #expect(try await page.string("$('[data-setting=rules] .found-rules .rules-text').textContent") == "Run the tests with make check.\n<b>Never</b> edit generated/.")
         #expect(try await page.string("$('[data-setting=rules] [role=switch]').ariaChecked") == "true")
 
         try await page.press("[data-setting=rules] [data-action=giveFolderRules]")
@@ -135,12 +137,52 @@ extension OpenPage {
         off.given = false
         try await page.say(.standingChanged(Standing(folderRules: off)))
         #expect(try await page.text("[data-setting=rules] .item-row .note") == "Found AGENTS.md and 1 skill; tasks are not given them")
+        var unasked = off
+        unasked.isDecided = false
+        try await page.say(.standingChanged(Standing(folderRules: unasked)))
+        #expect(try await page.text("[data-setting=rules] .item-row .note") == "Found AGENTS.md and 1 skill; not given until you trust this folder")
         try await page.say(.standingChanged(Standing(folderRules: FolderRules(checkedAt: start))))
         #expect(try await page.text("[data-setting=rules] .item-row .note") == "No rules file or skill at the top of this folder")
 
         // Find a setting finds it by the file's name.
         try await page.run("const f = $('#find-setting'); f.value = 'agents.md'; f.dispatchEvent(new Event('input', {bubbles: true}))")
         #expect(try await page.text("#page-list") == "The folder's own rulesWorking folder")
+    }
+
+    @Test func aFolderWithRulesAsksOnceWhetherToTrustThem() async throws {
+        let page = try await OpenPage()
+        var unasked = rules
+        unasked.given = false
+        unasked.isDecided = false
+        try await page.say(snapshot(standing: Standing(folderRules: unasked)))
+        // Above the order box: what the rules say, plainly, and the question.
+        #expect(try await page.text("#lines .rules-ask .ask-what") == "almanac keeps rules of its own for the members who work in it")
+        #expect(try await page.text("#lines .rules-ask .rules-file .mono") == "AGENTS.md")
+        #expect(try await page.string("$('#lines .rules-ask .rules-text').textContent") == "Run the tests with make check.\n<b>Never</b> edit generated/.")
+        #expect(try await page.number("document.querySelectorAll('#lines .rules-ask b').length") == 1)
+        #expect(try await page.text("#lines .rules-ask").contains("release (Cut a release.)"))
+        #expect(try await page.text("#lines .rules-ask .ask-why").contains("tasks are not given them until you trust it"))
+
+        try await page.press("#lines .rules-ask [data-action=trustFolderRules][data-value=on]")
+        try await page.waitForCommand(.giveFolderRules(gives: true))
+        // Answered, it is not asked again.
+        var trusted = rules
+        trusted.isDecided = true
+        try await page.say(.standingChanged(Standing(folderRules: trusted)))
+        #expect(try await page.number("document.querySelectorAll('#lines .rules-ask').length") == 0)
+
+        // Kept back is an answer too.
+        try await page.say(.standingChanged(Standing(folderRules: unasked)))
+        try await page.press("#lines .rules-ask [data-action=trustFolderRules][data-value=off]")
+        try await page.waitForCommand(.giveFolderRules(gives: false))
+        var declined = unasked
+        declined.isDecided = true
+        try await page.say(.standingChanged(Standing(folderRules: declined)))
+        #expect(try await page.number("document.querySelectorAll('#lines .rules-ask').length") == 0)
+
+        // A folder with nothing of its own asks nothing.
+        try await page.say(.standingChanged(Standing(folderRules: FolderRules(checkedAt: start))))
+        #expect(try await page.number("document.querySelectorAll('#lines .rules-ask').length") == 0)
     }
 
     @Test func aSavedOrderComesBackWithOneClick() async throws {

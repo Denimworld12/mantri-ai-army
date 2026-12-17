@@ -119,3 +119,21 @@ ol.directions,
   height: 13px;
   flex: none;
 }
+
+/* The folder's rules, as a task would be given them. */
+.rules-text {
+  max-height: 220px;
+  overflow: auto;
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rules-ask .rules-file {
+  display: grid;
+  gap: 2px;
+}
+.found-rules details summary {
+  display: flex;
+  gap: 8px;
+  cursor: pointer;
+}

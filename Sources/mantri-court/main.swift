@@ -399,7 +399,10 @@ case "show":
                 "RULES",
                 found.isEmpty
                     ? "none found in the folder"
-                    : found.joined(separator: ", ") + (rules.given ? ", given to each task" : ", not given to tasks"))
+                    : found.joined(separator: ", ")
+                        + (rules.given
+                            ? ", given to each task"
+                            : rules.isDecided ? ", not given to tasks" : ", not given to tasks until you trust the folder in the app"))
         }
         for merge in snapshot.waitingMerges { printWaitingMerge(merge, names: names) }
         exit(0)

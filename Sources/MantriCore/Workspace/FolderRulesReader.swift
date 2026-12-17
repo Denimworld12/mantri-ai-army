@@ -40,7 +40,7 @@ struct FolderRulesReader {
                 line.hasPrefix("@") && found.contains { $0.file.path == String(line.dropFirst()) }
             }
             if onlyPointsBack { continue }
-            found.append(Found(file: RulesFile(path: name, characters: characters, isCut: isCut), text: text))
+            found.append(Found(file: RulesFile(path: name, characters: characters, isCut: isCut, text: text), text: text))
         }
         return found
     }
@@ -65,8 +65,8 @@ struct FolderRulesReader {
     }
 
     /// The rules as the King sees them: what was found, and whether tasks are given them.
-    func rules(given: Bool, at date: Date) -> FolderRules {
-        FolderRules(files: files().map(\.file), skills: skills(), given: given, checkedAt: date)
+    func rules(given: Bool, isDecided: Bool, at date: Date) -> FolderRules {
+        FolderRules(files: files().map(\.file), skills: skills(), given: given, isDecided: isDecided, checkedAt: date)
     }
 
     /// The `key: value` lines between a leading pair of `---` lines.

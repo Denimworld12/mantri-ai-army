@@ -7,9 +7,11 @@ import Foundation
 ///   given every one in force with each order the King gives there, and
 ///   every task with its brief. Each change is kept in a history.
 /// - **The folder's own rules**: its rules files and skills. The tools are
-///   kept from reading them by themselves (see `FolderRules`), so the court
-///   gives each task them with its brief, the same on every tool, unless the
-///   King turned that off for the folder.
+///   kept from reading them by themselves (see `FolderRules`). The court
+///   gives each task them with its brief, the same on every tool, but only in
+///   a folder the King has trusted: they are words from outside the court.
+///   Nothing a folder's rules say changes what a task may do: its tools,
+///   sandbox and folder are the court's, whatever the rules ask.
 /// - **Saved orders**: orders the King keeps to give again.
 extension CourtCore {
     /// The working folder's directions and rules, and every saved order.
@@ -32,13 +34,17 @@ extension CourtCore {
 
     /// What the court finds of the rules of the folder at `path` now.
     func folderRules(in path: String) -> FolderRules {
-        FolderRulesReader(folder: URL(fileURLWithPath: path)).rules(given: givesFolderRules(in: path), at: now())
+        var decided: Bool?
+        persist { decided = try store.givesFolderRules(in: path) }
+        return FolderRulesReader(folder: URL(fileURLWithPath: path))
+            .rules(given: decided == true, isDecided: decided != nil, at: now())
     }
 
+    /// Whether tasks in the folder at `path` are given its rules: only when the King trusted it.
     func givesFolderRules(in path: String) -> Bool {
-        var gives = true
+        var gives: Bool?
         persist { gives = try store.givesFolderRules(in: path) }
-        return gives
+        return gives == true
     }
 
     // MARK: - Commands

@@ -317,6 +317,7 @@ function drawTalk() {
     rows.push(`<div class="asked">${button("openMerge", next.delegationID, `${merges.length - SHOWN_MERGES} more ready to merge`, { look: "text-button" })}</div>`);
   }
   rows.push(...askRows());
+  rows.push(...rulesAskRows());
   if (!isCovered) rows.push(...ready);
   // The last exchange, chat-style: see exchange.js.
   const exchange = exchangeRows();

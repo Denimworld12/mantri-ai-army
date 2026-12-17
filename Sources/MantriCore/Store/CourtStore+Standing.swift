@@ -135,13 +135,14 @@ extension CourtStore {
 
     private static func folderRulesKey(_ path: String) -> String { "rules.give:\(path)" }
 
-    /// Whether the folder at `path` gives its own rules to its tasks. On unless the King turned it off.
-    func givesFolderRules(in path: String) throws -> Bool {
-        try setting(Self.folderRulesKey(path)) != "off"
+    /// Whether the folder at `path` gives its own rules to its tasks: only
+    /// once the King has trusted it. `nil` when the King has not answered for it.
+    func givesFolderRules(in path: String) throws -> Bool? {
+        try setting(Self.folderRulesKey(path)).map { $0 == "on" }
     }
 
     func setGivesFolderRules(_ gives: Bool, in path: String) throws {
-        try setSetting(Self.folderRulesKey(path), gives ? nil : "off")
+        try setSetting(Self.folderRulesKey(path), gives ? "on" : "off")
     }
 
     // MARK: Saved orders

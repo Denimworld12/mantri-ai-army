@@ -87,24 +87,35 @@ public enum DirectionLimits {
 /// What the court found of a working folder's own rules: the instruction
 /// files at its top (such as `AGENTS.md` or `CLAUDE.md`) and the skills kept
 /// in it. The court's members are kept from reading these by themselves, on
-/// every tool, so that a persona's instructions are the court's; the court
-/// gives each task the rules with its brief instead, the same on every tool,
-/// unless the King turns that off for the folder.
+/// every tool, so that a persona's instructions are the court's. A folder's
+/// rules are words from outside the court: a folder cloned from elsewhere can
+/// use them to steer its members. So the court gives each task the rules with
+/// its brief, the same on every tool, only in a folder the King has trusted
+/// after being shown them; in every other folder they are not given.
 public struct FolderRules: Codable, Sendable, Hashable {
     /// The rules files found, in the order they are given.
     public var files: [RulesFile]
     /// The skills found, by name.
     public var skills: [FolderSkill]
-    /// Whether each task in the folder is given them.
+    /// Whether each task in the folder is given them: only once the King has trusted the folder.
     public var given: Bool
+    /// Whether the King has answered for this folder, either way. While not,
+    /// and something was found, the window asks once.
+    public var isDecided: Bool
     public var checkedAt: Date
 
-    public init(files: [RulesFile] = [], skills: [FolderSkill] = [], given: Bool = true, checkedAt: Date) {
+    public init(
+        files: [RulesFile] = [], skills: [FolderSkill] = [], given: Bool = false, isDecided: Bool = false, checkedAt: Date
+    ) {
         self.files = files
         self.skills = skills
         self.given = given
+        self.isDecided = isDecided
         self.checkedAt = checkedAt
     }
+
+    /// Whether anything was found to give.
+    public var isEmpty: Bool { files.isEmpty && skills.isEmpty }
 }
 
 /// A rules file at the top of a working folder.
@@ -115,11 +126,14 @@ public struct RulesFile: Codable, Sendable, Hashable {
     public var characters: Int
     /// The file is longer than a task is given: it gets the first `FolderRulesLimits.fileLength`.
     public var isCut: Bool
+    /// The words a task would be given, so the King can read them before trusting the folder.
+    public var text: String
 
-    public init(path: String, characters: Int, isCut: Bool = false) {
+    public init(path: String, characters: Int, isCut: Bool = false, text: String = "") {
         self.path = path
         self.characters = characters
         self.isCut = isCut
+        self.text = text
     }
 }
 

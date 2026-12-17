@@ -108,25 +108,49 @@ function historyList(history) {
 function folderRulesSetting() {
   const rules = court.standing.folderRules;
   if (!rules) return "";
-  const { files, skills, given } = rules;
+  const { files, skills, given, isDecided } = rules;
   const found = [...files.map((f) => f.path), ...(skills.length ? [plural(skills.length, "skill")] : [])];
-  const summary = found.length
-    ? `Found ${listWords(found)}${given ? "; each task is given them" : "; tasks are not given them"}`
-    : "No rules file or skill at the top of this folder";
+  const summary = !found.length
+    ? "No rules file or skill at the top of this folder"
+    : `Found ${listWords(found)}; ${given ? "each task is given them" : isDecided ? "tasks are not given them" : "not given until you trust this folder"}`;
+  const check = button("checkFolderRules", "", "Check again", { look: "button small", name: "Check the folder's rules again" });
+  return `${item(
+    `<div class="item-row"><div class="words"><span>The folder's own rules</span><span class="note">${escape(summary)}</span></div>${toggle("giveFolderRules", "", "Trust this folder: give each task its rules", given)}</div>${foundRules(rules)}<div class="actions">${check}<span class="note">Looked at ${when(rules.checkedAt)}</span></div>${refusalOf("rules")}`,
+    "rules",
+  )}
+  <p class="note">Claude Code, Codex and GitHub Copilot are kept from reading a folder's rules by themselves, so every member runs on the court's instructions alone, on every tool. A folder's rules are its own words, and a folder cloned from elsewhere can use them to steer the court's members, so they are given only in a folder you trust. Then the court gives each task the rules in AGENTS.md, CLAUDE.md and .github/copilot-instructions.md at the top of the folder, marked as the folder's words, and names the skills in .claude/skills and .agents/skills for the task to read when its work calls for one. Rules are only words to a task: they never change its tools, its sandbox or the folder it may write in.</p>`;
+}
+
+/** What was found of a folder's rules: each file with the words a task would be given, then the skills. */
+function foundRules({ files, skills }) {
   const fileRows = files.map(
     (f) =>
-      `<li><span class="mono">${escape(f.path)}</span><span class="note">${f.characters.toLocaleString("en")} ${f.characters === 1 ? "character" : "characters"}${f.isCut ? `: a task is given the first ${RULES_FILE_LENGTH.toLocaleString("en")} and reads the rest in the file` : ""}</span></li>`,
+      `<li><details><summary><span class="mono">${escape(f.path)}</span><span class="note">${f.characters.toLocaleString("en")} ${f.characters === 1 ? "character" : "characters"}${f.isCut ? `: a task is given the first ${RULES_FILE_LENGTH.toLocaleString("en")} and reads the rest in the file` : ""}</span></summary><pre class="said rules-text">${escape(f.text || "")}</pre></details></li>`,
   );
   const skillRows = skills.map(
     (s) => `<li><span class="mono">${escape(s.name)}</span><span class="note">${escape(s.summary || s.path)}</span></li>`,
   );
-  const list = fileRows.length || skillRows.length ? `<ul class="found-rules">${fileRows.join("")}${skillRows.join("")}</ul>` : "";
-  const check = button("checkFolderRules", "", "Check again", { look: "button small", name: "Check the folder's rules again" });
-  return `${item(
-    `<div class="item-row"><div class="words"><span>The folder's own rules</span><span class="note">${escape(summary)}</span></div>${toggle("giveFolderRules", "", "Give each task the folder's own rules", given)}</div>${list}<div class="actions">${check}<span class="note">Looked at ${when(rules.checkedAt)}</span></div>${refusalOf("rules")}`,
-    "rules",
-  )}
-  <p class="note">Claude Code, Codex and GitHub Copilot are kept from reading a folder's rules by themselves, so every member runs on the court's instructions alone, on every tool. With this on, the court gives each task the rules in AGENTS.md, CLAUDE.md and .github/copilot-instructions.md at the top of the folder, marked as the folder's words, and names the skills in .claude/skills and .agents/skills for the task to read when its work calls for one. Turn it off in a folder whose files you do not trust.</p>`;
+  return fileRows.length || skillRows.length ? `<ul class="found-rules">${fileRows.join("")}${skillRows.join("")}</ul>` : "";
+}
+
+/**
+ * Above the order box, once, the first time a working folder is found to keep rules of its own: what they say, and
+ * whether to trust the folder. Until the King answers, tasks are not given them; the answer is the folder's, kept.
+ */
+function rulesAskRows() {
+  const rules = court.standing.folderRules;
+  if (!rules || rules.isDecided || (!rules.files.length && !rules.skills.length) || !court.workspacePath) return [];
+  const opened = rules.files.map(
+    (f) => `<div class="rules-file"><span class="mono">${escape(f.path)}</span><pre class="said rules-text">${escape(f.text || "")}</pre></div>`,
+  );
+  const skills = rules.skills.length
+    ? `<p class="note">Skills: ${rules.skills.map((s) => `<span class="mono">${escape(s.name)}</span>${s.summary ? ` (${escape(s.summary)})` : ""}`).join(", ")}</p>`
+    : "";
+  const trust = button("trustFolderRules", "on", "Trust this folder", { look: "button small main" });
+  const keep = button("trustFolderRules", "off", "Don't give them", { look: "button small ghost" });
+  return [
+    `<div class="ask rules-ask" data-ask="rules"><div class="ask-top">${ICONS.signpost}<b>FOLDER RULES</b></div><p class="ask-what">${escape(court.workspacePath.split("/").pop() || court.workspacePath)} keeps rules of its own for the members who work in it</p>${opened.join("")}${skills}<p class="ask-why">These are the folder's words, not yours or the court's. A folder cloned from elsewhere can use them to steer the members, so tasks are not given them until you trust it. Trusting changes only what a task is told, never what it may do. You can change this in Settings > Working folder.</p><div class="actions">${trust}${keep}</div>${refusalOf("rules")}</div>`,
+  ];
 }
 
 /** "a", "a and b", "a, b and c". */
@@ -242,6 +266,11 @@ const STANDING_ACTIONS = {
     if (!rules) return;
     awaitAnswer("rules");
     send({ giveFolderRules: { gives: !rules.given } });
+  },
+  trustFolderRules(value) {
+    if (!court.standing.folderRules) return;
+    awaitAnswer("rules");
+    send({ giveFolderRules: { gives: value === "on" } });
   },
   checkFolderRules() {
     awaitAnswer("rules");
