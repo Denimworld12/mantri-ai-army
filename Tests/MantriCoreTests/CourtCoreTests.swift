@@ -239,6 +239,23 @@ struct CourtFixture {
         #expect(backend.sessions.count == 1)
     }
 
+    @Test func mantrisLineMovesToAnotherOrderEvenWhenItsWordsAreTheSame() async throws {
+        let (core, log) = try await fixture.readyCore()
+        // A turn on the next order may start with the same words as the last one:
+        // the page still has to hear that the line is now on that order.
+        await core.set(.mantri, .working, "Considering the order", orderID: "first")
+        await core.set(.mantri, .working, "Considering the order", orderID: "second")
+        await core.set(.mantri, .working, "Considering the order", orderID: "second")
+
+        // The snapshot comes after the three calls' events, so they have all been heard by then.
+        let snapshot = try await log.snapshot(from: core)
+        let lines = await log.events.compactMap { event -> PersonaState? in
+            if case .personaChanged(let state) = event, state.persona == .mantri, state.status == .working { state } else { nil }
+        }
+        #expect(lines.map(\.orderID) == ["first", "second"])
+        #expect(snapshot.personas.first { $0.persona == .mantri }?.orderID == "second")
+    }
+
     @Test func twoTasksRunAtOnceEachInItsOwnFolderAndBothAreBroughtIn() async throws {
         let (core, log) = try await fixture.readyCore()
         backend.script(
