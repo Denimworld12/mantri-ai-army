@@ -45,6 +45,16 @@ import Testing
         return try #require(try heldSessions(in: folder).first)
     }
 
+    /// What the court said while it shut down still reached the client:
+    /// among the lines it wrote after `mark`, ACHARYA's session is seen to end.
+    private func sawTheSessionEnd(_ served: Served, after mark: Int) async throws {
+        let acharyaIdle = try await served.first(from: mark, within: 10) { event -> Bool? in
+            if case .personaChanged(let state) = event, state.persona == .acharya, state.status == .idle { return true }
+            return nil
+        }
+        #expect(acharyaIdle)
+    }
+
     @Test func itGreetsAndThenAnswersCommandsLineByLine() async throws {
         let served = try await greeted()
         defer { served.stop() }
@@ -123,9 +133,12 @@ import Testing
         let acharya = try await orderAtWork(served)
         #expect(isAlive(acharya))
 
+        let before = served.lines.count
         served.closeInput()
         try await served.exited(with: 0)
         try await TestSupport.eventually(within: 10) { !isAlive(acharya) }
+
+        try await sawTheSessionEnd(served, after: before)
 
         // The work is on record, to be taken up at the next start.
         let record = try #require(try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")).loadRecords().first)
@@ -138,9 +151,11 @@ import Testing
         defer { served.stop() }
         let acharya = try await orderAtWork(served)
 
+        let before = served.lines.count
         served.process.terminate()
         try await served.exited(with: 0)
         try await TestSupport.eventually(within: 10) { !isAlive(acharya) }
+        try await sawTheSessionEnd(served, after: before)
     }
 }
 
@@ -161,6 +176,7 @@ private final class Served: @unchecked Sendable {
     private let lock = NSLock()
     private var pending = Data()
     private var received: [String] = []
+    private var outputEnded = false
 
     init(fixture: CourtFixture, claude: FakeClaude) throws {
         errorsFile = claude.folder.appendingPathComponent("errors-\(UUID().uuidString).txt")
@@ -180,7 +196,11 @@ private final class Served: @unchecked Sendable {
         process.standardError = try FileHandle(forWritingTo: errorsFile)
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                self?.endOutput()
+                return
+            }
             self?.take(data)
         }
         try process.run()
@@ -196,12 +216,16 @@ private final class Served: @unchecked Sendable {
         }
     }
 
+    private func endOutput() {
+        lock.withLock { outputEnded = true }
+    }
+
     /// Every line the court has written so far.
     var lines: [String] { lock.withLock { received } }
 
-    /// Every event so far: each line after the greeting.
-    func events() throws -> [CourtEvent] {
-        try lines.dropFirst().map { try JSONDecoder().decode(CourtEvent.self, from: Data($0.utf8)) }
+    /// Every event so far: each line after the greeting, or from line `mark` on.
+    func events(from mark: Int = 1) throws -> [CourtEvent] {
+        try lines.dropFirst(max(mark, 1)).map { try JSONDecoder().decode(CourtEvent.self, from: Data($0.utf8)) }
     }
 
     func greeting() async throws -> CourtGreeting {
@@ -209,11 +233,14 @@ private final class Served: @unchecked Sendable {
         return try JSONDecoder().decode(CourtGreeting.self, from: Data(lines[0].utf8))
     }
 
-    /// Waits for the first event so far, or to come, that `match` finds something in.
-    func first<T>(_ match: (CourtEvent) -> T?) async throws -> T {
-        let deadline = Date().addingTimeInterval(TestSupport.timeout)
+    /// Waits for the first event so far, or to come, that `match` finds
+    /// something in: of them all, or of those from line `mark` on.
+    func first<T>(
+        from mark: Int = 1, within seconds: TimeInterval = TestSupport.timeout, _ match: (CourtEvent) -> T?
+    ) async throws -> T {
+        let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
-            if let found = try events().lazy.compactMap(match).first { return found }
+            if let found = try events(from: mark).lazy.compactMap(match).first { return found }
             try await Task.sleep(for: .milliseconds(10))
         }
         throw TimedOut()
@@ -231,8 +258,9 @@ private final class Served: @unchecked Sendable {
         try? input.fileHandleForWriting.close()
     }
 
+    /// Waits for the court to exit and for every line it wrote to be read.
     func exited(with status: Int32) async throws {
-        try await TestSupport.eventually { !self.process.isRunning }
+        try await TestSupport.eventually { !self.process.isRunning && self.lock.withLock { self.outputEnded } }
         #expect(process.terminationStatus == status, "\(String(describing: try? errors()))")
     }
 
