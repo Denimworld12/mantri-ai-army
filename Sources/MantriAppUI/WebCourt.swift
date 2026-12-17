@@ -1,5 +1,6 @@
 import AppKit
 import CourtContract
+import LocalTerminal
 import Observation
 import WebKit
 import os
@@ -27,6 +28,8 @@ public final class WebCourt: NSObject {
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
     @ObservationIgnored private var listening: Task<Void, Never>?
     @ObservationIgnored private let commands: AsyncStream<CourtCommand>.Continuation
+    /// The King's own shells, shown in the page's terminal pane. Never the court's.
+    @ObservationIgnored let terminals: TerminalRoom
     @ObservationIgnored private(set) lazy var webView = makeWebView()
 
     private static let log = Logger(subsystem: "MantriAppUI", category: "WebCourt")
@@ -41,16 +44,29 @@ public final class WebCourt: NSObject {
             openURL: { NSWorkspace.shared.open($0) })
     }
 
-    /// Tests put copied text and opened links elsewhere.
-    init(client: any CourtClient, copyText: @escaping @MainActor (String) -> Void, openURL: @escaping @MainActor (URL) -> Void) {
+    /// Tests put copied text and opened links elsewhere, and may give the terminal pane shells of their own.
+    init(
+        client: any CourtClient, copyText: @escaping @MainActor (String) -> Void, openURL: @escaping @MainActor (URL) -> Void,
+        terminals: TerminalRoom = TerminalRoom()
+    ) {
         self.client = client
         self.copyText = copyText
         self.openURL = openURL
+        self.terminals = terminals
         // One at a time, so the court hears them in the order the King gave them.
         let (stream, continuation) = AsyncStream<CourtCommand>.makeStream()
         commands = continuation
         Task { for await command in stream { await client.send(command) } }
         super.init()
+        terminals.callPage = { [weak self] script, arguments in
+            guard let self else { return }
+            _ = try await webView.callAsyncJavaScript(script, arguments: arguments, contentWorld: .page)
+        }
+    }
+
+    /// Hangs up the King's shells as the app quits, and waits until they have gone.
+    public func closeTerminals() async {
+        await terminals.closeAllAndWait()
     }
 
     deinit {
@@ -62,6 +78,8 @@ public final class WebCourt: NSObject {
     /// The page has loaded: for the first time, or again after its process ended.
     private func pageIsReady() {
         failure = nil
+        // A page that loaded again has no terminal open: the shells it showed go.
+        terminals.closeAll()
         guard listening == nil else {
             commands.yield(.refresh)
             return
@@ -112,6 +130,11 @@ public final class WebCourt: NSObject {
             guard let url = URL(string: address), ["http", "https", "mailto"].contains(url.scheme?.lowercased()) else { return }
             openURL(url)
         case .titleBarPressed(let clicks): titleBarPressed(clicks: clicks)
+        case .openTerminal(let id, let folder, let columns, let rows):
+            terminals.openTerminal(id: id, folder: folder, size: .init(columns: columns, rows: rows))
+        case .terminalInput(let id, let data): terminals.input(id: id, base64: data)
+        case .resizeTerminal(let id, let columns, let rows): terminals.resize(id: id, size: .init(columns: columns, rows: rows))
+        case .closeTerminal(let id): terminals.close(id: id)
         }
     }
 
@@ -197,6 +220,14 @@ enum PageMessage: Decodable {
     case reveal(path: String)
     case openLink(String)
     case titleBarPressed(clicks: Int)
+    /// Start the King's own shell for the terminal pane, in `folder` (the
+    /// working folder), or in the home folder when there is none.
+    case openTerminal(id: String, folder: String?, columns: Int, rows: Int)
+    /// What the King typed into it, as base64 bytes.
+    case terminalInput(id: String, data: String)
+    case resizeTerminal(id: String, columns: Int, rows: Int)
+    /// Hang it up.
+    case closeTerminal(id: String)
 }
 
 extension WebCourt: WKScriptMessageHandler {
@@ -226,6 +257,7 @@ extension WebCourt: WKNavigationDelegate {
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         usableCommands = []
+        terminals.closeAll()
         webView.load(URLRequest(url: PageFiles.start))
     }
 }

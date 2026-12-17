@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="thread.css">
 <link rel="stylesheet" href="exchange.css">
 <link rel="stylesheet" href="cards.css">
+<link rel="stylesheet" href="xterm/xterm.css">
+<link rel="stylesheet" href="terminal.css">
 </head>
 <body>
 <!-- The window's fixed parts. draw.js and settings.js fill them. -->
@@ -39,6 +41,12 @@
   <div id="toast" aria-hidden="true"></div>
   <div id="live" class="spoken" role="status" aria-live="polite"></div>
 </div>
+<!-- The King's own terminal, under everything else. terminal.js fills it. -->
+<section id="terminal" aria-label="Your own terminal, not the court's" hidden>
+  <div id="terminal-edge" aria-hidden="true"></div>
+  <header></header>
+  <div id="terminal-screen"></div>
+</section>
 <script src="state.js"></script>
 <script src="markdown.js"></script>
 <script src="words.js"></script>
@@ -51,5 +59,8 @@
 <script src="exchange.js"></script>
 <script src="cards.js"></script>
 <script src="window.js"></script>
+<script src="xterm/xterm.js"></script>
+<script src="xterm/addon-fit.js"></script>
+<script src="terminal.js"></script>
 </body>
 </html>

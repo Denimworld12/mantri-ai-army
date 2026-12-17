@@ -76,8 +76,8 @@ document.addEventListener("visibilitychange", () => {
 /** The menu bar's commands that can be used now: each exactly when its button can. */
 function usableCommands() {
   if (!court.isLoaded || ui.dialog) return [];
-  if (!showsCourt()) return ["tools"];
-  const commands = ["tools", "newOrder"];
+  if (!showsCourt()) return ["tools", "terminal"];
+  const commands = ["tools", "newOrder", "terminal"];
   if (!runningRecords().length) commands.push("chooseFolder");
   if (court.keptWorktrees.length) commands.push("keptFolders");
   if (orderToStop()) commands.push("stopOrder");
@@ -105,6 +105,7 @@ function runCommand(name) {
   if (name === "keptFolders") ACTIONS.openPage("kept");
   if (name === "chooseFolder") ACTIONS.chooseFolder();
   if (name === "stopOrder") ACTIONS.stopOrder(orderToStop().order.id);
+  if (name === "terminal") ACTIONS.toggleTerminal();
   if (name === "newOrder") Object.assign(ui, { page: null, card: null, cardOpener: null, member: null });
   draw();
   if (name === "newOrder") $("#order-text").focus();
@@ -221,6 +222,7 @@ function draw() {
   drawCard();
   drawPage();
   drawDialog();
+  drawTerminal();
   for (const flight of flights) Scene.spark(...flight);
   flights = [];
   keepFocus();
