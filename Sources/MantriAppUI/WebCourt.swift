@@ -20,6 +20,7 @@ public final class WebCourt: NSObject {
     private(set) var failure: String?
     /// The menu commands the page can take now.
     private var usableCommands: Set<MenuCommand> = []
+    private var orderToShow: String?
 
     @ObservationIgnored private let client: any CourtClient
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
@@ -79,6 +80,7 @@ public final class WebCourt: NSObject {
         do {
             let json = String(decoding: try JSONEncoder().encode(event), as: UTF8.self)
             _ = try await webView.callAsyncJavaScript("receive(json)", arguments: ["json": json], contentWorld: .page)
+            await showWaitingOrder()
         } catch {
             // While the page loads again it hears nothing, and then asks for everything.
             Self.log.error("An event did not reach the window: \(error)")
@@ -166,9 +168,18 @@ extension WebCourt: CourtMenuTarget {
         webView.callAsyncJavaScript("runCommand(name)", arguments: ["name": command.rawValue], in: nil, in: .page)
     }
 
+    /// A click on a notification can come before the page has loaded and heard
+    /// the court, so the order waits until it has.
     func showOrder(_ orderID: String) {
         webView.window?.makeFirstResponder(webView)
-        webView.callAsyncJavaScript("showOrder(id)", arguments: ["id": orderID], in: nil, in: .page)
+        orderToShow = orderID
+        Task { await showWaitingOrder() }
+    }
+
+    private func showWaitingOrder() async {
+        guard let id = orderToShow else { return }
+        let isShown = try? await webView.callAsyncJavaScript("return showOrder(id)", arguments: ["id": id], contentWorld: .page) as? Bool
+        if isShown == true, orderToShow == id { orderToShow = nil }
     }
 }
 

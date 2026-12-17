@@ -94,9 +94,11 @@ function runCommand(name) {
 
 /** Opens an order's card, as a click on its notification asks. A question being asked is left to be answered first. */
 function showOrder(id) {
-  if (!court.isLoaded || !recordOf(id) || ui.dialog) return;
+  if (!court.isLoaded) return false;
+  if (!recordOf(id) || ui.dialog) return true;
   ACTIONS.openCard(id);
   draw();
+  return true;
 }
 
 /* ---------- What events mean for the window ---------- */

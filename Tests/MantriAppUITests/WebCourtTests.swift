@@ -456,6 +456,15 @@ private let kept = KeptWorktree(
         try await waitUntil("the other card") { try await page.string("ui.card") == "b" }
     }
 
+    @Test func aClickOnANotificationBeforeTheCourtIsHeardOpensItsOrderOnceItIs() async throws {
+        let page = try await OpenPage()
+        page.web.showOrder("a")
+        try await page.run("await new Promise((r) => setTimeout(r, 100))")
+        #expect(try await page.string("ui.card") == "null")
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"))]))
+        try await waitUntil("the card") { try await page.string("ui.card") == "a" }
+    }
+
     @Test func theFocusGoesBackToWhereItWasAndNeverToWhatIsCovered() async throws {
         let page = try await OpenPage()
         try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a")])]))
