@@ -69,6 +69,11 @@ public struct CourtCommands: Commands {
         target(model: model, webCourt: webCourt, usesFallbackWindow: usesFallbackWindow)?.showOrder(orderID)
     }
 
+    /// Whether the View menu has the way to the fallback window: only while it is on.
+    static func showsFallbackToggle(usesFallbackWindow: Bool) -> Bool {
+        usesFallbackWindow
+    }
+
     public var body: some Commands {
         CommandGroup(replacing: .appSettings) {
             CourtCommandButton("Tools and Accounts…", key: ",", .tools, target: target)
@@ -85,7 +90,7 @@ public struct CourtCommands: Commands {
             // `defaults write com.mantri.ai-army usesFallbackWindow -bool true`,
             // or from the screen shown when the page cannot open. While it is
             // on, this is the way back to the app's window.
-            if usesFallbackWindow {
+            if Self.showsFallbackToggle(usesFallbackWindow: usesFallbackWindow) {
                 Toggle("Fallback Window", isOn: $usesFallbackWindow)
                     .disabled(target == nil)
             }
