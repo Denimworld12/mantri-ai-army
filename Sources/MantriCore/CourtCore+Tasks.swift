@@ -132,7 +132,7 @@ extension CourtCore {
         // The King's answer to a question its last session could not be told.
         if let answer = takePendingAnswer(for: delegation.id) { message += "\n\n" + answer }
         // What the King wrote on its card while it had no session.
-        if let held = takeHeldWords(for: delegation) { message += "\n\n" + held }
+        if let held = heldWordsMessage(for: delegation) { message += "\n\n" + held }
         var request = SessionRequest(
             persona: persona, message: message, folder: URL(fileURLWithPath: folder), resumeSessionID: sessionID,
             account: place.account, model: chosenModel(on: place.backend.id))
@@ -147,6 +147,7 @@ extension CourtCore {
         } catch {
             return "\(error)"
         }
+        commitHeldWords(for: delegation)
         noteUse(of: place.account)
         recordToolUse(
             on: place, request: request, away: resolution.away, orderID: delegation.orderID, delegationID: delegation.id)

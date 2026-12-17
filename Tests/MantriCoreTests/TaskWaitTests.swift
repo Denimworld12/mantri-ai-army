@@ -215,6 +215,20 @@ import Testing
         await reopened.shutdown()
     }
 
+    @Test func wordsHeldForATaskGoBackToTheCardWhenItsSessionCannotBeStarted() async throws {
+        let (core, log, codex, wait) = try await taskWaitingForCodex()
+        await core.send(.tellTask(delegationID: wait.delegationID, text: "Keep it to one page."))
+        codex.refuses = [.acharya]
+        backend.script(.mantri, fixture.turn(saying: "My King, it could not start."))
+        await core.send(.checkBackendsAgain)
+        _ = try await log.delegation(.failed)
+        let refused = await refusals(log)
+        #expect(refused.map(\.text) == ["Keep it to one page."])
+        let record = try await log.record(of: wait.orderID, from: core)
+        #expect(record.activity.filter { $0.kind == .told }.isEmpty)
+        #expect(try await log.snapshot(from: core).heldWords.isEmpty)
+    }
+
     // MARK: - Words held between tries
 
     @Test func wordsForATaskBetweenTriesAreHeldAndToldFirstWhenItTriesAgain() async throws {

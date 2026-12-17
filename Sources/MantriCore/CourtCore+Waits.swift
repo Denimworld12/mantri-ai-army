@@ -175,18 +175,24 @@ extension CourtCore {
         heldWords.values.flatMap { $0 }.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
     }
 
-    /// What a task's new session is told of the King's held words, which are
-    /// recorded as told from now. `nil` when there are none.
-    func takeHeldWords(for delegation: Delegation) -> String? {
-        guard let held = heldWords.removeValue(forKey: delegation.id), !held.isEmpty else { return nil }
+    /// What a task's new session is told of the King's held words, which stay
+    /// held until the session has started. `nil` when there are none.
+    func heldWordsMessage(for delegation: Delegation) -> String? {
+        guard let held = heldWords[delegation.id], !held.isEmpty else { return nil }
+        return "While you were stopped, the King wrote this on your task's card. It comes straight from the King, not through "
+            + "\(name(.mantri)), and where it differs from your brief the King's word stands:\n\n"
+            + held.map(\.text).joined(separator: "\n\n")
+    }
+
+    /// The task's new session has started and was told its held words: they
+    /// are no longer held, and are recorded as told from now.
+    func commitHeldWords(for delegation: Delegation) {
+        guard let held = heldWords.removeValue(forKey: delegation.id), !held.isEmpty else { return }
         persist { try store.deleteHeldWords(delegationID: delegation.id) }
         for words in held {
             record(delegation.persona, .told, words.text, orderID: delegation.orderID, delegationID: delegation.id)
         }
         emit(.heldWordsChanged(heldWordList()))
-        return "While you were stopped, the King wrote this on your task's card. It comes straight from the King, not through "
-            + "\(name(.mantri)), and where it differs from your brief the King's word stands:\n\n"
-            + held.map(\.text).joined(separator: "\n\n")
     }
 
     /// A task has ended: it waits on nothing any more. Words held for it that
