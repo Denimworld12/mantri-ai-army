@@ -304,7 +304,7 @@ public struct CourtState: Equatable, Sendable {
             // This window has no action cards: the new one runs or declines them.
             addNotice(
                 "\(court.first { $0.id == action.persona }?.name ?? action.persona.rawValue.uppercased()) asks to run a GitHub "
-                    + "action: \(action.command). Choose View > Back to the New Window to run it or not.")
+                    + "action: \(action.command). Choose View > Fallback Window to go back to the app's window and run it or not.")
 
         case .githubChanged, .githubActionChanged, .signInChanged:
             break
