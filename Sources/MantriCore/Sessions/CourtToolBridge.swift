@@ -106,10 +106,7 @@ enum CourtToolBridge {
             guard let tool = CourtTool(rawValue: name), tools.contains(tool) else {
                 return .reply(answer(requestID: requestID, messageID: messageID, text: "There is no tool named \(name).", isError: true))
             }
-            var arguments: [String: String] = [:]
-            for (key, value) in parameters["arguments"] as? [String: Any] ?? [:] {
-                arguments[key] = value as? String ?? "\(value)"
-            }
+            let arguments = CourtTool.arguments(parameters["arguments"] as? [String: Any] ?? [:])
             return .call(Call(requestID: requestID, messageID: messageID, tool: tool, arguments: arguments))
         default:
             // Notifications and anything else the court has nothing to say to.

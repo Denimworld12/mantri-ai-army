@@ -29,6 +29,16 @@ struct Dispatch: Sendable {
             orderID: order.id)
     }
 
+    /// Posts a notification that a member waits on the King's answer. Returns `true` if the system took it.
+    func deliverQuestion(_ question: CourtQuestion, from asker: String) async -> Bool {
+        guard let poster else { return false }
+        return await poster.post(
+            title: question.kind == .plan ? "\(asker) proposes a plan" : "\(asker) asks you",
+            body: "“\(Self.body(for: question.title))”. Answer it on its card.",
+            identifier: question.id,
+            orderID: question.orderID)
+    }
+
     /// A text cut down to notification size: plain sentences, one paragraph.
     static func body(for text: String) -> String {
         let plain = PlainText.reading(text)

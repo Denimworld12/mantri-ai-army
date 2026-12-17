@@ -28,6 +28,9 @@ extension CourtCore {
         guard taskRetryWaits[id] == nil else {
             return refuse("\(who) is about to start this task again after an error. Say it again in a minute.")
         }
+        if isParked(id), let question = openQuestion(of: id) {
+            return refuse("\(who) is waiting for your answer to \"\(question.title)\". Answer it on the card; you can tell it more once it carries on.")
+        }
         guard let session = tasks[id] else {
             return refuse("\(who) has no session at work on this task right now. Say it again in a moment.")
         }

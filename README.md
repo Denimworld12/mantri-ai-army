@@ -35,15 +35,17 @@ One window. You type an order to MANTRI. MANTRI answers, or gives the work to th
 | MANTRI | Chief minister | The model session you talk to. It can give out work, ask what is running, and send a running task a new instruction. Nothing else: no file access, no commands. |
 | ACHARYA | Teacher and strategist | Its own model session for each task. Reads and searches; cannot change anything. |
 | SENAPATI | Commander | Its own model session for each task. Edits files and runs commands, only inside a copy of your working folder made for that task. |
-| SARATHI | Charioteer | App code. Watches every running session and flags each one that goes quiet; you can stop that one task, or the whole order. |
-| DOOT | Messenger | App code. Posts a macOS notification when MANTRI's report arrives, or when an order fails, with the order and the reason. The report text reads as plain sentences: headings, list dashes, tables and link marks are dropped, and a link shows as its words. Clicking one brings the window forward with that order open. An order you stopped posts none. |
+| SARATHI | Charioteer | App code. Watches every running session and flags each one that goes quiet; you can stop that one task, or the whole order. A task waiting on your answer to its question is not flagged. |
+| DOOT | Messenger | App code. Posts a macOS notification when MANTRI's report arrives, when an order fails, with the order and the reason, or when a court member asks you something. The report text reads as plain sentences: headings, list dashes, tables and link marks are dropped, and a link shows as its words. Clicking one brings the window forward with that order open. An order you stopped posts none. |
 
 ### What M2 added to M1
 
-- **The court's own tools.** MANTRI delegates with tools the app owns and answers itself (`delegate`, `court_status`, `steer`), not with the runtime's built-in sub-agents. Court members hand their work back with `report`.
+- **The court's own tools.** MANTRI delegates with tools the app owns and answers itself (`delegate`, `court_status`, `steer`), not with the runtime's built-in sub-agents. Court members hand their work back with `report`, and put a question (`ask`) or a plan (`propose`) to you directly; see below.
 - **Parallel work.** Each task is a separate supervised session, so several run at once, including several of SENAPATI's.
 - **Steering.** Tell MANTRI to change what a running task is doing. The instruction goes into the session that is already running; nothing is stopped or restarted.
 - **Talking to a task from its card.** An order's card has a thread beside it: your order, the work MANTRI gave out, what you told each task, what came back, and a live row with each task's current step. **Open its work** shows one task's steps as a short tree, with its report and a box to tell it what to do next. What you write there goes straight into that task's session, without waiting for MANTRI, and no other task hears it; MANTRI is told what you said with the task's result. On a card whose order has ended, the box (**anything to add?**) gives MANTRI a follow-up order in the same conversation, and the answer comes into the same thread. Your last two such messages sit as chips above the order box, and each opens the card it was written on.
+- **Questions and plans on cards.** A court member can ask you something in the middle of its task: a few numbered questions, each with options, one marked Recommended and one Default, and sometimes a small table of the trade-offs; or a plan of steps to approve before it starts. Its session waits for your answer, as it would wait for any tool, while every other task and MANTRI go on. The question comes up as a **Decision** card at the top of its order's card: choose a tile for each question (the member's default is chosen to begin with, and a counter says how many are picked, defaults and changed), or **Something else…** to answer in your own words, then **Send answer**. A plan has **Approve and carry out**, **Critique** (with what should change, written in the box below the thread), **Abandon** and **Save and defer**. The thread's box answers the question too, in your own words. The answer goes straight back into that one task's session, MANTRI is told what was asked and answered with the task's result, and no one has to ask MANTRI again. An open question is in the records: if you quit while one waits, the task is taken up again when you answer it, in the same conversation. A task that ends before you answer withdraws its question.
+- **Waiting on you.** Everything waiting on you is one stack: decisions, what needs attention (a task gone quiet, an order that failed) and notes (a report not yet read). With no card open it is a list above the order box, each row with a mark that says it is new or that the rest of its order is still at work, its kind, who, what and when. With a card open, the card shows where it is in the stack (**‹ 1 / 3 ›**), with edges of the cards behind it, and a **2 NEW** pill for what came since you last looked; the list of the rest shows in front of the card. **Put aside** takes a card out of the stack until it changes (a task that asks again comes back by itself); **N put aside** lists them, each with **Bring back**. A report read from the stack has **Got it**, which goes on to the next.
 - **A durable inbox.** A finished task's result waits in the records until MANTRI has heard it. If you quit while a task is at work, nothing is left running; on the next launch the task is taken up again in the same conversation, and its result still reaches MANTRI and you. What a task hands back is written to the records as it arrives, so if the app is killed while that work is being brought in, the next launch finishes bringing it in, with the task's report, and does not run the task again.
 - **A git worktree per task.** SENAPATI works in a worktree the app makes, on a branch named `mantri/task-<id>`. When the task is handed back, the app commits the work and merges it into your working folder. If your folder is not a git repository yet, the app makes it one, with a first commit of what was there, [secrets and generated folders left out](#the-first-commit-in-a-plain-folder). [Known limits](#known-limits-in-m2) says when work is kept aside instead, and which folders are refused.
 
@@ -120,6 +122,14 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Tools and Accounts… | Cmd-Comma | MANTRI AI Army |
 | Give the order typed in the box | Return or Cmd-Return | |
 | Close Tools and Accounts or Kept Folders | Return or Escape | |
+| On a decision card: choose option 1 to 4 of the question marked › | Cmd-1 to Cmd-4 | |
+| On a plan: Approve, Critique, Abandon, Save and defer | Cmd-1, Cmd-2, Cmd-3, Cmd-4 | |
+| On a report read from the stack: Got it | Cmd-1 | |
+| With no card open: open the first four things waiting on you | Cmd-1 to Cmd-4 | |
+| Send a decision card's answer | Cmd-Return | |
+| Next question on a decision card | Cmd-J | |
+| Previous or next card in the stack | Shift-Cmd-[ or Shift-Cmd-] | |
+| Put the card in front aside | Shift-Cmd-M | |
 
 ### The window
 
@@ -221,9 +231,10 @@ Personas are words, not code. To change what a persona is told or what it may do
 1. Your order is saved, and put in the inbox for MANTRI.
 2. MANTRI hears what is in the inbox in one turn: one headless `claude` process, continuing the folder's conversation. In that turn it can call `delegate`, which starts a task in a session of its own and returns at once with the task's id.
 3. The turn ends. The tasks work on, side by side. Each one's activity is shown and saved as it happens.
-4. When a task calls `report`, its result is saved to the inbox. For SENAPATI, the app first commits the work and merges it into your folder. A task whose session ends without calling `report` has failed: MANTRI is told so, and nothing it wrote is committed or merged. SENAPATI's files stay in the task's worktree, on its branch. The exceptions are a session that ended with an error, which is tried again as below, and a task whose account reached its usage limit or was signed out, which may [start again on another account](#choosing-a-tool-per-persona).
-5. MANTRI hears the result in a new turn, and may give out more work.
-6. When a turn of MANTRI's ends with no task at work for the order and nothing left in the inbox for it, what MANTRI said in that turn is the report.
+4. A task may call `ask` or `propose` meanwhile. The call is answered when you answer the card, so the task's session waits; nothing else does.
+5. When a task calls `report`, its result is saved to the inbox. For SENAPATI, the app first commits the work and merges it into your folder. A task whose session ends without calling `report` has failed: MANTRI is told so, and nothing it wrote is committed or merged. SENAPATI's files stay in the task's worktree, on its branch. The exceptions are a session that ended with an error, which is tried again as below, and a task whose account reached its usage limit or was signed out, which may [start again on another account](#choosing-a-tool-per-persona).
+6. MANTRI hears the result in a new turn, and may give out more work.
+7. When a turn of MANTRI's ends with no task at work for the order and nothing left in the inbox for it, what MANTRI said in that turn is the report.
 
 A turn of MANTRI's that ends with an error (the service busy, a limit reached, a dropped connection) is tried again up to three times, after a pause of a few seconds that grows each time, and MANTRI is shown as retrying. What the turn was hearing stays in the inbox until a try ends well, and the tasks at work go on meanwhile. Only when every try has failed does the order fail and its tasks stop.
 

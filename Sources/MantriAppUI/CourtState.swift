@@ -293,8 +293,22 @@ public struct CourtState: Equatable, Sendable {
         case .folderRefused(let text):
             addFolderRefusal(text)
 
-        case .orderRefused(_, let reason), .replyRefused(_, _, _, let reason):
+        case .orderRefused(_, let reason), .replyRefused(_, _, _, let reason), .answerRefused(_, let reason):
             addNotice(reason)
+
+        case .questionChanged(let question):
+            guard let index = records.firstIndex(where: { $0.id == question.orderID }) else { return }
+            if let existing = records[index].questions.firstIndex(where: { $0.id == question.id }) {
+                records[index].questions[existing] = question
+            } else {
+                records[index].questions.append(question)
+            }
+            // This window has no cards to answer on: the King is told where to answer.
+            if question.status == .open {
+                addNotice(
+                    "\(question.persona.rawValue.uppercased()) is waiting for your answer to “\(question.title)”. Answer it on "
+                        + "its card in the app's window: turn the fallback window off under View.")
+            }
         }
     }
 }

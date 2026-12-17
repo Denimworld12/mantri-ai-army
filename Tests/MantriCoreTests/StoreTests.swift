@@ -192,6 +192,47 @@ import Testing
         #expect(try store.loadRecords(activity: false).map(\.order.followUpOf) == [nil, "o"])
     }
 
+    @Test func questionsAreKeptWithTheirOrderAndRecordsFromVersionEightHaveNone() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
+        }
+        do {
+            // As version 8 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in ["DROP TABLE questions", "PRAGMA user_version = 8"] { try old.execute(sql) }
+        }
+        let item = QuestionItem(
+            prompt: "Which?", options: [QuestionOption(label: "A", isDefault: true), QuestionOption(label: "B", detail: "b", isRecommended: true)],
+            tradeoff: Tradeoff(columns: ["Option", "Cost"], rows: [["A", "1"], ["B", "2"]]))
+        var asked = CourtQuestion(
+            id: "q1", orderID: "o", delegationID: "t1", persona: .senapati, kind: .choice, title: "Pick", context: "Why", items: [item],
+            askedAt: date(2))
+        let plan = CourtQuestion(
+            id: "q2", orderID: "o", delegationID: "t2", persona: .acharya, kind: .plan, title: "Plan", steps: [PlanStep(title: "One")],
+            askedAt: date(3))
+        do {
+            let store = try CourtStore(url: databaseURL)
+            #expect(try store.loadRecord(orderID: "o")?.questions == [])
+            try store.save(asked)
+            try store.save(plan)
+            #expect(try store.openQuestions().map(\.id) == ["q1", "q2"])
+            // Saved again as it is answered, in place.
+            asked.status = .answered
+            asked.answer = QuestionAnswer(choices: [QuestionChoice(option: 1)], note: "n", answeredAt: date(4))
+            asked.endedAt = date(4)
+            try store.save(asked)
+        }
+        let store = try CourtStore(url: databaseURL)
+        #expect(try store.openQuestions() == [plan])
+        #expect(try store.loadRecord(orderID: "o")?.questions == [asked, plan])
+        #expect(try store.loadRecords(activity: false).first?.questions == [asked, plan])
+        #expect(try store.questions(delegationID: "t1") == [asked])
+        try store.deleteOrder(id: "o")
+        #expect(try store.openQuestions().isEmpty)
+        #expect(try store.questions(delegationID: "t1").isEmpty)
+    }
+
     @Test func whatTheKingToldATaskIsReadBackForThatTaskAlone() throws {
         let store = try CourtStore(url: databaseURL)
         try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
