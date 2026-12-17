@@ -191,7 +191,7 @@ private let kept = KeptWorktree(
         try await page.waitForCommand(.stopTask(delegationID: "t1"))
 
         try await page.run("runCommand('tools')")
-        #expect(try await page.string("[...document.querySelectorAll('#page select')].map((s) => s.value)") == "claude,,,codex")
+        #expect(try await page.string("[...document.querySelectorAll('#page select')].map((s) => s.value)") == "claude,,,codex,on")
         func choose(_ persona: String, _ value: String) async throws {
             try await page.run(
                 "const s = $('#page select[data-persona=\"\(persona)\"]'); s.value = '\(value)'; s.dispatchEvent(new Event('change', {bubbles: true}))")
@@ -202,6 +202,8 @@ private let kept = KeptWorktree(
         try await page.waitForCommand(.chooseBackend(persona: .senapati, backend: nil))
         try await choose("", "codex")
         try await page.waitForCommand(.chooseBackend(persona: nil, backend: .codex))
+        try await page.run("const s = $('#page select[data-switching]'); s.value = 'off'; s.dispatchEvent(new Event('change', {bubbles: true}))")
+        try await page.waitForCommand(.allowToolSwitching(allowed: false))
         try await page.press("#page [data-action=checkAgain]")
         try await page.waitForCommand(.checkBackendsAgain)
 
@@ -300,6 +302,14 @@ private let kept = KeptWorktree(
         #expect(try await page.bool("$('#give').disabled"))
         try await page.run("ui.draft = 'Go'; giveOrder()")
         #expect(try await page.string("ui.draft") == "Go")
+
+        // Codex has room, so the order can go on there, unless the King keeps MANTRI on its own tool.
+        let codexAccount = AccountStatus(id: "codex:ordinary", backend: .codex, label: "Ordinary", configPath: nil, readiness: ready)
+        let both = [tool(accounts: [resting]), tool(.codex, name: "Codex", accounts: [codexAccount])]
+        try await page.say(.backendsChanged(both, BackendChoice()))
+        #expect(try await !page.bool("$('#blocker')"))
+        try await page.say(.backendsChanged(both, BackendChoice(switchesTools: false)))
+        #expect(try await page.text("#blocker").hasPrefix("Every Claude Code account is at its usage limit."))
 
         // A later check leaves the court on show, but takes no order until it is done.
         try await page.say(.backendsChanged([tool()], BackendChoice()), .readinessChanged(.checking))

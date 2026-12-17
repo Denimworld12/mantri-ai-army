@@ -172,6 +172,32 @@ import Testing
         #expect(state.orderBlocker == "Checking Claude Code…")
     }
 
+    @Test func theOrderBoxStaysOpenWhileEveryClaudeAccountRestsIfCodexCanTakeTheOrder() {
+        var state = CourtState()
+        state.apply(.snapshot(snapshot()))
+        let abilities = BackendAbilities(
+            steering: .whileWorking, commandConfinement: .proven, editConfinement: .proven, canRemoveBuiltInTools: true,
+            resumes: true, listsModels: false)
+        let ready = BackendReadiness.ready(version: "1", path: "/c")
+        func tool(_ id: BackendID, _ name: String, coolingUntil: Date?) -> BackendStatus {
+            BackendStatus(
+                id: id, displayName: name, readiness: ready, abilities: abilities,
+                accounts: [
+                    AccountStatus(
+                        id: "\(id.rawValue):ordinary", backend: id, label: "Ordinary", configPath: nil, readiness: ready,
+                        coolingUntil: coolingUntil)
+                ], signInHint: "")
+        }
+        let later = Date().addingTimeInterval(3600)
+        let claude = tool(.claude, "Claude Code", coolingUntil: later)
+        state.apply(.backendsChanged([claude, tool(.codex, "Codex", coolingUntil: nil)], BackendChoice()))
+        #expect(state.orderBlocker == nil)
+        state.apply(.backendsChanged([claude, tool(.codex, "Codex", coolingUntil: nil)], BackendChoice(switchesTools: false)))
+        #expect(state.orderBlocker?.hasPrefix("Every Claude Code account is at its usage limit.") == true)
+        state.apply(.backendsChanged([claude, tool(.codex, "Codex", coolingUntil: later)], BackendChoice()))
+        #expect(state.orderBlocker?.hasPrefix("Every Claude Code account is at its usage limit.") == true)
+    }
+
     @Test func aLaterCheckLeavesTheCourtOnShowUntilItFindsTheToolUnusable() {
         // First launch: nothing is known until the first check is over.
         var state = CourtState()

@@ -20,27 +20,51 @@ extension CourtCore {
         var reason: String
     }
 
+    /// Why a session runs on a tool other than the one chosen for its
+    /// persona: that tool has no account left to use, and the King lets the
+    /// court switch tools (`BackendChoice.switchesTools`).
+    struct ToolSwitch: Equatable {
+        enum Why: Equatable {
+            /// Every signed-in account of the chosen tool is at its limit.
+            case limit
+            /// No account of the chosen tool is signed in.
+            case signedOut
+        }
+        /// The tool chosen for the persona, and the one it runs on instead.
+        var from: BackendID
+        var to: BackendID
+        var why: Why
+    }
+
     /// How a session for a persona is to start.
     enum Resolution {
         /// Continue the conversation `sessionID` where it was held.
-        case resume(SessionPlace, sessionID: String)
+        case resume(SessionPlace, sessionID: String, away: ToolSwitch? = nil)
         /// Start a new conversation. With a handoff, it takes the place of
         /// one that cannot be continued, and is told the work so far.
-        case fresh(SessionPlace, handoff: Handoff?)
+        case fresh(SessionPlace, handoff: Handoff?, away: ToolSwitch? = nil)
 
         var place: SessionPlace {
             switch self {
-            case .resume(let place, _), .fresh(let place, _): place
+            case .resume(let place, _, _), .fresh(let place, _, _): place
+            }
+        }
+
+        /// Set when the session runs away from its persona's own tool.
+        var away: ToolSwitch? {
+            switch self {
+            case .resume(_, _, let away), .fresh(_, _, let away): away
             }
         }
     }
 
     // MARK: - The King's choice
 
-    /// The choice in force: the King's, unless `MANTRI_BACKEND` overrides it.
+    /// The choice in force: the King's, unless `MANTRI_BACKEND` overrides
+    /// it. That puts every persona on one tool, so none switches to another.
     var effectiveChoice: BackendChoice {
         guard let backendOverride else { return choice }
-        return BackendChoice(courtDefault: backendOverride)
+        return BackendChoice(courtDefault: backendOverride, switchesTools: false)
     }
 
     /// The tool `persona`'s sessions run on.
@@ -122,6 +146,12 @@ extension CourtCore {
         }
         persist { try store.setBackend(backendID, for: persona) }
         choice.overrides[persona] = backendID
+        backendChoiceChanged()
+    }
+
+    func allowToolSwitching(_ allowed: Bool) {
+        guard persist({ try store.setToolSwitching(allowed) }) else { return }
+        choice.switchesTools = allowed
         backendChoiceChanged()
     }
 
@@ -315,7 +345,7 @@ extension CourtCore {
             guard let ready = accounts(of: backend.id).first(where: { accountReadiness[$0.id]?.isReady == true }) else { continue }
             backendModels[backend.id] = await backend.models(account: ready)
         }
-        let mantri = readiness(of: backend(for: .mantri).id)
+        let mantri = courtReadiness()
         // Before the court counts as ready, so no order starts a session
         // beside one that is still running from the last launch.
         if mantri.isReady, takesUpWork { await endLeftoverSessions() }
@@ -332,7 +362,7 @@ extension CourtCore {
     /// the accounts changed, and starts work if it now is.
     func settleReadiness() {
         guard readiness != .checking, readiness != .unknown || !accountReadiness.isEmpty else { return }
-        let current = readiness(of: backend(for: .mantri).id)
+        let current = courtReadiness()
         guard current != readiness else { return }
         readiness = current
         emit(.readinessChanged(readiness))
@@ -342,6 +372,20 @@ extension CourtCore {
             recover()
             pump()
         }
+    }
+
+    /// Whether the court can take up work: as MANTRI's tool is, unless that
+    /// has nobody signed in and the King lets the court switch tools; then
+    /// as the first other tool MANTRI may run on that is ready.
+    func courtReadiness() -> BackendReadiness {
+        let tool = backend(for: .mantri)
+        let own = readiness(of: tool.id)
+        guard !own.isReady, effectiveChoice.switchesTools else { return own }
+        for other in registry.backends where other.id != tool.id && policyRefusal(for: court.orchestrator, on: other) == nil {
+            let theirs = readiness(of: other.id)
+            if theirs.isReady { return theirs }
+        }
+        return own
     }
 
     /// Every tool with its accounts, as the settings screen shows them.
@@ -410,25 +454,78 @@ extension CourtCore {
             }, now: now())
     }
 
+    /// Why no session can go to `backend` now, if none can: no account of
+    /// it is signed in, or every signed-in one is at its limit. `nil` when
+    /// one can take a session.
+    func nothingLeft(on backend: BackendID) -> ToolSwitch.Why? {
+        if pickAccount(on: backend) == nil { return .signedOut }
+        return everyAccountResting(on: backend) == nil ? nil : .limit
+    }
+
+    /// The tool `persona`'s work goes on on when `chosen` has nothing left:
+    /// the first other tool, in the order the settings screen lists them,
+    /// that the persona may run on and that has an account to take the
+    /// session. `nil` when the King keeps every persona on its own tool, or
+    /// no other tool can take it.
+    func toolToSwitchTo(for persona: CourtDefinition.Persona, leaving chosen: BackendID) -> (any SessionBackend)? {
+        guard effectiveChoice.switchesTools else { return nil }
+        return registry.backends.first {
+            $0.id != chosen && policyRefusal(for: persona, on: $0) == nil && nothingLeft(on: $0.id) == nil
+        }
+    }
+
     /// Where a session for `persona` runs, given where its last one ran.
+    ///
+    /// On the persona's own tool, unless that has nothing left (every
+    /// account at its limit, or none signed in) and the King lets the court
+    /// switch tools. Then a session whose last one already ran on another
+    /// tool stays there, in its conversation, so the work never goes back
+    /// and forth between two tools that are both spent. Otherwise, with
+    /// `mayChangeTool`, it moves to another tool that can take it, starting
+    /// afresh there with a handoff brief, since one tool cannot continue
+    /// another's conversation. The caller allows one such move per task,
+    /// and per order for MANTRI.
+    ///
+    /// Returns `nil` when no account of the persona's tool is signed in and
+    /// the work goes to no other tool.
+    func resolvePlace(for persona: CourtDefinition.Persona, after previous: ResumePoint?, mayChangeTool: Bool) -> Resolution? {
+        let chosen = backend(for: persona.info.id)
+        if effectiveChoice.switchesTools, let why = nothingLeft(on: chosen.id) {
+            if let earlierID = previous?.backend, earlierID != chosen.id, let earlier = registry.backend(earlierID),
+                policyRefusal(for: persona, on: earlier) == nil,
+                let resolved = resolvePlace(
+                    for: persona, on: earlier, after: previous, away: ToolSwitch(from: chosen.id, to: earlierID, why: why))
+            {
+                return resolved
+            }
+            if mayChangeTool, let other = toolToSwitchTo(for: persona, leaving: chosen.id) {
+                return resolvePlace(for: persona, on: other, after: previous, away: ToolSwitch(from: chosen.id, to: other.id, why: why))
+            }
+        }
+        return resolvePlace(for: persona, on: chosen, after: previous, away: nil)
+    }
+
+    /// Where a session for `persona` runs on `backend`, given where its last one ran.
     ///
     /// The last session's account is kept while it can be used, so a task
     /// taken up again, or a turn tried again, stays where it was. Only
-    /// when the King moved the persona to another tool, or the account can
-    /// no longer be used (signed out, removed, at its limit), does the
-    /// session move, with a handoff brief in place of the conversation; and
-    /// not even then while every account of the tool is at its limit.
-    /// Returns `nil` when no account of the persona's tool is signed in.
-    func resolvePlace(for persona: CourtDefinition.Persona, after previous: ResumePoint?) -> Resolution? {
-        let backend = backend(for: persona.info.id)
+    /// when the persona moved to another tool, or the account can no
+    /// longer be used (signed out, removed, at its limit), does the session
+    /// move, with a handoff brief in place of the conversation; and not
+    /// even then while every account of the tool is at its limit. `away` is
+    /// set when `backend` is not the persona's own tool.
+    /// Returns `nil` when no account of `backend` is signed in.
+    private func resolvePlace(
+        for persona: CourtDefinition.Persona, on backend: any SessionBackend, after previous: ResumePoint?, away: ToolSwitch?
+    ) -> Resolution? {
         let lastAccount = previous?.backend.map { previous?.accountID ?? BackendAccount.ordinary($0).id }
-        // The last session's account, if it is on the persona's tool and can be used.
+        // The last session's account, if it is on this tool and can be used.
         if let previous, previous.backend == backend.id, let lastAccount, let account = account(id: lastAccount),
             isUsable(account)
         {
             let place = SessionPlace(backend: backend, account: account)
-            if let sessionID = previous.sessionID { return .resume(place, sessionID: sessionID) }
-            return .fresh(place, handoff: nil)
+            if let sessionID = previous.sessionID { return .resume(place, sessionID: sessionID, away: away) }
+            return .fresh(place, handoff: nil, away: away)
         }
         guard let account = pickAccount(on: backend.id) else { return nil }
         // When every account of the tool is at its limit, another one is no
@@ -438,18 +535,20 @@ extension CourtCore {
             account.id != lastAccount, AccountPicker.isCooling(accountUsage[account.id], now: now()),
             let last = self.account(id: lastAccount), accountReadiness[last.id]?.isReady == true
         {
-            return .resume(SessionPlace(backend: backend, account: last), sessionID: sessionID)
+            return .resume(SessionPlace(backend: backend, account: last), sessionID: sessionID, away: away)
         }
         let place = SessionPlace(backend: backend, account: account)
         guard let previous, let sessionID = previous.sessionID, let previousBackend = previous.backend else {
-            return .fresh(place, handoff: nil)
+            return .fresh(place, handoff: nil, away: away)
         }
         // Nowhere better to go: continue where it was.
         if previousBackend == backend.id, account.id == lastAccount {
-            return .resume(place, sessionID: sessionID)
+            return .resume(place, sessionID: sessionID, away: away)
         }
         let reason: String
-        if previousBackend != backend.id {
+        if let away, previousBackend != backend.id {
+            reason = reasonWords(for: away, persona: persona.info.name)
+        } else if previousBackend != backend.id {
             let before = registry.backend(previousBackend)?.displayName ?? previousBackend.rawValue
             reason = "\(persona.info.name) now runs on \(backend.displayName) instead of \(before)"
         } else if let lastAccount, let old = self.account(id: lastAccount) {
@@ -460,8 +559,58 @@ extension CourtCore {
         } else {
             reason = "the \(backend.displayName) account it ran on was removed, so it moved to \(account.label)"
         }
-        return .fresh(place, handoff: Handoff(fromBackend: previousBackend, fromAccount: lastAccount, reason: reason))
+        return .fresh(place, handoff: Handoff(fromBackend: previousBackend, fromAccount: lastAccount, reason: reason), away: away)
     }
+
+    // MARK: - Switching tools
+
+    private func toolName(_ id: BackendID) -> String {
+        registry.backend(id)?.displayName ?? id.rawValue
+    }
+
+    /// Why the work moved, as a handoff brief gives it.
+    private func reasonWords(for away: ToolSwitch, persona: String) -> String {
+        switch away.why {
+        case .limit:
+            "every \(toolName(away.from)) account has reached its usage limit, so \(persona) continues on \(toolName(away.to))"
+        case .signedOut:
+            "no \(toolName(away.from)) account is signed in, so \(persona) continues on \(toolName(away.to))"
+        }
+    }
+
+    /// The order's activity line for a session that runs away from its persona's own tool.
+    func switchWords(for away: ToolSwitch, persona: PersonaID) -> String {
+        switch away.why {
+        case .limit: "\(toolName(away.from)) reached its limit; \(name(persona)) continues on \(toolName(away.to))."
+        case .signedOut: "No \(toolName(away.from)) account is signed in; \(name(persona)) continues on \(toolName(away.to))."
+        }
+    }
+
+    /// Records that the work `key` names (a task, or MANTRI's part in an
+    /// order) runs away from its persona's own tool, and returns the words
+    /// for the order's activity. `nil` when that was recorded already.
+    ///
+    /// From here the work does not move to another tool again, and the
+    /// order's report says what happened.
+    func noteSwitch(_ away: ToolSwitch, persona: PersonaID, orderID: String, key: String) -> String? {
+        guard switchedTools.insert(key).inserted else { return nil }
+        let told: String
+        switch away.why {
+        case .limit: told = "\(toolName(away.from)) reached its limit, so \(name(persona)) continued on \(toolName(away.to))."
+        case .signedOut: told = "No \(toolName(away.from)) account was signed in, so \(name(persona)) continued on \(toolName(away.to))."
+        }
+        if toolSwitches[orderID, default: []].contains(told) == false { toolSwitches[orderID, default: []].append(told) }
+        return switchWords(for: away, persona: persona)
+    }
+
+    /// What a report adds about the order's work that went on on another tool, if any did.
+    func switchesNote(for orderID: String) -> String? {
+        guard let told = toolSwitches[orderID], !told.isEmpty else { return nil }
+        return "Court note: " + told.joined(separator: " ")
+    }
+
+    static func switchKey(task id: String) -> String { "task:" + id }
+    static func switchKey(order id: String) -> String { "order:" + id }
 
     // MARK: - Handoff briefs
 

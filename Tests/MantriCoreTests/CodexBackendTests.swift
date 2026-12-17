@@ -14,6 +14,9 @@ import Testing
 /// - A turn whose text contains "wait" runs a command, asks for an approval,
 ///   and waits for a `turn/steer`; the steer is answered by calling the
 ///   court's `report` tool, and the turn ends once the tool is answered.
+///   A turn whose text says it is in its own copy of the King's folder, as a
+///   SENAPATI task's does, hands back "Built on Codex." with the court's
+///   `report` tool and ends once the tool is answered.
 ///   Any other turn says hello and ends.
 enum FakeCodex {
     static let script = #"""
@@ -71,7 +74,12 @@ enum FakeCodex {
                 send({"id": mid, "result": {"turn": {"id": turn, "status": "inProgress"}}})
                 note("turn/started", {"threadId": thread, "turn": {"id": turn}})
                 text = params["input"][0]["text"]
-                if "wait" in text:
+                if "your own copy of the King's working folder" in text:
+                    request_id += 1
+                    waiting_tool = request_id
+                    send({"id": request_id, "method": "item/tool/call",
+                          "params": {"threadId": thread, "callId": "call-r", "tool": "report", "arguments": {"result": "Built on Codex."}}})
+                elif "wait" in text:
                     item = {"type": "commandExecution", "id": "c1", "command": "/bin/zsh -lc 'ls -la'", "status": "inProgress"}
                     note("item/started", {"item": item})
                     note("item/completed", {"item": dict(item, status="completed", exitCode=0)})

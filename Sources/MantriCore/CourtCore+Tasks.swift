@@ -45,7 +45,9 @@ extension CourtCore {
     /// again; `lost` is set when that session's conversation turned out
     /// not to exist any more, and is replaced on the same account. A session
     /// that starts fresh in place of one it cannot continue is opened with
-    /// a handoff brief. One that continues is told `resuming`.
+    /// a handoff brief. One that continues is told `resuming`. A task whose
+    /// member's tool has nothing left may go on on another tool, once: see
+    /// `resolvePlace`.
     func startTask(
         _ delegation: Delegation, after previous: ResumePoint?, lost: ResumePoint? = nil,
         resuming: String = CourtCore.resumeMessage
@@ -61,7 +63,7 @@ extension CourtCore {
                 SessionPlace(backend: backend, account: account),
                 handoff: Handoff(
                     fromBackend: backendID, fromAccount: account.id, reason: "its earlier conversation could not be found"))
-        } else if let resolved = resolvePlace(for: persona, after: previous) {
+        } else if let resolved = resolvePlace(for: persona, after: previous, mayChangeTool: mayChangeTool(delegation)) {
             resolution = resolved
         } else {
             return nobodySignedIn(on: backend(for: persona.info.id))
@@ -75,20 +77,28 @@ extension CourtCore {
         var sessionID: String?
         var handoff: CourtStore.HandoffRecord?
         var message = openingMessage(for: delegation)
+        // Said once for the task, the first time it runs away from its member's own tool.
+        let switched = resolution.away.flatMap {
+            noteSwitch($0, persona: delegation.persona, orderID: delegation.orderID, key: Self.switchKey(task: delegation.id))
+        }
         switch resolution {
-        case .resume(_, let id):
+        case .resume(_, let id, _):
             sessionID = id
             message = resuming
-        case .fresh(_, let wanted?):
+        case .fresh(_, let wanted?, _):
             handoff = writeTaskHandoff(for: delegation, handoff: wanted, to: place)
             if let handoff { message = handoff.text + "\n\n" + message }
+            let why =
+                switched.map { "\($0) It starts afresh there, on \(place.account.label)." }
+                ?? "Starting the task in a new session on \(place.backend.displayName) (\(place.account.label)): \(wanted.reason)."
             note(
-                delegation.persona,
-                "Starting the task in a new session on \(place.backend.displayName) (\(place.account.label)): \(wanted.reason). "
-                    + "It is given a summary of the work so far from the court's records.",
+                delegation.persona, why + " It is given a summary of the work so far from the court's records.",
                 orderID: delegation.orderID, delegationID: delegation.id)
-        case .fresh(_, nil):
+        case .fresh(_, nil, _):
             break
+        }
+        if let switched, handoff == nil {
+            note(delegation.persona, switched, orderID: delegation.orderID, delegationID: delegation.id)
         }
         var request = SessionRequest(
             persona: persona, message: message, folder: URL(fileURLWithPath: folder), resumeSessionID: sessionID,
@@ -126,6 +136,11 @@ extension CourtCore {
             }
         }
         return nil
+    }
+
+    /// Whether a task may still go on on another tool: it moves to one once.
+    private func mayChangeTool(_ delegation: Delegation) -> Bool {
+        !switchedTools.contains(Self.switchKey(task: delegation.id))
     }
 
     /// What a task's session is first told: the brief, and for a member that
@@ -319,6 +334,21 @@ extension CourtCore {
             return
         }
 
+        // Every account of its tool is at its limit: the task goes on, once,
+        // on another tool that can take it, if the King allows that. It
+        // starts afresh there, with a handoff brief.
+        if session.reported == nil, session.reachedLimit, let persona = court.persona(delegation.persona) {
+            let previous = ResumePoint(sessionID: resumable[id]?.sessionID, backend: session.backend, accountID: session.accountID)
+            if case .fresh(let place, _, _?)? = resolvePlace(for: persona, after: previous, mayChangeTool: mayChangeTool(delegation)),
+                place.backend.id != session.backend
+            {
+                if let failure = startTask(delegation, after: previous) {
+                    closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
+                }
+                return
+            }
+        }
+
         // Only what the member handed back with `report` is a finished task.
         guard let result = session.reported else {
             let reason: String
@@ -397,7 +427,9 @@ extension CourtCore {
     /// that in a later turn, unless MANTRI's own tool is the one signed out:
     /// then there is nobody to tell, and the order fails with the task.
     private func carryOn(_ delegation: Delegation, after previous: ResumePoint?, resuming: String = CourtCore.resumeMessage) {
-        guard let persona = court.persona(delegation.persona), resolvePlace(for: persona, after: previous) == nil else {
+        guard let persona = court.persona(delegation.persona),
+            resolvePlace(for: persona, after: previous, mayChangeTool: mayChangeTool(delegation)) == nil
+        else {
             if let failure = startTask(delegation, after: previous, resuming: resuming) {
                 closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
             }

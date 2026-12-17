@@ -144,11 +144,17 @@ public struct CourtState: Equatable, Sendable {
         return nil
     }
 
-    /// When the first account of `tool` frees up, if every signed-in one is resting at its limit.
+    /// When the first account of `tool` frees up, if every signed-in one is
+    /// resting at its limit and MANTRI's order cannot go on on another tool.
     private func everyAccountResting(on tool: BackendStatus?) -> Date? {
         let signedIn = tool?.accounts.filter(\.readiness.isReady) ?? []
         let resting = signedIn.compactMap(\.coolingUntil).filter { $0 > Date() }
-        return resting.count == signedIn.count ? resting.min() : nil
+        guard resting.count == signedIn.count else { return nil }
+        let elsewhere = backends.contains { other in
+            other.id != tool?.id && other.abilities.canRemoveBuiltInTools
+                && other.accounts.contains { $0.readiness.isReady && ($0.coolingUntil ?? .distantPast) <= Date() }
+        }
+        return backendChoice.switchesTools && elsewhere ? nil : resting.min()
     }
 
     /// The tool a persona runs on, as the settings screen shows it.

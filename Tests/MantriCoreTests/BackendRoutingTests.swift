@@ -23,9 +23,14 @@ import Testing
         fixture = try CourtFixture()
     }
 
-    private func core(extra: [any SessionBackend] = [], override: BackendID? = nil) async throws -> (CourtCore, EventLog) {
+    /// With `switching` off, every persona stays on its own tool, as these
+    /// tests of one tool's accounts expect; `ToolSwitchingTests` has the rest.
+    private func core(
+        extra: [any SessionBackend] = [], override: BackendID? = nil, switching: Bool = true
+    ) async throws -> (CourtCore, EventLog) {
         let core = try TestSupport.core(in: records, registry: BackendRegistry([claude, codex] + extra), backendOverride: override)
         let log = await EventLog(core)
+        if !switching { await core.send(.allowToolSwitching(allowed: false)) }
         await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: workspace.path))
         _ = try await log.first { event -> Bool? in
@@ -299,7 +304,7 @@ import Testing
     // MARK: - Handoff briefs
 
     @Test func whenEveryAccountIsAtItsLimitMantriStaysInItsConversation() async throws {
-        let (core, log) = try await core()
+        let (core, log) = try await core(switching: false)
         let accountA = try await addAccount(core, .claude, "A")
         claude.setRoom(AccountRoom(remaining: 0.9, resetsAt: nil, limitReached: false), of: accountA)
         claude.setRoom(AccountRoom(remaining: 0.2, resetsAt: nil, limitReached: false), of: "claude:ordinary")
@@ -331,7 +336,7 @@ import Testing
     }
 
     @Test func aNewOrderIsRefusedWhileEveryAccountIsRestingAndSaysWhenOneFreesUp() async throws {
-        let (core, log) = try await core()
+        let (core, log) = try await core(switching: false)
         let accountA = try await addAccount(core, .claude, "A")
         let soon = Date().addingTimeInterval(1800)
         claude.setRoom(AccountRoom(remaining: 0, resetsAt: soon.addingTimeInterval(3600), limitReached: true), of: accountA)
@@ -361,7 +366,7 @@ import Testing
     }
 
     @Test func anOrderWhoseTurnsReachTheLastAccountsLimitFailsNamingWhenOneFreesUp() async throws {
-        let (core, log) = try await core()
+        let (core, log) = try await core(switching: false)
         let resets = Date().addingTimeInterval(45 * 60)
         claude.script(
             .mantri,
@@ -376,7 +381,7 @@ import Testing
     }
 
     @Test func checkingAgainLetsAnOrderTryARestingAccountWhoseToolCannotMeasureIt() async throws {
-        let (core, log) = try await core()
+        let (core, log) = try await core(switching: false)
         let refused: [SessionEvent] = [
             fixture.mantriStarts,
             .roomObserved(AccountRoom(remaining: 0, resetsAt: Date().addingTimeInterval(3 * 86400), limitReached: true)),
@@ -444,7 +449,7 @@ import Testing
     }
 
     @Test func checkingAgainKeepsTheRestOfAnAccountItsToolStillMeasuresAtItsLimit() async throws {
-        let (core, _) = try await core()
+        let (core, _) = try await core(switching: false)
         claude.setRoom(AccountRoom(remaining: 0, resetsAt: Date().addingTimeInterval(3600), limitReached: true), of: "claude:ordinary")
         await core.send(.checkBackendsAgain)
         await core.send(.checkBackendsAgain)
@@ -498,7 +503,7 @@ import Testing
     }
 
     @Test func aTaskIsMovedForALimitOnlyOnceAndFailsAsBeforeWhenNoAccountIsLeft() async throws {
-        let (core, log) = try await core()
+        let (core, log) = try await core(switching: false)
         let accountA = try await addAccount(core, .claude, "A")
         claude.setRoom(AccountRoom(remaining: 0.9, resetsAt: nil, limitReached: false), of: accountA)
         claude.setRoom(AccountRoom(remaining: 0.4, resetsAt: nil, limitReached: false), of: "claude:ordinary")
@@ -517,7 +522,7 @@ import Testing
     }
 
     @Test func aTaskStaysFailedWhenItsAccountReachesItsLimitAndNoOtherCanTakeIt() async throws {
-        let (core, log) = try await core()
+        let (core, log) = try await core(switching: false)
         claude.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "Asking."))
         claude.script(.acharya, limited("a-1", resets: Date().addingTimeInterval(3600)))
         claude.script(.mantri, fixture.turn(saying: "My King, it could not be done."))

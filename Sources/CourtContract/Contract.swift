@@ -6,7 +6,7 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
-    public static let version = 6
+    public static let version = 7
 }
 
 // MARK: - The court
@@ -416,10 +416,27 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
 public struct BackendChoice: Codable, Sendable, Hashable {
     public var courtDefault: BackendID
     public var overrides: [PersonaID: BackendID]
+    /// Whether a persona whose tool has no account left to use (every one
+    /// at its limit, or none signed in) may go on on another tool that
+    /// can take the work. On unless the King turns it off.
+    public var switchesTools: Bool
 
-    public init(courtDefault: BackendID = .claude, overrides: [PersonaID: BackendID] = [:]) {
+    public init(courtDefault: BackendID = .claude, overrides: [PersonaID: BackendID] = [:], switchesTools: Bool = true) {
         self.courtDefault = courtDefault
         self.overrides = overrides
+        self.switchesTools = switchesTools
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case courtDefault, overrides, switchesTools
+    }
+
+    /// A choice written before tools could be switched has it on.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        courtDefault = try container.decode(BackendID.self, forKey: .courtDefault)
+        overrides = try container.decode([PersonaID: BackendID].self, forKey: .overrides)
+        switchesTools = try container.decodeIfPresent(Bool.self, forKey: .switchesTools) ?? true
     }
 
     /// The tool a persona's sessions run on.
@@ -548,6 +565,9 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// court-wide default; with a persona and no backend, removes that
     /// persona's override so it follows the default again.
     case chooseBackend(persona: PersonaID?, backend: BackendID?)
+    /// Let a persona whose tool has no account left to use go on on another
+    /// tool, or keep every persona on its own tool. See `BackendChoice.switchesTools`.
+    case allowToolSwitching(allowed: Bool)
     /// Register another sign-in on a tool, kept in `configPath`, a folder
     /// of the tool's own configuration. The app makes the folder if needed.
     case addAccount(backend: BackendID, label: String, configPath: String)

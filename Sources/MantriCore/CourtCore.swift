@@ -227,6 +227,12 @@ public actor CourtCore: CourtClient {
     /// Tasks whose session reached its account's limit and were moved to
     /// another account. A task is moved once.
     var movedForLimit: Set<String> = []
+    /// Tasks and orders whose work went on on another tool because its own
+    /// had nothing left, keyed as `switchKey` makes them. A task, or
+    /// MANTRI's part in an order, moves to another tool once.
+    var switchedTools: Set<String> = []
+    /// What went on on another tool under each order, in words for its report, by order id.
+    var toolSwitches: [String: [String]] = [:]
     /// Orders that have been told they reached a task limit, by order id
     /// and limit, so the King's notice is shown once.
     var limitsNoted: Set<String> = []
@@ -271,6 +277,8 @@ public actor CourtCore: CourtClient {
         var conversationLost = false
         /// Nobody is signed in to the account it ran on any more.
         var signedOut = false
+        /// The turn's account said it reached its usage limit.
+        var reachedLimit = false
         /// Set when a safety check on the session failed; the order fails with it.
         var guardFailure: String?
         var lastResult: (text: String, isError: Bool)?
@@ -459,6 +467,8 @@ public actor CourtCore: CourtClient {
             await checkBackends(retryingResting: true)
         case .chooseBackend(let persona, let backend):
             chooseBackend(backend, for: persona)
+        case .allowToolSwitching(let allowed):
+            allowToolSwitching(allowed)
         case .addAccount(let backend, let label, let configPath):
             await addAccount(backend: backend, label: label, configPath: configPath)
         case .removeAccount(let accountID):
@@ -632,9 +642,12 @@ public actor CourtCore: CourtClient {
             refuse(gone + (orders.isEmpty ? " Choose it again." : " Choose it again once the orders at work have ended."))
             return
         }
-        // Every session of the order would be refused: say when that ends instead.
+        // Every session of the order would be refused: say when that ends
+        // instead. Unless the order can go on on another tool.
         let mantriTool = backend(for: .mantri)
-        if let freeAt = everyAccountResting(on: mantriTool.id) {
+        if let freeAt = everyAccountResting(on: mantriTool.id),
+            toolToSwitchTo(for: court.orchestrator, leaving: mantriTool.id) == nil
+        {
             refuse(
                 "Every \(mantriTool.displayName) account is at its usage limit, so \(name(.mantri)) cannot take an order "
                     + "now. The first one frees up \(Self.describeTime(freeAt, from: now())). Give the order again then, "
@@ -709,8 +722,11 @@ public actor CourtCore: CourtClient {
         turnRetries[order.id] = nil
         retryWaits.removeValue(forKey: order.id)?.cancel()
         limitsNoted = limitsNoted.filter { !$0.hasPrefix(order.id + ":") }
+        switchedTools.remove(Self.switchKey(order: order.id))
+        toolSwitches[order.id] = nil
         for id in delegations.values.filter({ $0.orderID == order.id }).map(\.id) {
             movedForLimit.remove(id)
+            switchedTools.remove(Self.switchKey(task: id))
             delegations[id] = nil
             worktreeRoots[id] = nil
             startPoints[id] = nil

@@ -60,6 +60,16 @@ struct BackendSettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Who runs on which tool")
                 .font(.headline)
+            Toggle("When a tool runs out, switch to another one", isOn: switchingBinding)
+                .accessibilityIdentifier("toolSwitching")
+            Text(
+                "When every account of a member's tool is at its limit, or none is signed in, the member goes on on "
+                    + "another tool that is signed in and has room: once for each task, and once for MANTRI in each order. "
+                    + "The order's activity and its report say so. This spends that tool's allowance."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
                 GridRow {
                     Text("Court default")
@@ -92,6 +102,12 @@ struct BackendSettingsView: View {
 
     /// Wide enough for a tool's name, its readiness and its version.
     static let pickerWidth: CGFloat = 360
+
+    private var switchingBinding: Binding<Bool> {
+        Binding(
+            get: { state.backendChoice.switchesTools },
+            set: { model.allowToolSwitching($0) })
+    }
 
     private var defaultBinding: Binding<BackendID> {
         Binding(

@@ -9,6 +9,7 @@ import MantriCore
 //   mantri-court check
 //   mantri-court backends
 //   mantri-court use <court|mantri|acharya|senapati> <claude|codex|default>
+//   mantri-court switching <on|off>
 //   mantri-court account add <claude|codex> <label> <folder>
 //   mantri-court account remove <account id>
 //   mantri-court show
@@ -18,9 +19,12 @@ import MantriCore
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set. A
 // debug build refuses the app's own records unless MANTRI_USE_APP_RECORDS=1.
 //
-// `use` and `account` change the court's settings; the app reads them when it
-// opens, so make them while it is closed. They exit 1 when the court refuses
-// the change, and `use` shows the saved choice even while MANTRI_BACKEND is set.
+// `use`, `switching` and `account` change the court's settings; the app reads
+// them when it opens, so make them while it is closed. They exit 1 when the
+// court refuses the change, and `use` and `switching` show the saved choice
+// even while MANTRI_BACKEND is set. `switching` lets a persona whose tool has
+// no account left to use (every one at its limit, or none signed in) go on on
+// another tool, or keeps every persona on its own tool.
 //
 // Only `order` carries work out. `check`, `show` and `folder` look and never
 // take up what the app left unfinished: that would start sessions this
@@ -42,6 +46,7 @@ let usage = """
       mantri-court check
       mantri-court backends
       mantri-court use <court|mantri|acharya|senapati> <claude|codex|default>
+      mantri-court switching <on|off>
       mantri-court account add <claude|codex> <label> <folder>
       mantri-court account remove <account id>
       mantri-court show
@@ -64,6 +69,8 @@ case "check", "show", "backends":
     guard arguments.isEmpty else { fail(usage) }
 case "use":
     guard arguments.count == 2 else { fail(usage) }
+case "switching":
+    guard arguments.count == 1, ["on", "off"].contains(arguments[0]) else { fail(usage) }
 case "account":
     guard (arguments.first == "add" && arguments.count == 4) || (arguments.first == "remove" && arguments.count == 2) else {
         fail(usage)
@@ -84,9 +91,9 @@ let core: CourtCore
 do {
     var configuration = CourtCore.Configuration.standard()
     configuration.takesUpWork = verb == "order"
-    // `use` changes the saved choice, so it is the saved choice that must show
-    // whether the change was made; MANTRI_BACKEND would hide it.
-    if verb == "use" { configuration.backendOverride = nil }
+    // `use` and `switching` change the saved choice, so it is the saved choice
+    // that must show whether the change was made; MANTRI_BACKEND would hide it.
+    if verb == "use" || verb == "switching" { configuration.backendOverride = nil }
     core = try CourtCore(configuration: configuration, notifier: nil)
 } catch {
     fail("\(error)")
@@ -138,6 +145,11 @@ func printBackends(_ backends: [BackendStatus], _ choice: BackendChoice, court: 
     for persona in court where persona.kind != .service {
         line(persona.name, choice.backend(for: persona.id).rawValue + (choice.overrides[persona.id] == nil ? "" : " (chosen for it)"))
     }
+    line(
+        "SWITCHING",
+        choice.switchesTools
+            ? "on: a persona whose tool has no account left goes on on another tool that can take the work"
+            : "off: every persona stays on its own tool")
 }
 
 let events = await core.events()
@@ -195,6 +207,20 @@ case "use":
             line("NOTICE", "MANTRI_BACKEND is set, so every persona runs on \(set) until it is removed.")
         }
         exit(0)
+    }
+
+case "switching":
+    let allowed = arguments[0] == "on"
+    await core.send(.allowToolSwitching(allowed: allowed))
+    await core.send(.refresh)
+    for await event in events {
+        if case .notice(let text) = event { line("NOTICE", text) }
+        guard case .snapshot(let snapshot) = event else { continue }
+        printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
+        if let set = ProcessInfo.processInfo.environment["MANTRI_BACKEND"], !set.isEmpty {
+            line("NOTICE", "MANTRI_BACKEND is set, so every persona runs on \(set), and switches to no other tool, until it is removed.")
+        }
+        exit(snapshot.backendChoice.switchesTools == allowed ? 0 : 1)
     }
 
 case "account":

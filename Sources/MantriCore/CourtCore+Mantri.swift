@@ -49,7 +49,7 @@ extension CourtCore {
                 SessionPlace(backend: backend, account: account),
                 handoff: Handoff(
                     fromBackend: backendID, fromAccount: account.id, reason: "the earlier conversation could not be found"))
-        } else if let resolved = resolvePlace(for: court.orchestrator, after: previous) {
+        } else if let resolved = resolvePlace(for: court.orchestrator, after: previous, mayChangeTool: mayChangeTool(order.id)) {
             resolution = resolved
         } else {
             end(order.id, as: .failed, reason: nobodySignedIn(on: backend(for: .mantri)))
@@ -62,19 +62,23 @@ extension CourtCore {
         }
         var sessionID: String?
         var handoff: CourtStore.HandoffRecord?
+        // Said once for the order, the first time MANTRI runs away from its own tool in it.
+        let switched = resolution.away.flatMap {
+            noteSwitch($0, persona: .mantri, orderID: order.id, key: Self.switchKey(order: order.id))
+        }
         switch resolution {
-        case .resume(_, let id):
+        case .resume(_, let id, _):
             sessionID = id
-        case .fresh(_, let wanted?):
+        case .fresh(_, let wanted?, _):
             handoff = writeMantriHandoff(for: order, handoff: wanted, to: place)
-            note(
-                .mantri,
-                "Starting a new conversation on \(place.backend.displayName) (\(place.account.label)): \(wanted.reason). "
-                    + "\(name(.mantri)) is given a summary of the work so far from the court's records.",
-                orderID: order.id)
-        case .fresh(_, nil):
+            let why =
+                switched.map { "\($0) A new conversation starts there, on \(place.account.label)." }
+                ?? "Starting a new conversation on \(place.backend.displayName) (\(place.account.label)): \(wanted.reason)."
+            note(.mantri, why + " \(name(.mantri)) is given a summary of the work so far from the court's records.", orderID: order.id)
+        case .fresh(_, nil, _):
             break
         }
+        if let switched, handoff == nil { note(.mantri, switched, orderID: order.id) }
 
         var message = items.map(\.text).joined(separator: "\n\n")
         if toldBefore || turnRetries[order.id, default: 0] > 0 {
@@ -124,6 +128,11 @@ extension CourtCore {
                 await self.handleTurn(event, token: token)
             }
         }
+    }
+
+    /// Whether MANTRI's part in an order may still go on on another tool: it moves to one once.
+    private func mayChangeTool(_ orderID: String) -> Bool {
+        !switchedTools.contains(Self.switchKey(order: orderID))
     }
 
     private func handleTurn(_ event: SessionEvent, token: UUID) async {
@@ -187,6 +196,7 @@ extension CourtCore {
 
         case .roomObserved(let room):
             observeRoom(room, accountID: current.accountID)
+            if room.limitReached { current.reachedLimit = true }
 
         case .turnResult(let text, let isError):
             current.lastResult = (text, isError)
@@ -247,7 +257,7 @@ extension CourtCore {
         // turn moves to an account that is signed in, if there is one.
         if ended.signedOut {
             let previous = lastConversation(of: order)
-            if resolvePlace(for: court.orchestrator, after: previous) != nil {
+            if resolvePlace(for: court.orchestrator, after: previous, mayChangeTool: mayChangeTool(orderID)) != nil {
                 startTurn(for: order, items: ended.items, after: previous, toldBefore: true)
             } else {
                 end(orderID, as: .failed, reason: nobodySignedIn(on: backend(for: .mantri), accountID: ended.accountID))
@@ -260,6 +270,19 @@ extension CourtCore {
             if !errorOutput.isEmpty { return errorOutput }
             let tool = registry.backend(ended.backend)?.displayName ?? ended.backend.rawValue
             return "\(tool) ended without a report (exit code \(exitCode))."
+        }
+        // Every account of MANTRI's tool is at its limit: the turn goes on at
+        // once, and once per order, on another tool that can take it, if the
+        // King allows that. What it was telling MANTRI is told again there.
+        if ended.reachedLimit, ended.lastResult?.isError != false {
+            let previous = lastConversation(of: order)
+            if case .fresh(let place, _, _?)? = resolvePlace(
+                for: court.orchestrator, after: previous, mayChangeTool: mayChangeTool(orderID)),
+                place.backend.id != ended.backend
+            {
+                startTurn(for: order, items: ended.items, after: previous, toldBefore: true)
+                return
+            }
         }
         // A turn can fail for reasons that pass in seconds: the service is
         // busy, a limit is reached, the connection drops. It is tried again
@@ -298,7 +321,9 @@ extension CourtCore {
             return
         }
 
-        let report = Report(id: UUID().uuidString, orderID: orderID, text: text, createdAt: now())
+        // The King hears of work that went on on another tool.
+        let told = switchesNote(for: orderID).map { text + "\n\n" + $0 } ?? text
+        let report = Report(id: UUID().uuidString, orderID: orderID, text: told, createdAt: now())
         persist { try store.save(report) }
         close(order, as: .reported, failure: nil)
         emit(.reportArrived(report))

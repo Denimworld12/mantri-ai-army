@@ -250,6 +250,22 @@ import Testing
         #expect(try store.backendChoice(fallback: .claude) == BackendChoice(courtDefault: .codex, overrides: [.senapati: .claude]))
         try store.setBackend(nil, for: .senapati)
         #expect(try store.backendChoice(fallback: .claude).overrides.isEmpty)
+
+        // Switching tools is on unless it was turned off.
+        #expect(try store.backendChoice(fallback: .claude).switchesTools)
+        try store.setToolSwitching(false)
+        #expect(try store.backendChoice(fallback: .claude).switchesTools == false)
+        try store.setToolSwitching(true)
+        #expect(try store.backendChoice(fallback: .claude).switchesTools)
+        #expect(try store.setting("backend.switching") == nil)
+    }
+
+    @Test func aChoiceSavedBeforeToolsCouldBeSwitchedReadsWithSwitchingOn() throws {
+        let old = Data(#"{"courtDefault":"codex","overrides":["senapati","claude"]}"#.utf8)
+        let choice = try JSONDecoder().decode(BackendChoice.self, from: old)
+        #expect(choice == BackendChoice(courtDefault: .codex, overrides: [.senapati: .claude], switchesTools: true))
+        let off = BackendChoice(switchesTools: false)
+        #expect(try JSONDecoder().decode(BackendChoice.self, from: JSONEncoder().encode(off)) == off)
     }
 
     /// Two orders, each with a task, a line of activity, a report and an inbox item.
