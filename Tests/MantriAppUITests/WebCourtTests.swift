@@ -24,7 +24,7 @@ private actor PretendCourt: CourtClient {
     }
 }
 
-/// The new window's page as it runs in the app: the shipped files, in a web
+/// The window's page as it runs in the app: the shipped files, in a web
 /// view, fed with real court events. The page is drawn on request, because a
 /// web view that is not on a screen draws nothing by itself.
 @MainActor
@@ -64,6 +64,19 @@ private final class OpenPage {
         try await string("(document.querySelector(`\(selector)`)?.textContent ?? 'missing').replace(/\\s+/g, ' ').trim()")
     }
     func press(_ selector: String) async throws { try await run("document.querySelector(`\(selector)`).click()") }
+    /// Whether the King can see an element and press what is in it: it is drawn, nothing
+    /// covers it, and it is not in a part of the window that is put away or made inert.
+    func canUse(_ element: String) async throws -> Bool {
+        try await bool(
+            """
+            (() => {
+              const el = \(element);
+              if (!el || !el.checkVisibility({ visibilityProperty: true }) || el.closest("[inert], #court.covered")) return false;
+              const box = el.getBoundingClientRect();
+              return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+            })()
+            """)
+    }
     func press(key: String) async throws {
         try await run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: '\(key)', bubbles: true, cancelable: true}))")
     }
@@ -75,6 +88,48 @@ private final class OpenPage {
 
 private struct Late: Error, CustomStringConvertible {
     var description: String
+}
+
+/// The page's clock, turned by hand as if the window were on a screen: each
+/// step is a sixtieth of a second, the page's timers wait for it, and the
+/// pictures the court draws are counted.
+extension OpenPage {
+    func takeTheClock() async throws {
+        try await run(
+            """
+            Object.defineProperty(document, "hidden", { configurable: true, get: () => window.pretendsHidden === true });
+            // A Mac set to reduce motion would keep the court still whatever the test does.
+            Object.defineProperty(prefersStillness, "matches", { configurable: true, get: () => window.pretendsStill === true });
+            window.asked = [];
+            window.requestAnimationFrame = (f) => asked.push(f);
+            window.now = performance.now();
+            Object.defineProperty(performance, "now", { configurable: true, value: () => now });
+            const timers = [];
+            window.setTimeout = (f, wait = 0) => timers.push({ at: now + wait, f });
+            window.clearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].f = () => {}; };
+            window.painted = 0;
+            const pen = $("#sky").getContext("2d");
+            const clear = pen.clearRect;
+            pen.clearRect = function (...rest) { painted++; return clear.apply(this, rest); };
+            window.runFor = (seconds) => {
+              for (let i = Math.round(seconds * 60); i > 0; i--) {
+                now += 1000 / 60;
+                for (const timer of timers) if (timer.at <= now && !timer.done) { timer.done = true; timer.f(); }
+                for (const f of asked.splice(0)) f(now);
+              }
+            };
+            setStillness();
+            """)
+    }
+    func runFor(seconds: Double) async throws { try await run("runFor(\(seconds))") }
+    /// How many pictures the court draws in one second of its clock.
+    /// Drawing the window for events already taken comes first, so only the court's own pictures are counted.
+    func picturesInASecond() async throws -> Double {
+        try await number("(asked.splice(0).forEach((f) => f(now)), painted = 0, runFor(1), painted)")
+    }
+    /// A part of `Scene.look`, such as `mood` or `orbitSpeed`.
+    func look(_ part: String) async throws -> String { try await string("Scene.look.\(part)") }
+    func lookOf(body id: String) async throws -> String { try await string("Scene.look.bodies.find((b) => b.id === '\(id)')?.state") }
 }
 
 @MainActor
@@ -322,6 +377,125 @@ private let kept = KeptWorktree(
         #expect(try await page.string("$('#order-text').value") == "Half an ord")
     }
 
+    /// The King watches an order's card while MANTRI works on it: the report is put into that card when it comes.
+    @Test func aReplyComesIntoItsOwnOpenCard() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a")])]))
+        try await page.run("ui.isHeld = true; setStillness(); ui.draft = 'Next, the'; ACTIONS.openCard('a'); draw(); ui.opened.t1 = true; draw()")
+        #expect(try await page.text("#card-body").contains("MANTRI's report will be here when the order ends."))
+        try await page.run("$('#card-scroll').focus()")
+        try await page.say(
+            .delegationChanged(task("t1", of: "a", "Add the flag", .completed, result: "Done.")),
+            .orderChanged(order("a", "First", .reported)),
+            .reportArrived(Report(id: "r", orderID: "a", text: "It is **done**.", createdAt: start)))
+        #expect(try await page.string("ui.card") == "a")
+        #expect(try await page.string("$('#card-body .prose').innerHTML") == "<p>It is <b>done</b>.</p>")
+        #expect(try await page.text(".card .chip") == "Report")
+        #expect(try await page.text("#card-tasks summary").contains("finished"))
+        #expect(try await page.bool("$('#card-tasks details').open"))
+        #expect(try await page.string("document.activeElement.id") == "card-scroll")
+        #expect(try await page.string("ui.draft") == "Next, the")
+        #expect(try await page.string("ui.unread") == "")
+    }
+
+    /// A report that comes while something else is open is shown where the King is, and the
+    /// King keeps their place: what is open stays open, and the focus and the typing stay put.
+    @Test(arguments: ["another order's card", "the settings", "a member's details"])
+    func aReplyThatComesWhileSomethingIsOpenIsShownOverIt(open: String) async throws {
+        let page = try await OpenPage()
+        let first = OrderRecord(
+            order: order("a", "First", .reported), report: Report(id: "r1", orderID: "a", text: "The first report.", createdAt: start))
+        try await page.say(snapshot(orders: [first, OrderRecord(order: order("b", "Second"), delegations: [task("t1", of: "b")])]))
+        try await page.run("ui.isHeld = true; setStillness(); ui.draft = 'Half an ord'")
+        // How each is opened, and what is open once it is.
+        let opening = [
+            "another order's card": ("ACTIONS.openCard('a'); ACTIONS.resizeCard(); draw(); $('#card-scroll').focus()", "a,,"),
+            "the settings": ("ACTIONS.openPage('tools'); draw(); $('#page nav [aria-current=true]').focus()", ",tools,"),
+            "a member's details": ("ACTIONS.showDetails('t1'); draw(); $('#details button').focus()", ",,t1"),
+        ]
+        let (opens, isOpen) = opening[open]!
+        try await page.run(opens)
+        let focus = try await page.string("document.activeElement.dataset.key")
+        try await page.say(
+            .orderChanged(order("b", "Second", .reported)), .reportArrived(Report(id: "r2", orderID: "b", text: "Done.", createdAt: start)))
+
+        // What was open is still open, as the King left it.
+        #expect(try await page.string("[ui.card, ui.page, ui.member?.id]") == isOpen)
+        #expect(try await page.string("document.activeElement.dataset.key") == focus)
+        #expect(try await page.string("ui.draft") == "Half an ord")
+        // The report is said to be ready where it can be seen and read from.
+        let news = "[...document.querySelectorAll('.says')].find((s) => s.textContent.includes('The report is ready: Second'))"
+        #expect(try await page.canUse(news))
+        if open == "another order's card" {
+            // The card makes room for it, so nothing of the card is covered.
+            #expect(try await page.bool("$('.card').getBoundingClientRect().bottom <= $('#news').getBoundingClientRect().top"))
+            #expect(try await page.canUse("$('#card-foot [data-action=askToDelete]')"))
+        }
+        if open == "the settings" {
+            // The end of the page can be scrolled clear of it.
+            try await page.run("const s = $('#page > .scroll'); s.scrollTop = s.scrollHeight")
+            #expect(try await page.bool("$('#page > .scroll > div').getBoundingClientRect().bottom <= $('#news').getBoundingClientRect().top"))
+        }
+        try await page.run("\(news).querySelector('[data-action=openCard]').click()")
+        #expect(try await page.string("ui.card") == "b")
+        #expect(try await page.text("#card-body") == "Done.")
+        #expect(try await page.bool("$('.card').contains(document.activeElement)"))
+        #expect(try await page.string("ui.draft") == "Half an ord")
+    }
+
+    /// Many reports come while a card is open in the smallest window. Word of them takes only so
+    /// much room: the card stays big enough to read and use, and every report can still be reached.
+    @Test func manyRepliesWhileACardIsOpenLeaveTheCardRoomToBeUsed() async throws {
+        let page = try await OpenPage()
+        page.web.webView.frame = NSRect(x: 0, y: 0, width: 980, height: 620)
+        let others = (1...12).map { "o\($0)" }
+        let first = OrderRecord(
+            order: order("a", "First", .reported), report: Report(id: "r", orderID: "a", text: "The first report.", createdAt: start))
+        try await page.say(snapshot(orders: [first] + others.map { OrderRecord(order: order($0, "Order \($0)")) }))
+        try await waitUntil("the page to take the smallest size") { try await page.number("innerHeight") == 620 }
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); ACTIONS.resizeCard(); draw()")
+        for id in others {
+            try await page.say(
+                .orderChanged(order(id, "Order \(id)", .reported)),
+                .reportArrived(Report(id: "r-\(id)", orderID: id, text: "Done.", createdAt: start)))
+        }
+        #expect(try await page.number("$('#news').querySelectorAll('.says').length") == 12)
+        #expect(try await page.number("$('#news').getBoundingClientRect().height") <= 160)
+        #expect(try await page.number("$('.card').getBoundingClientRect().height") >= 300)
+        #expect(try await page.bool("$('.card').getBoundingClientRect().bottom <= $('#news').getBoundingClientRect().top"))
+        #expect(try await page.canUse("$('#card-foot [data-action=askToDelete]')"))
+        // The report at the far end of the list starts out of reach. Scrolling the list itself
+        // brings it in, and nothing else on the page moves.
+        let last = "[...$('#news').querySelectorAll('.says')].at(-1)"
+        let cardTop = try await page.number("$('.card').getBoundingClientRect().top")
+        #expect(try await !page.canUse(last))
+        try await page.run("$('#news').scrollTop = $('#news').scrollHeight")
+        #expect(try await page.number("$('#news').scrollTop") > 0)
+        #expect(try await page.number("$('#app').scrollTop") == 0)
+        #expect(try await page.number("$('.card').getBoundingClientRect().top") == cardTop)
+        #expect(try await page.canUse(last))
+    }
+
+    /// A question being asked stays in front. What came meanwhile is there once it is answered.
+    @Test func aReplyThatComesWhileAQuestionIsAskedIsThereOnceItIsAnswered() async throws {
+        let page = try await OpenPage()
+        let first = OrderRecord(
+            order: order("a", "First", .reported), report: Report(id: "r1", orderID: "a", text: "The first report.", createdAt: start))
+        try await page.say(snapshot(orders: [first, OrderRecord(order: order("b", "Second"))]))
+        try await page.run("ui.isHeld = true; setStillness()")
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        try await page.press("#card-foot [data-action=askToDelete]")
+        try await page.say(
+            .orderChanged(order("b", "Second", .reported)), .reportArrived(Report(id: "r2", orderID: "b", text: "Done.", createdAt: start)))
+        #expect(try await page.string("ui.dialog?.kind") == "deleteOrder")
+        #expect(try await page.bool("$('#scrim').contains(document.activeElement)"))
+        #expect(try await page.bool("$('#news').inert"))
+        try await page.press("#scrim [data-action=cancel]")
+        #expect(try await page.string("ui.card") == "a")
+        let news = "[...document.querySelectorAll('.says')].find((s) => s.textContent.includes('The report is ready: Second'))"
+        #expect(try await page.canUse(news))
+    }
+
     @Test func aRefusedOrderGoesBackIntoItsBox() async throws {
         let page = try await OpenPage()
         try await page.say(snapshot())
@@ -424,6 +598,209 @@ private let kept = KeptWorktree(
         try await waitUntil("the order box") { try await page.string("document.activeElement.id") == "order-text" }
         page.web.perform(.tools)
         try await waitUntil("the tools") { try await page.string("ui.page") == "tools" }
+    }
+
+    @Test func aClickOnANotificationOpensItsOrder() async throws {
+        let page = try await OpenPage()
+        try await page.say(
+            snapshot(orders: [
+                OrderRecord(order: order("a", "First", .reported), report: Report(id: "r", orderID: "a", text: "Done.", createdAt: start)),
+                OrderRecord(order: order("b", "Second")),
+            ]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openPage('tools'); draw()")
+        // The app's window is the one on show unless the fallback is turned on.
+        CourtCommands.showOrder("a", model: nil, webCourt: page.web, usesFallbackWindow: false)
+        try await waitUntil("the card") { try await page.string("ui.card") == "a" }
+        #expect(try await page.string("ui.page") == "null")
+        #expect(try await page.bool("$('.card').contains(document.activeElement)"))
+        #expect(try await page.text("#card-body") == "Done.")
+
+        // An order deleted since changes nothing.
+        page.web.showOrder("gone")
+        try await page.say()
+        #expect(try await page.string("ui.card") == "a")
+        // A question being asked is answered first.
+        try await page.run("ACTIONS.askToDelete('a'); draw()")
+        page.web.showOrder("b")
+        try await page.say()
+        #expect(try await page.string("ui.card") == "a")
+        try await page.run("ACTIONS.cancel(); draw()")
+        page.web.showOrder("b")
+        try await waitUntil("the other card") { try await page.string("ui.card") == "b" }
+    }
+
+    @Test func aClickOnANotificationBeforeTheCourtIsHeardOpensItsOrderOnceItIs() async throws {
+        let page = try await OpenPage()
+        page.web.showOrder("a")
+        try await page.run("await new Promise((r) => setTimeout(r, 100))")
+        #expect(try await page.string("ui.card") == "null")
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"))]))
+        try await waitUntil("the card") { try await page.string("ui.card") == "a" }
+    }
+
+    @Test func theFocusGoesBackToWhereItWasAndNeverToWhatIsCovered() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a")])]))
+        try await page.run("ui.isHeld = true; setStillness()")
+        /// The part of the window the focus is in, and what has it there.
+        func focused() async throws -> String {
+            try await page.string("(document.activeElement.parentElement?.closest('[id]')?.id ?? '') + '/' + (document.activeElement.dataset.key || document.activeElement.id)")
+        }
+        func expectFocus(_ key: String) async throws {
+            try await waitUntil("the focus on \(key), not \(try await focused())") { try await focused() == key }
+        }
+
+        // A card goes back to the button it was opened from: its line, or its row in Orders.
+        // It goes there in one move, so a screen reader reads out one place, not two.
+        try await page.run("$('#lines .bubble').focus()")
+        try await page.press("#lines .bubble")
+        #expect(try await page.bool("$('.card').contains(document.activeElement)"))
+        try await page.run("window.moves = 0; document.addEventListener('focusin', () => moves++)")
+        try await page.press(key: "Escape")
+        try await expectFocus("lines/openCard:a")
+        #expect(try await page.number("moves") == 1)
+        try await page.run("ACTIONS.toggleOrders(); draw(); $('#orders .row').focus()")
+        try await page.press("#orders .row")
+        try await page.press(key: "Escape")
+        try await expectFocus("orders/openCard:a")
+
+        // A member's work goes back to the member, since the button it was opened from went with the details.
+        try await page.run("$('[data-body=t1]').focus()")
+        try await page.press("[data-body=t1]")
+        try await page.run("$('#details [data-action=openWork]').focus()")
+        try await page.press("#details [data-action=openWork]")
+        #expect(try await page.string("ui.card") == "a")
+        try await page.press(key: "Escape")
+        try await expectFocus("bodies/showDetails:t1")
+
+        // Escape puts the details away, and they stay away while the focus is on the member.
+        try await page.press("[data-body=t1]")
+        try await page.run("$('#details [data-action=openWork]').focus()")
+        try await page.press(key: "Escape")
+        try await expectFocus("bodies/showDetails:t1")
+        #expect(try await page.bool("$('#details').hidden"))
+        try await page.press("[data-body=t1]")
+        try await page.press(key: "Escape")
+        #expect(try await page.bool("$('#details').hidden"))
+        #expect(try await page.string("$('[data-body=t1]').getAttribute('aria-expanded')") == "false")
+
+        // Stopping a task from its details goes back to the member too.
+        try await page.press("[data-body=t1]")
+        try await page.run("$('#details [data-action=stopTask]').focus()")
+        try await page.press("#details [data-action=stopTask]")
+        try await page.waitForCommand(.stopTask(delegationID: "t1"))
+        try await expectFocus("bodies/showDetails:t1")
+        #expect(try await page.bool("$('#details').hidden"))
+
+        // When the court is covered by the setup screen, the focus goes to it.
+        try await page.run("$('#order-text').focus()")
+        try await page.say(.readinessChanged(.notInstalled))
+        try await expectFocus("setup/checkAgain:")
+    }
+
+    /// Keys as the Mac sends them: AppKit key events into the web view, which
+    /// moves the focus and presses buttons by WebKit's own rules.
+    @Test func theKeyboardReachesEveryControlWithRealKeyPresses() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "Add a flag"), delegations: [task("t1", of: "a")])]))
+        try await page.run("ui.isHeld = true; setStillness()")
+        let window = NSWindow(contentRect: page.web.webView.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = page.web.webView
+        defer { window.close() }
+        #expect(window.makeFirstResponder(page.web.webView))
+
+        func press(_ characters: String, _ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) async throws {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                window.sendEvent(
+                    try #require(
+                        NSEvent.keyEvent(
+                            with: type, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                            windowNumber: window.windowNumber, context: nil, characters: characters,
+                            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)))
+            }
+            // The web view takes a key in its own process. A round trip there and
+            // back waits for it, and an event on the way draws the window, as the
+            // court's events do all the time while it works.
+            try await page.say()
+        }
+        let tab = ("\t", UInt16(48)), enter = ("\r", UInt16(36)), escape = ("\u{1b}", UInt16(53))
+        func focused() async throws -> String {
+            try await page.string("(document.activeElement.parentElement?.closest('[id]')?.id ?? '') + '/' + (document.activeElement.dataset.key || document.activeElement.id)")
+        }
+
+        // Once round the window with Tab, from the order box. Past the last
+        // control the focus leaves the page, and comes back in at the top.
+        try await page.run("$('#order-text').focus()")
+        var round: [String] = []
+        for _ in 0..<16 {
+            try await press(tab.0, tab.1)
+            round.append(try await focused())
+        }
+        #expect(
+            round == [
+                "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:", "bar-right/hold:",
+                "bar-right/openPage:folder", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
+                "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "order-box/order-text",
+                "activity/toggleActivity:",
+            ])
+        // Shift-Tab goes back the same way.
+        try await press(tab.0, tab.1, .shift)
+        #expect(try await focused() == "order-box/order-text")
+
+        // Return on a member brings out its details with the focus on their first button; Escape takes it back.
+        try await page.run("$('[data-body=t1]').focus()")
+        try await press(enter.0, enter.1)
+        try await waitUntil("the details' first button") { try await focused() == "details/openWork:a|t1" }
+        try await press(tab.0, tab.1)
+        #expect(try await focused() == "details/stopTask:t1")
+        try await press(escape.0, escape.1)
+        #expect(try await focused() == "bodies/showDetails:t1")
+        #expect(try await page.bool("$('#details').hidden"))
+
+        // Return on the order's line opens its card; Escape closes it and goes back to the line.
+        try await page.run("$('#lines .bubble').focus()")
+        try await press(enter.0, enter.1)
+        #expect(try await page.bool("$('.card').contains(document.activeElement)"))
+        try await press(escape.0, escape.1)
+        try await waitUntil("the order's line") { try await focused() == "lines/openCard:a" }
+
+        // Option-Return adds a line, Return gives the order.
+        try await page.run("$('#order-text').focus()")
+        try await page.run("document.execCommand('insertText', false, 'one')")
+        try await press(enter.0, enter.1, .option)
+        try await page.run("document.execCommand('insertText', false, 'two')")
+        try await press(enter.0, enter.1)
+        try await page.waitForCommand(.issueOrder(text: "one\ntwo"))
+        #expect(try await focused() == "order-box/order-text")
+    }
+
+    @Test func aFigureThatHasNotChangedIsLeftAsItIs() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a")])]))
+        try await page.run(
+            """
+            ui.isHeld = true; setStillness();
+            window.doot = $('[data-body=doot]'); window.acharya = $('[data-body=acharya]');
+            doot.focus();
+            window.moves = 0; document.addEventListener("focusin", () => moves++);
+            """)
+        // Another member's change leaves the one with the focus alone, so a screen reader is not told of it again.
+        try await page.say(.personaChanged(PersonaState(persona: .acharya, status: .working, detail: "Reading theme.css", since: start)))
+        #expect(try await page.bool("$('[data-body=doot]') === doot && document.activeElement === doot"))
+        #expect(try await page.number("moves") == 0)
+        // The one that changed is changed where it stands.
+        #expect(try await page.bool("$('[data-body=acharya]') === acharya"))
+        #expect(try await page.string("acharya.ariaLabel") == "ACHARYA, Scholar. Working: Reading theme.css. Show details")
+        #expect(try await page.text("[data-body=acharya] .about") == "Reading theme.css")
+        // And so is the one with the focus, which keeps it.
+        try await page.say(.personaChanged(PersonaState(persona: .doot, status: .working, detail: "Carrying the report", since: start)))
+        #expect(try await page.bool("$('[data-body=doot]') === doot && document.activeElement === doot"))
+        #expect(try await page.string("doot.ariaLabel") == "DOOT, Messenger. Carrying: Carrying the report. Show details")
+        #expect(try await page.number("moves") == 0)
+        // A figure that leaves is gone, and one that comes is added in its place among the rest.
+        try await page.say(.delegationChanged(task("t2", of: "a", by: .acharya, "Read the theme")))
+        #expect(try await page.string("[...$('#bodies').children].map((b) => b.dataset.value).join()") == "mantri,t2,sarathi,t1,doot")
     }
 
     @Test func textFromAModelIsDrawnAndNeverRun() async throws {
@@ -541,6 +918,190 @@ private let kept = KeptWorktree(
         #expect(try await frames(after: "ACTIONS.closePage(); ACTIONS.hold(); draw()") == 0)
         #expect(try await page.bool("$('#app').classList.contains('still')"))
         #expect(try await frames(after: "ACTIONS.hold(); draw()") > 0)
+    }
+
+    @Test func theCourtMovesFromRestToAnOrderToItsReportAndBack() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        try await page.takeTheClock()
+        try await page.runFor(seconds: 3)
+
+        // At rest: a slow turn, a calm centre, 30 pictures a second.
+        #expect(try await page.look("mood") == "calm")
+        #expect(try await page.look("centre") == "idle")
+        #expect(abs(try await page.number("Scene.look.orbitSpeed") - 0.06) < 0.003)
+        #expect(abs(try await page.picturesInASecond() - 30) <= 1)
+
+        // An order: a spark from the box, and the centre heats while MANTRI thinks.
+        try await page.say(
+            .orderChanged(order("a", "Add a flag")),
+            .personaChanged(PersonaState(persona: .mantri, status: .working, detail: "Considering the order", since: start)))
+        #expect(try await page.look("sparks") == "box>mid")
+        #expect(try await page.look("centre") == "work")
+        #expect(try await page.number("Scene.look.heat") < 0.5)
+        try await page.runFor(seconds: 1.2)
+        #expect(try await page.number("Scene.look.heat") > 0.85)
+        #expect(try await page.look("mood") == "busy")
+        #expect(abs(try await page.picturesInASecond() - 60) <= 1)
+        try await page.runFor(seconds: 3)
+        #expect(abs(try await page.number("Scene.look.orbitSpeed") - 0.12) < 0.003)
+
+        // Work handed out: a spark to the member, which works, and rings out from the centre the first time.
+        try await page.say(.delegationChanged(task("t1", of: "a", by: .acharya)))
+        #expect(try await page.look("sparks") == "mid>t1")
+        #expect(try await page.number("Scene.look.ripples") == 3)
+        #expect(try await page.lookOf(body: "t1") == "work")
+        try await page.say(.delegationChanged(task("t2", of: "a", by: .senapati)))
+        #expect(try await page.number("Scene.look.ripples") == 3)
+        try await page.runFor(seconds: 3.5)
+        #expect(try await page.look("sparks") == "")
+        #expect(try await page.number("Scene.look.ripples") == 0)
+
+        // Work handed back: a spark home, and the member is done.
+        try await page.say(
+            .delegationChanged(task("t1", of: "a", by: .acharya, "Add the flag", .completed, result: "Done.")),
+            .delegationChanged(task("t2", of: "a", by: .senapati, "Add the flag", .completed, result: "Done.")),
+            .personaChanged(PersonaState(persona: .mantri, status: .idle, detail: "", since: start)))
+        #expect(try await page.look("sparks") == "t1>mid,t2>mid")
+        #expect(try await page.lookOf(body: "t1") == "done")
+
+        // The report: carried to DOOT, then its card covers the court, which stops drawing.
+        try await page.say(
+            .reportArrived(Report(id: "r", orderID: "a", text: "Done.", createdAt: start)),
+            .orderChanged(order("a", "Add a flag", .reported)))
+        #expect(try await page.look("sparks").hasSuffix("mid>doot"))
+        #expect(try await page.bool("ui.card === null"))
+        try await page.runFor(seconds: 1.4)
+        #expect(try await page.bool("ui.card === 'a'"))
+        #expect(try await page.look("mood") == "covered")
+        #expect(try await page.look("sparks") == "")
+        #expect(try await page.picturesInASecond() == 0)
+        #expect(try await page.number("asked.length") == 0)
+
+        // Closed, the court is back at rest.
+        try await page.run("ACTIONS.closeCard(); draw()")
+        try await page.runFor(seconds: 4)
+        #expect(try await page.look("mood") == "calm")
+        #expect(try await page.look("centre") == "idle")
+        #expect(abs(try await page.number("Scene.look.orbitSpeed") - 0.06) < 0.003)
+        #expect(abs(try await page.picturesInASecond() - 30) <= 1)
+    }
+
+    @Test func aFailedOrStoppedOrderIsSeenToEnd() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("b", "First"), delegations: [task("t2", of: "b", by: .senapati)])]))
+        try await page.takeTheClock()
+        try await page.runFor(seconds: 4)
+        let working = try await page.number("Scene.look.orbitSpeed")
+        #expect(abs(working - 0.12) < 0.003)
+
+        // Stopped: the centre pulses grey, the path slows, and the member stands still behind a dashed ring.
+        try await page.say(
+            .delegationChanged(task("t2", of: "b", by: .senapati, "Add the flag", .stopped)), .orderChanged(order("b", "First", .stopped)))
+        #expect(try await page.look("pulse") == "stop")
+        #expect(try await page.lookOf(body: "t2") == "stop")
+        #expect(try await page.number("Scene.look.orbitSpeed") < working * 0.3)
+        try await page.runFor(seconds: 2)
+        #expect(try await page.look("pulse") == "null")
+        #expect(try await page.number("Scene.look.orbitSpeed") > 0.05)
+
+        // Failed: a red pulse and a broken ring, then its card, which ends the pulse unseen.
+        try await page.say(.orderChanged(order("a", "Second")), .delegationChanged(task("t1", of: "a", by: .acharya)))
+        try await page.runFor(seconds: 2)
+        try await page.say(
+            .delegationChanged(task("t1", of: "a", by: .acharya, "Add the flag", .failed)),
+            .orderChanged(order("a", "Second", .failed, failure: "It broke.")))
+        #expect(try await page.look("pulse") == "fail")
+        #expect(try await page.lookOf(body: "t1") == "fail")
+        try await page.runFor(seconds: 1.4)
+        #expect(try await page.bool("ui.card === 'a'"))
+        #expect(try await page.look("pulse") == "null")
+        #expect(try await page.picturesInASecond() == 0)
+    }
+
+    @Test func nothingMovesWhileTheCourtIsHeldStillOrUnseen() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a")])]))
+        try await page.takeTheClock()
+        #expect(try await page.picturesInASecond() == 60)
+
+        // Reduced motion: a change is drawn once, in its final place, and nothing moves.
+        try await page.run("pretendsStill = true; prefersStillness.dispatchEvent(new Event('change'))")
+        #expect(try await page.look("mood") == "still")
+        #expect(try await page.picturesInASecond() == 0)
+        #expect(try await page.number("asked.length") == 0)
+        try await page.run("painted = 0")
+        try await page.say(.delegationChanged(task("t2", of: "a", by: .acharya)), .orderChanged(order("b", "Second")))
+        #expect(try await page.lookOf(body: "t2") == "work")
+        #expect(try await page.number("Scene.look.bodies.find((b) => b.id === 't2').shown") == 1)
+        #expect(try await page.look("sparks") == "")
+        #expect(try await page.number("Scene.look.ripples") == 0)
+        #expect(try await page.number("painted") > 0)
+        #expect(try await page.picturesInASecond() == 0)
+        try await page.run("Scene.pulse('fail'); Scene.ripple(); Scene.spark('mid', 't2')")
+        #expect(try await page.look("pulse") == "null")
+        #expect(try await page.picturesInASecond() == 0)
+        try await page.run("pretendsStill = false; prefersStillness.dispatchEvent(new Event('change'))")
+        #expect(try await page.picturesInASecond() == 60)
+
+        // The pause button does the same.
+        try await page.run("ACTIONS.hold(); draw()")
+        #expect(try await page.look("mood") == "still")
+        #expect(try await page.picturesInASecond() == 0)
+        try await page.run("ACTIONS.hold(); draw()")
+        #expect(try await page.picturesInASecond() == 60)
+
+        // A member's details stop the path, so it can be read, but the court is still drawn.
+        try await page.run("ACTIONS.showDetails('t1'); draw()")
+        try await page.runFor(seconds: 2)
+        #expect(try await page.number("Scene.look.orbitSpeed") < 0.002)
+        #expect(try await page.picturesInASecond() > 0)
+        try await page.run("ACTIONS.showDetails('t1'); draw()")
+
+        // Hidden, or behind the settings, it draws nothing and starts nothing.
+        try await page.run("pretendsHidden = true; document.dispatchEvent(new Event('visibilitychange'))")
+        #expect(try await page.look("mood") == "hidden")
+        #expect(try await page.picturesInASecond() == 0)
+        try await page.run("Scene.ripple()")
+        #expect(try await page.number("Scene.look.ripples") == 0)
+        try await page.run("pretendsHidden = false; document.dispatchEvent(new Event('visibilitychange')); ACTIONS.openPage('tools'); draw()")
+        #expect(try await page.look("mood") == "covered")
+        #expect(try await page.picturesInASecond() == 0)
+        try await page.run("ACTIONS.closePage(); draw()")
+        #expect(try await page.picturesInASecond() == 60)
+    }
+
+    @Test func theCourtIsReadAloudWhenItChangesAndNotAsItMoves() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a")])]))
+        try await page.takeTheClock()
+        try await page.run(
+            """
+            window.spoken = [];
+            // What was said aloud, less the marks this test's events carry.
+            window.said = () => spoken.filter((s) => s && !s.startsWith("seen "));
+            new MutationObserver((changes) => {
+              for (const change of changes) for (const node of change.addedNodes) spoken.push(node.textContent);
+            }).observe($("#live"), { childList: true });
+            window.labels = () => [...$("#bodies").querySelectorAll(".body")].map((b) => b.ariaLabel).join("|");
+            window.before = labels();
+            window.rewritten = 0;
+            // The figures move by their style alone; the clock under a working member's name is ticked by tick(), not by the motion.
+            new MutationObserver((changes) => {
+              rewritten += changes.filter((c) => !(c.type === "attributes" && c.attributeName === "style") && !c.target.parentElement?.closest?.("[data-since]") && !c.target.closest?.("[data-since]")).length;
+            }).observe($("#bodies"), { subtree: true, childList: true, attributes: true, characterData: true });
+            """)
+        try await page.runFor(seconds: 5)
+        #expect(try await page.number("rewritten") == 0)
+        #expect(try await page.bool("labels() === before"))
+        #expect(try await page.number("said().length") == 0)
+
+        try await page.say(.delegationChanged(task("t1", of: "a", "Add the flag", .completed, result: "Done.")))
+        try await page.runFor(seconds: 0.1)
+        #expect(try await page.string("said()[0]") == "SENAPATI handed the work back: Add the flag")
+        #expect(try await page.string("$('#bodies [data-value=t1]').ariaLabel").hasPrefix("SENAPATI, General. Finished"))
+        try await page.runFor(seconds: 3)
+        #expect(try await page.number("said().length") == 1)
     }
 
     @Test func theWindowComesBackAfterItsPageIsLost() async throws {

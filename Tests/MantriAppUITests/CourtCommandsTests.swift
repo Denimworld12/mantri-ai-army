@@ -112,6 +112,70 @@ private actor AskedCourt: CourtClient {
         #expect(enabled() == [true, true, true, true])
     }
 
+    @Test func aNotificationPutsItsOrderOnShowInTheFallbackWindow() {
+        let model = CourtViewModel(client: AskedCourt())
+        model.apply(snapshot(readiness: ready))
+        model.sheet = .tools
+        #expect(model.selectedOrderID == "b")
+        // An order the window does not know, deleted since, say, changes nothing.
+        CourtCommands.showOrder("gone", model: model, webCourt: nil, usesFallbackWindow: true)
+        #expect(model.selectedOrderID == "b")
+        // The app's window is the one on show unless the fallback is turned on.
+        CourtCommands.showOrder("a", model: model, webCourt: nil, usesFallbackWindow: false)
+        #expect(model.selectedOrderID == "b")
+        CourtCommands.showOrder("a", model: model, webCourt: nil, usesFallbackWindow: true)
+        #expect(model.selectedOrderID == "a")
+        // What is open over the window, and what is typed there, stays.
+        #expect(model.sheet == .tools)
+    }
+
+    @Test func withTheSettingOffTheAppsWindowOpensAndTheMenuHasNoWayToTheOldOne() throws {
+        // A fresh install: the setting has never been written.
+        let suiteName = "CourtCommandsTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let setting = AppStorage(wrappedValue: CourtWindow.isOnByDefault, CourtWindow.settingKey, store: defaults)
+        #expect(!setting.wrappedValue)
+
+        let launch = CourtLaunch.ready(CourtViewModel(client: AskedCourt()), WebCourt(client: AskedCourt()))
+        guard case .app(let shown) = MainWindow.choice(launch, usesFallbackWindow: setting.wrappedValue) else {
+            Issue.record("The app's window should open")
+            return
+        }
+        #expect(shown === launch.webCourt)
+        #expect(!CourtCommands.showsFallbackToggle(usesFallbackWindow: setting.wrappedValue))
+    }
+
+    @Test func withTheSettingOnTheOldWindowOpensAndTheMenuShowsTheWayBack() throws {
+        let suiteName = "CourtCommandsTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        // What the README's `defaults write … usesFallbackWindow -bool true` writes.
+        #expect(CourtWindow.settingKey == "usesFallbackWindow")
+        defaults.set(true, forKey: "usesFallbackWindow")
+        let setting = AppStorage(wrappedValue: CourtWindow.isOnByDefault, CourtWindow.settingKey, store: defaults)
+        #expect(setting.wrappedValue)
+
+        let launch = CourtLaunch.ready(CourtViewModel(client: AskedCourt()), WebCourt(client: AskedCourt()))
+        guard case .fallback(let shown) = MainWindow.choice(launch, usesFallbackWindow: setting.wrappedValue) else {
+            Issue.record("The fallback window should open")
+            return
+        }
+        #expect(shown === launch.model)
+        #expect(CourtCommands.showsFallbackToggle(usesFallbackWindow: setting.wrappedValue))
+    }
+
+    @Test func aCourtThatCouldNotOpenSaysWhyWhicheverWindowIsChosen() {
+        for usesFallbackWindow in [false, true] {
+            guard case .failed(let reason) = MainWindow.choice(.failed("no disk"), usesFallbackWindow: usesFallbackWindow)
+            else {
+                Issue.record("The failure should be shown")
+                continue
+            }
+            #expect(reason == "no disk")
+        }
+    }
+
     @Test func newOrderPutsTheKeyboardInTheOrderBoxAndKeepsTheDraft() async throws {
         let model = CourtViewModel(client: AskedCourt())
         model.apply(snapshot(readiness: ready))

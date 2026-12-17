@@ -10,10 +10,11 @@
 
 const ui = {
   card: null, // the order whose card is open
+  cardOpener: null, // where the button it was opened from is, as placeOf gives it
   isCardFull: false,
   task: null, // the task to open in the card when it is next drawn
   page: null, // the settings page, one of PAGES
-  pageOpener: null, // the button it was opened from
+  pageOpener: null, // the same for the settings page
   dialog: null, // {kind: "deleteOrder" or "removeKept", id}
   dialogOpener: null,
   member: null, // {id, isPinned}: whose details are out
@@ -86,9 +87,18 @@ function runCommand(name) {
   if (name === "keptFolders") ACTIONS.openPage("kept");
   if (name === "chooseFolder") ACTIONS.chooseFolder();
   if (name === "stopOrder") ACTIONS.stopOrder(orderToStop().order.id);
-  if (name === "newOrder") Object.assign(ui, { page: null, card: null, member: null });
+  if (name === "newOrder") Object.assign(ui, { page: null, card: null, cardOpener: null, member: null });
   draw();
   if (name === "newOrder") $("#order-text").focus();
+}
+
+/** Opens an order's card, as a click on its notification asks. A question being asked is left to be answered first. */
+function showOrder(id) {
+  if (!court.isLoaded) return false;
+  if (!recordOf(id) || ui.dialog) return true;
+  ACTIONS.openCard(id);
+  draw();
+  return true;
 }
 
 /* ---------- What events mean for the window ---------- */
@@ -106,6 +116,8 @@ function orderGiven() {
 function taskChanged(task) {
   if (task.status === "running") fly("mid", task.id);
   else fly(task.id, "mid", true);
+  // The first work an order hands out sends rings through the court.
+  if (task.status === "running" && recordOf(task.orderID)?.delegations.length === 1) Scene.ripple();
   const words = { running: "is at work", completed: "handed the work back", failed: "did not finish", stopped: "was stopped" };
   tell(`${nameOf(task.persona)} ${words[task.status]}: ${task.summary}`);
 }
@@ -113,10 +125,12 @@ function taskChanged(task) {
 function orderEnded(record) {
   const { id, status, text } = record.order;
   ui.lastEnded = id;
+  Scene.pulse({ failed: "fail", stopped: "stop" }[status]);
   tell(`${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped" }[status]}: ${text}`);
   if (status === "failed") bringCard(id);
 }
 
+/** The card was brought by the court, not opened from a button. */
 function reportCarried(record) {
   fly("mid", "doot", true);
   bringCard(record.order.id);
@@ -139,7 +153,7 @@ function bringCard(orderID) {
     if (!recordOf(orderID) || ui.card === orderID) return;
     const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member;
     if (isBusy) ui.unread = [...ui.unread.filter((id) => id !== orderID), orderID];
-    else ui.card = orderID;
+    else Object.assign(ui, { card: orderID, cardOpener: null });
     draw();
   };
   // The letter is seen to be carried first.
@@ -205,11 +219,18 @@ function toast(text) {
 /* ---------- The keyboard focus ---------- */
 
 let hadFocus = true; // something in the page had it, so something should have it again
+let lastFocused = null; // what had it last
 let usesKeys = false; // the last thing the King touched was the keyboard
 
-/** A button that did its work and went away hands the focus on, never to nowhere. */
+/** A button that did its work and went away hands the focus on, never to nowhere,
+    and the focus never stays on something that can no longer be seen or used.
+    Focus that Tab took out of the page, past its last control, is left to come
+    back in at the top. */
 function keepFocus() {
-  if (hadFocus && document.activeElement === document.body && !ui.dialog) mainPlace()?.focus({ preventScroll: true });
+  if (!hadFocus || ui.dialog) return;
+  const isGone = (el) => !el?.isConnected || !el.checkVisibility() || !!el.closest("[inert]");
+  const el = document.activeElement;
+  if (el === document.body ? isGone(lastFocused) : isGone(el)) mainPlace()?.focus({ preventScroll: true });
 }
 /** Where the focus belongs when nothing else has it. */
 function mainPlace() {
@@ -218,15 +239,24 @@ function mainPlace() {
   if (!showsCourt()) return $("#setup .button.main:not([disabled])");
   return court.workspacePath ? $("#order-text") : $("#lines .button");
 }
+/** Where a button is: its key, and the part of the window it is in, since
+    the same key can be in two (an order's line and its row in Orders). */
+function placeOf(el) {
+  return el?.dataset?.key ? { key: el.dataset.key, part: el.parentElement?.closest("[id]")?.id } : null;
+}
 /** Back to the button it was opened from, if that is still there. */
-function returnTo(key) {
-  const opener = key && withKey(key);
+function returnTo(place) {
+  const opener = place && withKey(place.key, document.getElementById(place.part) || document);
   (opener?.checkVisibility() ? opener : mainPlace())?.focus({ preventScroll: true });
 }
 const focusAfterPage = () => returnTo(ui.pageOpener);
+const focusAfterCard = () => returnTo(ui.cardOpener);
 const focusAfterDialog = () => returnTo(ui.dialogOpener);
 
-document.addEventListener("focusin", () => (hadFocus = true));
+document.addEventListener("focusin", ({ target }) => {
+  hadFocus = true;
+  lastFocused = target;
+});
 
 /* ---------- What the buttons do ---------- */
 
@@ -245,7 +275,7 @@ const ACTIONS = {
     setStillness();
   },
   openPage(page) {
-    if (!ui.page) ui.pageOpener = document.activeElement?.dataset.key;
+    if (!ui.page) ui.pageOpener = placeOf(document.activeElement);
     ui.page = page;
     ui.member = null;
   },
@@ -265,10 +295,14 @@ const ACTIONS = {
   },
   openWork(value) {
     const [orderID, taskID] = value.split("|");
+    // Its button goes with the details, so the focus comes back to the member.
+    const member = ui.member && { key: `showDetails:${ui.member.id}`, part: "bodies" };
     ACTIONS.openCard(orderID);
+    ui.cardOpener = member;
     ui.task = taskID || null;
   },
   openCard(orderID) {
+    if (ui.card !== orderID) ui.cardOpener = placeOf(pressed);
     Object.assign(ui, { card: orderID, task: null, page: null, member: null });
     ui.unread = ui.unread.filter((id) => id !== orderID);
   },
@@ -277,7 +311,6 @@ const ACTIONS = {
     if (ui.card === ui.lastEnded) ui.lastEnded = null;
     ui.card = null;
     ui.isCardFull = false;
-    setTimeout(() => mainPlace()?.focus(), 0);
   },
   resizeCard() {
     ui.isCardFull = !ui.isCardFull;
@@ -286,8 +319,11 @@ const ACTIONS = {
     ui.unread = ui.unread.filter((id) => id !== orderID);
   },
   stopTask(delegationID) {
+    // From the details, the focus goes back to the member, and the details stay away.
+    const member = $("#details").contains(document.activeElement) && ui.member.id;
     ui.member = null;
     send({ stopTask: { delegationID } });
+    if (member) refocus(withKey(`showDetails:${member}`));
   },
   stopOrder(orderID) {
     send({ stopOrder: { orderID } });
@@ -356,6 +392,8 @@ function giveOrder() {
   $("#order-text").focus();
 }
 
+/** The button being pressed, while what it does is done. */
+let pressed = null;
 document.addEventListener("click", (event) => {
   const link = event.target.closest("a");
   if (link) {
@@ -364,11 +402,12 @@ document.addEventListener("click", (event) => {
     post("openLink", { _0: link.href });
     return;
   }
-  const pressed = event.target.closest("[data-action]");
+  pressed = event.target.closest("[data-action]");
   if (!pressed) return;
   const isOpen = !!ui.dialog;
   ACTIONS[pressed.dataset.action](pressed.dataset.value);
-  if (!isOpen && ui.dialog) ui.dialogOpener = pressed.dataset.key;
+  if (!isOpen && ui.dialog) ui.dialogOpener = placeOf(pressed);
+  pressed = null;
   draw();
 });
 
@@ -446,7 +485,7 @@ $("#court").addEventListener("pointerover", (event) => {
 });
 $("#court").addEventListener("pointerleave", () => peekAfter(0, null));
 $("#bodies").addEventListener("focusin", ({ target }) => {
-  if (target.matches(":focus-visible")) peek(target.dataset.value);
+  if (!isRefocusing && target.matches(":focus-visible")) peek(target.dataset.value);
 });
 $("#bodies").addEventListener("focusout", ({ relatedTarget }) => {
   if (!$("#details").contains(relatedTarget)) peek(null);

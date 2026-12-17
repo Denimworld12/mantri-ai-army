@@ -278,7 +278,9 @@ import Testing
 
             let settings = try #require(value(after: "--settings", in: arguments))
             let object = try #require(JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: [String: Bool]])
-            #expect(object["sandbox"] == ["enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false])
+            #expect(
+                object["sandbox"]
+                    == ["enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false, "failIfUnavailable": true])
         }
     }
 

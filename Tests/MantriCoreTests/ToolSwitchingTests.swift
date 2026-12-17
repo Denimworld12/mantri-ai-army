@@ -429,6 +429,14 @@ import Testing
         #expect(await activity(log).filter { $0.contains("SENAPATI continues on") }.count == 1)
     }
 
+    /// The court the app opens switches in the captain's order, not only a court built here.
+    @Test func theAppsOwnCourtGoesFromClaudeCodeToCodexThenCopilot() {
+        let configuration = CourtCore.Configuration(databaseURL: records.appendingPathComponent("court.sqlite"))
+        let backends = CourtCore.standardBackends(configuration, claude: ClaudeLocator(explicitPath: nil))
+        #expect(backends.map(\.id) == [.claude, .codex, .copilot])
+        #expect(BackendRegistry(backends).fallback == .claude)
+    }
+
     @Test func workThatChangesFilesNeverMovesToAToolWithNoSandbox() async throws {
         let open = FakeBackend(
             id: .copilot, displayName: "Open Tool",
