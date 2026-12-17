@@ -1103,7 +1103,7 @@ private let kept = KeptWorktree(
 
         // The order's thread: the order, the work given out, what MANTRI said, and a live row for each task.
         let speakers = "[...document.querySelectorAll('#thread-rows .trow .who')].map((w) => w.textContent).join()"
-        #expect(try await page.string(speakers) == "you,app,app,MANTRI,working,working")
+        #expect(try await page.string(speakers) == "King,court,court,MANTRI,at work,at work")
         #expect(try await page.text("#thread-rows .trow.is-you .msg") == "Build and read")
         #expect(try await page.text("#thread-rows .trow.is-working:nth-last-child(2) .msg") == "SENAPATI · Bash: pnpm test")
         #expect(try await page.text("#thread-rows .trow.is-working:last-child .msg") == "ACHARYA · Read: README.md")
@@ -1120,16 +1120,16 @@ private let kept = KeptWorktree(
         #expect(shownSteps == "Bash: npm test | └ refused or failed npm: not found | Bash: pnpm test └ running…")
         let report = try await page.text(".report-block")
         #expect(report.hasPrefix("Report Working."))
-        #expect(try await page.string("$('#reply-text').placeholder") == "Tell SENAPATI what to do next")
-        #expect(try await page.string("[...document.querySelectorAll('#thread-rows .who')].map((w) => w.textContent).join()") == "MANTRI,working")
+        #expect(try await page.string("$('#reply-text').placeholder") == "Your command to SENAPATI")
+        #expect(try await page.string("[...document.querySelectorAll('#thread-rows .who')].map((w) => w.textContent).join()") == "MANTRI,at work")
 
         try await page.run("const box = $('#reply-text'); box.focus(); box.value = ' Use pnpm. '; box.dispatchEvent(new Event('input', {bubbles: true}))")
         try await page.press(key: "Enter")
         try await page.waitForCommand(.tellTask(delegationID: "t1", text: "Use pnpm."))
         #expect(try await page.string("$('#reply-text').value") == "")
         try await page.say(.activity(Activity(id: "6", orderID: "a", persona: .senapati, delegationID: "t1", kind: .told, text: "Use pnpm.", at: start)))
-        #expect(try await page.string("[...document.querySelectorAll('#thread-rows .who')].map((w) => w.textContent).join()") == "MANTRI,you,working")
-        #expect(try await page.text(".work-steps .work-step.is-told") == "you › Use pnpm.")
+        #expect(try await page.string("[...document.querySelectorAll('#thread-rows .who')].map((w) => w.textContent).join()") == "MANTRI,King,at work")
+        #expect(try await page.text(".work-steps .work-step.is-told") == "King › Use pnpm.")
 
         // Back to the order, then to the other task: what is written for one task stays with it.
         try await page.run("$('#reply-text').value = 'half'; $('#reply-text').dispatchEvent(new Event('input', {bubbles: true}))")
@@ -1159,7 +1159,7 @@ private let kept = KeptWorktree(
             report: Report(id: "r", orderID: "a", text: "It is **done**.", createdAt: start))
         try await page.say(snapshot(orders: [reported]))
         try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
-        #expect(try await page.string("$('#reply-text').placeholder") == "anything to add?")
+        #expect(try await page.string("$('#reply-text').placeholder") == "Add to this order")
         #expect(try await page.bool("$('#reply-send').disabled"))
         try await page.run("const box = $('#reply-text'); box.focus(); box.value = 'Document it too.'; box.dispatchEvent(new Event('input', {bubbles: true}))")
         try await page.press("#reply-send")
@@ -1180,7 +1180,7 @@ private let kept = KeptWorktree(
             .reportArrived(Report(id: "r2", orderID: "b", text: "The README says **how**.", createdAt: start.addingTimeInterval(90))),
             .orderChanged(ended))
         let speakers = "[...document.querySelectorAll('#thread-rows .trow .who')].map((w) => w.textContent).join()"
-        #expect(try await page.string(speakers) == "you,app,SENAPATI,app,you,MANTRI")
+        #expect(try await page.string(speakers) == "King,court,SENAPATI,court,King,MANTRI")
         #expect(try await page.string("$('#thread-rows .trow:last-child .prose').innerHTML") == "<p>The README says <b>how</b>.</p>")
         // It was read where it arrived, so it is not waiting to be read again.
         #expect(try await page.string("ui.unread.join()") == "")
@@ -1200,7 +1200,7 @@ private let kept = KeptWorktree(
         try await page.say(snapshot(orders: [record]))
         try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
         // With one task at work, the box speaks to it, and says so.
-        #expect(try await page.string("$('#reply-text').placeholder") == "Tell SENAPATI what to do next")
+        #expect(try await page.string("$('#reply-text').placeholder") == "Your command to SENAPATI")
         try await page.run("const box = $('#reply-text'); box.value = 'Use pnpm.'; box.dispatchEvent(new Event('input', {bubbles: true}))")
         try await page.press("#reply-send")
         try await page.waitForCommand(.tellTask(delegationID: "t1", text: "Use pnpm."))
@@ -1217,5 +1217,64 @@ private let kept = KeptWorktree(
         try await page.run("ACTIONS.closeCard(); draw()")
         try await page.say(.replyRefused(orderID: "z", delegationID: nil, text: "Hi", reason: "That order is no longer in the records."))
         #expect(try await page.text("#notices .notice p") == "That order is no longer in the records.")
+    }
+
+    @Test func wordsForATaskThatEndsAreKeptAndGoToTheFollowUp() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")])]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+        try await page.run("const box = $('#reply-text'); box.value = 'Use pnpm.'; box.dispatchEvent(new Event('input', {bubbles: true}))")
+        try await page.press("#reply-send")
+        try await page.waitForCommand(.tellTask(delegationID: "t1", text: "Use pnpm."))
+        // The court refuses it because the task has just handed its work back, and then the task ends.
+        try await page.say(
+            .replyRefused(orderID: "a", delegationID: "t1", text: "Use pnpm.", reason: "SENAPATI has already handed this work back."),
+            .delegationChanged(task("t1", of: "a", "Add the flag", .completed, result: "Done.")))
+        // While MANTRI considers, nothing can be told, but the words stay in view, with why they came back.
+        #expect(try await page.bool("$('#reply-field').hidden"))
+        #expect(try await page.text("#reply-note").hasSuffix("“Use pnpm.”"))
+        #expect(try await page.text("#reply-error") == "SENAPATI has already handed this work back.")
+        // Once the order reports, the box takes them over, to go to MANTRI as a follow-up.
+        try await page.say(
+            .reportArrived(Report(id: "r", orderID: "a", text: "It is done.", createdAt: start)),
+            .orderChanged(order("a", "Build it", .reported)))
+        #expect(try await page.string("$('#reply-text').placeholder") == "Add to this order")
+        #expect(try await page.string("$('#reply-text').value") == "Use pnpm.")
+        try await page.press("#reply-send")
+        try await page.waitForCommand(.followUp(orderID: "a", text: "Use pnpm."))
+    }
+
+    @Test func whatIsSaidOnAFollowUpShowsInTheThreadOfTheCardItWasWrittenOn() async throws {
+        let page = try await OpenPage()
+        let reported = OrderRecord(
+            order: order("a", "Add a flag", .reported), delegations: [task("t1", of: "a", "Add the flag", .completed, result: "Done.")],
+            report: Report(id: "r", orderID: "a", text: "It is done.", createdAt: start))
+        try await page.say(snapshot(orders: [reported]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+        try await page.run("const box = $('#reply-text'); box.value = 'Document it too.'; box.dispatchEvent(new Event('input', {bubbles: true}))")
+        try await page.press("#reply-send")
+        try await page.waitForCommand(.followUp(orderID: "a", text: "Document it too."))
+
+        // The follow-up gives out one task, and MANTRI says so before it reports.
+        let later = start.addingTimeInterval(60)
+        try await page.say(
+            .orderChanged(Order(id: "b", text: "Document it too.", workspacePath: "/work/almanac", status: .running, createdAt: later, followUpOf: "a")),
+            .delegationChanged(task("t2", of: "b", "Write the docs")),
+            .activity(Activity(id: "m1", orderID: "b", persona: .mantri, kind: .said, text: "My King, SENAPATI writes the docs.", at: later)))
+        #expect(try await page.string("$('#reply-text').placeholder") == "Your command to SENAPATI")
+        try await page.run("const box = $('#reply-text'); box.value = 'Keep it short.'; box.dispatchEvent(new Event('input', {bubbles: true}))")
+        try await page.press("#reply-send")
+        try await page.waitForCommand(.tellTask(delegationID: "t2", text: "Keep it short."))
+        try await page.say(.activity(Activity(id: "m2", orderID: "b", persona: .senapati, delegationID: "t2", kind: .told, text: "Keep it short.", at: later)))
+
+        let rows = "[...document.querySelectorAll('#thread-rows .trow')].map((r) => r.querySelector('.who').textContent + ':' + r.querySelector('.msg p')?.textContent).join(' | ')"
+        let shown = try await page.string(rows)
+        #expect(shown.contains("MANTRI:My King, SENAPATI writes the docs."))
+        #expect(shown.contains("King:Keep it short."))
+        #expect(try await page.text("#thread-rows .trow.is-you .to") == "to SENAPATI")
+
+        // Another card holds its own activity, and the follow-up's lets go.
+        try await page.say(.orderChanged(order("c", "Something else")))
+        #expect(try await page.number("recordOf('b').activity.length") == 0)
     }
 }
