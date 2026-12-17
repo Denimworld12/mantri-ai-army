@@ -105,7 +105,8 @@ function drawBar() {
   );
   put(
     "#bar-right",
-    iconButton("findPastWork", "", "Find past work (⇧⌘F)", "findPast") +
+    iconButton("findCommand", "", "Find a command (⌘K)", "search") +
+      iconButton("findPastWork", "", "Find past work (⇧⌘F)", "findPast") +
       iconButton("hold", "", ui.isHeld ? "Let the court move" : "Hold the court still", ui.isHeld ? "play" : "pause") +
       iconButton("toggleTerminal", "", `${pane.isOpen ? "Hide" : "Open"} Your Terminal (Control-\`)`, "terminal") +
       iconButton("openPage", "folder", "Settings", "settings"),

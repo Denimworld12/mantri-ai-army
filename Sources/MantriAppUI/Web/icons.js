@@ -22,6 +22,7 @@ const ICONS = {
   info: icon('<circle cx="10" cy="10" r="7"/><path d="M10 9.3v4M10 6.7v.1"/>'),
   remove: icon('<path d="M5 5l10 10M15 5L5 15"/>', 1.8),
   tray: icon('<path d="M10 3v8M7 8.5l3 3 3-3M3.5 12v4.5h13V12"/>'),
+  search: icon('<circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2l4.3 4.3"/>'),
   clock: icon('<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/>'),
   terminal: icon('<path d="M2.5 4h15v12h-15z"/><path d="M5.5 8l2.5 2-2.5 2M10 12.5h4"/>'),
   restart: icon('<path d="M15.5 10a5.5 5.5 0 1 1-1.7-4M14.5 3v3.5H11"/>'),

@@ -17,6 +17,7 @@ const ui = {
   pageOpener: null, // the same for the settings page
   dialog: null, // {kind: "deleteOrder" or "removeKept", id}
   dialogOpener: null,
+  search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
   showsActivity: false,
   showsOrders: false,
@@ -77,8 +78,10 @@ document.addEventListener("visibilitychange", () => {
 /** The menu bar's commands that can be used now: each exactly when its button can. */
 function usableCommands() {
   if (!court.isLoaded || ui.dialog) return [];
-  if (!showsCourt()) return ["tools", "terminal"];
-  const commands = ["tools", "newOrder", "orderBox", "findPastWork", "terminal"];
+  // The search stands in front of everything; its own key closes it.
+  if (ui.search) return ["commandSearch"];
+  if (!showsCourt()) return ["tools", "commandSearch", "terminal"];
+  const commands = ["tools", "commandSearch", "newOrder", "orderBox", "findPastWork", "terminal"];
   if (!runningRecords().length) commands.push("chooseFolder");
   if (court.keptWorktrees.length) commands.push("keptFolders");
   if (orderToStop()) commands.push("stopOrder");
@@ -109,6 +112,7 @@ function runCommand(name) {
   if (name === "chooseFolder") ACTIONS.chooseFolder();
   if (name === "stopOrder") ACTIONS.stopOrder(orderToStop().order.id);
   if (name === "terminal") ACTIONS.toggleTerminal();
+  if (name === "commandSearch") toggleSearch();
   const toBox = name === "newOrder" || name === "orderBox";
   if (toBox) Object.assign(ui, { page: null, card: null, cardOpener: null, member: null });
   draw();
@@ -119,6 +123,7 @@ function runCommand(name) {
 function showOrder(id) {
   if (!court.isLoaded) return false;
   if (!recordOf(id) || ui.dialog) return true;
+  if (ui.search) closeSearch(false);
   ACTIONS.openCard(id);
   draw();
   return true;
@@ -193,7 +198,7 @@ function bringCard(orderID) {
   const bring = () => {
     // An order whose card is open, or that follows it up, is seen in that card.
     if (!recordOf(orderID) || ui.card === orderID || isInThreadOf(ui.card, orderID)) return;
-    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member || finder.isOpen;
+    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member || finder.isOpen || ui.search;
     if (isBusy) ui.unread = [...ui.unread.filter((id) => id !== orderID), orderID];
     else Object.assign(ui, { card: orderID, cardOpener: null });
     draw();
@@ -233,6 +238,7 @@ function draw() {
   drawTerminal();
   drawFinder();
   drawWindowState();
+  drawSearch();
   for (const flight of flights) Scene.spark(...flight);
   flights = [];
   keepFocus();
@@ -318,6 +324,9 @@ const ACTIONS = {
   toggleOrders() {
     ui.showsOrders = !ui.showsOrders;
     if (isNarrow() && ui.showsOrders) ui.showsActivity = false;
+  },
+  findCommand() {
+    toggleSearch();
   },
   hold() {
     ui.isHeld = !ui.isHeld;
@@ -605,7 +614,8 @@ document.addEventListener("pointerdown", (event) => {
 
 /** Closes what is in front, one thing at a time. */
 function escapeKey() {
-  if (ui.dialog) ui.dialog = null;
+  if (ui.search) closeSearch();
+  else if (ui.dialog) ui.dialog = null;
   else if (ui.page) ui.page = null;
   else if (ui.member) {
     const { id } = ui.member;
@@ -631,6 +641,8 @@ document.addEventListener("keydown", (event) => {
   const { key, code, metaKey, altKey, shiftKey } = event;
   let isHandled = true;
   if (key === "Escape") isHandled = escapeKey();
+  else if (metaKey && !altKey && !shiftKey && code === "KeyK") isHandled = toggleSearch();
+  else if (ui.search) isHandled = false;
   else if (key === "Tab" && ui.dialog) turnInDialog(shiftKey);
   else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
   else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();

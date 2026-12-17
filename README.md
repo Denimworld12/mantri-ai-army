@@ -168,6 +168,7 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Tools and Accounts… | Cmd-Comma | MANTRI AI Army |
 | Actual Size, Zoom In, Zoom Out: show the window from 80% to 150% | Cmd-0, Cmd-Plus (or Cmd-Equals), Cmd-Minus | View |
 | Bring back your last order into the empty order box | Up Arrow | |
+| Find a Command…: search every command with its keys, every Settings page and every order | Cmd-K | View |
 | Give the order typed in the box | Return or Cmd-Return | |
 | Close Tools and Accounts or Kept Folders | Return or Escape | |
 | On a decision card: choose option 1 to 4 of the question marked › (the Recommended option is listed first, so it is Cmd-1) | Cmd-1 to Cmd-4 | |
@@ -201,7 +202,7 @@ The window's look and motion closely follow another product, so it must have a l
 - It is always dark.
 - The order box has the keyboard from the moment the window opens. What you type in it is kept, and is still there after the app quits or the window has to load again. An order given while the app is still looking for its tool waits in the box and goes as soon as the tool is ready; type in the box again and it waits for Return. The page size is kept as well.
 
-The menu commands and shortcuts above work here; with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front.
+The menu commands and shortcuts above work here; with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front. Cmd-K opens a search box that finds every command with its keys, every Settings page and every order; a command that cannot be used now is listed greyed, with the reason beside it.
 
 Everything in it can be reached with the keyboard: Tab goes through the top bar, the figures, the lines above the order box, the order box and the two panels. Return on a figure shows its details, and the focus goes to their first button if they have one; Escape puts them away and the focus goes back to the figure. Closing a report, a Settings page or a question puts the focus back on the button that opened it. VoiceOver reads a figure as its name, its role and what it is doing, and says aloud when a task starts or ends, an order ends, or a session goes quiet; it is not told when a figure only moves along its path.
 

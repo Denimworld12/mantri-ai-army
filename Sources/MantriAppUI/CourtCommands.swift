@@ -6,6 +6,8 @@ enum MenuCommand: String, Codable, CaseIterable {
     case tools, newOrder, orderBox, stopOrder, chooseFolder, keptFolders, findPastWork
     /// Shows or hides the King's own terminal under the court. The new window only.
     case terminal
+    /// The command search (⌘K). Only the app's window has it.
+    case commandSearch
 }
 
 /// The window the menu bar's commands go to.
@@ -28,6 +30,7 @@ extension CourtViewModel: CourtMenuTarget {
         case .terminal: false
         // Only the app's window can look through past work.
         case .findPastWork: false
+        case .commandSearch: false
         }
     }
 
@@ -41,6 +44,7 @@ extension CourtViewModel: CourtMenuTarget {
         case .keptFolders: sheet = .keptFolders
         case .terminal: break
         case .findPastWork: break
+        case .commandSearch: break
         }
     }
 
@@ -99,6 +103,7 @@ public struct CourtCommands: Commands {
         }
         CommandGroup(after: .toolbar) {
             CourtCommandButton("Terminal", key: "`", modifiers: .control, .terminal, target: target)
+            CourtCommandButton("Find a Command…", key: "k", .commandSearch, target: target)
             // The fallback window is hidden: it is turned on with
             // `defaults write com.mantri.ai-army usesFallbackWindow -bool true`,
             // or from the screen shown when the page cannot open. While it is
