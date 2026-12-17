@@ -241,6 +241,9 @@ extension CourtCore {
         case .signedOut:
             session.signedOut = true
 
+        case .sandboxUnavailable:
+            session.guardFailure = Self.unconfinedFailure
+
         case .roomObserved(let room):
             observeRoom(room, accountID: session.accountID)
             if room.limitReached { session.reachedLimit = true }

@@ -79,6 +79,10 @@ enum SessionEvent: Sendable, Equatable {
     /// any more. Only reported for the tool's own words on that, so that no
     /// other error is taken for it. Comes before the `turnResult` it explains.
     case signedOut
+    /// The tool refused to start because it could not confine commands to
+    /// the working folder on this machine. Comes before `ended`, in place
+    /// of `started`.
+    case sandboxUnavailable
     /// The session process is gone. Always the last event.
     case ended(exitCode: Int32, errorOutput: String)
 }
