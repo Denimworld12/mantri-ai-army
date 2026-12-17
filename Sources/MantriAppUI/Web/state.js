@@ -2,7 +2,7 @@
 /* What the window knows of the court.
 
    Everything here comes from CourtEvents and nothing else, and keeps the shapes
-   of the Court Contract (version 11), so a field has the same name on both sides.
+   of the Court Contract (version 12), so a field has the same name on both sides.
    Dates arrive as Swift's JSONEncoder writes them: seconds since 2001. */
 
 const court = {
@@ -24,6 +24,12 @@ const court = {
   asksBeforeMerging: false,
   /** Finished work held on its branch for the King to merge or discard, oldest first. */
   waitingMerges: [],
+  /** Who is signed in to GitHub's own program, gh: {state, version, path, logins, problem}. */
+  github: { state: "unknown", logins: [] },
+  /** The GitHub actions court members asked for in this launch, oldest first. */
+  githubActions: [],
+  /** The sign-ins the King started from the window, by account id ("github" for gh). */
+  signIns: {},
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -51,6 +57,11 @@ const nameOf = (id) => member(id).name;
 const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === delegationID) || null;
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
 const mergeOf = (delegationID) => court.waitingMerges.find((m) => m.delegationID === delegationID) || null;
+/** GitHub actions that wait for the King's click, oldest first; of one order, when it is given. */
+const waitingActions = (orderID) => court.githubActions.filter((a) => a.status === "waiting" && (!orderID || a.orderID === orderID));
+const actionsOfTask = (delegationID) => court.githubActions.filter((a) => a.delegationID === delegationID);
+/** The gh sign-in used for github.com, if one works. */
+const githubLogin = () => court.github.logins.find((l) => l.host === "github.com" && l.isActive && l.works) || null;
 
 /** The court is on show, not the setup screen. A later check leaves it there unless it finds the tool unusable. */
 const showsCourt = () => court.isLoaded && !!court.lastKnownReadiness.ready;
@@ -171,6 +182,9 @@ const TAKE = {
       keptWorktrees: s.keptWorktrees,
       asksBeforeMerging: !!s.asksBeforeMerging,
       waitingMerges: s.waitingMerges ?? [],
+      github: s.github ?? { state: "unknown", logins: [] },
+      githubActions: s.githubActions ?? [],
+      signIns: Object.fromEntries((s.signIns ?? []).map((p) => [p.id, p])),
       loadedOrderID: null,
     });
     court.askedFor.clear();
@@ -252,6 +266,7 @@ const TAKE = {
     court.stalls = court.stalls.filter((s) => s.orderID !== orderID);
     court.keptWorktrees = court.keptWorktrees.filter((k) => k.orderID !== orderID);
     court.waitingMerges = court.waitingMerges.filter((m) => m.orderID !== orderID);
+    court.githubActions = court.githubActions.filter((a) => a.orderID !== orderID || a.status === "running");
     court.askedFor.delete(orderID);
     if (court.loadedOrderID === orderID) court.loadedOrderID = null;
     orderForgotten(orderID);
@@ -266,6 +281,19 @@ const TAKE = {
     const before = court.waitingMerges;
     court.waitingMerges = merges;
     mergesChanged(before);
+  },
+  githubChanged({ _0: status }) {
+    court.github = status;
+  },
+  githubActionChanged({ _0: action }) {
+    const i = court.githubActions.findIndex((a) => a.id === action.id);
+    const before = court.githubActions[i]?.status;
+    if (i < 0) court.githubActions.push(action);
+    else court.githubActions[i] = action;
+    if (action.status !== before) githubActionChanged(action);
+  },
+  signInChanged({ _0: progress }) {
+    court.signIns[progress.id] = progress;
   },
   notice({ _0: text }) {
     addNotice(text);

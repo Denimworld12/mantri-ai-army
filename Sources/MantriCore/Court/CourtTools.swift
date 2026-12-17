@@ -22,6 +22,10 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
     /// A court member proposes a plan of steps to the King, and waits for
     /// the King to approve, critique or abandon it.
     case propose
+    /// A court member asks the King to have the app run one GitHub action
+    /// (list, view, clone or create a repository). Nothing is run before the
+    /// King's click; the answer comes when it has run, or was declined.
+    case github
 
     /// The name the tools are grouped under when offered to a session.
     static let server = "court"
@@ -55,6 +59,13 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
                 + "out), critique (the King's words say what to change; propose again or follow them) or abandon (do not "
                 + "carry it out; hand back saying so). This call returns with the verdict, which may take a while. The rest "
                 + "of the court works on meanwhile. Use it before work that is large, risky or hard to undo."
+        case .github:
+            "Ask the King to have the app run one GitHub action for you. Your own commands cannot reach GitHub. "
+                + "The King sees the exact command, and the app runs it with the King's own GitHub sign-in only after "
+                + "the King clicks; this call waits until then and answers with what GitHub said, or that it was not run. "
+                + "Actions: list_repos (owner), view_repo (repository), clone_repo (repository, and folder: a name inside "
+                + "the King's working folder; defaults to the repository's name), create_repo (repository or name, "
+                + "visibility private or public, description). Nothing else can be asked for: no push, merge or delete."
         }
     }
 
@@ -88,6 +99,16 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
                 ("title", "A few words naming the plan, shown as the card's title.", true),
                 ("summary", "How the plan fits the work: what it achieves and what it leaves out. Short.", false),
                 ("steps", "The steps, in the order they are to be done.", true),
+            ]
+        case .github:
+            [
+                ("action", "One of: list_repos, view_repo, clone_repo, create_repo.", true),
+                ("reason", "One sentence for the King: why the work needs this.", true),
+                ("repository", "owner/name, such as Denimworld12/lead-finder. For create_repo, name or owner/name.", false),
+                ("owner", "For list_repos: the account or organisation. Leave it out for the King's own.", false),
+                ("folder", "For clone_repo: the folder's name inside the King's working folder.", false),
+                ("visibility", "For create_repo: private (the default) or public.", false),
+                ("description", "For create_repo: one line describing the repository.", false),
             ]
         }
     }

@@ -209,6 +209,11 @@ extension CourtCore {
         case .said(.orchestrator, let text):
             record(delegation.persona, .said, text, orderID: orderID, delegationID: id)
 
+        case .toolCalled(let callID, .github, let arguments):
+            tasks[id] = session
+            askForGitHubAction(arguments, callID: callID, task: id, session: session, persona: persona)
+            return
+
         case .toolCalled(let callID, let tool, let arguments):
             let result = (arguments["result"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if tool == .ask || tool == .propose {
@@ -283,6 +288,7 @@ extension CourtCore {
     /// The task's session is gone: decide what became of the task.
     private func finishTask(_ id: String, exitCode: Int32, errorOutput: String) async {
         guard let session = tasks.removeValue(forKey: id) else { return }
+        withdrawGitHubActions(ofTask: id)
         stopWatching(key: id)
         latestLine[id] = nil
         if session.signedOut { noteSignedOut(accountID: session.accountID) }

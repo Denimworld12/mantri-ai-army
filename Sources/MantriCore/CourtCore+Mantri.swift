@@ -423,6 +423,10 @@ extension CourtCore {
             answer(text, isError)
         case .report, .ask, .propose:
             answer("That tool is for the members of the court, not for \(name(.mantri)).", true)
+        case .github:
+            answer(
+                "That tool is for the members of the court, not for \(name(.mantri)). Give the GitHub work to a member: "
+                    + "they can ask the King to run it.", true)
         }
     }
 

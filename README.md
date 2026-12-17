@@ -85,6 +85,25 @@ Each working folder has its own **Ask before merging** setting, under **Settings
 - Work waiting on a Merge card is in the records, so it is still waiting after a relaunch. An order cannot be deleted while its work waits: merge or discard it first.
 - From a terminal, `mantri-court show` lists the work waiting, and `mantri-court merge <task id>` and `mantri-court discard <task id>` answer it.
 
+### GitHub, through the app
+
+A court member's commands cannot reach GitHub: they have no network, and the sandbox cannot read the keychain where `gh` keeps its sign-in. So a member whose work needs GitHub asks for it with the court's `github` tool, and the app does it for you:
+
+- **What can be asked for.** Only these: list an account's or organisation's repositories (`list_repos`), show one with its README (`view_repo`), copy one into your working folder (`clone_repo`), and make a new, empty repository (`create_repo`, private unless the member asks for public). Anything else (push, merge, delete, settings) is refused with a plain message. ACHARYA, who changes nothing, may only list and show. MANTRI cannot ask at all; it gives the work to a member.
+- **You see it first.** The request appears as a card above the order box and at the top of the order's card: who asks and why, and the exact `gh` command, such as `gh repo clone Denimworld12/lead-finder ~/work/lead-finder`. **Nothing is run before your click.** Choose **Run it** (**Make it on GitHub** for a new repository) or **Don't run**.
+- **How it runs.** The app runs that command once, as you, with your own `gh` sign-in, outside every sandbox, and hands what `gh` said back to the member, whose work then goes on. No token is ever read by the app or given to any model. If you choose **Don't run**, the member is told and carries on without it.
+- **Copies go into your working folder**, under the repository's name or the folder the member named, never over a folder that is already there. Such a copy is a repository of its own, so it is not in a task's copy of your folder; choose it as the working folder to work on it.
+- **While a member waits** for your click, SARATHI does not flag it as quiet. If its task ends, is stopped, or the app quits first, the card is withdrawn with nothing run. What happened stays in the order's activity, and under the task once it has ended.
+- `mantri-court` cannot show a card, so it runs no GitHub action: it prints the command and tells the member it was not run.
+
+### Signing in from the window
+
+**Settings > Integrations** shows whether each tool (Claude Code, Codex, GitHub Copilot) has a signed-in account, and who is signed in to GitHub's own program, `gh`, with a **Sign in** button for each. **Accounts** has the same button beside every account.
+
+- **Codex** signs in from the app: its own `app-server` gives its sign-in page, which opens in your browser, and when Codex says you are done the court checks again by itself. The sign-in is written where `codex login` would write it.
+- **Claude Code, GitHub Copilot and `gh`** open a Terminal window with their own sign-in command (`claude auth login`, `copilot login`, `gh auth login`, with the account's configuration folder for an added account). Finish there, then choose **Check again**. The command is the court's own; the window never sends one.
+- The app never sees a sign-in: each tool keeps its own where it always does.
+
 ### Known limits in M2
 
 - A task starts from your folder's last commit. Changes you have not committed are not seen by SENAPATI, and MANTRI is told to say so.
@@ -102,7 +121,7 @@ Each working folder has its own **Ask before merging** setting, under **Settings
 
 ### Not in M2
 
-Tools other than Claude Code, Codex and GitHub Copilot (local models come later, and only for limited work), an API-key backend, phone apps, voice, schedules, outside integrations, model routing, auto-update, App Store distribution.
+Tools other than Claude Code, Codex and GitHub Copilot (local models come later, and only for limited work), an API-key backend, phone apps, voice, schedules, outside integrations other than the [GitHub actions the app runs on your click](#github-through-the-app), GitHub access from inside a task's sandbox, model routing, auto-update, App Store distribution.
 
 ## Requirements
 
@@ -110,6 +129,7 @@ Tools other than Claude Code, Codex and GitHub Copilot (local models come later,
 - [Claude Code](https://code.claude.com/docs) installed and signed in. The app drives your own `claude` program and never sees or stores your sign-in. On first run it checks for this and tells you what to do if it is missing. A later **Check Again** leaves the court on show, and takes no order until it is done; the setup screen comes back only if the tool MANTRI runs on can no longer be used.
 - Optional: [Codex](https://developers.openai.com/codex) 0.166 or later, installed and signed in, to run some or all personas on Codex instead. See [Choosing a tool per persona](#choosing-a-tool-per-persona).
 - Optional: [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli) 1.0.125 or later (`brew install --cask copilot-cli`, then `copilot login`), as a third tool. Older versions cannot take an instruction in the middle of a task and are refused. See [GitHub Copilot](#github-copilot).
+- Optional: [GitHub CLI](https://cli.github.com) (`gh`), signed in, for the [GitHub actions](#github-through-the-app) a court member may ask you to run.
 - Optional: [Context Mode](https://github.com/mksglu/context-mode) 2.2 or later, with Node 24.15 or later. If it is installed, ACHARYA's and SENAPATI's sessions use it to spend less of their context on long tool output. See [Context Mode](#context-mode).
 
 ## Build and run
@@ -153,7 +173,8 @@ The window's look and motion closely follow another product, so it must have a l
 - MANTRI stands in the middle and the court moves around it: one figure for each task at work, and one for each member at rest. A spark passes between two figures when something really does. MANTRI glows orange while it thinks, and rings run out from it when an order's first work is handed out; a member at work glows orange too. When an order fails MANTRI flushes red for a moment, and when one is stopped it dims and the court slows. Point at a figure, or press Return on it, to see what it is doing and to open or stop its work.
 - A report opens as a card over the court, with each task's result under it. If you are busy with something else, such as typing, a line above the order box says that it is ready. If another order's card or Settings is open, that line shows in front of it, and the card makes room for it, so you never have to close anything to see a report has come. **Read** opens the report. What you were typing and where the focus was stay as they were. A card that is open on the order that reports fills in with the report where it is.
 - Work held for your word opens as a Merge card in the same place, from the line above the order box that says it is ready to merge.
-- Activity and Orders are small panels in the bottom corners. Tools, accounts, kept folders, the working folder and every past order are pages under Settings.
+- Activity and Orders are small panels in the bottom corners. Tools, accounts, integrations (sign-ins and GitHub), kept folders, the working folder and every past order are pages under Settings.
+- A GitHub action a member asks for waits as a card above the order box, with the exact command, until you run it or not. See [GitHub, through the app](#github-through-the-app).
 - [Your own terminal](#your-own-terminal) opens in a pane under the court.
 - The court stops moving when its window is hidden, when something is open in front of it, when you press **Hold the court still**, and when Reduce Motion is on in System Settings.
 - It is always dark.
@@ -281,6 +302,7 @@ The court's tools are not a separate server program. They travel on the same inp
 Every session is one headless `claude` process (`ClaudeCLIBackend.arguments` has the full command line and the reason for each flag):
 
 - MANTRI's session has none of the runtime's tools at all, only the court's `delegate`, `court_status` and `steer`. It cannot give work to anyone outside the court.
+- ACHARYA and SENAPATI have the court's `report`, and `github`, which only asks: the app runs the GitHub action on your click, outside the session (see [GitHub, through the app](#github-through-the-app)).
 - ACHARYA's tool list has no write, edit or command tool. It runs in your working folder.
 - SENAPATI runs in its task's worktree, not in your folder. File edits are accepted only inside it; anything that would need a person's approval is refused, because a headless session has nobody to ask.
 - Commands run in Claude Code's sandbox, with the way out of it switched off. A command that writes outside the session's folder fails.
@@ -374,6 +396,7 @@ Environment variables read at launch, all optional:
 | `MANTRI_COPILOT_MODEL` | Run every persona that is on GitHub Copilot on one model, whatever was chosen in the window. | |
 | `MANTRI_BACKEND` | Run every persona on one tool (`claude`, `codex` or `copilot`), whatever was chosen in the window, with no switching to another tool. | |
 | `MANTRI_MAX_TASKS_PER_ORDER` | The most tasks one order may give out, counting those that have ended. Past it `delegate` is refused and MANTRI is told to report what was done; the King sees a notice once. | 30 |
+| `MANTRI_GH_PATH` | Use this exact `gh` for the GitHub actions the King runs. | |
 | `MANTRI_MAX_TASKS_AT_ONCE` | The most tasks, across all orders, that may be at work at the same moment. Past it `delegate` is refused (not queued) until results come back; the King sees a notice once per order. | 12 |
 
 ## Not decided yet

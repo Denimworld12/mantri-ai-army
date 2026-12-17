@@ -303,13 +303,15 @@ function drawTalk() {
   const waiting = waitingList({ isCovered });
   const ready = [...(waiting ? [waiting] : []), ...ui.unread.map(recordOf).filter(Boolean).map(unreadRow)];
   drawNews(isCovered ? ready : []);
-  // Held work waiting on the King comes first, then word of reports, then the last exchange.
+  // Held work waiting on the King comes first, then GitHub actions waiting for a click (an open card
+  // shows its own), then word of reports, then the last exchange.
   const merges = court.waitingMerges;
   const rows = merges.slice(0, SHOWN_MERGES).map(mergeRow);
   if (merges.length > SHOWN_MERGES) {
     const next = merges[SHOWN_MERGES];
     rows.push(`<div class="asked">${button("openMerge", next.delegationID, `${merges.length - SHOWN_MERGES} more ready to merge`, { look: "text-button" })}</div>`);
   }
+  rows.push(...askRows());
   if (!isCovered) rows.push(...ready);
   // The last exchange, chat-style: see exchange.js.
   const exchange = exchangeRows();
@@ -535,7 +537,7 @@ function drawCard() {
     put(
       room,
       `<article class="card has-thread ${ui.slide ? `slides-${ui.slide}` : "rises"}" role="dialog" aria-labelledby="card-title" aria-describedby="card-asked" tabindex="-1" data-key="card"><header id="card-head"></header>
-      <div class="card-main"><div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-ask"></div><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>${THREAD_PARTS}</div>
+      <div class="card-main"><div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-ask"></div><div id="card-asks"></div><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>${THREAD_PARTS}</div>
       <footer id="card-foot"></footer></article>`,
     );
     room.orderID = record.order.id;
@@ -552,6 +554,8 @@ function drawCard() {
   put("#card-head", cardHead(record));
   put("#card-ask", askCards(record, task));
   fillAskInputs();
+  // GitHub actions waiting for the King's click on this order (see github.js).
+  put("#card-asks", cardAsks(record));
   $(".card").classList.toggle("stacked", cardStackParts(record).isStacked);
   put("#card-body", task ? sessionView(record, task) : cardBody(record));
   put("#card-tools", task ? "" : cardTools(record));
@@ -721,7 +725,7 @@ function taskRow(record, task) {
   });
   const actions = open + copy + (isRunning ? stopTaskButton(task) : "");
   return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "waiting on you" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
-    ${flag}${result}${outcome}
+    ${flag}${result}${outcome}${taskActions(task)}
     <div><p class="label">The brief</p><p class="note brief">${escape(task.brief)}</p></div>
     <p class="path">Task ${escape(task.id)}${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p>
     ${actions ? `<div class="actions">${actions}</div>` : ""}</div></details>`;

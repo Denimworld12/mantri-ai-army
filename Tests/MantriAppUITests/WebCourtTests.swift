@@ -205,8 +205,8 @@ private let kept = KeptWorktree(
 @Suite(.serialized) @MainActor struct WebCourtTests {
     @Test func itAsksForTheCourtOnceAndShowsWhatItHears() async throws {
         let page = try await OpenPage()
-        try await page.waitForCommand(.checkBackends)
-        #expect(await page.court.commands == [.refresh, .checkBackends])
+        try await page.waitForCommand(.checkGitHub)
+        #expect(await page.court.commands == [.refresh, .checkBackends, .checkGitHub])
 
         try await page.say(snapshot(readiness: .notInstalled, backends: [tool(readiness: .notInstalled)], folder: nil))
         #expect(try await page.text("#setup h1") == "Claude Code is not installed")
@@ -1851,5 +1851,118 @@ extension WebCourtTests {
             let value = try await page.string("ui.unread.join()")
             #expect(value == "")
         }
+    }
+}
+
+// MARK: - GitHub actions and sign-ins
+
+private func githubAction(
+    _ id: String, _ status: GitHubAction.Status = .waiting, kind: GitHubAction.Kind = .cloneRepo, result: String? = nil
+) -> GitHubAction {
+    GitHubAction(
+        id: id, orderID: "a", delegationID: "t1", persona: .senapati, kind: kind,
+        command: kind == .createRepo ? "gh repo create lead-finder --private" : "gh repo clone Denimworld12/lead-finder /work/almanac/lead-finder",
+        summary: kind == .createRepo ? "Make a new, empty private repository lead-finder on GitHub" : "Copy Denimworld12/lead-finder into your working folder, as lead-finder",
+        reason: "The King asked for a local copy.", folder: "/work/almanac/lead-finder", status: status, result: result, createdAt: start)
+}
+
+private let signedIn = GitHubStatus(
+    state: .signedIn, version: "2.96.0", path: "/opt/homebrew/bin/gh",
+    logins: [
+        GitHubStatus.Login(host: "github.com", login: "Denimworld12", isActive: true, works: true, scopes: "repo"),
+        GitHubStatus.Login(host: "github.com", login: "nikhil-periscope", isActive: false, works: false),
+    ])
+
+extension WebCourtTests {
+    @Test func aGitHubActionWaitsForTheKingsClickWhereverTheKingIs() async throws {
+        let page = try await OpenPage()
+        let running = OrderRecord(order: order("a", "Copy lead-finder here"), delegations: [task("t1", of: "a")])
+        try await page.say(snapshot(orders: [running]), .githubChanged(signedIn), .githubActionChanged(githubAction("g1")))
+
+        // Above the order box, with the exact command, and nothing sent.
+        let ask = try await page.text("#lines .ask")
+        #expect(ask.contains("SENAPATI asks you to run, on GitHub"))
+        #expect(ask.contains("Copy Denimworld12/lead-finder into your working folder, as lead-finder"))
+        #expect(ask.contains("The King asked for a local copy."))
+        #expect(ask.contains("gh repo clone Denimworld12/lead-finder /work/almanac/lead-finder"))
+        #expect(ask.contains("Nothing is run before your click. The app runs it once, as you, with your own GitHub sign-in, Denimworld12"))
+        #expect(ask.contains("No token is given to any model."))
+        #expect(await !page.court.commands.contains { if case .runGitHubAction = $0 { true } else { false } })
+        try await page.press("#lines .ask [data-action=runGitHubAction]")
+        try await page.waitForCommand(.runGitHubAction(actionID: "g1"))
+
+        // On the order's card too, where it can be declined.
+        try await page.say(.githubActionChanged(githubAction("g2", kind: .createRepo)))
+        #expect(try await page.text("#lines .ask.writes").contains("Your click changes GitHub, once"))
+        try await page.press("#lines .ask.writes [data-action=openCard]")
+        #expect(try await page.text("#card-asks").contains("gh repo create lead-finder --private"))
+        #expect(try await page.text("#card-asks [data-action=runGitHubAction][data-value=g2]") == "Make it on GitHub")
+        try await page.press("#card-asks [data-action=declineGitHubAction][data-value=g2]")
+        try await page.waitForCommand(.declineGitHubAction(actionID: "g2"))
+
+        // Once ended, it leaves the box and stays under its task with what gh said.
+        try await page.say(
+            .githubActionChanged(githubAction("g1", .done, result: "Cloning into '/work/almanac/lead-finder'...")),
+            .githubActionChanged(githubAction("g2", .declined, kind: .createRepo, result: "You chose not to run it. Nothing was run.")))
+        #expect(try await !page.bool("$('#lines .ask')"))
+        #expect(try await page.text("#card-asks") == "")
+        try await page.press("#card-tasks summary")
+        let facts = try await page.text("#card-tasks .task-body")
+        #expect(facts.contains("GitHub · Copy Denimworld12/lead-finder into your working folder, as lead-finder done"))
+        #expect(facts.contains("not run"))
+    }
+
+    @Test func aWarningShowsWhenGitHubCannotRunTheAction() async throws {
+        let page = try await OpenPage()
+        let running = OrderRecord(order: order("a", "Copy lead-finder here"), delegations: [task("t1", of: "a")])
+        try await page.say(
+            snapshot(orders: [running]), .githubChanged(GitHubStatus(state: .signedOut, version: "2.96.0")),
+            .githubActionChanged(githubAction("g1")))
+        #expect(try await page.text("#lines .ask .fact").contains("Nobody is signed in to GitHub on this Mac"))
+        try await page.press("#lines .ask .fact [data-action=signInToGitHub]")
+        try await page.waitForCommand(.signInToGitHub)
+    }
+
+    @Test func theIntegrationsPageSignsInToEveryToolAndToGitHub() async throws {
+        let page = try await OpenPage()
+        let claude = AccountStatus(
+            id: "claude:ordinary", backend: .claude, label: "Ordinary sign-in", configPath: nil,
+            readiness: .notSignedIn(version: "2.1.351", path: "/bin/claude"), signInCommand: "claude auth login")
+        let codex = AccountStatus(
+            id: "codex:ordinary", backend: .codex, label: "Ordinary sign-in", configPath: nil, readiness: ready,
+            signInCommand: "codex login", signsInFromApp: true)
+        try await page.say(
+            snapshot(backends: [tool(accounts: [claude]), tool(.codex, name: "Codex", accounts: [codex])]), .githubChanged(signedIn))
+        try await page.run("ACTIONS.openPage('integrations'); draw()")
+
+        let github = try await page.text("#page .group:first-of-type")
+        #expect(github.contains("GitHub CLI (gh) 2.96.0"))
+        #expect(github.contains("Signed in"))
+        #expect(github.contains("Denimworld12 on github.com · in use"))
+        #expect(github.contains("nikhil-periscope on github.com · failed its check"))
+        #expect(github.contains("No token is given to any model."))
+        try await page.press("#page [data-action=signInToGitHub]")
+        try await page.waitForCommand(.signInToGitHub)
+        try await page.press("#page [data-action=checkGitHub]")
+        try await page.waitForCommand(.checkGitHub)
+
+        let tools = try await page.text("#page .group:last-of-type")
+        #expect(tools.contains("Sign in opens the Terminal with claude auth login"))
+        #expect(tools.contains("Sign in opens the sign-in page in your browser"))
+        #expect(try await page.text("#page [data-value='claude:ordinary']") == "Sign in")
+        #expect(try await page.text("#page [data-value='codex:ordinary']") == "Sign in again")
+        try await page.press("#page [data-value='claude:ordinary']")
+        try await page.waitForCommand(.signIn(accountID: "claude:ordinary"))
+        try await page.say(
+            .signInChanged(
+                SignInProgress(
+                    id: "claude:ordinary", stage: .inTerminal, command: "claude auth login",
+                    detail: "Finish signing in in the Terminal window that opened, then choose Check again.", at: start)))
+        #expect(try await page.text("#page .sign-in").contains("Finish signing in in the Terminal window that opened"))
+
+        // The Accounts page has the same button beside every account.
+        try await page.press("#page nav [data-value=accounts]")
+        try await page.press("#page [data-value='codex:ordinary']")
+        try await page.waitForCommand(.signIn(accountID: "codex:ordinary"))
     }
 }

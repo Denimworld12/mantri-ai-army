@@ -515,7 +515,14 @@ case "order":
                     + (use.switchedFrom.map { ", switched from \($0.rawValue)" } ?? ""))
         case .readinessChanged(.notSignedIn) where orderID != nil:
             await core.send(.refresh)
-        case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged:
+        case .githubActionChanged(let action) where action.status == .waiting:
+            // Nobody here can click: the action is not run, and the member is told.
+            line(
+                "GITHUB", "\(names[action.persona] ?? "?") asks to run: \(action.command). The terminal court runs no "
+                    + "GitHub action, so it is not run. Give the order in the app to run it.")
+            await core.send(.declineGitHubAction(actionID: action.id))
+        case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
+            .githubActionChanged, .signInChanged:
             break
         }
         // DOOT's delivery note is the last thing that happens for an order.

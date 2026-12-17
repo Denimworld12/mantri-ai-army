@@ -88,6 +88,7 @@ public final class WebCourt: NSObject {
             let events = await client.events()
             commands.yield(.refresh)
             commands.yield(.checkBackends)
+            commands.yield(.checkGitHub)
             for await event in events {
                 await self?.deliver(event)
             }

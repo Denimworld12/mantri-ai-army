@@ -26,7 +26,8 @@ import Testing
     @Test func courtMembersHandBackWithReportAndCannotGiveOutWork() throws {
         let court = try TestSupport.court()
         for member in court.agents {
-            #expect(member.courtTools == [.report, .ask, .propose])
+            // `github` only asks the King: the app runs the action on the King's click.
+            #expect(member.courtTools == [.report, .ask, .propose, .github])
             // No session may start a helper of the runtime's own.
             #expect(!ClaudeCLIBackend.tools(for: member).contains { $0.hasPrefix("Agent") || $0.hasPrefix("Task") })
         }
@@ -92,10 +93,11 @@ import Testing
         // SENAPATI with no way to hand work back.
         #expect(throws: CourtDefinitionError.self) {
             try court(
-                replacing: "\"courtTools\": [\"report\", \"ask\", \"propose\"],\n      \"worksInOwnCopy\": true", with: "\"worksInOwnCopy\": true")
+                replacing: "\"courtTools\": [\"report\", \"ask\", \"propose\", \"github\"],
+      \"worksInOwnCopy\": true", with: "\"worksInOwnCopy\": true")
         }
         #expect(throws: CourtDefinitionError.self) {
-            try court(replacing: #""courtTools": ["report", "ask", "propose"]"#, with: #""courtTools": ["no_such_tool"]"#)
+            try court(replacing: #""courtTools": ["report", "ask", "propose", "github"]"#, with: #""courtTools": ["no_such_tool"]"#)
         }
     }
 }
@@ -239,7 +241,11 @@ import Testing
 
         let agents = try agents(in: arguments)
         #expect(Array(agents.keys) == ["senapati"])
-        #expect(agents["senapati"]?["tools"] as? [String] == ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "mcp__court__report", "mcp__court__ask", "mcp__court__propose"])
+        #expect(
+            agents["senapati"]?["tools"] as? [String] == [
+                "Read", "Glob", "Grep", "Edit", "Write", "Bash", "mcp__court__report", "mcp__court__ask", "mcp__court__propose",
+                "mcp__court__github",
+            ])
         #expect(agents["senapati"]?["model"] as? String == "claude-sonnet-5-5")
         #expect((agents["senapati"]?["prompt"] as? String)?.contains("SENAPATI") == true)
     }
@@ -259,7 +265,7 @@ import Testing
         let senapati = try ClaudeCLIBackend.arguments(for: request(.senapati))
         #expect(value(after: "--tools", in: senapati) == "Read,Glob,Grep,Edit,Write,Bash")
         // Edit and Write are not approved outright: the permission mode confines them to the folder.
-        #expect(value(after: "--allowedTools", in: senapati) == "Read,Glob,Grep,Bash,mcp__court__report,mcp__court__ask,mcp__court__propose")
+        #expect(value(after: "--allowedTools", in: senapati) == "Read,Glob,Grep,Bash,mcp__court__report,mcp__court__ask,mcp__court__propose,mcp__court__github")
         let acharya = try ClaudeCLIBackend.arguments(for: request(.acharya))
         #expect(value(after: "--tools", in: acharya) == "Read,Glob,Grep,WebSearch,WebFetch")
         for arguments in [senapati, acharya] {

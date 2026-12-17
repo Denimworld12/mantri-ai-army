@@ -141,7 +141,10 @@ struct CopilotBackendTests {
         let begun = try #require(started(events))
         #expect(begun.id == "ses-1")
         #expect(
-            Set(begun.tools) == ["bash", "read_bash", "write_bash", "stop_bash", "list_bash", "view", "rg", "glob", "apply_patch", "court-report", "court-ask", "court-propose"])
+            Set(begun.tools) == [
+                "bash", "read_bash", "write_bash", "stop_bash", "list_bash", "view", "rg", "glob", "apply_patch", "court-report",
+                "court-ask", "court-propose", "court-github",
+            ])
         #expect(Set(begun.tools).isSubset(of: backend.offeredToolNames(for: try persona(.senapati))))
         #expect(begun.sandboxed)
         // Nothing reached the core before the session was shown to be confined.

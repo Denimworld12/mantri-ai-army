@@ -131,6 +131,11 @@ protocol SessionBackend: Sendable {
     /// The configuration folder the ordinary account signs in from, or
     /// `nil` if the tool keeps no such folder.
     func ordinarySignInFolder() -> URL?
+    /// Starts signing in to `account` from the app, where the tool can
+    /// (see `AppSignIn`). `nil` for a tool that signs in only from the Terminal.
+    func startAppSignIn(account: BackendAccount) async -> AppSignInStart?
+    /// Whether `startAppSignIn` can sign in without the Terminal.
+    var signsInFromApp: Bool { get }
     /// The Context Mode its sessions run with, in a few words, or `nil` if none.
     func contextModeInUse() async -> String?
     /// The model its sessions run on unless the King chooses another, or

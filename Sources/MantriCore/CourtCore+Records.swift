@@ -124,6 +124,7 @@ extension CourtCore {
             }
         }
         if persist({ try store.deleteOrder(id: orderID) }) {
+            forgetGitHubActions(ofOrder: orderID)
             emit(.orderDeleted(orderID: orderID))
         }
         announceKeptWorktrees()
