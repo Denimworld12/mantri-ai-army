@@ -94,10 +94,13 @@ function runCommand(name) {
   if (name === "newOrder") $("#order-text").focus();
 }
 
-/** Opens an order's card, as a click on its notification asks. A question being asked is left to be answered first. */
+/** Opens an order's card, as a click on its notification asks. A question being asked is left to be answered first.
+    The finder is closed, so the card is in front rather than behind it, and the focus stays with the card. */
 function showOrder(id) {
   if (!court.isLoaded) return false;
   if (!recordOf(id) || ui.dialog) return true;
+  closeFinder();
+  finder.opener = null;
   ACTIONS.openCard(id);
   draw();
   return true;
