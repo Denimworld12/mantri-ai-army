@@ -72,10 +72,21 @@ let answerEndingOnSayGo = """
         "Done.\n\nWould you like me to do anything else?",
         "Done.\n\nDo you have any other questions?",
         "Done.\n\nIs there anything else I can help with?",
+        "Done.\n\nWould you like me to do anything else?\n\nLet me know what you think.",
         "",
     ])
     func aReportThatEndsOnNoQuestionAsksNothing(text: String) {
         #expect(ClosingQuestion.of(text) == nil)
+    }
+
+    @Test(arguments: [
+        ("Shall I open the PR?\n\nWould you like me to do anything else?", "Shall I open the PR?"),
+        ("Shall I open the PR?\n\nLet me know if you have any questions.", "Shall I open the PR?"),
+        ("Please confirm this is the right repo.\n\nAnything else?\n\nHope this helps.", "Please confirm this is the right repo."),
+        ("Should I delete anything else?", "Should I delete anything else?"),
+    ])
+    func aRealQuestionIsNotLostToASignOffAfterIt(text: String, question: String) {
+        #expect(ClosingQuestion.of("My King, the work is done.\n\n\(text)") == question)
     }
 
     @Test(arguments: [
@@ -94,6 +105,20 @@ let answerEndingOnSayGo = """
         ("Shall I also add tests for how the parser handles empty input?", true),
         ("And where should the new folder go?", false),
         ("Please confirm this is the right repo, and tell me if you need anything else.", true),
+        // Go ahead only for the known go-ahead forms, after an address or a small opening word.
+        ("My King, shall I go ahead?", true),
+        ("So, should I open the PR now?", true),
+        ("Is it OK to delete the old folder?", true),
+        ("My King, is this the repo you meant?", true),
+        ("Would you like me to start the review?", true),
+        ("My King, which branch should I use?", false),
+        ("If that is fine, which repo should I clone?", false),
+        ("Before I start, where should the new folder go?", false),
+        ("Should I proceed, and what should the folder be called?", false),
+        ("Can you tell me which branch to use?", false),
+        ("Is the build green on your side?", false),
+        ("Do you know where the old folder went?", false),
+        ("Should I delete anything else?", false),
     ])
     func onlyAQuestionAYesOrNoAnswersGetsGoAheadAndNo(text: String, isYesNo: Bool) throws {
         let asking = try #require(ClosingQuestion.reading("My King, the work is done.\n\n\(text)"))
