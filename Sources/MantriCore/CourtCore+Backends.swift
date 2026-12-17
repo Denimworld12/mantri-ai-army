@@ -426,7 +426,9 @@ extension CourtCore {
                     readiness: accountsBeingChecked.contains(account.id) ? .checking : accountReadiness[account.id] ?? .unknown,
                     room: AccountPicker.knownRoom(usage, now: now()), roomMeasuredAt: usage?.measuredAt,
                     coolingUntil: AccountPicker.isCooling(usage, now: now()) ? usage?.coolingUntil : nil,
-                    lastUsedAt: usage?.lastUsedAt)
+                    lastUsedAt: usage?.lastUsedAt,
+                    signInCommand: backend.signInCommand(folder: account.configDirectory?.path),
+                    signsInFromApp: backend.signsInFromApp)
             }
             let folder = (FileManager.default.homeDirectoryForCurrentUser.path as NSString)
                 .appendingPathComponent(".\(backend.id.rawValue)-second")

@@ -21,7 +21,7 @@
       "promptFile": "acharya.md",
       "summary": "ACHARYA, teacher and strategist. Research, analysis, plans, and review of finished work. Read-only: cannot change files or run commands.",
       "abilities": ["read", "search", "web"],
-      "courtTools": ["report"]
+      "courtTools": ["report", "github"]
     },
     {
       "id": "senapati",
@@ -32,7 +32,7 @@
       "promptFile": "senapati.md",
       "summary": "SENAPATI, commander. Carries out the work: edits files, runs commands, builds. Works only inside the King's working folder.",
       "abilities": ["read", "search", "edit", "shell"],
-      "courtTools": ["report"],
+      "courtTools": ["report", "github"],
       "worksInOwnCopy": true
     },
     {

@@ -44,6 +44,8 @@ public actor CourtCore: CourtClient {
         public var copilotModelOverride: String?
         /// Run every persona on this tool, whatever the King chose. For development.
         public var backendOverride: String?
+        /// Use this exact `gh` program instead of searching for one.
+        public var ghPath: String?
         /// Whether this court carries work out. `false` for a client that
         /// only looks at the records or checks on Claude Code: it takes up
         /// nothing the last launch left unfinished, tells MANTRI nothing,
@@ -71,7 +73,7 @@ public actor CourtCore: CourtClient {
         /// `MANTRI_DATA_DIR`, `MANTRI_STALL_SECONDS`, `MANTRI_TOOL_STALL_SECONDS`,
         /// `MANTRI_CLAUDE_PATH`, `MANTRI_MODEL`, `MANTRI_CONTEXT_MODE`, `MANTRI_CODEX_PATH`,
         /// `MANTRI_CODEX_MODEL`, `MANTRI_COPILOT_PATH`, `MANTRI_COPILOT_MODEL`, `MANTRI_BACKEND`,
-        /// `MANTRI_MAX_TASKS_PER_ORDER`, `MANTRI_MAX_TASKS_AT_ONCE`.
+        /// `MANTRI_MAX_TASKS_PER_ORDER`, `MANTRI_MAX_TASKS_AT_ONCE`, `MANTRI_GH_PATH`.
         public static func standard(environment: [String: String] = ProcessInfo.processInfo.environment) -> Configuration {
             let folder: URL
             if let override = environment["MANTRI_DATA_DIR"], !override.isEmpty {
@@ -94,6 +96,7 @@ public actor CourtCore: CourtClient {
             configuration.copilotPath = environment["MANTRI_COPILOT_PATH"].flatMap { $0.isEmpty ? nil : $0 }
             configuration.copilotModelOverride = environment["MANTRI_COPILOT_MODEL"].flatMap { $0.isEmpty ? nil : $0 }
             configuration.backendOverride = environment["MANTRI_BACKEND"].flatMap { $0.isEmpty ? nil : $0 }
+            configuration.ghPath = environment["MANTRI_GH_PATH"].flatMap { $0.isEmpty ? nil : $0 }
             if let count = environment["MANTRI_MAX_TASKS_PER_ORDER"].flatMap(Int.init), count > 0 {
                 configuration.taskLimits.perOrder = count
             }
@@ -139,6 +142,10 @@ public actor CourtCore: CourtClient {
     let awake: @Sendable () -> TimeInterval
     /// See `Configuration.takesUpWork`.
     let takesUpWork: Bool
+    /// GitHub's own program, run for the King after a click. See `CourtCore+GitHub`.
+    let gitHubCLI: GitHubCLI
+    /// Opens the Terminal or the browser for a sign-in. `nil` in a court with no window.
+    let desktop: (any DesktopOpening)?
     /// Held for as long as this court is open, when it takes up work, so no
     /// other process takes up the same work. See `CourtLock`.
     private let lock: CourtLock?
@@ -250,6 +257,16 @@ public actor CourtCore: CourtClient {
     /// Orders being deleted, and tasks whose kept folder is being removed.
     var deleting: Set<String> = []
     var discarding: Set<String> = []
+    /// Who is signed in to `gh`, as last checked.
+    var github = GitHubStatus()
+    /// The GitHub actions court members asked for in this launch, by id.
+    var githubActions: [String: GitHubAction] = [:]
+    /// The members' calls that wait on the King's click, by action id.
+    var githubWaits: [String: GitHubWait] = [:]
+    /// The sign-ins the King started from the window, by account id.
+    var signIns: [String: SignInProgress] = [:]
+    /// In-app sign-ins whose tool has not yet said they are done, by account id.
+    var signInsUnderWay: [String: AppSignIn] = [:]
 
     /// The pauses before a failed turn of MANTRI's, or a member's failed session, is tried again.
     public static let standardTurnRetryDelays: [TimeInterval] = [3, 8, 20]
@@ -342,7 +359,9 @@ public actor CourtCore: CourtClient {
     ///
     /// A court that takes up work refuses to open, with a plain message,
     /// while another process has a court at work on the same records.
-    public init(configuration: Configuration, notifier: (any NotificationPosting)?) throws {
+    public init(
+        configuration: Configuration, notifier: (any NotificationPosting)?, desktop: (any DesktopOpening)? = nil
+    ) throws {
         // Before anything is made there: no lock, no records, no Codex or Copilot homes.
         try AppRecords.guardAgainstOpening(configuration.databaseURL)
         try AppRecords.guardAgainstOpening(configuration.worktreesURL)
@@ -370,6 +389,8 @@ public actor CourtCore: CourtClient {
             ]),
             backendOverride: configuration.backendOverride.map(BackendID.init(rawValue:)),
             notifier: notifier,
+            gitHubCLI: GitHubCLI(locator: ProgramLocator(program: "gh", explicitPath: configuration.ghPath)),
+            desktop: desktop,
             stallAfter: configuration.stallAfter,
             toolStallAfter: configuration.toolStallAfter,
             worktreesFolder: configuration.worktreesURL,
@@ -383,7 +404,8 @@ public actor CourtCore: CourtClient {
     /// A court over one backend, as the tests run it.
     init(
         court: CourtDefinition, store: sending CourtStore, backend: any SessionBackend,
-        notifier: (any NotificationPosting)?, stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
+        notifier: (any NotificationPosting)?, gitHubCLI: GitHubCLI = GitHubCLI(), desktop: (any DesktopOpening)? = nil,
+        stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
         worktreesFolder: URL, takesUpWork: Bool = true, taskLimits: TaskLimits = .standard,
         lock: CourtLock? = nil, git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
@@ -393,7 +415,8 @@ public actor CourtCore: CourtClient {
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws {
         try self.init(
-            court: court, store: store, registry: BackendRegistry([backend]), notifier: notifier, stallAfter: stallAfter,
+            court: court, store: store, registry: BackendRegistry([backend]), notifier: notifier, gitHubCLI: gitHubCLI,
+            desktop: desktop, stallAfter: stallAfter,
             toolStallAfter: toolStallAfter, worktreesFolder: worktreesFolder, takesUpWork: takesUpWork, taskLimits: taskLimits,
             lock: lock, git: git,
             shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays,
@@ -402,7 +425,8 @@ public actor CourtCore: CourtClient {
 
     init(
         court: CourtDefinition, store: sending CourtStore, registry: BackendRegistry, backendOverride: BackendID? = nil,
-        notifier: (any NotificationPosting)?, stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
+        notifier: (any NotificationPosting)?, gitHubCLI: GitHubCLI = GitHubCLI(), desktop: (any DesktopOpening)? = nil,
+        stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
         worktreesFolder: URL, takesUpWork: Bool = true, taskLimits: TaskLimits = .standard,
         lock: CourtLock? = nil, git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
@@ -422,6 +446,8 @@ public actor CourtCore: CourtClient {
         self.registry = registry
         self.backendOverride = backendOverride.flatMap { registry.backend($0) == nil ? nil : $0 }
         self.dispatch = Dispatch(poster: notifier)
+        self.gitHubCLI = gitHubCLI
+        self.desktop = desktop
         self.git = git
         self.worktreesFolder = worktreesFolder
         self.now = now
@@ -508,6 +534,16 @@ public actor CourtCore: CourtClient {
             await deleteOrder(orderID: orderID)
         case .removeKeptWorktree(let delegationID):
             await removeKeptWorktree(delegationID: delegationID)
+        case .checkGitHub:
+            await checkGitHub()
+        case .signIn(let accountID):
+            await signIn(accountID: accountID)
+        case .signInToGitHub:
+            await signInToGitHub()
+        case .runGitHubAction(let actionID):
+            await runGitHubAction(actionID: actionID)
+        case .declineGitHubAction(let actionID):
+            declineGitHubAction(actionID: actionID)
         }
     }
 
@@ -533,6 +569,7 @@ public actor CourtCore: CourtClient {
     @discardableResult
     public func shutdown() async -> Bool {
         shuttingDown = true
+        cancelSignIns()
         for wait in retryWaits.values { wait.cancel() }
         retryWaits = [:]
         for wait in taskRetryWaits.values { wait.cancel() }
@@ -588,7 +625,10 @@ public actor CourtCore: CourtClient {
             runningOrderIDs: records.map(\.id).filter { orders[$0] != nil },
             waitingOrderIDs: waitingOrderIDs,
             stalls: supervisor.flags,
-            keptWorktrees: keptWorktrees())
+            keptWorktrees: keptWorktrees(),
+            github: github,
+            githubActions: githubActionList(),
+            signIns: signIns.values.sorted { $0.id < $1.id })
     }
 
     // MARK: - Commands

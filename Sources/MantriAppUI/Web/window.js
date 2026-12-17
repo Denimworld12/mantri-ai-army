@@ -376,6 +376,21 @@ const ACTIONS = {
   removeAccount(accountID) {
     send({ removeAccount: { accountID } });
   },
+  signIn(accountID) {
+    send({ signIn: { accountID } });
+  },
+  signInToGitHub() {
+    send({ signInToGitHub: {} });
+  },
+  checkGitHub() {
+    send({ checkGitHub: {} });
+  },
+  runGitHubAction(actionID) {
+    send({ runGitHubAction: { actionID } });
+  },
+  declineGitHubAction(actionID) {
+    send({ declineGitHubAction: { actionID } });
+  },
 };
 
 function copy(text) {

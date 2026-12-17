@@ -1,0 +1,335 @@
+import CourtContract
+import Foundation
+
+/// GitHub's own program, `gh`, as the app runs it for the King.
+///
+/// The court's sessions cannot reach GitHub: their commands have no network,
+/// and the sandbox cannot read the keychain where `gh` keeps its sign-in. So
+/// a court member that needs GitHub asks for an action with the court's
+/// `github` tool, and the app runs `gh` itself, outside every sandbox, with
+/// the King's own sign-in, and only after the King's click. Only the actions
+/// in `GitHubAction.Kind` can be asked for; the arguments are checked here
+/// and handed to `gh` as separate words, never through a shell.
+///
+/// No token is read, kept or passed on: `gh` uses its own sign-in, and what
+/// the court reads of `gh auth status` is the host, the login, whether it
+/// works and its scopes.
+struct GitHubCLI: Sendable {
+    var locator: ProgramLocator
+
+    init(locator: ProgramLocator = ProgramLocator(program: "gh")) {
+        self.locator = locator
+    }
+
+    /// The most of what `gh` says that is kept and handed back to a task.
+    static let outputLimit = 20_000
+
+    /// The environment `gh` runs in: the King's own, with every prompt,
+    /// colour and update notice switched off, so it never waits on a question.
+    func environment(for program: URL) -> [String: String] {
+        var environment = locator.environment
+        environment["PATH"] = locator.searchPath(for: program)
+        environment["GH_PROMPT_DISABLED"] = "1"
+        environment["GH_NO_UPDATE_NOTIFIER"] = "1"
+        environment["GH_SPINNER_DISABLED"] = "1"
+        environment["NO_COLOR"] = "1"
+        environment["CLICOLOR"] = "0"
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        return environment
+    }
+
+    // MARK: - Who is signed in
+
+    /// Asks `gh` who is signed in. Reads no token.
+    func status(now: Date) async -> GitHubStatus {
+        guard let program = await locator.locate() else {
+            if let path = locator.explicitPath {
+                return GitHubStatus(
+                    state: .unusable, problem: "MANTRI_GH_PATH names \(path), and there is no program there.", checkedAt: now)
+            }
+            return GitHubStatus(state: .notInstalled, checkedAt: now)
+        }
+        let environment = environment(for: program)
+        guard
+            let versionResult = await LineProcess.capture(
+                executable: program, arguments: ["--version"], environment: environment, timeout: 20),
+            versionResult.exitCode == 0
+        else {
+            return GitHubStatus(
+                state: .unusable, path: program.path, problem: "\(program.path) did not answer when asked for its version.",
+                checkedAt: now)
+        }
+        let version = Self.version(from: versionResult.output)
+        guard
+            let result = await LineProcess.capture(
+                executable: program, arguments: ["auth", "status", "--json", "hosts"], environment: environment, timeout: 30)
+        else {
+            return GitHubStatus(
+                state: .unusable, version: version, path: program.path,
+                problem: "\(program.path) did not answer when asked who is signed in.", checkedAt: now)
+        }
+        guard result.exitCode == 0, let logins = Self.logins(fromStatusJSON: result.output) else {
+            let said = result.errorOutput.isEmpty ? result.output : result.errorOutput
+            return GitHubStatus(
+                state: .unusable, version: version, path: program.path,
+                problem: "gh could not say who is signed in: \(ClaudeStreamParser.shorten(said, to: 300))", checkedAt: now)
+        }
+        let state: GitHubStatus.State =
+            logins.isEmpty ? .signedOut : logins.contains(where: \.works) ? .signedIn : .unusable
+        let problem =
+            state == .unusable
+            ? "gh holds \(logins.count == 1 ? "a sign-in" : "sign-ins") that failed its check: "
+                + logins.map { "\($0.login) on \($0.host)" }.joined(separator: ", ") + ". Sign in again."
+            : nil
+        return GitHubStatus(state: state, version: version, path: program.path, logins: logins, problem: problem, checkedAt: now)
+    }
+
+    /// "2.96.0" from "gh version 2.96.0 (2026-07-02)".
+    static func version(from output: String) -> String {
+        let first = output.split(separator: "\n").first.map(String.init) ?? output
+        let words = first.split(separator: " ")
+        if let index = words.firstIndex(of: "version"), words.indices.contains(index + 1) {
+            return String(words[index + 1])
+        }
+        return first.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The sign-ins in `gh auth status --json hosts`. Only the host, the
+    /// login, whether it is active and works, and its scopes are read.
+    static func logins(fromStatusJSON output: String) -> [GitHubStatus.Login]? {
+        guard let data = output.data(using: .utf8),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let hosts = object["hosts"] as? [String: Any]
+        else { return nil }
+        var logins: [GitHubStatus.Login] = []
+        for (host, accounts) in hosts.sorted(by: { $0.key < $1.key }) {
+            for account in accounts as? [[String: Any]] ?? [] {
+                guard let login = account["login"] as? String, !login.isEmpty else { continue }
+                let scopes = (account["scopes"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                logins.append(
+                    GitHubStatus.Login(
+                        host: account["host"] as? String ?? host, login: login, isActive: account["active"] as? Bool ?? false,
+                        works: account["state"] as? String == "success", scopes: scopes))
+            }
+        }
+        // The one in use first on each host.
+        return logins.sorted { ($0.host, $0.isActive ? 0 : 1) < ($1.host, $1.isActive ? 0 : 1) }
+    }
+
+    // MARK: - Running an action
+
+    /// How a run ended.
+    struct Outcome: Sendable, Equatable {
+        var succeeded: Bool
+        /// What `gh` printed, cut to `outputLimit`, or why it did not run.
+        var said: String
+    }
+
+    /// Runs `request`, which `GitHubRequest.make` checked. Call only after the King's click.
+    func run(_ request: GitHubRequest) async -> Outcome {
+        guard let program = await locator.locate() else {
+            return Outcome(
+                succeeded: false,
+                said: "gh, GitHub's own program, was not found on this Mac. Install it (brew install gh) and sign in.")
+        }
+        if let folder = request.folder, FileManager.default.fileExists(atPath: folder) {
+            return Outcome(succeeded: false, said: "Nothing was run: \(folder) is already there.")
+        }
+        guard
+            let result = await LineProcess.capture(
+                executable: program, arguments: request.arguments, environment: environment(for: program),
+                timeout: request.timeout)
+        else {
+            return Outcome(
+                succeeded: false,
+                said: "gh did not finish within \(Int(request.timeout / 60)) minutes, or could not be started, and was stopped.")
+        }
+        let printed = [result.output, result.errorOutput]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        let said = Self.cut(printed)
+        guard result.exitCode == 0 else {
+            return Outcome(succeeded: false, said: said.isEmpty ? "gh ended with exit code \(result.exitCode)." : said)
+        }
+        return Outcome(succeeded: true, said: said)
+    }
+
+    static func cut(_ text: String) -> String {
+        guard text.count > outputLimit else { return text }
+        return String(text.prefix(outputLimit)) + "\n[The rest of what gh printed was cut here, at \(outputLimit) characters.]"
+    }
+}
+
+/// One GitHub action, checked and ready to run: the exact words given to `gh`.
+struct GitHubRequest: Sendable, Equatable {
+    var kind: GitHubAction.Kind
+    /// Everything after `gh`, one word each.
+    var arguments: [String]
+    /// What it does, in a few plain words.
+    var summary: String
+    /// Where a clone goes. It must not be there yet.
+    var folder: String?
+    var timeout: TimeInterval
+
+    /// The command as the King reads it, quoted where a word needs it.
+    var command: String {
+        (["gh"] + arguments.map(Self.quoted)).joined(separator: " ")
+    }
+
+    static func quoted(_ word: String) -> String {
+        let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:=@,+")
+        guard !word.isEmpty, word.unicodeScalars.allSatisfy(plain.contains) else {
+            return "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        return word
+    }
+
+    /// Every action that may be asked for, as a member names it.
+    static var actionNames: String {
+        GitHubAction.Kind.allCases.map(\.rawValue).joined(separator: ", ")
+    }
+
+    /// Checks what a member asked for and makes the exact command, or says
+    /// why it cannot be run. `workspace` is the King's working folder, where
+    /// a clone goes.
+    static func make(from arguments: [String: String], workspace: String?) -> Result<GitHubRequest, Refusal> {
+        func argument(_ name: String) -> String {
+            (arguments[name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let action = argument("action").lowercased().replacingOccurrences(of: "-", with: "_")
+        let aliases: [String: GitHubAction.Kind] = [
+            "list": .listRepos, "list_repositories": .listRepos, "view": .viewRepo, "view_repository": .viewRepo,
+            "clone": .cloneRepo, "clone_repository": .cloneRepo, "create": .createRepo, "create_repository": .createRepo,
+        ]
+        guard let kind = GitHubAction.Kind(rawValue: action) ?? aliases[action] else {
+            let named = action.isEmpty ? "No action was named." : "\"\(argument("action"))\" is not one of them."
+            return .failure(
+                Refusal(
+                    "Refused: the court can ask the King for only these GitHub actions: \(actionNames). \(named) "
+                        + "Anything else, such as pushing, merging, deleting or changing settings, is for the King to do in the Terminal."))
+        }
+        switch kind {
+        case .listRepos:
+            let owner = argument("owner")
+            guard owner.isEmpty || isOwner(owner) else { return .failure(Refusal.badOwner(owner)) }
+            return .success(
+                GitHubRequest(
+                    kind: kind, arguments: ["repo", "list"] + (owner.isEmpty ? [] : [owner]) + ["--limit", "200"],
+                    summary: owner.isEmpty ? "List your repositories" : "List the repositories of \(owner)", folder: nil,
+                    timeout: 60))
+        case .viewRepo:
+            guard let repository = repository(argument("repository")) else {
+                return .failure(Refusal.badRepository(argument("repository")))
+            }
+            return .success(
+                GitHubRequest(
+                    kind: kind, arguments: ["repo", "view", repository], summary: "Show \(repository) and its README",
+                    folder: nil, timeout: 60))
+        case .cloneRepo:
+            guard let repository = repository(argument("repository")) else {
+                return .failure(Refusal.badRepository(argument("repository")))
+            }
+            guard let workspace, !workspace.isEmpty else {
+                return .failure(Refusal("Refused: there is no working folder to copy the repository into."))
+            }
+            let name = argument("folder").isEmpty ? String(repository.split(separator: "/")[1]) : argument("folder")
+            guard isFolderName(name) else {
+                return .failure(
+                    Refusal(
+                        "Refused: the folder must be one plain name inside the King's working folder, such as lead-finder: "
+                            + "letters, digits, dots, dashes and underscores, not starting with a dot or a dash. \"\(name)\" is not."))
+            }
+            let destination = (workspace as NSString).appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: destination) {
+                return .failure(
+                    Refusal(
+                        "Refused: \(destination) is already there. Ask again with another folder name, or tell the King it is there."))
+            }
+            return .success(
+                GitHubRequest(
+                    kind: kind, arguments: ["repo", "clone", repository, destination],
+                    summary: "Copy \(repository) into your working folder, as \(name)", folder: destination, timeout: 900))
+        case .createRepo:
+            let given = argument("repository").isEmpty ? argument("name") : argument("repository")
+            guard let target = newRepository(given) else {
+                return .failure(
+                    Refusal(
+                        "Refused: give the new repository's name, such as lead-finder, or owner/lead-finder to make it under "
+                            + "an organisation: letters, digits, dots, dashes and underscores. \"\(given)\" is not one."))
+            }
+            let visibility = argument("visibility").lowercased()
+            guard ["", "private", "public"].contains(visibility) else {
+                return .failure(Refusal("Refused: visibility is private or public. \"\(argument("visibility"))\" is neither."))
+            }
+            let isPublic = visibility == "public"
+            let description = argument("description").replacingOccurrences(of: "\n", with: " ")
+            guard description.count <= 350 else {
+                return .failure(Refusal("Refused: the description is longer than GitHub takes (350 characters)."))
+            }
+            return .success(
+                GitHubRequest(
+                    kind: kind,
+                    arguments: ["repo", "create", target, isPublic ? "--public" : "--private"]
+                        + (description.isEmpty ? [] : ["--description", description]),
+                    summary: "Make a new, empty \(isPublic ? "PUBLIC" : "private") repository \(target) on GitHub",
+                    folder: nil, timeout: 60))
+        }
+    }
+
+    /// Why an action cannot be run, in words for the member who asked.
+    struct Refusal: Error, Sendable, Equatable {
+        var message: String
+        init(_ message: String) { self.message = message }
+
+        static func badOwner(_ owner: String) -> Refusal {
+            Refusal("Refused: \"\(owner)\" is not a GitHub account or organisation name (letters, digits and dashes).")
+        }
+
+        static func badRepository(_ given: String) -> Refusal {
+            Refusal(
+                "Refused: name the repository as owner/name, such as Denimworld12/lead-finder"
+                    + (given.isEmpty ? "; none was given." : ". \"\(given)\" is not one."))
+        }
+    }
+
+    // MARK: - Names
+
+    /// A GitHub account or organisation: letters, digits and dashes, not starting with a dash.
+    static func isOwner(_ text: String) -> Bool {
+        text.range(of: #"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"#, options: .regularExpression) != nil
+    }
+
+    static func isRepositoryName(_ text: String) -> Bool {
+        text.range(of: #"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$"#, options: .regularExpression) != nil && text != "."
+            && text != ".." && !text.hasSuffix(".git")
+    }
+
+    static func isFolderName(_ text: String) -> Bool {
+        text.range(of: #"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$"#, options: .regularExpression) != nil
+    }
+
+    /// `owner/name`, from that or from the repository's address on github.com.
+    static func repository(_ given: String) -> String? {
+        var text = given
+        for prefix in ["https://github.com/", "http://github.com/", "github.com/", "git@github.com:"]
+        where text.lowercased().hasPrefix(prefix) {
+            text = String(text.dropFirst(prefix.count))
+        }
+        if text.hasSuffix("/") { text.removeLast() }
+        if text.hasSuffix(".git") { text.removeLast(4) }
+        let parts = text.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, isOwner(parts[0]), isRepositoryName(parts[1]) else { return nil }
+        return "\(parts[0])/\(parts[1])"
+    }
+
+    /// `name` or `owner/name`, for a repository that is to be made.
+    static func newRepository(_ given: String) -> String? {
+        let parts = given.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        switch parts.count {
+        case 1: return isRepositoryName(parts[0]) ? parts[0] : nil
+        case 2: return isOwner(parts[0]) && isRepositoryName(parts[1]) ? given : nil
+        default: return nil
+        }
+    }
+}

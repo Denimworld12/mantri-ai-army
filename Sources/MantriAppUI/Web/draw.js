@@ -302,7 +302,8 @@ function drawTalk() {
   // While a card or the settings cover the court, word of a report comes in front of them, not behind.
   const isCovered = showsCourt() && !!(ui.card || ui.page);
   drawNews(isCovered ? ready : []);
-  const rows = isCovered ? [] : ready;
+  // A GitHub action waiting for the King's click stays above the order box; an open card shows its own.
+  const rows = [...askRows(), ...(isCovered ? [] : ready)];
   if (orders.length > SHOWN_ORDERS) {
     rows.push(`<div class="asked">${button("toggleOrders", "", `${orders.length - SHOWN_ORDERS} more under way`, { look: "text-button" })}</div>`);
   }
@@ -524,13 +525,14 @@ function drawCard() {
     put(
       room,
       `<article class="card rises" role="dialog" aria-labelledby="card-title" tabindex="-1" data-key="card"><header id="card-head"></header>
-      <div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>
+      <div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-asks"></div><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>
       <footer id="card-foot"></footer></article>`,
     );
     room.orderID = record.order.id;
   }
   if (ui.task) ui.opened[ui.task] = true;
   put("#card-head", cardHead(record));
+  put("#card-asks", cardAsks(record));
   put("#card-body", cardBody(record));
   put("#card-tools", cardTools(record));
   const tasks = record.delegations.map((task) => taskRow(record, task)).join("");
@@ -621,7 +623,7 @@ function taskRow(record, task) {
   const copy = task.result ? button("copyResult", task.id, "Copy result", { look: "button small", name: `Copy result: ${who}, ${task.summary}` }) : "";
   const actions = copy + (isRunning ? stopTaskButton(task) : "");
   return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
-    ${flag}${result}${outcome}
+    ${flag}${result}${outcome}${taskActions(task)}
     <div><p class="label">The brief</p><p class="note brief">${escape(task.brief)}</p></div>
     <p class="path">Task ${escape(task.id)}${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p>
     ${actions ? `<div class="actions">${actions}</div>` : ""}</div></details>`;

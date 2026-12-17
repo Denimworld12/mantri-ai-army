@@ -16,6 +16,10 @@ import Foundation
 /// a test run, is silent by design until it does: the stream carries
 /// nothing while a command runs. Such a session is held to `toolStallAfter`,
 /// a longer limit, instead of `stallAfter`.
+///
+/// A session that is waiting on the King, for a click on a GitHub action it
+/// asked for, is not flagged at all: it is silent because the King has not
+/// answered, and its card already asks the King.
 struct Supervisor: Sendable {
     /// One reading of the clock.
     struct Moment: Sendable, Equatable {
@@ -36,6 +40,8 @@ struct Supervisor: Sendable {
         var lastEventAwake: TimeInterval
         /// Tool calls the session has started that have not returned, by call id.
         var toolsRunning: Set<String> = []
+        /// What the session waits on the King for, such as a GitHub action, by id.
+        var waitingOnKing: Set<String> = []
         var flag: StallFlag?
 
         /// Whether the session is waiting for a tool call, such as a command, to return.
@@ -105,6 +111,17 @@ struct Supervisor: Sendable {
         watched[key]?.toolsRunning.remove(callID)
     }
 
+    /// The session waits on the King for `id`. It is not flagged meanwhile.
+    mutating func waitStarted(key: String, id: String) {
+        watched[key]?.waitingOnKing.insert(id)
+    }
+
+    /// The King answered `id`. The session's silence is counted from now.
+    mutating func waitEnded(key: String, id: String, at moment: Moment) {
+        guard watched[key]?.waitingOnKing.remove(id) != nil else { return }
+        watched[key]?.lastEventAwake = moment.awake
+    }
+
     /// The session under `key`, if it is watched.
     func session(_ key: String) -> Watched? {
         watched[key]
@@ -114,7 +131,7 @@ struct Supervisor: Sendable {
     /// long. A session that is already flagged is not flagged again.
     mutating func check(at moment: Moment) -> [StallFlag] {
         var raised: [StallFlag] = []
-        for (key, session) in watched.sorted(by: { $0.key < $1.key }) where session.flag == nil {
+        for (key, session) in watched.sorted(by: { $0.key < $1.key }) where session.flag == nil && session.waitingOnKing.isEmpty {
             let quiet = moment.awake - session.lastEventAwake
             guard quiet >= (session.isRunningATool ? toolStallAfter : stallAfter) else { continue }
             let flag = StallFlag(

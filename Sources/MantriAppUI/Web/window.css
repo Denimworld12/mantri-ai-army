@@ -1588,3 +1588,73 @@ select {
   animation: none !important;
   transition: none !important;
 }
+
+/* ---------- GitHub actions and sign-ins (github.js) ---------- */
+.ask {
+  display: grid;
+  gap: 7px;
+  background: var(--card);
+  border: 1px solid var(--cyan-dim);
+  border-radius: 12px;
+  padding: 12px 14px;
+  color: var(--soft);
+  text-align: left;
+}
+.ask.writes {
+  border-color: color-mix(in srgb, var(--warm) 45%, transparent);
+}
+#card-asks:not(:empty) {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.ask-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ask-top b {
+  color: var(--text);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+.ask-what {
+  color: var(--text);
+  font-size: 15px;
+}
+.ask-why {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.ask .label {
+  margin: 2px 0 -4px;
+}
+.ask.writes .label {
+  color: var(--warm);
+}
+.ask .command,
+.fact .command {
+  font: 12.5px var(--mono);
+}
+.ask .actions {
+  align-items: center;
+}
+pre.said {
+  margin: 6px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  font: 12px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--soft);
+}
+.logins {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+  display: grid;
+  gap: 2px;
+}
+.note.sign-in {
+  margin-top: 6px;
+}

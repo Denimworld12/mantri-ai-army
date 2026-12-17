@@ -6,7 +6,7 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
-    public static let version = 9
+    public static let version = 10
 }
 
 // MARK: - The court
@@ -462,12 +462,18 @@ public struct AccountStatus: Codable, Sendable, Hashable, Identifiable {
     public var coolingUntil: Date?
     /// When a session was last started on it.
     public var lastUsedAt: Date?
+    /// The exact command that signs in to it in the Terminal.
+    public var signInCommand: String
+    /// Whether the app can sign in to it without the Terminal: the tool's
+    /// sign-in page opens in the browser instead. See `CourtCommand.signIn`.
+    public var signsInFromApp: Bool
 
     public var isOrdinary: Bool { configPath == nil }
 
     public init(
         id: String, backend: BackendID, label: String, configPath: String?, readiness: BackendReadiness,
-        room: Double? = nil, roomMeasuredAt: Date? = nil, coolingUntil: Date? = nil, lastUsedAt: Date? = nil
+        room: Double? = nil, roomMeasuredAt: Date? = nil, coolingUntil: Date? = nil, lastUsedAt: Date? = nil,
+        signInCommand: String = "", signsInFromApp: Bool = false
     ) {
         self.id = id
         self.backend = backend
@@ -478,6 +484,8 @@ public struct AccountStatus: Codable, Sendable, Hashable, Identifiable {
         self.roomMeasuredAt = roomMeasuredAt
         self.coolingUntil = coolingUntil
         self.lastUsedAt = lastUsedAt
+        self.signInCommand = signInCommand
+        self.signsInFromApp = signsInFromApp
     }
 }
 
@@ -554,6 +562,188 @@ public struct BackendChoice: Codable, Sendable, Hashable {
     }
 }
 
+// MARK: - GitHub
+
+/// What the app knows of GitHub's own program, `gh`, and who is signed in
+/// to it. The app asks `gh` itself, outside every sandbox; no token is ever
+/// read, kept or shown.
+public struct GitHubStatus: Codable, Sendable, Hashable {
+    public enum State: String, Codable, Sendable {
+        /// Not asked yet.
+        case unknown
+        case checking
+        /// `gh` was not found on this Mac.
+        case notInstalled
+        /// `gh` is there and nobody is signed in to it.
+        case signedOut
+        /// At least one sign-in works.
+        case signedIn
+        /// `gh` could not be asked, or every sign-in it has failed its check.
+        case unusable
+    }
+
+    /// One sign-in `gh` holds.
+    public struct Login: Codable, Sendable, Hashable {
+        public var host: String
+        public var login: String
+        /// The one `gh` uses for this host.
+        public var isActive: Bool
+        /// Whether `gh` found it working when it was checked.
+        public var works: Bool
+        /// What the sign-in may do, as `gh` lists it ("repo, read:org").
+        public var scopes: String?
+
+        public init(host: String, login: String, isActive: Bool, works: Bool, scopes: String? = nil) {
+            self.host = host
+            self.login = login
+            self.isActive = isActive
+            self.works = works
+            self.scopes = scopes
+        }
+    }
+
+    public var state: State
+    /// "2.96.0", when `gh` was found.
+    public var version: String?
+    /// Where `gh` was found.
+    public var path: String?
+    public var logins: [Login]
+    /// Why `gh` could not be asked, when it could not.
+    public var problem: String?
+    public var checkedAt: Date?
+
+    public init(
+        state: State = .unknown, version: String? = nil, path: String? = nil, logins: [Login] = [], problem: String? = nil,
+        checkedAt: Date? = nil
+    ) {
+        self.state = state
+        self.version = version
+        self.path = path
+        self.logins = logins
+        self.problem = problem
+        self.checkedAt = checkedAt
+    }
+
+    /// The sign-in `gh` uses for github.com, if there is one that works.
+    public var activeLogin: Login? {
+        logins.first { $0.host == "github.com" && $0.isActive && $0.works }
+    }
+}
+
+/// One GitHub action a court member asked the King to run: the court's
+/// `github` tool. The app never runs it by itself. The window shows the exact
+/// command, and the app runs it with the King's own `gh` sign-in only after
+/// the King's click, outside every sandbox, and hands the result back to the
+/// task. No token ever reaches a model's session.
+public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
+    public enum Kind: String, Codable, Sendable, CaseIterable {
+        /// List an owner's repositories.
+        case listRepos = "list_repos"
+        /// Show one repository: its description and README.
+        case viewRepo = "view_repo"
+        /// Copy a repository into the King's working folder.
+        case cloneRepo = "clone_repo"
+        /// Make a new, empty repository on GitHub.
+        case createRepo = "create_repo"
+    }
+
+    public enum Status: String, Codable, Sendable {
+        /// Shown to the King; nothing has been run.
+        case waiting
+        /// The King clicked; `gh` is running.
+        case running
+        case done
+        /// `gh` ran and did not succeed.
+        case failed
+        /// The King chose not to run it.
+        case declined
+        /// The task ended, or was stopped, before the King clicked.
+        case withdrawn
+    }
+
+    public var id: String
+    public var orderID: String
+    public var delegationID: String
+    public var persona: PersonaID
+    public var kind: Kind
+    /// The exact command that runs on the King's click, as one line.
+    public var command: String
+    /// What it does, in a few plain words: "Copy Denimworld12/lead-finder
+    /// into your working folder, as lead-finder".
+    public var summary: String
+    /// Why the member asked, in its own words.
+    public var reason: String
+    /// The folder a clone goes into, when it is a clone.
+    public var folder: String?
+    public var status: Status
+    /// What `gh` said, when it ran, or why it did not.
+    public var result: String?
+    public var createdAt: Date
+    public var endedAt: Date?
+
+    public init(
+        id: String, orderID: String, delegationID: String, persona: PersonaID, kind: Kind, command: String,
+        summary: String, reason: String, folder: String? = nil, status: Status = .waiting, result: String? = nil,
+        createdAt: Date, endedAt: Date? = nil
+    ) {
+        self.id = id
+        self.orderID = orderID
+        self.delegationID = delegationID
+        self.persona = persona
+        self.kind = kind
+        self.command = command
+        self.summary = summary
+        self.reason = reason
+        self.folder = folder
+        self.status = status
+        self.result = result
+        self.createdAt = createdAt
+        self.endedAt = endedAt
+    }
+
+    /// Whether it changes anything on GitHub, rather than only reading.
+    public var writesToGitHub: Bool { kind == .createRepo }
+}
+
+/// A sign-in the King started from the window, for one account of a tool or
+/// for `gh`.
+public struct SignInProgress: Codable, Sendable, Hashable, Identifiable {
+    public enum Stage: String, Codable, Sendable {
+        /// The Terminal opened with the sign-in command; the King finishes
+        /// there, then chooses Check again.
+        case inTerminal
+        /// The tool's sign-in page opened in the browser; the app waits for
+        /// the tool to say it is done.
+        case inBrowser
+        /// The tool said the sign-in is done.
+        case done
+        case failed
+    }
+
+    /// The account's id, or `github` for `gh`.
+    public var id: String
+    public var stage: Stage
+    /// The exact command the Terminal was opened with, when it was.
+    public var command: String?
+    /// The address of the sign-in page, when it opened in the browser.
+    public var address: String?
+    /// What to do next, or why it failed.
+    public var detail: String
+    public var at: Date
+
+    public init(id: String, stage: Stage, command: String? = nil, address: String? = nil, detail: String, at: Date) {
+        self.id = id
+        self.stage = stage
+        self.command = command
+        self.address = address
+        self.detail = detail
+        self.at = at
+    }
+
+    /// The id a `gh` sign-in is kept under.
+    public static let githubID = "github"
+}
+
 // MARK: - Snapshot
 
 /// Everything a client needs to draw the court from nothing.
@@ -580,13 +770,21 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var stalls: [StallFlag]
     /// Task folders kept aside (`KeptWorktree` says why), oldest first.
     public var keptWorktrees: [KeptWorktree]
+    /// Who is signed in to GitHub's own program, `gh`, as last checked.
+    public var github: GitHubStatus
+    /// The GitHub actions court members asked the King to run in this
+    /// launch, oldest first: those waiting for a click, and those done.
+    public var githubActions: [GitHubAction]
+    /// The sign-ins the King started from the window, by account id.
+    public var signIns: [SignInProgress]
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
         readiness: BackendReadiness, backends: [BackendStatus] = [], backendChoice: BackendChoice = BackendChoice(),
         workspacePath: String?, orders: [OrderRecord],
         runningOrderIDs: [String], waitingOrderIDs: [String] = [], stalls: [StallFlag],
-        keptWorktrees: [KeptWorktree] = []
+        keptWorktrees: [KeptWorktree] = [], github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [],
+        signIns: [SignInProgress] = []
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -600,6 +798,9 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.waitingOrderIDs = waitingOrderIDs
         self.stalls = stalls
         self.keptWorktrees = keptWorktrees
+        self.github = github
+        self.githubActions = githubActions
+        self.signIns = signIns
     }
 }
 
@@ -704,6 +905,20 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Remove the folder and the branch a task's work was kept aside in.
     /// The work on them is gone afterwards.
     case removeKeptWorktree(delegationID: String)
+    /// Ask `gh` again who is signed in to GitHub, and report `githubChanged`.
+    case checkGitHub
+    /// Start signing in to one account of a tool, by `AccountStatus.id`.
+    /// Where the tool can sign in from the app (Codex), its sign-in page
+    /// opens in the browser; otherwise the Terminal opens with the tool's
+    /// own sign-in command, for the King to finish. See `SignInProgress`.
+    case signIn(accountID: String)
+    /// Open the Terminal with `gh auth login`, for the King to finish.
+    case signInToGitHub
+    /// Run a GitHub action a court member asked for, exactly as its card
+    /// shows it, with the King's own `gh` sign-in. Nothing is run before this.
+    case runGitHubAction(actionID: String)
+    /// Do not run a GitHub action a court member asked for. The member is told.
+    case declineGitHubAction(actionID: String)
 }
 
 /// Everything the core tells its clients.
@@ -732,6 +947,12 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case orderDeleted(orderID: String)
     /// The full list of kept task folders, whenever it changes.
     case keptWorktreesChanged([KeptWorktree])
+    /// Who is signed in to `gh`, whenever it is checked.
+    case githubChanged(GitHubStatus)
+    /// A GitHub action a court member asked for, or a change to one.
+    case githubActionChanged(GitHubAction)
+    /// A sign-in the King started from the window, or a change to one.
+    case signInChanged(SignInProgress)
     /// Something the King should be told that belongs to no order.
     case notice(String)
     /// The working folder the King chose was refused, and why.
@@ -746,6 +967,18 @@ public protocol CourtClient: Sendable {
     func send(_ command: CourtCommand) async
     /// A fresh stream of every event from now on. Each caller gets its own.
     func events() async -> AsyncStream<CourtEvent>
+}
+
+/// What only the desktop can do for a sign-in: open the Terminal with a
+/// command for the King to finish, or a sign-in page in the browser. The
+/// shell supplies it, because both are platform matters. A court without
+/// one (the terminal client) says what to run instead.
+public protocol DesktopOpening: Sendable {
+    /// Opens a new Terminal window that runs `command` in the King's login
+    /// shell. Returns `true` when the Terminal was asked to open.
+    func openTerminal(running command: String) async -> Bool
+    /// Opens `url` in the King's browser. Returns `true` when it was handed over.
+    func openInBrowser(_ url: URL) async -> Bool
 }
 
 /// How DOOT reaches the King outside the window. The shell supplies it,

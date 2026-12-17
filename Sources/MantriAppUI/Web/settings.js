@@ -7,6 +7,7 @@ const PAGES = {
   folder: { title: "Working folder", draw: folderPage },
   tools: { title: "Tools", draw: toolsPage },
   accounts: { title: "Accounts", draw: accountsPage },
+  integrations: { title: "Integrations", draw: integrationsPage },
   kept: { title: "Kept folders", draw: keptPage },
   orders: { title: "Orders", draw: ordersPage },
 };
@@ -99,7 +100,7 @@ function toolsPage() {
   );
 }
 
-function accountRow(account) {
+function accountRow(account, backend) {
   const isFull = isResting(account);
   const room = account.room == null ? null : Math.round(account.room * 100);
   const state = !account.readiness.ready
@@ -111,17 +112,17 @@ function accountRow(account) {
         : `${room}% of its allowance left`;
   const gauge = isFull || room !== null ? `<div class="gauge ${isFull || room < 15 ? "low" : ""}"><i style="width:${isFull ? 100 : room}%"></i></div>` : "";
   const remove = account.configPath ? button("removeAccount", account.id, ICONS.remove, { look: "", name: `Remove the account ${account.label}` }) : "";
-  return `<div class="account"><div class="item-row"><span class="account-name"><b>${escape(account.label)}</b>${remove}</span><span class="spacer"></span><span class="note">${state}</span></div>${gauge}<p class="path">${escape(account.configPath || "The tool's own sign-in")}</p></div>`;
+  return `<div class="account"><div class="item-row"><span class="account-name"><b>${escape(account.label)}</b>${remove}</span><span class="spacer"></span><span class="note">${state}</span>${signInButton(account, backend)}</div>${gauge}<p class="path">${escape(account.configPath || "The tool's own sign-in")}</p>${signInNote(account.id)}</div>`;
 }
 
 function accountsPage() {
   const tools = court.backends.map((b) => {
     const id = escape(b.id);
     const name = escape(b.displayName);
-    const command = b.signInHint.replace("In the Terminal, run: ", "");
-    const hint = command ? `<p class="note">Sign in to it once from the Terminal. For example: <code>${escapeCommand(command)}</code></p>` : "";
+    const how = b.accounts[0]?.signsInFromApp ? "its sign-in page opens in your browser" : "the Terminal opens with its sign-in command";
+    const hint = `<p class="note">Once it is added, choose Sign in beside it: ${how}.</p>`;
     return item(
-      `<div class="item-row"><span class="caps cyan">${name}</span><span class="note">${plural(b.accounts.length, "account")}</span></div>${b.accounts.map(accountRow).join("")}
+      `<div class="item-row"><span class="caps cyan">${name}</span><span class="note">${plural(b.accounts.length, "account")}</span></div>${b.accounts.map((a) => accountRow(a, b)).join("")}
       <details data-opens="add-${id}" ${ui.opened[`add-${b.id}`] ? "open" : ""}><summary data-key="add-${id}">Add another ${name} account</summary><form class="add" data-backend="${id}">
       <label class="field">Name<input name="label" data-key="label-${id}" placeholder="Such as Work"></label>
       <label class="field">Its own configuration folder<input name="folder" data-key="folder-${id}" required placeholder="Such as ~/.${id}-work"></label>${hint}<div><button class="button small">Add account</button></div></form></details>`,

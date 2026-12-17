@@ -58,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     override init() {
         do {
-            let core = try CourtCore(configuration: .standard(), notifier: notifier)
+            let core = try CourtCore(configuration: .standard(), notifier: notifier, desktop: MacDesktop())
             self.core = core
             launch = .ready(CourtViewModel(client: core), WebCourt(client: core))
         } catch {
