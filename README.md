@@ -117,6 +117,7 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Choose Folder… | Cmd-O | File |
 | Kept Folders… | Shift-Cmd-K | File |
 | Tools and Accounts… | Cmd-Comma | MANTRI AI Army |
+| Find a Command…: search every command with its keys, every Settings page and every order | Cmd-K | View |
 | Give the order typed in the box | Return or Cmd-Return | |
 | Close Tools and Accounts or Kept Folders | Return or Escape | |
 
@@ -132,7 +133,7 @@ The window's look and motion closely follow another product, so it must have a l
 - The court stops moving when its window is hidden, when something is open in front of it, when you press **Hold the court still**, and when Reduce Motion is on in System Settings.
 - It is always dark.
 
-The menu commands and shortcuts above work here; with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front.
+The menu commands and shortcuts above work here; with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front. Cmd-K opens a search box that finds every command with its keys, every Settings page and every order; a command that cannot be used now is listed greyed, with the reason beside it.
 
 Everything in it can be reached with the keyboard: Tab goes through the top bar, the figures, the lines above the order box, the order box and the two panels. Return on a figure shows its details, and the focus goes to their first button if they have one; Escape puts them away and the focus goes back to the figure. Closing a report, a Settings page or a question puts the focus back on the button that opened it. VoiceOver reads a figure as its name, its role and what it is doing, and says aloud when a task starts or ends, an order ends, or a session goes quiet; it is not told when a figure only moves along its path.
 
