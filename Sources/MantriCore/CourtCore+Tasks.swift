@@ -166,6 +166,7 @@ extension CourtCore {
             ? ""
             : " Your copy starts from the work of an earlier task of this order, which waits for the King to merge it: that "
                 + "work is in your copy, but not yet in the King's folder."
+                + (commitsNotInCopy[delegation.id].map { " " + Self.commitsNotInCopySentence($0) } ?? "")
         return """
             [Court note] You are working in \(folder). It is your own copy of the King's working folder, \(kingsFolder), \
             made for this task.\(builtOn) Where the brief names a file in the King's folder, use the same file in your copy. \
@@ -175,6 +176,13 @@ extension CourtCore {
 
             \(delegation.brief)
             """
+    }
+
+    /// What is said of the commits the King's folder gained since the held
+    /// work a copy was made from began.
+    static func commitsNotInCopySentence(_ count: Int) -> String {
+        "The King's folder has \(count) \(count == 1 ? "commit" : "commits") made since that work began that \(count == 1 ? "is" : "are") "
+            + "not in this copy; they come together when the King merges."
     }
 
     /// What SENAPATI is told of the folders that are repositories of their own.

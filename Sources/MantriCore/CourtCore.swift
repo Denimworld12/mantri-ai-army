@@ -196,6 +196,8 @@ public actor CourtCore: CourtClient {
     /// The held work a task's copy was made from, by task id, when it builds
     /// on an earlier task of its order (see `CourtCore+Merges`).
     var builtOns: [String: BuiltOn] = [:]
+    /// Commits of the King's folder that a copy built on held work lacks, by task id.
+    var commitsNotInCopy: [String: Int] = [:]
     /// Folders a task's copy has no files for, because each is a repository of its own, by task id.
     var repositoriesLeftEmpty: [String: [String]] = [:]
     /// The installed dependencies in a task's copy, by task id.
@@ -780,6 +782,7 @@ public actor CourtCore: CourtClient {
             worktreeRoots[id] = nil
             startPoints[id] = nil
             builtOns[id] = nil
+            commitsNotInCopy[id] = nil
             repositoriesLeftEmpty[id] = nil
             dependencies[id] = nil
             resumable[id] = nil

@@ -125,6 +125,9 @@ struct TaskWorktree: Sendable, Equatable {
     /// task's work held for the King's merge rather than what is checked out
     /// (`startedFrom`). Its commits are not this task's own.
     var builtOn: String? = nil
+    /// With `builtOn`, the commits the King's folder has gained since that
+    /// held work began, which are not in the copy.
+    var commitsNotInCopy = 0
 }
 
 /// An earlier task's work held on its branch, that a later task of the same
@@ -273,6 +276,11 @@ extension Workspace {
         var worktree = TaskWorktree(
             url: workFolder, root: root, branch: branch, leftUncommittedChangesBehind: uncommitted,
             repositoriesLeftEmpty: empty.sorted(), startedFrom: startedFrom, builtOn: builtOn)
+        if let builtOn {
+            // Only for telling: a task can start without it.
+            let count = try? git.output(of: ["rev-list", "--count", "\(builtOn)..\(startedFrom.commit)"], in: url)
+            worktree.commitsNotInCopy = count.flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
+        }
         do {
             worktree.dependencies = try copyDependencies(into: worktree, git: git, stop: stop)
         } catch {

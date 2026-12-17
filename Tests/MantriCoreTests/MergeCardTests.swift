@@ -358,6 +358,33 @@ import Testing
         #expect(await log.activity.contains { $0.delegationID == first.id && $0.text.hasPrefix("The King merged the work of task \(second.id)") })
     }
 
+    @Test func aTaskBuiltOnHeldWorkIsToldOfTheKingsCommitsItsCopyLacks() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let (first, _, sawFirst) = try await twoSteps(core, log, between: {
+            try fixture.write("king\n", to: "king.txt", in: workspace)
+            try git.run(["add", "king.txt"], in: workspace)
+            try git.run(["-c", "user.name=King", "-c", "user.email=king@example.com", "commit", "-q", "-m", "King"], in: workspace)
+        })
+
+        #expect(sawFirst)
+        let sentence = "The King's folder has 1 commit made since that work began that is not in this copy"
+        let opening = try #require(backend.sessions(of: .senapati).last).request.message
+        #expect(opening.contains(sentence))
+        let answer = try #require(backend.sessions(of: .mantri)[1].answer(to: "c2"))
+        #expect(answer.text.contains("Its copy starts from task \(first.id)'s work, which waits for the King. \(sentence)"))
+    }
+
+    @Test func mantriIsToldWhenHeldWorkCouldNotBeBuiltOn() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let (first, _, sawFirst) = try await twoSteps(core, log, between: {
+            try git.run(["checkout", "--quiet", "-b", "elsewhere"], in: workspace)
+        })
+
+        #expect(!sawFirst)
+        let answer = try #require(backend.sessions(of: .mantri)[1].answer(to: "c2"))
+        #expect(answer.text.contains("Task \(first.id)'s work, which waits for the King, is not in this task's copy"))
+    }
+
     @Test func aTaskOfAnotherOrderStartsFromTheKingsFolderWithoutTheWaitingWork() async throws {
         let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
         let held = try #require(try await order(core, log).first)
