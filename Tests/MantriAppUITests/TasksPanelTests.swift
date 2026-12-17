@@ -217,7 +217,7 @@ private func snapshot(
             snapshot(
                 backends: [tool(accounts: [account("claude:work", on: .claude, resting: freeAt)])],
                 choice: BackendChoice(courtDefault: .claude, overrides: [:], switchesTools: false),
-                orders: [OrderRecord(order: order("a"), delegations: [task("t1", of: "a")])]))
+                orders: [OrderRecord(order: order("a"))], waiting: ["a"]))
         #expect(try await page.groups() == "Waiting1: a")
         #expect(try await page.reason("a") == "Waiting for Claude Code allowance · until \(try await page.at(freeAt))")
         // It frees up by the clock, with no event to say so. (A page off the screen is hidden, so its clock is turned by hand.)
@@ -225,9 +225,19 @@ private func snapshot(
         #expect(try await page.groups() == "Waiting1: a")
         try await waitFor("the allowance to come back", seconds: 10) {
             try await page.run("redrawWhenWaitsMove()")
-            return try await page.groups() == "At work1: a"
+            return try await page.reason("a").hasPrefix("Next in line")
         }
-        #expect(try await page.text("#orders .row[data-value=a] .why") == "missing")
+    }
+
+    @Test func anOrderAlreadyAtWorkIsNotSaidToWaitForAnAllowance() async throws {
+        let page = try await PanelPage()
+        let freeAt = Date().addingTimeInterval(3600)
+        try await page.say(
+            snapshot(
+                backends: [tool(accounts: [account("claude:work", on: .claude, resting: freeAt)])],
+                choice: BackendChoice(courtDefault: .claude, overrides: [:], switchesTools: false),
+                orders: [OrderRecord(order: order("a"), delegations: [task("t1", of: "a")])]))
+        #expect(try await page.groups() == "At work1: a")
     }
 
     @Test func aMemberWhoseToolIsSignedOutOrRestingSaysSo() async throws {

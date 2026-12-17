@@ -51,7 +51,7 @@ function toolHold(persona) {
   const id = toolIDOf(persona);
   const tool = toolWithID(id);
   if (!tool) return null;
-  if (court.backendChoice.switchesTools && court.backends.some((b) => b.id !== id && hasRoom(b))) return null;
+  if (court.backendChoice.switchesTools && court.backends.some((b) => b.id !== id && b.abilities.canRemoveBuiltInTools && hasRoom(b))) return null;
   const accounts = tool.accounts || [];
   const signedIn = accounts.filter((a) => a.readiness.ready);
   if (caseOf(tool.readiness) === "notSignedIn" || (accounts.length && !signedIn.length)) return { kind: "signIn", tool: tool.displayName };
@@ -78,9 +78,9 @@ function orderWait(record) {
     const hold = toolHold(persona);
     if (hold?.kind === "signIn") return { kind: "signIn", words: `${nameOf(persona)} needs a sign-in to ${hold.tool}`, needsYou: true };
   }
-  const freeAt = firstAccountFreeAt();
-  if (freeAt) return { kind: "allowance", words: `Waiting for ${toolName(toolIDOf("mantri"))} allowance`, until: freeAt, holds: true };
   if (isWaiting(record)) {
+    const freeAt = firstAccountFreeAt();
+    if (freeAt) return { kind: "allowance", words: `Waiting for ${toolName(toolIDOf("mantri"))} allowance`, until: freeAt, holds: true };
     const place = court.waitingOrderIDs.indexOf(order.id) + 1;
     return { kind: "queue", words: `${inLine(place)} for MANTRI`, since: toDate(order.createdAt), holds: true };
   }
