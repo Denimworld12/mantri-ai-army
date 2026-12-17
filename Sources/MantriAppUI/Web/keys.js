@@ -107,7 +107,8 @@ const CODE_KEYS = {
   ArrowLeft: "←",
   ArrowRight: "→",
 };
-function keyOfCode(code, key) {
+function keyOfCode(code, key, altKey) {
+  if (!altKey && /^[a-z0-9]$/i.test(key)) return key.toUpperCase();
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
   if (/^Digit\d$/.test(code)) return code.slice(5);
   if (/^F([1-9]|1[0-9])$/.test(code)) return code;
@@ -120,7 +121,7 @@ function keyOfCode(code, key) {
 
 /** The keys pressed, written as the menu bar writes them; null for a key no command can have, or a modifier alone. */
 function pressedKeys(event) {
-  const key = keyOfCode(event.code, event.key);
+  const key = keyOfCode(event.code, event.key, event.altKey);
   if (!key) return null;
   return `${event.ctrlKey ? "⌃" : ""}${event.altKey ? "⌥" : ""}${event.shiftKey ? "⇧" : ""}${event.metaKey ? "⌘" : ""}${key}`;
 }
