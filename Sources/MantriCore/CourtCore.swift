@@ -507,8 +507,6 @@ public actor CourtCore: CourtClient {
     /// task's work is not left half brought in. It does not delay the
     /// stopping of the sessions, which are told to stop at once.
     ///
-    /// The event streams end once everything said up to here has been read.
-    ///
     /// Returns `false` if a session or a git command was still there when
     /// the wait ran out.
     @discardableResult
@@ -531,7 +529,6 @@ public actor CourtCore: CourtClient {
         }
         ticker?.cancel()
         ticker = nil
-        for listener in listeners.values { listener.finish() }
         return turn == nil && tasks.isEmpty && gitJobs == 0
     }
 

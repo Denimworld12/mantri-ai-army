@@ -87,14 +87,24 @@ enum Serve {
     private static func end(_ core: CourtCore, pump: Task<Void, Never>? = nil, status: Int32 = 0) async -> Never {
         let isClean = await core.shutdown()
         if let pump {
-            // The court's events end with its shutdown, so the pump writes
-            // all that was said, the sessions' ends among it, unless nobody takes it.
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { await pump.value }
-                group.addTask { try? await Task.sleep(for: .seconds(2)) }
-                await group.next()
-                group.cancelAll()
+            // Cancelling a pump does not drop what is already buffered: it
+            // still writes everything the court said up to the end of
+            // shutdown, the sessions' ends among it, and then stops. Wait for
+            // that, but for 2 seconds at most, as a client that does not read
+            // its output could hold the pump in a write for good.
+            pump.cancel()
+            let done = AsyncStream<Void>.makeStream()
+            let waiting = Task {
+                await pump.value
+                done.continuation.yield()
             }
+            let giveUp = Task {
+                try? await Task.sleep(for: .seconds(2))
+                done.continuation.yield()
+            }
+            _ = await done.stream.first { _ in true }
+            waiting.cancel()
+            giveUp.cancel()
         }
         if !isClean { note("A session did not end in time.") }
         exit(isClean ? status : 1)
