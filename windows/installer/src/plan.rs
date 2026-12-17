@@ -179,6 +179,10 @@ pub struct Config {
     pub arch: String,
     /// MANTRI for Windows' own program, opened again after the restart.
     pub resume_exe: Option<String>,
+    /// What it is opened with then: `--resume-setup` for MANTRI for
+    /// Windows; the command line's own arguments for `mantri-installer`
+    /// (`cli::Invocation::resume_args`).
+    pub resume_args: Vec<String>,
     /// Where the saved state is kept: `%LOCALAPPDATA%\MANTRI\installer\state.json`.
     pub state_path: PathBuf,
     /// This run was started after the restart.
@@ -223,6 +227,7 @@ impl Config {
             engine: None,
             arch: env("PROCESSOR_ARCHITEW6432").or_else(|| env("PROCESSOR_ARCHITECTURE")).unwrap_or_default(),
             resume_exe: std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned()),
+            resume_args: vec![resume::RESUME_FLAG.into()],
             state_path: mantri.join("installer").join("state.json"),
             resumed,
             toolchains: Toolchains::default(),
@@ -489,6 +494,19 @@ impl<'r> Installer<'r> {
             StepId::WslConf => {
                 let why = "MANTRI's Linux system must not be able to start Windows programs, which would run outside the protection.";
                 match inside {
+                    Some(d) if d.wsl_conf == ConfState::Ok && d.wsl_conf_applied && d.drive_mounted == Some(false) => {
+                        let drive = &self.config.system_drive;
+                        card(
+                            "Windows programs switched off",
+                            Status::Missing,
+                            why,
+                            format!(
+                                "Switched off, but the Windows drive {drive} is not mounted at /mnt/{}, so MANTRI has no Windows program to try to prove it. MANTRI's Linux system will be restarted to mount it.",
+                                drive.trim_end_matches(':').to_lowercase()
+                            ),
+                            None,
+                        )
+                    }
                     Some(d) if d.wsl_conf == ConfState::Ok && d.wsl_conf_applied => card(
                         "Windows programs switched off",
                         Status::Ready,
@@ -702,7 +720,7 @@ impl<'r> Installer<'r> {
         self.state.restart_requested = true;
         self.save();
         let Some(exe) = self.config.resume_exe.clone() else { return Ok(()) };
-        let command = resume::register(&exe)?;
+        let command = resume::register(&exe, &self.config.resume_args)?;
         match self.run(&command) {
             Some(output) if output.ok() => Ok(()),
             _ => Err("MANTRI could not set itself to open again after the restart. Open MANTRI yourself once your PC has restarted.".into()),

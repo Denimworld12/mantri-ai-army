@@ -356,6 +356,11 @@ pub struct DistroState {
     /// The settings in force are the ones in `wsl.conf`: the system was
     /// restarted since `wsl.conf` last changed.
     pub wsl_conf_applied: bool,
+    /// The Windows system drive is mounted at `/mnt/<letter>`. With
+    /// automount off, only MANTRI's line in `/etc/fstab` mounts it, and the
+    /// engine's proof that Windows programs stay shut tries the programs on
+    /// it; with no drive the proof has nothing to try.
+    pub drive_mounted: Option<bool>,
     /// The SHA-256 of the installed engine, if one is installed.
     pub engine_sha256: Option<String>,
     pub claude: Option<String>,
@@ -409,6 +414,7 @@ pub fn parse_distro_state(output: &Output) -> DistroState {
                 }
             }
             "wslconf_applied" => state.wsl_conf_applied = value == "yes",
+            "drive_mounted" => state.drive_mounted = flag(value),
             "engine_sha256" => state.engine_sha256 = some(value),
             "claude" => state.claude = some(value),
             "codex" => state.codex = some(value),
