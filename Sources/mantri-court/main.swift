@@ -541,8 +541,16 @@ case "order":
                 "GITHUB", "\(names[action.persona] ?? "?") asks to run: \(action.command). The terminal court runs no "
                     + "GitHub action, so it is not run. Give the order in the app to run it.")
             await core.send(.declineGitHubAction(actionID: action.id))
+        case .signInWaitsChanged(let waits):
+            // Nobody here can sign in from a card: the task is handed back to MANTRI, who hears why.
+            for wait in waits where wait.orderID == orderID {
+                line(
+                    "SIGN-IN", "\(names[wait.persona] ?? "?") needs a sign-in to \(wait.backend.rawValue). The terminal court cannot "
+                        + "wait for one, so the task is handed back. Sign in from the Terminal, or in the app, and give the order again.")
+                await core.send(.stopTask(delegationID: wait.delegationID, intent: .giveBack))
+            }
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
-            .githubActionChanged, .signInChanged:
+            .githubActionChanged, .signInChanged, .heldWordsChanged:
             break
         }
         // DOOT's delivery note is the last thing that happens for an order.

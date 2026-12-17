@@ -17,7 +17,7 @@
 }
 #card-thread {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   min-height: 0;
   border-left: 1px solid var(--line);
   background: color-mix(in srgb, var(--well) 45%, transparent);

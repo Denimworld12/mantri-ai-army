@@ -282,6 +282,11 @@ public actor CourtCore: CourtClient {
     var signIns: [String: SignInProgress] = [:]
     /// In-app sign-ins whose tool has not yet said they are done, by account id.
     var signInsUnderWay: [String: AppSignIn] = [:]
+    /// Tasks waiting for a sign-in to their member's tool, by task id. See `SignInWait`.
+    var signInHolds: [String: SignInHold] = [:]
+    /// The King's words for tasks that had no session to take them, by task
+    /// id, oldest first. Each task is told them first when it carries on.
+    var heldWords: [String: [HeldWords]] = [:]
 
     /// The pauses before a failed turn of MANTRI's, or a member's failed session, is tried again.
     public static let standardTurnRetryDelays: [TimeInterval] = [3, 8, 20]
@@ -343,6 +348,8 @@ public actor CourtCore: CourtClient {
         var guardFailure: String?
         /// The King stopped this one task; the rest of its order goes on.
         var stoppedByKing = false
+        /// What the King wants done about the task, if the card said.
+        var stopIntent: TaskStopIntent?
         /// What the court member handed back with the `report` tool.
         var reported: String?
         /// The session's account said it reached its usage limit.
@@ -559,8 +566,12 @@ public actor CourtCore: CourtClient {
             issueOrder(text: text, attachments: attachments ?? [])
         case .stopOrder(let orderID):
             stopOrder(orderID: orderID)
-        case .stopTask(let delegationID):
-            stopTask(delegationID: delegationID)
+        case .stopTask(let delegationID, let intent):
+            stopTask(delegationID: delegationID, intent: intent)
+        case .keepWaiting(let orderID, let delegationID):
+            keepWaiting(orderID: orderID, delegationID: delegationID)
+        case .moveTask(let delegationID, let backend):
+            moveTask(delegationID: delegationID, to: backend)
         case .tellTask(let delegationID, let text):
             tellTask(delegationID: delegationID, text: text)
         case .followUp(let orderID, let text):
@@ -675,7 +686,9 @@ public actor CourtCore: CourtClient {
             waitingMerges: waitingMerges(),
             github: github,
             githubActions: githubActionList(),
-            signIns: signIns.values.sorted { $0.id < $1.id })
+            signIns: signIns.values.sorted { $0.id < $1.id },
+            signInWaits: signInWaitList(),
+            heldWords: heldWordList())
     }
 
     // MARK: - Commands
@@ -1060,6 +1073,7 @@ public actor CourtCore: CourtClient {
         let beingBroughtIn = landing.compactMap { delegations[$0] }
         let betweenTries = tasksBetweenTries()
         let parked = delegations.values.filter { isParked($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        let signingIn = tasksWaitingForSignIn()
 
         for persona in court.agents.map(\.info.id) {
             let mine = atWork.filter { $0.persona == persona }
@@ -1068,6 +1082,8 @@ public actor CourtCore: CourtClient {
                     set(persona, .waiting, "Retrying: the last session ended with an error")
                 } else if let waiting = parked.first(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Waiting on you: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
+                } else if let waiting = signingIn.first(where: { $0.persona == persona }), let hold = signInHolds[waiting.id] {
+                    set(persona, .waiting, "Waiting for a sign-in to \(registry.backend(hold.backend)?.displayName ?? hold.backend.rawValue)")
                 } else {
                     set(persona, .idle, "")
                 }
@@ -1087,8 +1103,11 @@ public actor CourtCore: CourtClient {
                 set(.mantri, .waiting, "Retrying: the last turn ended with an error")
             } else {
                 var waitingOn: [String] = []
-                for delegation in atWork + betweenTries + parked {
-                    let who = openQuestion(of: delegation.id) == nil ? name(delegation.persona) : "your answer to \(name(delegation.persona))"
+                for delegation in atWork + betweenTries + parked + signingIn {
+                    let who =
+                        openQuestion(of: delegation.id) != nil
+                        ? "your answer to \(name(delegation.persona))"
+                        : signInHolds[delegation.id] != nil ? "a sign-in for \(name(delegation.persona))" : name(delegation.persona)
                     if !waitingOn.contains(who) { waitingOn.append(who) }
                 }
                 if !beingBroughtIn.isEmpty { waitingOn.append("work being brought in") }

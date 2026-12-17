@@ -2,7 +2,7 @@
 /* What the window knows of the court.
 
    Everything here comes from CourtEvents and nothing else, and keeps the shapes
-   of the Court Contract (version 12), so a field has the same name on both sides.
+   of the Court Contract (version 13), so a field has the same name on both sides.
    Dates arrive as Swift's JSONEncoder writes them: seconds since 2001. */
 
 const court = {
@@ -30,6 +30,10 @@ const court = {
   githubActions: [],
   /** The sign-ins the King started from the window, by account id ("github" for gh). */
   signIns: {},
+  /** Tasks waiting for a sign-in to their member's tool, oldest first (waits.js). */
+  signInWaits: [],
+  /** The King's words held for tasks that had no session to take them, oldest first. */
+  heldWords: [],
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -56,6 +60,8 @@ const member = (id) => court.members.find((m) => m.id === id) || { id, name: id.
 const nameOf = (id) => member(id).name;
 const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === delegationID) || null;
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
+/** The sign-in a task waits for, if it waits for one. */
+const signInWaitOf = (delegationID) => court.signInWaits.find((w) => w.delegationID === delegationID) || null;
 const mergeOf = (delegationID) => court.waitingMerges.find((m) => m.delegationID === delegationID) || null;
 /** GitHub actions that wait for the King's click, oldest first; of one order, when it is given. */
 const waitingActions = (orderID) => court.githubActions.filter((a) => a.status === "waiting" && (!orderID || a.orderID === orderID));
@@ -188,6 +194,8 @@ const TAKE = {
       github: s.github ?? { state: "unknown", logins: [] },
       githubActions: s.githubActions ?? [],
       signIns: Object.fromEntries((s.signIns ?? []).map((p) => [p.id, p])),
+      signInWaits: s.signInWaits ?? [],
+      heldWords: s.heldWords ?? [],
       loadedOrderID: null,
     });
     court.askedFor.clear();
@@ -272,6 +280,8 @@ const TAKE = {
     court.keptWorktrees = court.keptWorktrees.filter((k) => k.orderID !== orderID);
     court.waitingMerges = court.waitingMerges.filter((m) => m.orderID !== orderID);
     court.githubActions = court.githubActions.filter((a) => a.orderID !== orderID || a.status === "running");
+    court.signInWaits = court.signInWaits.filter((w) => w.orderID !== orderID);
+    court.heldWords = court.heldWords.filter((w) => w.orderID !== orderID);
     court.askedFor.delete(orderID);
     if (court.loadedOrderID === orderID) court.loadedOrderID = null;
     orderForgotten(orderID);
@@ -299,6 +309,14 @@ const TAKE = {
   },
   signInChanged({ _0: progress }) {
     court.signIns[progress.id] = progress;
+  },
+  signInWaitsChanged({ _0: waits }) {
+    const before = court.signInWaits;
+    court.signInWaits = waits;
+    signInWaitsChanged(before);
+  },
+  heldWordsChanged({ _0: words }) {
+    court.heldWords = words;
   },
   notice({ _0: text }) {
     addNotice(text);
