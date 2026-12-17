@@ -82,6 +82,37 @@ function button(action, value, label, { look = "button", name, tip, more = "" } 
   const shown = tip ? ` data-tip="${escape(tip)}"` : "";
   return `<button class="${look}" data-action="${action}" data-value="${v}" data-key="${action}:${v}"${spoken}${shown} ${more}>${label}</button>`;
 }
+/* ---------- What asks something of the King always has a way to answer ---------- */
+
+/** Whether a control in `el` can be used now. */
+const hasEnabledControl = (el) => !!el.querySelector("button:not([disabled]), input:not([disabled]), textarea:not([disabled])");
+
+/** What is said in place of an ask that has nothing to press, with a way on. */
+function brokenAsk(why) {
+  const way = ui.card ? button("closeCard", "", "Close this card", { look: "button small" }) : button("toggleOrders", "", "Open the orders", { look: "button small" });
+  return `<section class="ask broken" role="alert" data-key="broken-ask"><p class="red">${ICONS.warning} This could not show its buttons: ${escape(why)}</p><p class="note">Answer in your own words${ui.card ? " in the box below" : " in the order box"}, or put it down.</p><div class="actions"><span class="spacer"></span>${way}</div></section>`;
+}
+
+/** Draws a part that asks something of the King. If it cannot be drawn, it says so and offers
+    a way on, so the King never faces an empty card. */
+function askingPart(make) {
+  try {
+    return make();
+  } catch (error) {
+    console.error(error);
+    return brokenAsk(String(error?.message || error));
+  }
+}
+
+/** Every ask in `el` (a member's question, a GitHub action, MANTRI's own question) has something
+    to press; one that has none is said to be broken, with a way on, instead of being shown empty. */
+function markUnanswerable(el) {
+  for (const ask of el?.querySelectorAll(".decision, .ask:not(.broken)") || []) {
+    if (hasEnabledControl(ask) || ask.nextElementSibling?.classList.contains("broken")) continue;
+    ask.insertAdjacentHTML("afterend", brokenAsk("nothing on it can be pressed now"));
+  }
+}
+
 const iconButton = (action, value, name, icon, more) => button(action, value, ICONS[icon], { look: "icon-button", name, tip: name, more });
 /** A coloured dot with no shape of its own. A state is shown with statusMark (access.js) instead, which has one. */
 const dot = (colour = "") => `<span class="dot ${colour}"></span>`;
@@ -325,6 +356,7 @@ function drawTalk() {
   rows.push(echoRow(exchange.rounds));
   rows.push(mantriRow());
   put("#lines", rows.join(""));
+  markUnanswerable($("#lines"));
   drawOrderBox();
 }
 
@@ -568,10 +600,13 @@ function drawCard() {
   if (scroll.view !== (task?.id || "")) scroll.scrollTop = 0;
   scroll.view = task?.id || "";
   put("#card-head", cardHead(record));
-  put("#card-ask", askCards(record, task));
+  // What the card asks of the King comes first: a member's question, then MANTRI's own (cards.js).
+  const ask = !task && closingAsk(record);
+  put("#card-ask", askingPart(() => askCards(record, task) + (ask ? closingAskBlock(ask, { inCard: true }) : "")));
   fillAskInputs();
   // GitHub actions waiting for the King's click on this order (see github.js).
-  put("#card-asks", cardAsks(record));
+  put("#card-asks", askingPart(() => cardAsks(record)));
+  for (const part of ["#card-ask", "#card-asks"]) markUnanswerable($(part));
   $(".card").classList.toggle("stacked", cardStackParts(record).isStacked);
   put("#card-body", task ? sessionView(record, task) : cardBody(record));
   put("#card-tools", task ? "" : cardTools(record));
@@ -643,10 +678,16 @@ function cardFoot(record) {
       ? button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
       : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
   const activity = ui.showsActivity ? "" : button("toggleActivity", "", "Activity", { name: "Activity: show what happened, line by line", tip: "Show what happened, line by line" });
-  // A report read from the stack is a Note: Got it is its one main button, at the right.
-  const isNote = !!report && order.status !== "running" && ui.front === `order:${order.id}`;
-  const copy = report ? button("copyReport", order.id, "Copy report <kbd>⇧⌘C</kbd>", { look: isNote ? "button" : "button main", name: "Copy report" }) : "";
-  const gotIt = isNote ? button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" }) : "";
+  // Every ended order's card can be put down: Got it, at the right. It is the one main button, unless
+  // MANTRI's report asks something, when the answers are, and it only leaves the question for later.
+  const isEnded = order.status !== "running";
+  const asks = isEnded && !!closingAsk(record);
+  const copy = report ? button("copyReport", order.id, "Copy report <kbd>⇧⌘C</kbd>", { look: isEnded ? "button" : "button main", name: "Copy report" }) : "";
+  const gotIt = !isEnded
+    ? ""
+    : asks
+      ? button("gotIt", order.id, "Not now <kbd>⌘1</kbd>", { look: "button", name: "Not now: the question waits above the order box" })
+      : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" });
   return `<span class="outcome">${orderMark(record)}<span>${state.ending}${count}</span></span>${end}${activity}${copy}${gotIt}`;
 }
 

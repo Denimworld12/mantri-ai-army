@@ -40,6 +40,7 @@ const ui = {
   echoes: [], // the King's last words on cards, newest last (see echoRow)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
+  askSent: {}, // quick answers to MANTRI's closing question, sent and not yet taken up: order id → words (see answerAsk)
   sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
   answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
   activeQuestion: null, // the question the card's keys act on, when the card shows more than one
@@ -204,10 +205,25 @@ function orderEnded(record) {
   if (status === "failed") bringCard(id);
 }
 
-/** The card was brought by the court, not opened from a button. */
+/** The card was brought by the court, not opened from a button. MANTRI's own answer to what the King
+    asked, with no work given out, is not: it is part of the talk above the order box (see isTalk). */
 function reportCarried(record) {
   fly("mid", "doot", true);
-  bringCard(record.order.id);
+  if (isTalk(record)) keepInTalk(record);
+  else bringCard(record.order.id);
+}
+
+/** Whether an order is talk: the King said something in the order box and MANTRI answered it
+    without giving out any work. Its answer belongs in the talk, never on a card that rises by itself. */
+const isTalk = (record) => !record.order.followUpOf && record.delegations.length === 0;
+
+/** MANTRI's answer stays in the talk above the order box. Only while something covers the talk is
+    it also said to be ready, over what covers it, so that it is not missed. */
+function keepInTalk(record) {
+  const { id } = record.order;
+  const isCovered = ui.card || ui.page || ui.dialog || finder.isOpen || ui.search;
+  if (isCovered && ui.card !== id && !isInThreadOf(ui.card, id)) ui.unread = [...ui.unread.filter((u) => u !== id), id];
+  draw();
 }
 
 function stallFlagged() {
@@ -235,6 +251,7 @@ function orderForgotten(orderID) {
   if (ui.lastEnded === orderID) ui.lastEnded = null;
   ui.unread = ui.unread.filter((id) => id !== orderID);
   ui.echoes = ui.echoes.filter((e) => e.orderID !== orderID);
+  delete ui.askSent[orderID];
 }
 
 /** Opens the card of an order that has ended, or says so quietly if the King is in the middle of something. */

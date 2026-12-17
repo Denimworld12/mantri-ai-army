@@ -63,7 +63,9 @@ function replyTarget(record) {
   // The thread goes on from its newest order.
   const latest = [record, ...followUpsOf(record.order.id)].at(-1);
   if (latest.order.status !== "running") {
-    return { kind: "followUp", orderID: latest.order.id, key: `order:${latest.order.id}`, hint: "Add to this order" };
+    // When MANTRI's report ends on a question, the box answers that question.
+    const hint = latest.report?.asks ? "Answer MANTRI in your own words" : "Add to this order";
+    return { kind: "followUp", orderID: latest.order.id, key: `order:${latest.order.id}`, hint };
   }
   const atWork = latest.delegations.filter((t) => isTellable(latest, t));
   if (atWork.length === 1) return tellTask(atWork[0]);
@@ -114,6 +116,8 @@ function sendReply() {
 /** What the court refused of a reply goes back into the box it was written in. */
 function replyRefused({ orderID, delegationID, text, reason }) {
   const key = delegationID ? `task:${delegationID}` : `order:${orderID}`;
+  // A quick answer to MANTRI's question that was refused can be given again.
+  if (!delegationID) delete ui.askSent[orderID];
   ui.replies[key] = ui.replies[key] ? `${text}\n${ui.replies[key]}` : text;
   const i = ui.echoes.findLastIndex((e) => e.text === text);
   if (i >= 0) ui.echoes.splice(i, 1);
@@ -398,7 +402,7 @@ function drawReply(record) {
         ? `${target.hint}. It goes straight to ${nameOf(target.task.persona)}, without waiting for MANTRI.`
         : target.kind === "answer"
           ? `${target.hint}. It goes straight to ${nameOf(target.question.persona)} as your answer.`
-          : "Add to this order. MANTRI takes it up as a follow-up.";
+          : `${target.hint}. MANTRI takes it up as a follow-up.`;
   }
   text.style.height = "auto";
   text.style.height = `${Math.min(140, Math.max(36, text.scrollHeight))}px`;
