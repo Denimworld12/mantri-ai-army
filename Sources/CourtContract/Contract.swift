@@ -6,6 +6,12 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
+    /// The one place the number is kept: nothing else in the tree repeats it.
+    /// Raise it once for each change that lands, even when two branches were
+    /// written against the same number, so no two changes share one.
+    /// 7 main; 8 GitHub Copilot; 9 the tool each step ran on; 10 replies on a
+    /// card and held merges; 11 questions and plans; 12 GitHub actions and
+    /// sign-ins from the window.
     public static let version = 12
 }
 
