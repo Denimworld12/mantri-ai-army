@@ -130,8 +130,27 @@ import Testing
         #expect(found.group == getpgrp())
         #expect(ProcessTree.isAlive(me, startedAt: found.startTime))
         #expect(!ProcessTree.isAlive(me, startedAt: found.startTime + 1))
-        // Not in the future.
-        #expect(found.startTime <= Date().timeIntervalSince1970 + 1)
+    }
+
+    @Test func aProcessKeepsItsIdentityWhateverTheClockSaysAndNoOtherBootMatches() throws {
+        let line = "4242 (a) S 17 4242 4242 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 3150 1000 100 18446744073709551615"
+        let first = try #require(ProcessTree.parse(stat: line, of: 4242, bootID: "boot-one"))
+        let again = try #require(ProcessTree.parse(stat: line, of: 4242, bootID: "boot-one"))
+        let other = try #require(ProcessTree.parse(stat: line, of: 4242, bootID: "boot-two"))
+        #expect(first.entry.startTime == again.entry.startTime)
+        #expect(first.entry.startTime != other.entry.startTime)
+        let later = try #require(
+            ProcessTree.parse(stat: line.replacingOccurrences(of: " 3150 ", with: " 3151 "), of: 4242, bootID: "boot-one"))
+        #expect(first.entry.startTime != later.entry.startTime)
+    }
+
+    @Test func aRecordInTheOldFormNeverMatchesALiveProcess() throws {
+        let me = getpid()
+        let now = Date().timeIntervalSince1970
+        #expect(!ProcessTree.isAlive(me, startedAt: now))
+        #expect(!ProcessTree.isAlive(me, startedAt: now - 3600))
+        #expect(!ProcessTree.isAlive(1, startedAt: now - 86400))
+        #expect(!ProcessTree.terminate(me, startedAt: now - 60, grace: 0.1))
     }
 
     @Test func windowsDrivesAreNeitherSearchedNorPassedOn() throws {

@@ -17,8 +17,9 @@ enum ProcessTree {
         var pid: pid_t
         var parent: pid_t
         var group: pid_t
-        /// Seconds since 1970. Tells a process apart from a later one that
-        /// was given the same id.
+        /// Tells a process apart from a later one that was given the same
+        /// id. On the Mac, seconds since 1970. On Linux, a number made of the
+        /// boot and the start tick, which no clock change can move.
         var startTime: TimeInterval
     }
 
@@ -169,7 +170,7 @@ enum ProcessTree {
     /// Reads a line of /proc/<pid>/stat. The program's name comes second,
     /// in brackets, and may itself hold spaces and brackets, so the fields
     /// are counted from the last closing bracket.
-    static func parse(stat: String, of pid: pid_t) -> Seen? {
+    static func parse(stat: String, of pid: pid_t, bootID: String = currentBootID) -> Seen? {
         guard let close = stat.lastIndex(of: ")") else { return nil }
         let fields = stat[stat.index(after: close)...].split(separator: " ", omittingEmptySubsequences: true)
         // After the name: state (3), parent (4), group (5), ... start time (22).
@@ -180,29 +181,24 @@ enum ProcessTree {
         return Seen(
             entry: Entry(
                 pid: pid, parent: parent, group: group,
-                startTime: bootTime + TimeInterval(ticks) / clockTicksPerSecond),
+                startTime: identity(ticks: ticks, bootID: bootID)),
             exited: state == "Z" || state == "X")
     }
 
-    /// When the system started, in seconds since 1970, read once. Read
-    /// again later it can differ, by as much as the clock is set forward or
-    /// back, so it is kept: every start time this process works out must
-    /// match the one it worked out for the same process before. A session
-    /// a later launch finds on record is then only recognised if the clock
-    /// was not set in between, so at worst it is left running, never
-    /// mistaken for another process.
-    private static let bootTime: TimeInterval = {
-        guard let stat = FileSystem.readSmallFile("/proc/stat") else { return 0 }
-        for line in stat.split(separator: "\n") where line.hasPrefix("btime ") {
-            return TimeInterval(line.dropFirst("btime ".count).trimmingCharacters(in: .whitespaces)) ?? 0
-        }
-        return 0
-    }()
+    /// A process's identity from the tick it started at and the boot it
+    /// belongs to. The boot's tag sits above 35 bits of ticks, so the number
+    /// is exact, is the same whatever the clock is set to, differs between
+    /// boots, and is never below 2^35: a record written as seconds since
+    /// 1970 (under 2^35 until the year 3000) can never match it.
+    static func identity(ticks: UInt64, bootID: String) -> TimeInterval {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in bootID.utf8 { hash = (hash ^ UInt64(byte)) &* 1_099_511_628_211 }
+        let tag = hash % ((1 << 17) - 1) + 1
+        return TimeInterval(tag << 35 | (ticks & ((1 << 35) - 1)))
+    }
 
-    private static let clockTicksPerSecond: TimeInterval = {
-        let ticks = sysconf(Int32(_SC_CLK_TCK))
-        return ticks > 0 ? TimeInterval(ticks) : 100
-    }()
+    private static let currentBootID: String =
+        FileSystem.readSmallFile("/proc/sys/kernel/random/boot_id")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     #else
     #error("List this platform's processes, with who started each, its group and its start time.")
     #endif
