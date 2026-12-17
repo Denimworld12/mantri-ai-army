@@ -40,10 +40,15 @@ import Testing
     static var hasNpm: Bool { (try? run(["npm", "--version"], in: URL(fileURLWithPath: "/")).status) == 0 }
 
     /// Whether the disk the tests run on can clone a file, sharing its
-    /// space. The Mac's can. Linux's ext4, which WSL2 and CI use, cannot,
+    /// space. The Mac's can, so there it is taken as given, never asked of
+    /// the code under test: a clone that broke would then skip these tests
+    /// instead of failing them. Linux's ext4, which WSL2 and CI use, cannot,
     /// and there nothing is copied, by the same rule as on a Mac disk that
     /// cannot: the tests that need a copy then do not run.
     static let diskSharesSpace: Bool = {
+        #if os(macOS)
+        return true
+        #else
         let probe = Scratch.run.appendingPathComponent("clone-probe-\(UUID().uuidString)")
         let copy = probe.path + "-copy"
         FileManager.default.createFile(atPath: probe.path, contents: Data("x".utf8))
@@ -52,6 +57,7 @@ import Testing
             unlink(copy)
         }
         return FileSystem.clone(probe.path, to: copy) == 0
+        #endif
     }()
 
     /// Issue #51: `npm test` passed in the King's folder and failed in the task's with "Cannot find module".

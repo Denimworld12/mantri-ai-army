@@ -187,7 +187,7 @@ swift run mantri-court account add codex Work ~/.codex-work
 
 MANTRI's engine and `mantri-court` also build and run on Linux, and so inside WSL2 (Linux within Windows). There is no window yet: orders are typed in a terminal. A window in the browser is a later piece.
 
-**What works.** Everything `mantri-court` does on the Mac: orders, live activity, reports, accounts and the choice of Claude Code or Codex per persona. Tested with Swift 6.4.4 on Ubuntu 24.04; CI builds and tests it on Intel/AMD on every change, and it has been checked on arm64 too.
+**What works.** Everything `mantri-court` does on the Mac: orders, live activity, reports, accounts and the choice of Claude Code or Codex per persona. Needs Ubuntu 22.04 or later (glibc 2.34 or later). Tested by hand with Swift 6.4.4 on Ubuntu 24.04 on arm64; a CI job is set up to build and test it on Intel/AMD on every change.
 
 ```sh
 sudo apt-get install libsqlite3-dev git bubblewrap socat
@@ -206,7 +206,7 @@ A release build (`swift build -c release`) keeps its records in `~/.local/share/
 **What does not exist yet.**
 
 - No window, no notifications, no stop command: one order at a time, from the terminal.
-- No [installed dependencies](#installed-dependencies-in-a-task) in a task's copy on ext4, the disk WSL2 uses: it cannot clone, so they are left out, by the same rule as on a Mac disk that cannot. Disks that can clone (Btrfs, XFS) get them.
+- No [installed dependencies](#installed-dependencies-in-a-task) in a task's copy on ext4, the disk WSL2 uses: it cannot clone, so they are left out, by the same rule as on a Mac disk that cannot. Disks that can clone (Btrfs, XFS) should get them, but that copying is untested: the disks it has been tried and tested on cannot clone.
 - Records from a Mac do not carry over: start fresh, and sign in to each tool again.
 - Not yet tried on a real Windows computer, or with a real order on a signed-in Linux account.
 
