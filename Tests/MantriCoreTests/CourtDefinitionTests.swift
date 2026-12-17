@@ -93,8 +93,7 @@ import Testing
         // SENAPATI with no way to hand work back.
         #expect(throws: CourtDefinitionError.self) {
             try court(
-                replacing: "\"courtTools\": [\"report\", \"ask\", \"propose\", \"github\"],
-      \"worksInOwnCopy\": true", with: "\"worksInOwnCopy\": true")
+                replacing: "\"courtTools\": [\"report\", \"ask\", \"propose\", \"github\"],\n      \"worksInOwnCopy\": true", with: "\"worksInOwnCopy\": true")
         }
         #expect(throws: CourtDefinitionError.self) {
             try court(replacing: #""courtTools": ["report", "ask", "propose", "github"]"#, with: #""courtTools": ["no_such_tool"]"#)
