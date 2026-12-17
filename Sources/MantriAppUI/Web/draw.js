@@ -703,7 +703,7 @@ function mergeBody(merge) {
   const list = (items, none) => (items.length ? `<ul class="merge-list">${items.map((i) => `<li>${inline(i)}</li>`).join("")}</ul>` : `<p class="note">${none}</p>`);
   const problem = merge.problem ? `<div class="fact bad">${ICONS.warning}<span>It could not be merged, and your folder was left as it was: ${escape(merge.problem)}</span></div>` : "";
   return `${problem}${builtOver}
-  <div class="you-asked"><p class="label">The King asked</p><p>${escape(merge.orderText)}</p></div>${builtOn}
+  <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${builtOn}
   <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${markdown(merge.why) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
   <section class="merge-part"><h3 class="label">What changed${under.length ? ", with the work it was built on" : ""} <span class="mono">${plural(merge.files.length, "file")} · ${lineCounts(added, removed)}</span></h3>${files ? `<ul class="merge-files">${files}</ul>` : '<p class="note">No file is changed against what the task started from.</p>'}</section>
   <section class="merge-part"><h3 class="label">Checked</h3>${list(merge.checked, `${escape(who)} did not say what it checked.`)}</section>
