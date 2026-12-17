@@ -29,6 +29,7 @@ const ui = {
   cardTaskIsInner: false, // it was opened from inside the card, so Escape goes back to the order, not out
   replies: {}, // what is written in a card's reply box and not yet sent, by where it goes (see replyTarget)
   replyError: null, // {key, reason}: why the court refused the last reply
+  replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
   echoes: [], // the King's last words on cards, newest last (see echoRow)
 };
 
@@ -328,6 +329,7 @@ const ACTIONS = {
     ui.card = null;
     ui.cardTask = null;
     ui.replyError = null;
+    ui.replyMoved = null;
     ui.isCardFull = false;
   },
   resizeCard() {

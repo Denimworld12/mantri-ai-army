@@ -80,6 +80,7 @@ function sendReply() {
   if (!text) return;
   ui.replies[target.key] = "";
   ui.replyError = null;
+  ui.replyMoved = null;
   if (target.kind === "task") send({ tellTask: { delegationID: target.task.id, text } });
   else send({ followUp: { orderID: target.orderID, text } });
   echo(text, record, target);
@@ -323,6 +324,9 @@ function drawReply(record) {
     ui.replies[target.key] = words.join("\n");
     for (const { key } of stranded) delete ui.replies[key];
     if (stranded.some(({ key }) => key === ui.replyError?.key)) ui.replyError.key = target.key;
+    // The King is told where the words went, until the King changes them or gives them.
+    const to = [...new Set(stranded.map(({ to }) => to))].join(" and ");
+    ui.replyMoved = { key: target.key, said: `What you wrote for ${to} is in the box. Give sends it to MANTRI as a follow-up.` };
     stranded = [];
   }
   const box = $("#card-reply");
@@ -333,7 +337,8 @@ function drawReply(record) {
   box.dataset.target = isNone ? "" : target.key;
   box.classList.toggle("is-none", isNone);
   const kept = stranded.map(({ key, to }) => `What you wrote for ${to} is kept until it can be given: “${ui.replies[key].trim()}”`);
-  const said = [isNone ? target.words : "", ...kept].filter(Boolean).join(" ");
+  const moved = ui.replyMoved && ui.replyMoved.key === target.key ? ui.replyMoved.said : "";
+  const said = [isNone ? target.words : "", moved, ...kept].filter(Boolean).join(" ");
   note.hidden = !said;
   if (note.textContent !== said) note.textContent = said;
   $("#reply-field").hidden = isNone;
@@ -402,6 +407,7 @@ document.addEventListener("input", ({ target }) => {
   if (!key) return;
   ui.replies[key] = target.value;
   if (ui.replyError?.key === key) ui.replyError = null;
+  if (ui.replyMoved?.key === key) ui.replyMoved = null;
   const record = recordOf(ui.card);
   if (record) drawReply(record);
 });

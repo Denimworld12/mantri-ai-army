@@ -1327,8 +1327,13 @@ private let kept = KeptWorktree(
             .orderChanged(order("a", "Build and read", .reported)))
         #expect(try await page.string("$('#reply-text').placeholder") == "Add to this order")
         #expect(try await page.string("$('#reply-text').value") == "Use pnpm.")
+        // The King is told, in plain words, that the box now speaks to MANTRI.
+        #expect(try await page.bool("!$('#reply-note').hidden"))
+        #expect(try await page.text("#reply-note") == "What you wrote for SENAPATI is in the box. Give sends it to MANTRI as a follow-up.")
+        // Once the King changes the words, they are the King's own for MANTRI, and the line goes.
+        try await page.run("const box = $('#reply-text'); box.value = 'Use pnpm!'; box.dispatchEvent(new Event('input', {bubbles: true}))")
         #expect(try await page.bool("$('#reply-note').hidden"))
         try await page.press("#reply-send")
-        try await page.waitForCommand(.followUp(orderID: "a", text: "Use pnpm."))
+        try await page.waitForCommand(.followUp(orderID: "a", text: "Use pnpm!"))
     }
 }
