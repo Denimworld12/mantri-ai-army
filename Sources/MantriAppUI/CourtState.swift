@@ -306,7 +306,7 @@ public struct CourtState: Equatable, Sendable {
                 "\(court.first { $0.id == action.persona }?.name ?? action.persona.rawValue.uppercased()) asks to run a GitHub "
                     + "action: \(action.command). Choose View > Back to the New Window to run it or not.")
 
-        case .githubChanged, .githubActionChanged, .signInChanged, .signInWaitsChanged, .heldWordsChanged:
+        case .githubChanged, .githubActionChanged, .signInChanged, .signInWaitsChanged, .heldWordsChanged, .retryingTasksChanged:
             break
 
         case .notice(let text), .settingRefused(let text):

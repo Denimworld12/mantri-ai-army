@@ -175,6 +175,46 @@ import Testing
         await reopened.shutdown()
     }
 
+    @Test func theTerminalCourtStopsASignInWaitNamingTheToolAndTellingMantriNotToGiveItOutAgain() async throws {
+        let (core, log, _, wait) = try await taskWaitingForCodex()
+        backend.script(.mantri, fixture.turn(saying: "My King, it needs a sign-in."))
+        await core.send(.stopTask(delegationID: wait.delegationID, intent: .signInNeeded))
+        let stopped = try await log.delegation(.stopped)
+        #expect(stopped.result == CourtCore.signInNeededReason(tool: "Codex"))
+        #expect(stopped.result?.contains("Codex") == true)
+        #expect(stopped.result?.contains("Do not give it out again until the King has signed in") == true)
+        _ = try await log.order(.reported)
+        let told = try #require(backend.sessions(of: .mantri).last).request.message
+        #expect(told.contains(CourtCore.signInNeededReason(tool: "Codex")))
+        #expect(!told.contains("Give it out again, as it was"))
+    }
+
+    @Test func wordsHeldForATaskWaitingForASignInSurviveAQuitAndAreToldWhenItCarriesOn() async throws {
+        let (core, _, codex, wait) = try await taskWaitingForCodex()
+        await core.send(.tellTask(delegationID: wait.delegationID, text: "Keep it to one page."))
+        await core.shutdown()
+
+        codex.readiness = .notSignedIn(version: "test", path: "/fake/codex")
+        let reopened = try TestSupport.core(in: fixture.records, registry: BackendRegistry([backend, codex]))
+        let log = await EventLog(reopened)
+        await reopened.send(.checkBackends)
+        _ = try await log.first { event -> SignInWait? in
+            if case .signInWaitsChanged(let waits) = event { return waits.first }
+            return nil
+        }
+        #expect(try await log.snapshot(from: reopened).heldWords.map(\.text) == ["Keep it to one page."])
+
+        codex.readiness = .ready(version: "test", path: "/fake/codex")
+        codex.script(.acharya, fixture.work(.acharya, session: "a-1", reporting: "The plan."))
+        backend.script(.mantri, fixture.turn(saying: "My King, the plan."))
+        await reopened.send(.checkBackendsAgain)
+        _ = try await log.order(.reported)
+        let carried = try #require(codex.sessions(of: .acharya).last).request
+        #expect(carried.message.hasSuffix("the King's word stands:\n\nKeep it to one page."))
+        #expect(try await log.snapshot(from: reopened).heldWords.isEmpty)
+        await reopened.shutdown()
+    }
+
     // MARK: - Words held between tries
 
     @Test func wordsForATaskBetweenTriesAreHeldAndToldFirstWhenItTriesAgain() async throws {

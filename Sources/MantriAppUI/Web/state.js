@@ -34,6 +34,8 @@ const court = {
   signInWaits: [],
   /** The King's words held for tasks that had no session to take them, oldest first. */
   heldWords: [],
+  /** Tasks whose failed session waits to be tried again, oldest first. */
+  retryingTaskIDs: [],
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -196,6 +198,7 @@ const TAKE = {
       signIns: Object.fromEntries((s.signIns ?? []).map((p) => [p.id, p])),
       signInWaits: s.signInWaits ?? [],
       heldWords: s.heldWords ?? [],
+      retryingTaskIDs: s.retryingTaskIDs ?? [],
       loadedOrderID: null,
     });
     court.askedFor.clear();
@@ -317,6 +320,9 @@ const TAKE = {
   },
   heldWordsChanged({ _0: words }) {
     court.heldWords = words;
+  },
+  retryingTasksChanged({ _0: ids }) {
+    court.retryingTaskIDs = ids;
   },
   notice({ _0: text }) {
     addNotice(text);

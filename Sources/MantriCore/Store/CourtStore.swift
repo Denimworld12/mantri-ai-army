@@ -19,7 +19,7 @@ final class CourtStore {
     let url: URL
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
-    private static let schemaVersion: Int64 = 10
+    private static let schemaVersion: Int64 = 11
 
     init(url: URL) throws {
         try AppRecords.guardAgainstOpening(url)
@@ -64,6 +64,7 @@ final class CourtStore {
         if current < 8 { try addFollowUps() }
         if current < 9 { try addWaitingMerges() }
         if current < 10 { try addQuestions() }
+        if current < 11 { try addHeldWords() }
     }
 
     private func createFirstSchema() throws {
@@ -337,6 +338,24 @@ final class CourtStore {
                 """)
             try database.execute("CREATE INDEX IF NOT EXISTS questions_by_order ON questions(order_id, asked_at)")
             try database.execute("PRAGMA user_version = 10")
+        }
+    }
+
+    /// Version 11: what the King wrote on the card of a task that had no
+    /// session to take it, kept until the task is told.
+    private func addHeldWords() throws {
+        try database.transaction {
+            try database.execute(
+                """
+                CREATE TABLE IF NOT EXISTS held_words (
+                    id TEXT PRIMARY KEY,
+                    order_id TEXT NOT NULL,
+                    delegation_id TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    at REAL NOT NULL
+                )
+                """)
+            try database.execute("PRAGMA user_version = 11")
         }
     }
 
@@ -776,6 +795,33 @@ final class CourtStore {
         return records
     }
 
+    // MARK: Held words
+
+    func save(_ words: HeldWords) throws {
+        try database.execute(
+            "INSERT OR REPLACE INTO held_words (id, order_id, delegation_id, text, at) VALUES (?, ?, ?, ?, ?)",
+            [
+                .text(words.id), .text(words.orderID), .text(words.delegationID), .text(words.text),
+                .real(words.at.timeIntervalSinceReferenceDate),
+            ])
+    }
+
+    /// Forgets the words held for one task.
+    func deleteHeldWords(delegationID: String) throws {
+        try database.execute("DELETE FROM held_words WHERE delegation_id = ?", [.text(delegationID)])
+    }
+
+    /// Every word held for a task, oldest first.
+    func heldWords() throws -> [HeldWords] {
+        try database.query("SELECT id, order_id, delegation_id, text, at FROM held_words ORDER BY at, rowid").compactMap { row in
+            guard let id = row[0].string, let orderID = row[1].string, let delegationID = row[2].string, let text = row[3].string,
+                let at = row[4].double
+            else { return nil }
+            return HeldWords(
+                id: id, orderID: orderID, delegationID: delegationID, text: text, at: Date(timeIntervalSinceReferenceDate: at))
+        }
+    }
+
     // MARK: Questions for the King
 
     /// Writes a question as it now stands: when it is asked, and again when
@@ -850,7 +896,7 @@ final class CourtStore {
     func deleteOrder(id: String) throws {
         try database.transaction {
             for table in [
-                "activity", "delegations", "reports", "inbox", "session_processes", "handoff_briefs", "tool_uses", "waiting_merges", "questions",
+                "activity", "delegations", "reports", "inbox", "session_processes", "handoff_briefs", "tool_uses", "waiting_merges", "questions", "held_words",
             ] {
                 try database.execute("DELETE FROM \(table) WHERE order_id = ?", [.text(id)])
             }

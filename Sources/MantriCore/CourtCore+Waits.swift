@@ -165,6 +165,7 @@ extension CourtCore {
     /// Keeps what the King wrote for a task that has no session to take it now.
     func holdWords(_ text: String, for delegation: Delegation) {
         let words = HeldWords(id: UUID().uuidString, orderID: delegation.orderID, delegationID: delegation.id, text: text, at: now())
+        persist { try store.save(words) }
         heldWords[delegation.id, default: []].append(words)
         emit(.heldWordsChanged(heldWordList()))
     }
@@ -178,6 +179,7 @@ extension CourtCore {
     /// recorded as told from now. `nil` when there are none.
     func takeHeldWords(for delegation: Delegation) -> String? {
         guard let held = heldWords.removeValue(forKey: delegation.id), !held.isEmpty else { return nil }
+        persist { try store.deleteHeldWords(delegationID: delegation.id) }
         for words in held {
             record(delegation.persona, .told, words.text, orderID: delegation.orderID, delegationID: delegation.id)
         }
@@ -192,6 +194,7 @@ extension CourtCore {
     func forgetWaits(of delegationID: String) {
         if signInHolds.removeValue(forKey: delegationID) != nil { announceSignInWaits() }
         guard let held = heldWords.removeValue(forKey: delegationID) else { return }
+        persist { try store.deleteHeldWords(delegationID: delegationID) }
         emit(.heldWordsChanged(heldWordList()))
         let who = delegations[delegationID].map { name($0.persona) } ?? "The task"
         for words in held {

@@ -994,6 +994,8 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var signInWaits: [SignInWait]
     /// Words the King wrote for tasks that could not take them yet, oldest first.
     public var heldWords: [HeldWords]
+    /// Tasks whose failed session waits to be tried again, oldest first.
+    public var retryingTaskIDs: [String]
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
@@ -1002,7 +1004,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         runningOrderIDs: [String], waitingOrderIDs: [String] = [], stalls: [StallFlag],
         keptWorktrees: [KeptWorktree] = [], asksBeforeMerging: Bool = false, waitingMerges: [WaitingMerge] = [],
         github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [], signIns: [SignInProgress] = [],
-        signInWaits: [SignInWait] = [], heldWords: [HeldWords] = []
+        signInWaits: [SignInWait] = [], heldWords: [HeldWords] = [], retryingTaskIDs: [String] = []
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -1021,6 +1023,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.signIns = signIns
         self.signInWaits = signInWaits
         self.heldWords = heldWords
+        self.retryingTaskIDs = retryingTaskIDs
         self.asksBeforeMerging = asksBeforeMerging
         self.waitingMerges = waitingMerges
     }
@@ -1203,6 +1206,9 @@ public enum TaskStopIntent: String, Codable, Sendable {
     case giveBack
     /// Stop it for good: MANTRI is told not to give it out again.
     case discard
+    /// Stop a task waiting for a sign-in that nobody can give: MANTRI is told
+    /// which tool needs one, and not to give the work out again until the King signs in.
+    case signInNeeded
 }
 
 // MARK: - The seam
@@ -1350,6 +1356,8 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case signInWaitsChanged([SignInWait])
     /// The full list of the King's words held for tasks, whenever it changes.
     case heldWordsChanged([HeldWords])
+    /// The full list of tasks waiting to be tried again after an error, whenever it changes.
+    case retryingTasksChanged([String])
     /// Something the King should be told that belongs to no order.
     case notice(String)
     /// The court's answer to a change to a setting that it did not take, or took with a word of warning.

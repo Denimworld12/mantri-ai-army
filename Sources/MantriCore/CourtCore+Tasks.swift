@@ -24,11 +24,18 @@ extension CourtCore {
     static let discardedReason =
         "The King stopped this task before it finished and does not want it done. Do not give it out again."
 
-    static func stopReason(_ intent: TaskStopIntent?) -> String {
+    /// The same, when the task was waiting for a sign-in that nobody could give.
+    static func signInNeededReason(tool: String) -> String {
+        "This task was stopped before it finished because nobody is signed in to \(tool), the tool it runs on, and nobody "
+            + "can sign in now. Do not give it out again until the King has signed in to \(tool)."
+    }
+
+    static func stopReason(_ intent: TaskStopIntent?, tool: String = "its tool") -> String {
         switch intent {
         case nil: stoppedByKingReason
         case .giveBack: handedBackReason
         case .discard: discardedReason
+        case .signInNeeded: signInNeededReason(tool: tool)
         }
     }
 
@@ -46,7 +53,8 @@ extension CourtCore {
             // launch and not yet taken up): there is nothing to wait for.
             // Or waiting for a sign-in, or between tries.
             note(.sarathi, "Stopping the task.", orderID: delegation.orderID, delegationID: id)
-            closeDelegation(delegation, as: .stopped, result: Self.stopReason(intent), tellMantri: true)
+            let tool = signInHolds[id].flatMap { registry.backend($0.backend)?.displayName } ?? backend(for: delegation.persona).displayName
+            closeDelegation(delegation, as: .stopped, result: Self.stopReason(intent, tool: tool), tellMantri: true)
             return
         }
         guard !session.stoppedByKing else { return }

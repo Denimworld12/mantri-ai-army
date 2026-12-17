@@ -287,6 +287,8 @@ public actor CourtCore: CourtClient {
     /// The King's words for tasks that had no session to take them, by task
     /// id, oldest first. Each task is told them first when it carries on.
     var heldWords: [String: [HeldWords]] = [:]
+    /// The tasks between tries, as last announced.
+    var announcedRetrying: [String] = []
 
     /// The pauses before a failed turn of MANTRI's, or a member's failed session, is tried again.
     public static let standardTurnRetryDelays: [TimeInterval] = [3, 8, 20]
@@ -509,6 +511,13 @@ public actor CourtCore: CourtClient {
                 try store.save(question)
             }
         }
+        for words in try store.heldWords() {
+            if delegations[words.delegationID]?.status == .running {
+                heldWords[words.delegationID, default: []].append(words)
+            } else if takesUpWork {
+                try store.deleteHeldWords(delegationID: words.delegationID)
+            }
+        }
         choice = try store.backendChoice(fallback: registry.fallback)
         for backend in registry.backends {
             if let model = try store.setting(Self.modelSettingKey(backend.id)) { chosenModels[backend.id] = model }
@@ -688,7 +697,7 @@ public actor CourtCore: CourtClient {
             githubActions: githubActionList(),
             signIns: signIns.values.sorted { $0.id < $1.id },
             signInWaits: signInWaitList(),
-            heldWords: heldWordList())
+            heldWords: heldWordList(), retryingTaskIDs: tasksBetweenTries().map(\.id))
     }
 
     // MARK: - Commands
@@ -1149,6 +1158,12 @@ public actor CourtCore: CourtClient {
         if waiting != waitingOrderIDs {
             waitingOrderIDs = waiting
             emit(.waitingOrdersChanged(waiting))
+        }
+
+        let retrying = betweenTries.map(\.id)
+        if retrying != announcedRetrying {
+            announcedRetrying = retrying
+            emit(.retryingTasksChanged(retrying))
         }
     }
 

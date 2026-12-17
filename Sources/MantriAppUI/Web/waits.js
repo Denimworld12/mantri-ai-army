@@ -37,7 +37,7 @@ const nudgeWords = (stall) =>
   "Say in a line where you are and what, if anything, you are waiting on. Then carry on, or, if you are stuck, hand back what you have with the report tool.";
 
 /** Whether a task has no session to take the King's words now: they are saved and told to it when it carries on. */
-const isHeldTask = (task) => !!signInWaitOf(task.id) || (personaState(task.persona).status === "waiting" && !questionOf(task.id));
+const isHeldTask = (task) => !!signInWaitOf(task.id) || court.retryingTaskIDs.includes(task.id);
 
 /* ---------- What the open card shows ---------- */
 
