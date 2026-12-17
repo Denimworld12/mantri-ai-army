@@ -504,6 +504,31 @@ private let kept = KeptWorktree(
         #expect(try await page.canUse(last))
     }
 
+    /// The strip's height limit (above) holds the Waiting on you list too, and its head stays in view
+    /// while the rows under it are scrolled.
+    @Test func theWaitingOnYouHeadStaysInViewWhenTheShortStripScrolls() async throws {
+        let page = try await OpenPage()
+        page.web.webView.frame = NSRect(x: 0, y: 0, width: 980, height: 620)
+        let first = OrderRecord(
+            order: order("a", "First", .reported), report: Report(id: "r", orderID: "a", text: "The first report.", createdAt: start))
+        let asking = (1...8).map { n in
+            OrderRecord(
+                order: order("o\(n)", "Order \(n)"), delegations: [task("t\(n)", of: "o\(n)")],
+                questions: [choice("q\(n)", of: "o\(n)", task: "t\(n)", "Question \(n)")])
+        }
+        try await page.say(snapshot(orders: [first] + asking))
+        try await waitUntil("the page to take the smallest size") { try await page.number("innerHeight") == 620 }
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); ACTIONS.resizeCard(); draw()")
+        #expect(try await page.number("$('#news').querySelectorAll('.wait-row').length") >= 7)
+        #expect(try await page.number("$('#news').getBoundingClientRect().height") <= 160)
+        try await page.run("$('#news').scrollTop = $('#news').scrollHeight")
+        #expect(try await page.number("$('#news').scrollTop") > 0)
+        let headTop = try await page.number("$('#news .wait-head').getBoundingClientRect().top")
+        let stripTop = try await page.number("$('#news').getBoundingClientRect().top")
+        #expect(headTop >= stripTop)
+        #expect(headTop <= stripTop + 2)
+    }
+
     /// A question being asked stays in front. What came meanwhile is there once it is answered.
     @Test func aReplyThatComesWhileAQuestionIsAskedIsThereOnceItIsAnswered() async throws {
         let page = try await OpenPage()

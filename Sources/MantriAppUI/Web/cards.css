@@ -37,6 +37,15 @@
   padding: 0;
   background: none;
 }
+/* The strip stops at a fixed height and scrolls (window.css): the head stays at its top, so what
+   waits, what is new and what was put aside stay in reach while the rows go by under it. */
+#news .wait-head {
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  padding-block: 4px;
+  background: var(--raise);
+}
 .wait-head {
   display: flex;
   align-items: center;
