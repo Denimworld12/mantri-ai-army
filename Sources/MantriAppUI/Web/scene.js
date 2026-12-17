@@ -3,12 +3,15 @@
 
    Draws FIGURES on one canvas: the minister at the centre, a body for each task
    or resting member on a tilted path round it, and a spark for each thing that
-   really passes between them. It knows nothing of orders: draw.js tells it who
-   is there and in what state. The names are ordinary buttons laid over it.
+   really passes between them. It knows nothing of orders: draw.js and window.js
+   tell it who is there, in what state, and what has just happened. The names
+   are ordinary buttons laid over it.
 
    It must not use the battery for nothing. It draws 60 pictures a second while
-   somebody works and 30 at rest, and none at all while the window is hidden,
-   while something covers the court, or while the court is held still. */
+   something moves with purpose and 30 at rest, and none at all while the window
+   is hidden, while something covers the court, or while the court is held
+   still. Held still, by the King or by reduced motion, nothing moves at all: a
+   change is drawn once, in its final place. */
 const Scene = (() => {
   const TAU = Math.PI * 2;
   const WHITE = [255, 255, 255];
@@ -19,6 +22,20 @@ const Scene = (() => {
     grey: [141, 148, 171],
     dim: [112, 170, 200],
   };
+  /* How the court moves. The pull request that set these says where each comes from. */
+  const MOTION = {
+    orbit: { work: 0.12, rest: 0.06 }, // radians a second: a turn in about 52 s at work, 105 s at rest
+    orbitEase: 1.6, // how quickly the path takes up a new speed: most of the way in about a second
+    colourEase: 2.6, // the centre's colour and glow: most of the way in 0.4 s, all of it by about 1.2 s
+    beat: 2.4, // a working member's glow: one beat in about 2.6 s
+    breath: { rest: 0.9, work: 2.2 }, // the centre's glow: about 7 s at rest, 2.9 s while it thinks
+    spark: 1.05, // seconds from one end to the other
+    ripple: { seconds: 2.4, rings: 3, gap: 0.3 }, // rings out from the centre when work is first handed out
+    pulse: 1.6, // seconds the centre takes to cool after an order fails or is stopped
+    depth: 0.18, // near figures are this much larger, far ones this much smaller
+  };
+  /** Pictures a second, by mood. Every other mood draws none. */
+  const PICTURES = { busy: 60, calm: 30 };
   /* turn: how fast the figure spins. ring: what is drawn round it. halo: how far it glows. */
   const LOOK = {
     idle: { colour: COLOUR.dim, alpha: 0.95, turn: 0.35 },
@@ -37,6 +54,11 @@ const Scene = (() => {
     flag: { colour: COLOUR.red, heat: 0.5 },
     off: { colour: COLOUR.dim, heat: 0 },
   };
+  /* What the centre does when an order ends badly: a colour that fades, and how far the path slows. */
+  const PULSE = {
+    fail: { colour: COLOUR.red, slows: 0.6 },
+    stop: { colour: COLOUR.grey, slows: 0.2 },
+  };
 
   let canvas, pen, labels;
   let moved = () => {};
@@ -54,18 +76,33 @@ const Scene = (() => {
   let time = 0;
 
   let path = 0.5; // how far round the court has moved
-  let pace = 1;
+  let speed = MOTION.orbit.rest; // how fast it moves round, now
+  let pace = 1; // how freely the figures turn: none while held
+  let crowd = 1; // how much wider the path is for a large court
   let roll = 0;
   let lean = [0, 0];
   let flash = 0;
+  let pulse = { kind: null, colour: COLOUR.red, k: 0 };
   let seat = null; // where the centre is; it glides when the room changes
   const bodies = new Map();
   const sparks = [];
-  const centre = { colour: [...COLOUR.cyan], heat: 0.2, want: CENTRE.idle, busy: false };
+  const ripples = [];
+  const centre = { colour: [...COLOUR.cyan], heat: 0.2, name: "idle", want: CENTRE.idle, busy: false };
 
   const mix = (a, b, k) => a.map((x, i) => x + (b[i] - x) * k);
   const rgba = (c, alpha) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${alpha})`;
   const isSeen = () => !covered && !document.hidden;
+  const wantedSpeed = () => (held || still ? 0 : centre.busy ? MOTION.orbit.work : MOTION.orbit.rest);
+  const isSettling = () => Math.abs(speed - wantedSpeed()) > 0.004 || pulse.k > 0 || flash > 0.05;
+
+  /** busy, calm, still, covered, hidden or off: what the court is doing, and so how often it is drawn. */
+  function mood() {
+    if (!canvas) return "off";
+    if (covered) return "covered";
+    if (document.hidden) return "hidden";
+    if (still) return "still";
+    return centre.busy || sparks.length || ripples.length || isSettling() ? "busy" : "calm";
+  }
 
   /* ---------- Where things are ---------- */
 
@@ -75,12 +112,13 @@ const Scene = (() => {
       r,
       x: seat ? seat.x : area.x + area.w / 2,
       y: seat ? seat.y : area.y + area.h * 0.485,
-      rx: Math.min(area.w * 0.4, r * 3.3),
-      ry: Math.min(area.h * 0.335, r * 1.88),
+      rx: Math.min(area.w * 0.42, r * 3.3 * crowd),
+      ry: Math.min(area.h * 0.35, r * 1.88 * crowd),
       tilt: -0.17,
     };
   }
 
+  /** A point on the path. Its angle grows towards the near side's left, so the near side moves left to right. */
   function onPath(angle, g) {
     const x = g.rx * Math.cos(angle);
     const y = g.ry * Math.sin(angle);
@@ -113,17 +151,22 @@ const Scene = (() => {
   function step(dt) {
     const ease = (rate) => (still ? 1 : Math.min(1, dt * rate));
     pace += ((held || still ? 0 : 1) - pace) * Math.min(1, dt * 5);
-    path += dt * 0.1 * pace * (centre.busy ? 1 : 0.6);
+    // Held for reading, the path stops at once; otherwise it takes up its new speed gently.
+    speed += (wantedSpeed() - speed) * ease(held ? 6 : MOTION.orbitEase);
+    path -= dt * speed;
     roll += dt * pace * (0.07 + centre.want.heat * 0.3);
+    const people = [...bodies.values()].filter((b) => !b.gone).length;
+    crowd += (Math.min(1.25, 1 + Math.max(0, people - 6) * 0.03) - crowd) * ease(2);
 
     const x = area.x + area.w / 2;
     const y = area.y + area.h * 0.485;
     if (!seat || still) seat = { x, y };
     seat.x += (x - seat.x) * ease(6);
     seat.y += (y - seat.y) * ease(6);
-    centre.colour = mix(centre.colour, centre.want.colour, ease(2.6));
-    centre.heat += (centre.want.heat - centre.heat) * ease(2.6);
-    flash *= Math.exp(-dt * 1.4);
+    centre.colour = mix(centre.colour, centre.want.colour, ease(MOTION.colourEase));
+    centre.heat += (centre.want.heat - centre.heat) * ease(MOTION.colourEase);
+    flash *= still ? 0 : Math.exp(-dt * 1.4);
+    pulse.k = still ? 0 : Math.max(0, pulse.k - dt / MOTION.pulse);
 
     const g = shape();
     for (const b of bodies.values()) {
@@ -133,7 +176,7 @@ const Scene = (() => {
       b.shown += ((b.gone ? 0 : 1) - b.shown) * ease(3.4);
       b.spin += dt * pace * look.turn;
       b.colour = mix(b.colour, look.colour, ease(4));
-      b.hit *= 0.94;
+      b.hit *= still ? 0 : Math.exp(-dt * 3.7);
       const p = onPath(path + b.angle, g);
       const out = 0.35 + 0.65 * b.shown;
       b.x = g.x + (p.x - g.x) * out;
@@ -144,11 +187,15 @@ const Scene = (() => {
 
     for (let i = sparks.length - 1; i >= 0; i--) {
       const spark = sparks[i];
-      spark.k += dt / 1.05;
+      spark.k += dt / MOTION.spark;
       if (spark.k < 1) continue;
       if (spark.to === "mid") flash = Math.max(flash, 0.8);
       else if (bodies.has(spark.to)) bodies.get(spark.to).hit = 1;
       sparks.splice(i, 1);
+    }
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      ripples[i].k += dt / MOTION.ripple.seconds;
+      if (ripples[i].k >= 1) ripples.splice(i, 1);
     }
     // The centre leans towards where a spark is going.
     const pull = sparks.length ? whereIs(sparks[0].to) : g;
@@ -251,10 +298,11 @@ const Scene = (() => {
 
   function drawBody(b, g) {
     const look = LOOK[b.state];
-    const size = Math.max(13, Math.min(19, g.r * 0.2)) * (1 + b.depth * 0.14);
-    const alpha = look.alpha * b.shown * (0.86 + 0.14 * b.depth);
-    const beat = look.beats && !still ? 0.78 + 0.22 * Math.sin(time * 2.4 + b.slot * 3) : 1;
+    const size = Math.max(13, Math.min(19, g.r * 0.2)) * (1 + b.depth * MOTION.depth);
+    const alpha = look.alpha * b.shown * (0.82 + 0.18 * b.depth);
+    const beat = look.beats && !still ? 0.78 + 0.22 * Math.sin(time * MOTION.beat + b.slot * 3) : 1;
     if (look.halo) glow(b.x, b.y, size * 2.9, b.colour, (look.halo * beat + b.hit * 0.4) * b.shown);
+    else if (b.hit > 0.02) glow(b.x, b.y, size * 2.9, b.colour, b.hit * 0.4 * b.shown);
     const spin = still ? 0.5 : b.spin;
     const turn = [0.35, Math.sin(spin * 0.9) * 0.75, b.persona === "sarathi" ? spin * 0.8 : 0];
     drawFigure(FIGURES[b.persona], b.x, b.y, size, turn, b.colour, alpha, 1.15);
@@ -262,32 +310,58 @@ const Scene = (() => {
   }
 
   function drawCentre(g) {
-    const breath = still ? 0 : Math.sin(time * (centre.want.heat > 0.6 ? 2.2 : 0.9)) * 0.06;
+    const isThinking = centre.want.heat > 0.6;
+    const breath = still ? 0 : Math.sin(time * (isThinking ? MOTION.breath.work : MOTION.breath.rest)) * (0.04 + centre.heat * 0.05);
     const turn = [
       0.16 + lean[1] * 0.8 + (still ? 0 : Math.sin(time * 0.31) * 0.1),
       (still ? -0.42 : Math.sin(time * 0.42) * 0.6) + lean[0] * 0.7,
       still ? 0.1 : roll,
     ];
-    glow(g.x, g.y, g.r * 2.25, centre.colour, 0.13 + centre.heat * 0.42 + breath * 0.5 + flash * 0.2);
-    const line = mix(centre.colour, WHITE, centre.heat * 0.2 + flash * 0.3);
+    const colour = mix(centre.colour, pulse.colour, pulse.k * 0.85);
+    // The glow reaches further while MANTRI thinks.
+    glow(g.x, g.y, g.r * (2.05 + centre.heat * 0.5), colour, 0.13 + centre.heat * 0.42 + breath * 0.5 + flash * 0.2 + pulse.k * 0.3);
+    const line = mix(colour, WHITE, centre.heat * 0.2 + flash * 0.3);
     drawFigure(FIGURES.mantri, g.x, g.y, g.r, turn, line, 0.95, Math.max(1.1, g.r * 0.016));
-    const core = 0.3 + centre.heat * 0.25 + flash * 0.3 + breath;
-    glow(g.x, g.y, g.r * 0.62, mix(centre.colour, WHITE, 0.25), core);
+    const core = 0.3 + centre.heat * 0.25 + flash * 0.3 + breath + pulse.k * 0.2;
+    glow(g.x, g.y, g.r * 0.62, mix(colour, WHITE, 0.25), core);
     pen.font = `600 ${g.r * 0.5}px "MANTRI Deva"`;
     pen.textAlign = "center";
     pen.textBaseline = "alphabetic";
-    pen.fillStyle = rgba(mix(centre.colour, WHITE, 0.86), 1);
+    pen.fillStyle = rgba(mix(colour, WHITE, 0.86), 1);
     pen.fillText("म", g.x, g.y + g.r * 0.15);
   }
 
+  /** A ring that runs out from the centre past the path, fading, with a few short rays riding on it. */
+  function drawRipple(ripple, g) {
+    if (ripple.k <= 0) return;
+    const out = 1 - (1 - ripple.k) ** 3;
+    const from = g.r * 0.75;
+    const r = from + (Math.max(g.rx, g.ry) * 1.2 - from) * out;
+    const alpha = 0.34 * (1 - ripple.k) ** 1.6;
+    pen.lineWidth = 1.1;
+    pen.strokeStyle = rgba(ripple.colour, alpha);
+    arc(g.x, g.y, r, 0, TAU);
+    if (!ripple.rays) return;
+    pen.strokeStyle = rgba(mix(ripple.colour, WHITE, 0.5), alpha * 0.8);
+    pen.beginPath();
+    for (const angle of ripple.rays) {
+      const [c, s] = [Math.cos(angle), Math.sin(angle)];
+      pen.moveTo(g.x + c * r * 0.93, g.y + s * r * 0.93);
+      pen.lineTo(g.x + c * r * 1.02, g.y + s * r * 1.02);
+    }
+    pen.stroke();
+  }
+
+  /** A bright head with three fading dots behind it. */
   function drawSpark(spark) {
-    for (let i = 0; i < 9; i++) {
-      const k = spark.k - i * 0.028;
+    for (let i = 0; i < 4; i++) {
+      const k = spark.k - i * 0.065;
       if (k < 0) return;
       const p = alongSpark(spark, k);
-      if (i === 0) glow(p.x, p.y, 15, spark.colour, 0.75);
-      const fill = i === 0 ? rgba(WHITE, 1) : rgba(spark.colour, (1 - i / 9) * 0.6);
-      disc(p.x, p.y, i === 0 ? 2.6 : 2 * (1 - i / 10), fill);
+      if (i === 0) {
+        glow(p.x, p.y, 15, spark.colour, 0.75);
+        disc(p.x, p.y, 2.6, rgba(WHITE, 1));
+      } else disc(p.x, p.y, 2.1 - i * 0.4, rgba(mix(spark.colour, WHITE, 0.3), 0.75 - i * 0.2));
     }
   }
 
@@ -295,6 +369,7 @@ const Scene = (() => {
     const g = shape();
     pen.setTransform(scale, 0, 0, scale, 0, 0);
     pen.clearRect(0, 0, width, height);
+    ripples.forEach((ripple) => drawRipple(ripple, g));
     const farFirst = [...bodies.values()].sort((a, b) => a.depth - b.depth);
     for (const b of farFirst) if (b.depth < 0) drawBody(b, g);
     drawCentre(g);
@@ -318,10 +393,10 @@ const Scene = (() => {
 
   function frame(now) {
     request = 0;
-    if (still || !isSeen()) return;
+    const pictures = PICTURES[mood()];
+    if (!pictures) return;
     const gap = now - lastFrame;
-    const isCalm = !centre.busy && !sparks.length;
-    if (gap >= (isCalm ? 31 : 15)) {
+    if (gap >= 1000 / pictures - 1.5) {
       lastFrame = now;
       const dt = Math.min(0.05, gap / 1000);
       time += dt;
@@ -343,7 +418,20 @@ const Scene = (() => {
       request = requestAnimationFrame(frame);
     }
   }
-  document.addEventListener("visibilitychange", wake);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) endMoments();
+    wake();
+  });
+
+  /** True when a moment's motion would be seen: not when hidden, covered or held still. */
+  const isShown = () => !!canvas && !still && isSeen();
+  /** Ends every spark, ripple and pulse at once. */
+  function endMoments() {
+    sparks.length = 0;
+    ripples.length = 0;
+    pulse.k = 0;
+    flash = 0;
+  }
 
   return {
     start(onCanvas, under, onMove) {
@@ -367,6 +455,7 @@ const Scene = (() => {
     },
     /** who: [{id, persona, state}] in order round the path, `state` one of LOOK. centreState: one of CENTRE. */
     set(centreState, who) {
+      centre.name = centreState;
       centre.want = CENTRE[centreState];
       centre.busy = centreState === "work" || who.some((w) => w.state === "work");
       who.forEach(({ id, persona, state }, i) => {
@@ -381,7 +470,7 @@ const Scene = (() => {
       for (const b of bodies.values()) {
         if (who.some((w) => w.id === b.id)) continue;
         // Out of sight nobody sees it leave, and nothing would ever clear it away.
-        if (isSeen()) b.gone = true;
+        if (isSeen() && !still) b.gone = true;
         else bodies.delete(b.id);
       }
       wake();
@@ -395,8 +484,25 @@ const Scene = (() => {
     },
     /** Sends a spark from one place to another: "mid", "box" or a body's id. */
     spark(from, to, isWarm) {
-      if (still || !isSeen()) return;
+      if (!isShown()) return;
       sparks.push({ from, to, k: 0, colour: isWarm ? COLOUR.warm : COLOUR.cyan });
+      wake();
+    },
+    /** Sends rings out from the centre: the court has been given its work. */
+    ripple() {
+      if (!isShown()) return;
+      const { seconds, rings, gap } = MOTION.ripple;
+      for (let i = 0; i < rings; i++) {
+        const rays = i ? null : Array.from({ length: 14 }, (_, j) => (j / 14) * TAU + Math.sin(j * 12.9898) * 0.18);
+        ripples.push({ k: (-i * gap) / seconds, colour: COLOUR.cyan, rays });
+      }
+      wake();
+    },
+    /** The centre burns another colour for a moment and the path slows: "fail" or "stop". */
+    pulse(kind) {
+      if (!isShown() || !PULSE[kind]) return;
+      pulse = { kind, colour: PULSE[kind].colour, k: 1 };
+      speed *= PULSE[kind].slows;
       wake();
     },
     hold(isHeld) {
@@ -404,7 +510,7 @@ const Scene = (() => {
     },
     still(isStill) {
       still = isStill;
-      sparks.length = 0;
+      endMoments();
       cancelAnimationFrame(request);
       request = 0;
       wake();
@@ -412,6 +518,8 @@ const Scene = (() => {
     cover(isCovered) {
       if (covered === isCovered) return;
       covered = isCovered;
+      // What passed behind a report was not seen, and is not played late when it closes.
+      if (covered) endMoments();
       wake();
     },
     find: (id) => bodies.get(id) || null,
@@ -425,6 +533,21 @@ const Scene = (() => {
     },
     get isStill() {
       return still;
+    },
+    /** What the court is showing now, in words and numbers: for the tests, and for anyone checking by hand. */
+    get look() {
+      const now = mood();
+      return {
+        mood: now,
+        picturesPerSecond: PICTURES[now] || 0,
+        centre: centre.name,
+        heat: +centre.heat.toFixed(3),
+        orbitSpeed: +speed.toFixed(4),
+        pulse: pulse.k > 0 ? pulse.kind : null,
+        sparks: sparks.map(({ from, to }) => `${from}>${to}`),
+        ripples: ripples.length,
+        bodies: [...bodies.values()].map(({ id, persona, state, shown, gone }) => ({ id, persona, state, shown: +shown.toFixed(3), isLeaving: !!gone })),
+      };
     },
   };
 })();
