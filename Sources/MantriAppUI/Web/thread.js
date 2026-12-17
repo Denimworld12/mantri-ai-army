@@ -52,6 +52,13 @@ const isTellable = (record, task) => task.status === "running" && record.order.s
 function replyTarget(record) {
   const task = ui.cardTask && record.delegations.find((t) => t.id === ui.cardTask);
   const tellTask = (t) => ({ kind: "task", task: t, key: `task:${t.id}`, hint: `Tell ${nameOf(t.persona)} what to do next` });
+  // A question waiting on the King is answered here, in the King's own words.
+  const asking = (!task || questionOf(task.id)) && activeQuestion(record);
+  if (asking) {
+    const who = nameOf(asking.persona);
+    const hint = asking.kind === "plan" ? `What should change in ${who}'s plan?` : `Answer ${who} in your own words`;
+    return { kind: "answer", question: asking, key: `answer:${asking.id}`, hint };
+  }
   if (task && isTellable(record, task)) return tellTask(task);
   // The thread goes on from its newest order.
   const latest = [record, ...followUpsOf(record.order.id)].at(-1);
@@ -67,8 +74,9 @@ function replyTarget(record) {
 
 /** The King's own words, and where they went, as the chips above the order box show them. */
 function echo(text, record, target) {
-  const to = target.kind === "task" ? nameOf(target.task.persona) : null;
-  ui.echoes = [...ui.echoes, { text, to, orderID: record.order.id, taskID: target.kind === "task" ? target.task.id : null }].slice(-ECHO_LIMIT);
+  const persona = target.kind === "task" ? target.task.persona : target.kind === "answer" ? target.question.persona : null;
+  const taskID = target.kind === "task" ? target.task.id : target.kind === "answer" ? target.question.delegationID : null;
+  ui.echoes = [...ui.echoes, { text, to: persona && nameOf(persona), orderID: record.order.id, taskID }].slice(-ECHO_LIMIT);
 }
 
 function sendReply() {
@@ -80,6 +88,20 @@ function sendReply() {
   if (!text) return;
   ui.replies[target.key] = "";
   ui.replyError = null;
+  if (target.kind === "answer") {
+    answerFromReply(target.question, text);
+    // Nothing went if the answer could not be sent yet; the words stay in the box.
+    if (ui.sentAnswers[target.question.id] === undefined) {
+      ui.replies[target.key] = text;
+      draw();
+      return;
+    }
+    ui.sentAnswers[target.question.id] = text;
+    echo(text, record, target);
+    draw();
+    $("#reply-text")?.focus({ preventScroll: true });
+    return;
+  }
   if (target.kind === "task") send({ tellTask: { delegationID: target.task.id, text } });
   else send({ followUp: { orderID: target.orderID, text } });
   echo(text, record, target);
@@ -132,14 +154,24 @@ function currentStep(record, task) {
   return line ? line.text.split("\n")[0] : personaState(task.persona).detail || task.summary;
 }
 
-const workingRow = (record, task) => ({
+const workingRow = (record, task) =>
+  questionOf(task.id)
+    ? {
+        id: `working:${task.id}`,
+        kind: "waits",
+        who: "waiting",
+        at: Infinity,
+        since: toDate(questionOf(task.id).askedAt),
+        html: `<p><b>${escape(nameOf(task.persona))}</b> · waits for your answer; the rest of the court works on</p>`,
+      }
+    : {
   id: `working:${task.id}`,
   kind: "working",
   who: "working",
   at: Infinity,
   since: toDate(task.startedAt),
   html: `<p><b>${escape(nameOf(task.persona))}</b> · <span class="mono">${escapeCommand(currentStep(record, task))}</span></p>`,
-});
+      };
 
 /** What became of a task once it ended, as the thread says it. */
 function taskEndRows(task) {
@@ -181,6 +213,7 @@ function orderThread(record) {
       });
       rows.push(...taskEndRows(task));
     }
+    rows.push(...questionRows(r));
     if (court.loadedOrderID === order.id) {
       for (const line of r.activity) {
         const task = line.delegationID && r.delegations.find((t) => t.id === line.delegationID);
@@ -221,7 +254,7 @@ function orderThread(record) {
 /** The thread of one task: its brief, what MANTRI and the King told it, what it said and handed back. */
 function taskThread(record, task) {
   const who = nameOf(task.persona);
-  const rows = [{ id: `brief:${task.id}`, kind: "member", who: "MANTRI", at: toDate(task.startedAt), to: who, text: task.brief }];
+  const rows = [{ id: `brief:${task.id}`, kind: "member", who: "MANTRI", at: toDate(task.startedAt), to: who, text: task.brief }, ...questionRows(record, task.id)];
   if (court.loadedOrderID === record.order.id) {
     for (const line of record.activity) {
       if (line.delegationID !== task.id) continue;
@@ -243,7 +276,8 @@ function sessionView(record, task) {
   const who = nameOf(task.persona);
   const stall = stallOf(task.id);
   const state = TASK_STATES[task.status];
-  const colour = stall ? "red" : state.colour;
+  const asking = questionOf(task.id);
+  const colour = stall ? "red" : asking ? "cyan" : state.colour;
   const isLoaded = court.loadedOrderID === record.order.id;
   const lines = isLoaded ? record.activity.filter((a) => a.delegationID === task.id && a.kind !== "assigned" && a.kind !== "finished") : [];
   const isLive = isTellable(record, task);
@@ -258,8 +292,10 @@ function sessionView(record, task) {
       steps.push(`<li class="work-step is-refused"><span class="branch mono red">${after ? "└ " : ""}refused or failed</span> <span class="mono">${escapeCommand(line.text)}</span></li>`);
     } else if (line.kind === "said") {
       steps.push(`<li class="work-step is-said"><p>${inline(line.text)}</p></li>`);
-    } else if (line.kind === "told" || line.kind === "steered") {
-      steps.push(`<li class="work-step is-told"><span class="mono mute">${line.kind === "told" ? "you" : "MANTRI"} ›</span> <span>${inline(line.text)}</span></li>`);
+    } else if (line.kind === "told" || line.kind === "steered" || line.kind === "answered") {
+      steps.push(`<li class="work-step is-told"><span class="mono mute">${line.kind === "steered" ? "MANTRI" : "you"} ›</span> <span>${inline(line.text)}</span></li>`);
+    } else if (line.kind === "asked") {
+      steps.push(`<li class="work-step is-asked"><span class="mono cyan">asked you ›</span> <span>${inline(line.text)}</span></li>`);
     } else {
       steps.push(`<li class="work-step is-note"><span>${inline(line.text)}</span></li>`);
     }
@@ -272,7 +308,7 @@ function sessionView(record, task) {
   const flag = stall ? `<div class="fact bad">${ICONS.warning}<span>${escape(stallWords([stall]))}</span></div>` : "";
   const outcome = task.outcome ? `<div class="fact">${ICONS.tray}<span>${escape(task.outcome)}</span></div>` : "";
   return `<section class="session" aria-label="${escape(who)}'s work">
-    <div class="session-top">${button("closeTask", "", `${ICONS.back}<span>The order</span>`, { look: "text-button back", name: "Back to the order" })}<span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : state.word.toLowerCase()} ${isLive ? running(toDate(task.startedAt)) : ""}</span></div>
+    <div class="session-top">${button("closeTask", "", `${ICONS.back}<span>The order</span>`, { look: "text-button back", name: "Back to the order" })}<span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "waiting on you" : state.word.toLowerCase()} ${isLive ? running(toDate(task.startedAt)) : ""}</span></div>
     ${flag}<p class="label">Its work</p>${earlier}<ol class="work-steps">${steps.join("") || `<li class="work-step is-note"><span>${nothing}</span></li>`}</ol>
     <div class="report-block"><span class="chip ${task.result ? "cyan" : "mute"}">${dot()}Report</span> ${report}</div>${outcome}
     <details data-opens="brief:${escape(task.id)}" ${ui.opened[`brief:${task.id}`] ? "open" : ""}><summary class="label" data-key="brief:${escape(task.id)}">The brief</summary><p class="note brief">${escape(task.brief)}</p></details>
@@ -316,7 +352,12 @@ function drawReply(record) {
   if (text.value !== draft) text.value = draft;
   if (text.placeholder !== target.hint) {
     text.placeholder = target.hint;
-    $("#reply-label").textContent = target.kind === "task" ? `${target.hint}. It goes straight to ${nameOf(target.task.persona)}.` : "Anything to add? It goes to MANTRI as a follow-up.";
+    $("#reply-label").textContent =
+      target.kind === "task"
+        ? `${target.hint}. It goes straight to ${nameOf(target.task.persona)}.`
+        : target.kind === "answer"
+          ? `${target.hint}. It goes straight to ${nameOf(target.question.persona)} as your answer.`
+          : "Anything to add? It goes to MANTRI as a follow-up.";
   }
   text.style.height = "auto";
   text.style.height = `${Math.min(140, Math.max(36, text.scrollHeight))}px`;

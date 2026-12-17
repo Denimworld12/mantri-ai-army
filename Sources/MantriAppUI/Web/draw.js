@@ -131,14 +131,15 @@ function present() {
     if (!shown.length) return [memberAtRest(persona)];
     return shown.map(({ record, task }) => {
       const isQuiet = !!stallOf(task.id);
+      const asking = task.status === "running" && questionOf(task.id);
       const state = TASK_STATES[task.status];
       return {
         id: task.id,
         persona,
         record,
         task,
-        state: isQuiet ? "flag" : state.look,
-        word: isQuiet ? "Gone quiet" : state.word,
+        state: isQuiet ? "flag" : asking ? "wait" : state.look,
+        word: isQuiet ? "Gone quiet" : asking ? "Waiting on you" : state.word,
         since: task.status === "running" ? toDate(task.startedAt) : null,
         about: task.summary,
       };
@@ -296,9 +297,10 @@ function placeOverlay() {
 
 const SHOWN_MERGES = 2;
 function drawTalk() {
-  const ready = ui.unread.map(recordOf).filter(Boolean).map(unreadRow);
-  // While a card or the settings cover the court, word of a report comes in front of them, not behind.
+  // While a card or the settings cover the court, what waits on the King comes in front of them, not behind.
   const isCovered = showsCourt() && !!(ui.card || ui.page);
+  const waiting = waitingList({ isCovered });
+  const ready = [...(waiting ? [waiting] : []), ...ui.unread.map(recordOf).filter(Boolean).map(unreadRow)];
   drawNews(isCovered ? ready : []);
   // Held work waiting on the King comes first, then word of reports, then the last exchange.
   const merges = court.waitingMerges;
@@ -472,7 +474,7 @@ function activityLine(line) {
   const isOpen = !!ui.opened[line.id];
   const words = line.kind === "tool" ? escapeCommand(line.text) : inline(line.text);
   // What the King told a task from its card is the King's, said to that member.
-  const who = line.kind === "told" ? `You to ${nameOf(line.persona)}` : nameOf(line.persona);
+  const who = line.kind === "told" || line.kind === "answered" ? `You to ${nameOf(line.persona)}` : nameOf(line.persona);
   const toggle = isLong ? button("toggleLine", line.id, isOpen ? "Show less" : "Show all", { look: "text-button", name: lineToggleName(isOpen, who, line.text) }) : "";
   return `<div class="line is-${line.kind}"><div class="from"><span>${escape(who)}</span>${line.kind === "refused" ? '<span class="red">refused or failed</span>' : ""}<time>${clockWithSeconds(toDate(line.at))}</time></div><p class="${isLong && !isOpen ? `cut-${limit}` : ""}">${words}</p>${toggle}</div>`;
 }
@@ -531,12 +533,14 @@ function drawCard() {
     room.drawnHTML = null;
     put(
       room,
-      `<article class="card has-thread rises" role="dialog" aria-labelledby="card-title" aria-describedby="card-asked" tabindex="-1" data-key="card"><header id="card-head"></header>
-      <div class="card-main"><div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>${THREAD_PARTS}</div>
+      `<article class="card has-thread ${ui.slide ? `slides-${ui.slide}` : "rises"}" role="dialog" aria-labelledby="card-title" aria-describedby="card-asked" tabindex="-1" data-key="card"><header id="card-head"></header>
+      <div class="card-main"><div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-ask"></div><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>${THREAD_PARTS}</div>
       <footer id="card-foot"></footer></article>`,
     );
     room.orderID = record.order.id;
   }
+  ui.slide = null;
+  markSeen();
   if (ui.task) ui.opened[ui.task] = true;
   // A task's own work stands in for the report while it is open.
   const task = ui.cardTask && record.delegations.find((t) => t.id === ui.cardTask);
@@ -545,6 +549,9 @@ function drawCard() {
   if (scroll.view !== (task?.id || "")) scroll.scrollTop = 0;
   scroll.view = task?.id || "";
   put("#card-head", cardHead(record));
+  put("#card-ask", askCards(record, task));
+  fillAskInputs();
+  $(".card").classList.toggle("stacked", cardStackParts(record).isStacked);
   put("#card-body", task ? sessionView(record, task) : cardBody(record));
   put("#card-tools", task ? "" : cardTools(record));
   const tasks = task ? "" : record.delegations.map((task) => taskRow(record, task)).join("");
@@ -565,7 +572,8 @@ function cardHead(record) {
   const state = orderState(record);
   const created = toDate(order.createdAt);
   const size = ui.isCardFull ? iconButton("resizeCard", "", "Make this smaller", "shrink") : iconButton("resizeCard", "", "Fill the window", "grow");
-  return `<div class="card-top"><span class="chip ${state.colour}">${dot()}${state.word}</span><span class="mono clip" title="${escape(order.workspacePath)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
+  const { kind, pager } = cardStackParts(record);
+  return `<div class="card-top"><span class="chip ${state.colour}">${dot()}${state.word}</span>${kind ? ` ${kind} ` : ""}<span class="mono clip" title="${escape(order.workspacePath)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${pager}${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
   <h2 id="card-title"><span class="spoken">Your order: </span>${escape(order.text)}</h2>${askedOn(record)}`;
 }
 
@@ -612,8 +620,11 @@ function cardFoot(record) {
       ? button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
       : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
   const activity = ui.showsActivity ? "" : button("toggleActivity", "", "Activity", { tip: "Show what happened, line by line" });
-  const copy = report ? button("copyReport", order.id, "Copy report <kbd>⇧⌘C</kbd>", { look: "button main", name: "Copy report" }) : "";
-  return `<span class="outcome">${dot(state.colour)}<span>${state.ending}${count}</span></span>${end}${activity}${copy}`;
+  // A report read from the stack is a Note: Got it is its one main button, at the right.
+  const isNote = !!report && order.status !== "running" && ui.front === `order:${order.id}`;
+  const copy = report ? button("copyReport", order.id, "Copy report <kbd>⇧⌘C</kbd>", { look: isNote ? "button" : "button main", name: "Copy report" }) : "";
+  const gotIt = isNote ? button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" }) : "";
+  return `<span class="outcome">${dot(state.colour)}<span>${state.ending}${count}</span></span>${end}${activity}${copy}${gotIt}`;
 }
 
 /* ---------- The Merge card: a task's work held on its branch until the King merges or discards it ---------- */
@@ -685,7 +696,8 @@ function mergeFoot(merge) {
 function taskRow(record, task) {
   const stall = stallOf(task.id);
   const state = TASK_STATES[task.status];
-  const colour = stall ? "red" : state.colour;
+  const asking = questionOf(task.id);
+  const colour = stall ? "red" : asking ? "cyan" : state.colour;
   const who = nameOf(task.persona);
   const isRunning = task.status === "running" && record.order.status === "running";
   const result = task.result
@@ -707,7 +719,7 @@ function taskRow(record, task) {
     name: `Open its work: ${who}, ${task.summary}`,
   });
   const actions = open + copy + (isRunning ? stopTaskButton(task) : "");
-  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
+  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "waiting on you" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
     ${flag}${result}${outcome}
     <div><p class="label">The brief</p><p class="note brief">${escape(task.brief)}</p></div>
     <p class="path">Task ${escape(task.id)}${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p>

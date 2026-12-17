@@ -9,6 +9,7 @@ const ICONS = {
   up: icon('<path d="M4 12.5l6-6 6 6"/>'),
   down: icon('<path d="M4 7.5l6 6 6-6"/>'),
   back: icon('<path d="M12.5 4l-6 6 6 6"/>'),
+  next: icon('<path d="M7.5 4l6 6-6 6"/>'),
   grow: icon('<path d="M11.5 3.5h5v5M16.5 3.5l-6 6M8.5 16.5h-5v-5M3.5 16.5l6-6"/>'),
   shrink: icon('<path d="M16.5 8.5h-5v-5M11.5 8.5l5.5-5.5M3.5 11.5h5v5M8.5 11.5l-5.5 5.5"/>'),
   close: icon('<path d="M4 10h12"/>'),

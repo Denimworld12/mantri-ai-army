@@ -1437,3 +1437,418 @@ private let kept = KeptWorktree(
         #expect(try await page.text("#lines .echo") == "told SENAPATI“Use pnpm.”")
     }
 }
+
+// MARK: - Questions and plans on cards
+
+private func choice(
+    _ id: String, of orderID: String, task taskID: String, by persona: PersonaID = .senapati, _ title: String = "How to install",
+    items: [QuestionItem]? = nil, _ status: QuestionStatus = .open, answer: QuestionAnswer? = nil
+) -> CourtQuestion {
+    let standard = [
+        QuestionItem(
+            prompt: "Which package manager?",
+            options: [
+                QuestionOption(label: "npm", detail: "What the folder uses now", isDefault: true),
+                QuestionOption(label: "pnpm", detail: "Faster", isRecommended: true), QuestionOption(label: "yarn"),
+            ],
+            tradeoff: Tradeoff(columns: ["Option", "Speed"], rows: [["npm", "slow"], ["pnpm", "fast"], ["yarn", "fast"]])),
+        QuestionItem(prompt: "Keep the lock file?", options: [QuestionOption(label: "Yes"), QuestionOption(label: "No")]),
+    ]
+    return CourtQuestion(
+        id: id, orderID: orderID, delegationID: taskID, persona: persona, kind: .choice, title: title, context: "The brief does not say.",
+        items: items ?? standard, status: status, answer: answer, askedAt: start.addingTimeInterval(30))
+}
+
+private func plan(_ id: String, of orderID: String, task taskID: String) -> CourtQuestion {
+    CourtQuestion(
+        id: id, orderID: orderID, delegationID: taskID, persona: .senapati, kind: .plan, title: "Rename the module", context: "It clashes.",
+        steps: [PlanStep(title: "Rename", detail: "git mv"), PlanStep(title: "Fix the imports")], askedAt: start.addingTimeInterval(30))
+}
+
+extension OpenPage {
+    /// A key with ⌘ (and ⇧ when asked), as the window's keys hear it.
+    func command(_ key: String, code: String, shift: Bool = false) async throws {
+        try await run(
+            "document.dispatchEvent(new KeyboardEvent('keydown', {key: '\(key)', code: '\(code)', metaKey: true, shiftKey: \(shift), bubbles: true, cancelable: true}))"
+        )
+    }
+    func type(_ text: String, into selector: String) async throws {
+        try await run("const box = $('\(selector)'); box.value = '\(text)'; box.dispatchEvent(new Event('input', {bubbles: true}))")
+    }
+}
+
+extension WebCourtTests {
+    @Test func theRecommendedOptionIsShownFirstAndPickedWithCommandOne() async throws {
+        let page = try await OpenPage()
+        let record = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")])
+        try await page.say(snapshot(orders: [record]))
+        let items = [
+            QuestionItem(prompt: "Which?", options: [
+                QuestionOption(label: "one"), QuestionOption(label: "two"), QuestionOption(label: "three", isRecommended: true),
+            ])
+        ]
+        try await page.say(.questionChanged(choice("q1", of: "a", task: "t1", items: items)))
+        do {
+            let value = try await page.text("#card-ask .tile:first-child")
+            #expect(value == "three ⌘1 Recommended")
+        }
+        do {
+            let value = try await page.text("#card-ask .tile:nth-child(2)")
+            #expect(value == "one ⌘2")
+        }
+        try await page.command("1", code: "Digit1")
+        do {
+            let value = try await page.text("#card-ask .tile.picked b")
+            #expect(value == "three")
+        }
+        try await page.command("Enter", code: "Enter")
+        try await page.waitForCommand(
+            .answerQuestion(questionID: "q1", choices: [QuestionChoice(option: 2)], verdict: nil, note: nil))
+    }
+
+    @Test func aQuestionIsAnsweredOnItsOwnCardWithTilesAndKeysWhileTheRestWorks() async throws {
+        let page = try await OpenPage()
+        let record = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a"), task("t2", of: "a", by: .acharya, "Read it")])
+        try await page.say(snapshot(orders: [record]))
+        try await page.run("ui.isHeld = true; setStillness()")
+
+        // Asked while the King is free, it comes to the front on its order's card.
+        try await page.say(.questionChanged(choice("q1", of: "a", task: "t1")))
+        do {
+            let value = try await page.string("ui.card")
+            #expect(value == "a")
+        }
+        do {
+            let value = try await page.text(".card-top .kind")
+            #expect(value == "Decision")
+        }
+        do {
+            let value = try await page.text("#card-ask .decision h3")
+            #expect(value == "How to install")
+        }
+        do {
+            let value = try await page.text("#card-ask .decision-top")
+            #expect(value.hasPrefix("Decision SENAPATI asks you"))
+        }
+        #expect(try await page.number("document.querySelectorAll('#card-ask .ask-item:first-child .tile').length") == 4)
+        do {
+            let value = try await page.text("#card-ask .ask-item:first-child .tile.recommended")
+            #expect(value == "pnpm ⌘1 Recommended Faster")
+        }
+        // The member's default is chosen to begin with, and the counter says so.
+        do {
+            let value = try await page.text("#card-ask .tile.picked")
+            #expect(value == "npm ⌘2 Default What the folder uses now")
+        }
+        do {
+            let value = try await page.text("#card-ask .count")
+            #expect(value == "1 of 2 picked · 1 default · 0 changed")
+        }
+        do {
+            let value = try await page.text("#card-ask .tradeoff summary")
+            #expect(value == "The trade-offs")
+        }
+        // Its member waits on the King; the other works on.
+        do {
+            let value = try await page.string("cast.find((x) => x.id === 't1').word")
+            #expect(value == "Waiting on you")
+        }
+        do {
+            let value = try await page.string("cast.find((x) => x.id === 't2').word")
+            #expect(value == "Working")
+        }
+        do {
+            let value = try await page.text("#card-tasks details summary")
+            #expect(value.contains("waiting on you"))
+        }
+        do {
+            let value = try await page.text("#thread-rows .trow.is-ask .msg")
+            #expect(value.hasPrefix("Decision How to install"))
+        }
+        do {
+            let value = try await page.text("#thread-rows .trow.is-waits .msg")
+            #expect(value == "SENAPATI · waits for your answer; the rest of the court works on")
+        }
+
+        // ⌘1 picks the recommended pnpm and moves to the next question; ⌘1 there picks Yes.
+        try await page.command("1", code: "Digit1")
+        do {
+            let value = try await page.text("#card-ask .ask-item:first-child .tile.picked b")
+            #expect(value == "pnpm")
+        }
+        #expect(try await page.bool("$('#card-ask .ask-item:last-child').classList.contains('active')"))
+        try await page.command("1", code: "Digit1")
+        do {
+            let value = try await page.text("#card-ask .ask-item:last-child .tile.picked b")
+            #expect(value == "Yes")
+        }
+        do {
+            let value = try await page.text("#card-ask .count")
+            #expect(value == "2 of 2 picked · 0 defaults · 2 changed")
+        }
+
+        // ⌘Return sends it.
+        try await page.command("Enter", code: "Enter")
+        try await page.waitForCommand(
+            .answerQuestion(questionID: "q1", choices: [QuestionChoice(option: 1), QuestionChoice(option: 0)], verdict: nil, note: nil))
+        do {
+            let value = try await page.text("#card-ask [data-action=sendAnswer]")
+            #expect(value == "Sending…")
+        }
+
+        // Once taken, the card is the order's again and the thread has the answer.
+        let answered = choice(
+            "q1", of: "a", task: "t1", "How to install", .answered,
+            answer: QuestionAnswer(choices: [QuestionChoice(option: 1), QuestionChoice(option: 0)], answeredAt: start.addingTimeInterval(60)))
+        try await page.say(.questionChanged(answered))
+        do {
+            let value = try await page.string("$('#card-ask').innerHTML")
+            #expect(value == "")
+        }
+        do {
+            let value = try await page.text("#thread-rows [data-row=\"answered:q1\"] .msg")
+            #expect(value == "to SENAPATIChose “pnpm”, “Yes”")
+        }
+        do {
+            let value = try await page.string("cast.find((x) => x.id === 't1').word")
+            #expect(value == "Working")
+        }
+    }
+
+    @Test func somethingElseAndTheThreadTakeTheKingsOwnWords() async throws {
+        let page = try await OpenPage()
+        let one = [QuestionItem(prompt: "Which runner?", options: [QuestionOption(label: "jest", isDefault: true), QuestionOption(label: "vitest")])]
+        let record = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")], questions: [choice("q1", of: "a", task: "t1", items: one)])
+        try await page.say(snapshot(orders: [record]))
+        try await page.run("ui.isHeld = true; setStillness()")
+        // From the records, it waits in the list above the box; ⌘1 opens it.
+        do {
+            let value = try await page.text("#lines .wait-row")
+            #expect(value.hasPrefix("Decision SENAPATI How to install ⌘1 "))
+        }
+        try await page.command("1", code: "Digit1")
+        do {
+            let value = try await page.string("ui.card")
+            #expect(value == "a")
+        }
+        do {
+            let value = try await page.string("$('#reply-text').placeholder")
+            #expect(value == "Answer SENAPATI in your own words")
+        }
+
+        // Written in the thread, it answers the question the King has not chosen for.
+        try await page.type("Use the runner node ships with.", into: "#reply-text")
+        try await page.press("#reply-send")
+        try await page.waitForCommand(
+            .answerQuestion(questionID: "q1", choices: [QuestionChoice(other: "Use the runner node ships with.")], verdict: nil, note: nil))
+        do {
+            let value = try await page.text("#lines .echo")
+            #expect(value == "told SENAPATI“Use the runner node ships with.”")
+        }
+
+        // Refused, the words go back where they were written, and the reason is on the card.
+        try await page.say(.answerRefused(questionID: "q1", reason: "SENAPATI's task is no longer at work, so it cannot be answered."))
+        do {
+            let value = try await page.string("$('#reply-text').value")
+            #expect(value == "Use the runner node ships with.")
+        }
+        do {
+            let value = try await page.text("#card-ask [role=alert]")
+            #expect(value == "SENAPATI's task is no longer at work, so it cannot be answered.")
+        }
+
+        // Something else, written on the card, with a choice made: Return sends it.
+        try await page.press("#card-ask [data-action=pickOther]")
+        try await page.type("tap", into: "#card-ask .other-text")
+        try await page.run("$('#card-ask .other-text').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))")
+        try await page.waitForCommand(.answerQuestion(questionID: "q1", choices: [QuestionChoice(other: "tap")], verdict: nil, note: nil))
+    }
+
+    @Test func aPlanIsApprovedCritiquedOrAbandonedFromItsCard() async throws {
+        let page = try await OpenPage()
+        let record = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")], questions: [plan("p1", of: "a", task: "t1")])
+        try await page.say(snapshot(orders: [record]))
+        try await page.run("ui.isHeld = true; setStillness()")
+        try await page.press("#lines .wait-row")
+        do {
+            let value = try await page.text(".card-top .kind")
+            #expect(value == "Plan")
+        }
+        do {
+            let value = try await page.text("#card-ask .decision-top")
+            #expect(value.hasPrefix("Plan SENAPATI proposes a plan"))
+        }
+        do {
+            let value = try await page.string("[...document.querySelectorAll('#card-ask .plan-steps li')].map((l) => l.textContent).join(' | ')")
+            #expect(value == "Renamegit mv | Fix the imports")
+        }
+        #expect(
+            try await page.string("[...document.querySelectorAll('#card-ask .decision-foot button')].map((b) => b.textContent).join(' | ')")
+                == "Abandon ⌘3 | Save and defer ⌘4 | Critique ⌘2 | Approve and carry out ⌘1")
+        do {
+            let value = try await page.string("$('#reply-text').placeholder")
+            #expect(value == "What should change in SENAPATI's plan?")
+        }
+
+        // A critique needs words, from the box below the thread.
+        try await page.command("2", code: "Digit2")
+        do {
+            let value = try await page.text("#card-ask [role=alert]")
+            #expect(value == "Say in the box below what should change, then critique.")
+        }
+        #expect(await !page.court.commands.contains { if case .answerQuestion = $0 { true } else { false } })
+        try await page.type("Keep an alias.", into: "#reply-text")
+        try await page.command("2", code: "Digit2")
+        try await page.waitForCommand(.answerQuestion(questionID: "p1", choices: [], verdict: .critique, note: "Keep an alias."))
+        do {
+            let value = try await page.string("$('#reply-text').value")
+            #expect(value == "")
+        }
+        try await page.say(.answerRefused(questionID: "p1", reason: "The answer could not be recorded. Try again."))
+        do {
+            let value = try await page.string("$('#reply-text').value")
+            #expect(value == "Keep an alias.")
+        }
+
+        try await page.command("1", code: "Digit1")
+        try await page.waitForCommand(.answerQuestion(questionID: "p1", choices: [], verdict: .approve, note: nil))
+    }
+
+    @Test func whatWaitsOnTheKingIsOneStackWithAPagerANewPillAndCardsPutAside() async throws {
+        let page = try await OpenPage()
+        let first = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")])
+        let second = OrderRecord(order: order("b", "Read it"), delegations: [task("t2", of: "b", by: .acharya, "Read it")])
+        try await page.say(snapshot(orders: [first, second]))
+        try await page.run("ui.isHeld = true; setStillness()")
+        try await page.say(.questionChanged(choice("q1", of: "a", task: "t1")))
+        do {
+            let value = try await page.string("ui.card")
+            #expect(value == "a")
+        }
+
+        // A second, asked while a card is open, waits in front of the card, and is counted new.
+        try await page.say(.questionChanged(choice("q2", of: "b", task: "t2", by: .acharya, "Which sources")))
+        do {
+            let value = try await page.string("ui.card")
+            #expect(value == "a")
+        }
+        do {
+            let value = try await page.text(".card-top .pager")
+            #expect(value == "1 / 2")
+        }
+        do {
+            let value = try await page.text(".card-top .new-pill")
+            #expect(value == "1 NEW")
+        }
+        #expect(try await page.bool("$('.card').classList.contains('stacked')"))
+        do {
+            let value = try await page.text("#news .wait-row")
+            #expect(value.hasPrefix("Decision ACHARYA Which sources"))
+        }
+        #expect(try await page.bool("$('#news .wait-row .dot').classList.contains('unread')"))
+        #expect(try await page.canUse("$('#news .wait-row')"))
+
+        // ⇧⌘] pages to it, and it is seen.
+        try await page.command("]", code: "BracketRight", shift: true)
+        do {
+            let value = try await page.string("ui.card")
+            #expect(value == "b")
+        }
+        do {
+            let value = try await page.text(".card-top .pager")
+            #expect(value == "2 / 2")
+        }
+        #expect(try await page.bool("!$('.card-top .new-pill')"))
+        #expect(try await page.bool("$('.card').classList.contains('slides-next')"))
+        try await page.command("[", code: "BracketLeft", shift: true)
+        do {
+            let value = try await page.string("ui.card")
+            #expect(value == "a")
+        }
+        try await page.command("]", code: "BracketRight", shift: true)
+
+        // ⇧⌘M puts it aside; the next card comes to the front.
+        try await page.command("M", code: "KeyM", shift: true)
+        do {
+            let value = try await page.string("ui.card")
+            #expect(value == "a")
+        }
+        #expect(try await page.bool("!$('.card-top .pager')"))
+        do {
+            let value = try await page.text("#news .wait-head")
+            #expect(value == "Waiting on you 1 1 put aside")
+        }
+        // When it changes, it comes back by itself.
+        try await page.say(
+            .questionChanged(choice("q2", of: "b", task: "t2", by: .acharya, "Which sources", .withdrawn)),
+            .questionChanged(choice("q3", of: "b", task: "t2", by: .acharya, "Which sources, again")))
+        do {
+            let value = try await page.text(".card-top .pager")
+            #expect(value == "1 / 2")
+        }
+        do {
+            let value = try await page.text("#news .wait-row")
+            #expect(value.contains("Which sources, again"))
+        }
+
+        // With no card open, the list is above the order box, and ⌘2 opens the second.
+        try await page.run("ACTIONS.closeCard(); draw()")
+        #expect(try await page.number("document.querySelectorAll('#lines .wait-row').length") == 2)
+        do {
+            let value = try await page.string("[...document.querySelectorAll('#lines .wait-row kbd')].map((k) => k.textContent).join()")
+            #expect(value == "⌘1,⌘2")
+        }
+        try await page.command("2", code: "Digit2")
+        do {
+            let value = try await page.string("ui.card")
+            #expect(value == "b")
+        }
+        do {
+            let value = try await page.text("#card-ask .decision h3")
+            #expect(value == "Which sources, again")
+        }
+    }
+
+    @Test func aReportReadFromTheStackIsANoteWithGotIt() async throws {
+        let page = try await OpenPage()
+        let running = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")])
+        try await page.say(snapshot(orders: [running, OrderRecord(order: order("b", "Read it"))]))
+        try await page.run("ui.isHeld = true; setStillness(); ui.draft = 'Half'")
+        try await page.say(
+            .orderChanged(order("b", "Read it", .reported)), .reportArrived(Report(id: "r", orderID: "b", text: "Read.", createdAt: start)),
+            .questionChanged(choice("q1", of: "a", task: "t1")))
+        // Both wait: the decision first, then the report.
+        do {
+            let value = try await page.text("#lines .wait-row")
+            #expect(value.hasPrefix("Decision SENAPATI"))
+        }
+        do {
+            let value = try await page.text("#lines .says")
+            #expect(value.hasPrefix("The report is ready: Read it"))
+        }
+        try await page.run("ui.draft = ''; draw()")
+        try await page.command("2", code: "Digit2")
+        do {
+            let value = try await page.string("ui.card")
+            #expect(value == "b")
+        }
+        do {
+            let value = try await page.text(".card-top .kind")
+            #expect(value == "Note")
+        }
+        do {
+            let value = try await page.text("#card-foot [data-action=gotIt]")
+            #expect(value == "Got it ⌘1")
+        }
+        // Got it goes on to what is next.
+        try await page.command("1", code: "Digit1")
+        do {
+            let value = try await page.string("ui.card")
+            #expect(value == "a")
+        }
+        do {
+            let value = try await page.string("ui.unread.join()")
+            #expect(value == "")
+        }
+    }
+}

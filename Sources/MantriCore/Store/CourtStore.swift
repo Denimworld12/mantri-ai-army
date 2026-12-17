@@ -19,7 +19,7 @@ final class CourtStore {
     let url: URL
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
-    private static let schemaVersion: Int64 = 9
+    private static let schemaVersion: Int64 = 10
 
     init(url: URL) throws {
         try AppRecords.guardAgainstOpening(url)
@@ -42,6 +42,7 @@ final class CourtStore {
         if current < 7 { try addToolUses() }
         if current < 8 { try addFollowUps() }
         if current < 9 { try addWaitingMerges() }
+        if current < 10 { try addQuestions() }
     }
 
     private func createFirstSchema() throws {
@@ -293,6 +294,28 @@ final class CourtStore {
                 )
                 """)
             try database.execute("PRAGMA user_version = 9")
+        }
+    }
+
+    /// Version 10: what court members put to the King (questions and plans),
+    /// open or answered, so that one still open survives a relaunch. The
+    /// question itself is kept whole as JSON; the columns beside it are what
+    /// it is looked up by.
+    private func addQuestions() throws {
+        try database.transaction {
+            try database.execute(
+                """
+                CREATE TABLE IF NOT EXISTS questions (
+                    id TEXT PRIMARY KEY,
+                    order_id TEXT NOT NULL,
+                    delegation_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    asked_at REAL NOT NULL,
+                    payload TEXT NOT NULL
+                )
+                """)
+            try database.execute("CREATE INDEX IF NOT EXISTS questions_by_order ON questions(order_id, asked_at)")
+            try database.execute("PRAGMA user_version = 10")
         }
     }
 
@@ -716,6 +739,11 @@ final class CourtStore {
             records[index].toolUses.append(use)
         }
 
+        for question in try questions(where: condition, arguments) {
+            guard let index = indexByOrder[question.orderID] else { continue }
+            records[index].questions.append(question)
+        }
+
         for row in try database.query("SELECT id, order_id, text, created_at FROM reports \(condition)", arguments) {
             guard
                 let id = row[0].string, let orderID = row[1].string, let index = indexByOrder[orderID],
@@ -725,6 +753,39 @@ final class CourtStore {
                 id: id, orderID: orderID, text: text, createdAt: Date(timeIntervalSinceReferenceDate: createdAt))
         }
         return records
+    }
+
+    // MARK: Questions for the King
+
+    /// Writes a question as it now stands: when it is asked, and again when
+    /// it is answered or withdrawn.
+    func save(_ question: CourtQuestion) throws {
+        let payload = try String(decoding: JSONEncoder().encode(question), as: UTF8.self)
+        try database.execute(
+            """
+            INSERT INTO questions (id, order_id, delegation_id, status, asked_at, payload) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET status = excluded.status, payload = excluded.payload
+            """,
+            [
+                .text(question.id), .text(question.orderID), .text(question.delegationID), .text(question.status.rawValue),
+                .real(question.askedAt.timeIntervalSinceReferenceDate), .text(payload),
+            ])
+    }
+
+    /// Every question still waiting on the King, oldest first.
+    func openQuestions() throws -> [CourtQuestion] {
+        try questions(where: "WHERE status = ?", [.text(QuestionStatus.open.rawValue)])
+    }
+
+    /// Everything one task put to the King, oldest first.
+    func questions(delegationID: String) throws -> [CourtQuestion] {
+        try questions(where: "WHERE delegation_id = ?", [.text(delegationID)])
+    }
+
+    private func questions(where condition: String, _ arguments: [SQLiteValue]) throws -> [CourtQuestion] {
+        try database.query("SELECT payload FROM questions \(condition) ORDER BY asked_at, rowid", arguments).compactMap { row in
+            row[0].string.flatMap { try? JSONDecoder().decode(CourtQuestion.self, from: Data($0.utf8)) }
+        }
     }
 
     /// What the King told one task from its card, oldest first.
@@ -768,7 +829,7 @@ final class CourtStore {
     func deleteOrder(id: String) throws {
         try database.transaction {
             for table in [
-                "activity", "delegations", "reports", "inbox", "session_processes", "handoff_briefs", "tool_uses", "waiting_merges",
+                "activity", "delegations", "reports", "inbox", "session_processes", "handoff_briefs", "tool_uses", "waiting_merges", "questions",
             ] {
                 try database.execute("DELETE FROM \(table) WHERE order_id = ?", [.text(id)])
             }

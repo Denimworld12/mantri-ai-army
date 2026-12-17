@@ -2,7 +2,7 @@
 /* What the window knows of the court.
 
    Everything here comes from CourtEvents and nothing else, and keeps the shapes
-   of the Court Contract (version 10), so a field has the same name on both sides.
+   of the Court Contract (version 11), so a field has the same name on both sides.
    Dates arrive as Swift's JSONEncoder writes them: seconds since 2001. */
 
 const court = {
@@ -15,7 +15,7 @@ const court = {
   backends: [],
   backendChoice: { courtDefault: "claude", overrides: {}, switchesTools: true },
   workspacePath: null,
-  /** Oldest first, each {order, delegations, activity, report, toolUses}. */
+  /** Oldest first, each {order, delegations, activity, report, toolUses, questions}. */
   records: [],
   waitingOrderIDs: [],
   stalls: [],
@@ -148,7 +148,7 @@ function setBackends(backends, choice) {
   court.backendChoice = { courtDefault: choice.courtDefault, overrides, switchesTools: choice.switchesTools !== false };
 }
 
-const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [] });
+const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [], questions: [] });
 
 /** Lets go of one order's activity and takes on another's. */
 function holdActivity(record) {
@@ -165,7 +165,7 @@ const TAKE = {
       members: s.court,
       personas: Object.fromEntries(s.personas.map((p) => [p.persona, p])),
       workspacePath: s.workspacePath ?? null,
-      records: s.orders.map((r) => ({ ...r, report: r.report ?? null, toolUses: r.toolUses ?? [] })),
+      records: s.orders.map((r) => ({ ...r, report: r.report ?? null, toolUses: r.toolUses ?? [], questions: r.questions ?? [] })),
       waitingOrderIDs: s.waitingOrderIDs,
       stalls: s.stalls,
       keptWorktrees: s.keptWorktrees,
@@ -240,7 +240,7 @@ const TAKE = {
     court.askedFor.delete(record.order.id);
     // Only the order on show holds its activity; the King may have moved on.
     if (i < 0 || orderOnShow() !== court.records[i]) return;
-    court.records[i] = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [] };
+    court.records[i] = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [], questions: record.questions ?? [] };
     holdActivity(court.records[i]);
   },
   toolUsed({ _0: use }) {
@@ -277,6 +277,18 @@ const TAKE = {
   },
   replyRefused(refusal) {
     replyRefused(refusal);
+  },
+  questionChanged({ _0: question }) {
+    const record = recordOf(question.orderID);
+    if (!record) return;
+    const i = record.questions.findIndex((q) => q.id === question.id);
+    const wasOpen = record.questions[i]?.status === "open";
+    if (i < 0) record.questions.push(question);
+    else record.questions[i] = question;
+    questionChanged(question, wasOpen);
+  },
+  answerRefused(refusal) {
+    answerRefused(refusal);
   },
   orderRefused({ text, reason }) {
     addNotice(reason);

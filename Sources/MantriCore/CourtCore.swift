@@ -253,6 +253,13 @@ public actor CourtCore: CourtClient {
     /// Orders that have been told they reached a task limit, by order id
     /// and limit, so the King's notice is shown once.
     var limitsNoted: Set<String> = []
+    /// Questions and plans court members put to the King that wait for an answer, by question id.
+    var questions: [String: CourtQuestion] = [:]
+    /// The tool call each open question was asked with, by question id. See `AskCall`.
+    var askCalls: [String: AskCall] = [:]
+    /// The King's answers that could not reach a task's session and are told
+    /// to its next one, by task id.
+    var pendingAnswers: [String: String] = [:]
     /// Orders being deleted, and tasks whose kept folder is being removed.
     var deleting: Set<String> = []
     var discarding: Set<String> = []
@@ -458,6 +465,17 @@ public actor CourtCore: CourtClient {
                 handedBack[record.delegation.id] = HandBack(result: result, broughtIn: record.broughtIn)
             }
         }
+        for var question in try store.openQuestions() {
+            if delegations[question.delegationID]?.status == .running {
+                questions[question.id] = question
+            } else if takesUpWork {
+                // Its task ended as the last launch closed, before the question could be withdrawn.
+                question.status = .withdrawn
+                question.withdrawnBecause = "The task had ended when the app reopened."
+                question.endedAt = now()
+                try store.save(question)
+            }
+        }
         choice = try store.backendChoice(fallback: registry.fallback)
         for backend in registry.backends {
             if let model = try store.setting(Self.modelSettingKey(backend.id)) { chosenModels[backend.id] = model }
@@ -521,6 +539,8 @@ public actor CourtCore: CourtClient {
             tellTask(delegationID: delegationID, text: text)
         case .followUp(let orderID, let text):
             followUp(orderID: orderID, text: text)
+        case .answerQuestion(let questionID, let choices, let verdict, let note):
+            answerQuestion(questionID: questionID, choices: choices, verdict: verdict, note: note)
         case .loadOrder(let orderID):
             loadOrder(orderID: orderID)
         case .deleteOrder(let orderID):
@@ -986,12 +1006,15 @@ public actor CourtCore: CourtClient {
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         let beingBroughtIn = landing.compactMap { delegations[$0] }
         let betweenTries = tasksBetweenTries()
+        let parked = delegations.values.filter { isParked($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
 
         for persona in court.agents.map(\.info.id) {
             let mine = atWork.filter { $0.persona == persona }
             guard let newest = mine.last else {
                 if betweenTries.contains(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Retrying: the last session ended with an error")
+                } else if let waiting = parked.first(where: { $0.persona == persona }) {
+                    set(persona, .waiting, "Waiting on you: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
                 } else {
                     set(persona, .idle, "")
                 }
@@ -999,7 +1022,9 @@ public actor CourtCore: CourtClient {
             }
             let shown = mine.first { $0.id == lastActiveTask[persona] } ?? newest
             let line = latestLine[shown.id] ?? shown.summary
-            set(persona, .working, mine.count == 1 ? line : "\(mine.count) tasks at work. Latest: \(line)")
+            // A member whose one task waits on the King is waiting, not working.
+            let waits = mine.count == 1 && openQuestion(of: shown.id) != nil
+            set(persona, waits ? .waiting : .working, mine.count == 1 ? line : "\(mine.count) tasks at work. Latest: \(line)")
         }
 
         if turn == nil {
@@ -1009,8 +1034,9 @@ public actor CourtCore: CourtClient {
                 set(.mantri, .waiting, "Retrying: the last turn ended with an error")
             } else {
                 var waitingOn: [String] = []
-                for delegation in atWork + betweenTries where !waitingOn.contains(name(delegation.persona)) {
-                    waitingOn.append(name(delegation.persona))
+                for delegation in atWork + betweenTries + parked {
+                    let who = openQuestion(of: delegation.id) == nil ? name(delegation.persona) : "your answer to \(name(delegation.persona))"
+                    if !waitingOn.contains(who) { waitingOn.append(who) }
                 }
                 if !beingBroughtIn.isEmpty { waitingOn.append("work being brought in") }
                 set(.mantri, .waiting, waitingOn.isEmpty ? "Waiting" : "Waiting for \(waitingOn.joined(separator: ", "))")

@@ -255,10 +255,7 @@ final class CourtRelay: @unchecked Sendable {
                 send(CodexRPC.response(id: id, result: result), on: connection)
                 return
             }
-            var arguments: [String: String] = [:]
-            for (key, value) in parameters["arguments"] as? [String: Any] ?? [:] {
-                arguments[key] = value as? String ?? "\(value)"
-            }
+            let arguments = CourtTool.arguments(parameters["arguments"] as? [String: Any] ?? [:])
             lock.lock()
             let callID = "copilot-\(nextCall)"
             nextCall += 1

@@ -514,10 +514,7 @@ final class CodexSession: @unchecked Sendable {
                 write(CodexRPC.response(id: id, result: Self.toolResult("There is no tool named \(name).", success: false)))
                 return [.heartbeat]
             }
-            var arguments: [String: String] = [:]
-            for (key, value) in params["arguments"] as? [String: Any] ?? [:] {
-                arguments[key] = value as? String ?? "\(value)"
-            }
+            let arguments = CourtTool.arguments(params["arguments"] as? [String: Any] ?? [:])
             let callID = "codex-\(CodexRPC.id(of: ["id": id]) ?? UUID().uuidString)"
             openCalls[callID] = id
             return [.toolCalled(callID: callID, tool: tool, arguments: arguments)]

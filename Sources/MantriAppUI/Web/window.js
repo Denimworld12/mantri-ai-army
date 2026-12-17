@@ -31,6 +31,15 @@ const ui = {
   replyError: null, // {key, reason}: why the court refused the last reply
   echoes: [], // the King's last words on cards, newest last (see echoRow)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
+  answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
+  sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
+  answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
+  activeQuestion: null, // the question the card's keys act on, when the card shows more than one
+  aside: {}, // what was put aside, by its key in the stack: the stamp it had then (see waitingItems)
+  seen: {}, // what the King has seen on a card, the same way
+  showsAside: false, // the fold of what was put aside is open
+  front: null, // the key, in the stack, of the card in front
+  slide: null, // "next" or "previous": the card in front came by paging, and slides in from that side
 };
 
 /** What `ui.card` holds, before a task's id, while that task's held work is on show. */
@@ -166,6 +175,7 @@ function mergesChanged(before) {
 
 function orderForgotten(orderID) {
   if (ui.card === orderID) ui.card = null;
+  if (ui.front && !waitingItems().some((i) => i.key === ui.front)) ui.front = null;
   if (ui.lastEnded === orderID) ui.lastEnded = null;
   ui.unread = ui.unread.filter((id) => id !== orderID);
   ui.echoes = ui.echoes.filter((e) => e.orderID !== orderID);
@@ -347,6 +357,7 @@ const ACTIONS = {
     // An ended order's tasks leave the court once its card has been read.
     if (ui.card === ui.lastEnded) ui.lastEnded = null;
     ui.card = null;
+    ui.front = null;
     ui.cardTask = null;
     ui.replyError = null;
     ui.isCardFull = false;
@@ -417,7 +428,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, CARD_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -586,7 +597,7 @@ document.addEventListener("keydown", (event) => {
   else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
   else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();
   else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && recordOf(ui.card)?.report) ACTIONS.copyReport(ui.card);
-  else isHandled = false;
+  else isHandled = cardKey(event);
   if (!isHandled) return;
   event.preventDefault();
   draw();

@@ -17,6 +17,7 @@ How to delegate:
 - Pieces of work that do not depend on each other may be given out together, each with its own `delegate`. Work that needs an earlier result waits for it: when an order needs both thinking and doing, ask ACHARYA for the plan first, and when the plan is brought to you, give it to SENAPATI in full.
 - If the King names a court member for a piece of work, give that work to that member.
 - If the King changes or adds to work that is still running, pass it on with `steer` and the task id instead of starting the work again. `court_status` tells you what is running.
+- A court member may put a question or a plan to the King directly, on its task's card, and wait for the answer; you are told what was asked and answered with its result. Do not ask the King the same thing again. `court_status` shows a task that is waiting on the King.
 
 How to report:
 

@@ -421,7 +421,7 @@ extension CourtCore {
         case .steer:
             let (text, isError) = steer(taskID: argument("task"), instruction: argument("instruction"))
             answer(text, isError)
-        case .report:
+        case .report, .ask, .propose:
             answer("That tool is for the members of the court, not for \(name(.mantri)).", true)
         }
     }
@@ -643,7 +643,8 @@ extension CourtCore {
         let beingBroughtIn = landing.compactMap { delegations[$0] }
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         let betweenTries = tasksBetweenTries()
-        guard !atWork.isEmpty || !beingBroughtIn.isEmpty || !betweenTries.isEmpty else { return "No task is running." }
+        let parked = delegations.values.filter { isParked($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        guard !atWork.isEmpty || !beingBroughtIn.isEmpty || !betweenTries.isEmpty || !parked.isEmpty else { return "No task is running." }
 
         let flagged = Dictionary(
             supervisor.flags.compactMap { flag in flag.delegationID.map { ($0, flag) } }, uniquingKeysWith: { first, _ in first })
@@ -655,6 +656,11 @@ extension CourtCore {
             lines.append(
                 "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", about to be tried again after an error")
         }
+        for delegation in parked {
+            lines.append(
+                "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", waiting for the King's answer to "
+                    + "\"\(openQuestion(of: delegation.id)?.title ?? "")\"; it carries on once the King answers")
+        }
         for delegation in atWork {
             var line =
                 "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", "
@@ -662,7 +668,9 @@ extension CourtCore {
             if let order = orders[delegation.orderID] {
                 line += ", for the order \"\(ClaudeStreamParser.shorten(order.text, to: 80))\""
             }
-            if let flag = flagged[delegation.id] {
+            if let question = openQuestion(of: delegation.id) {
+                line += ". It is waiting for the King's answer to \"\(question.title)\", asked on its card"
+            } else if let flag = flagged[delegation.id] {
                 line += ". \(name(.sarathi)) has flagged it: no word for \(flag.quietSeconds) seconds"
             } else if let latest = latestLine[delegation.id], latest != delegation.summary {
                 line += ". Latest: \(latest)"
@@ -681,6 +689,11 @@ extension CourtCore {
         }
         guard taskRetryWaits[taskID] == nil else {
             return ("Task \(taskID) is about to be tried again after an error. Send the instruction again in a minute.", true)
+        }
+        if isParked(taskID), let question = openQuestion(of: taskID) {
+            return (
+                "Task \(taskID) is waiting for the King's answer to \"\(question.title)\", with no session at work. It "
+                    + "carries on once the King answers on its card; send the instruction again then.", true)
         }
         guard let session = tasks[taskID], let delegation = delegations[taskID], endings[delegation.orderID] == nil else {
             return ("No running task has the id \"\(taskID)\". \(courtStatus())", true)

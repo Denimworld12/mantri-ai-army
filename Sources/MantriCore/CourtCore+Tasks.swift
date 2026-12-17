@@ -100,6 +100,8 @@ extension CourtCore {
         if let switched, handoff == nil {
             note(delegation.persona, switched, orderID: delegation.orderID, delegationID: delegation.id)
         }
+        // The King's answer to a question its last session could not be told.
+        if let answer = takePendingAnswer(for: delegation.id) { message += "\n\n" + answer }
         var request = SessionRequest(
             persona: persona, message: message, folder: URL(fileURLWithPath: folder), resumeSessionID: sessionID,
             account: place.account, model: chosenModel(on: place.backend.id))
@@ -184,6 +186,7 @@ extension CourtCore {
         else { return }
         let orderID = delegation.orderID
         observe(event, key: id, session: token, persona: delegation.persona, orderID: orderID, delegationID: id)
+        noteMovedOn(event, task: id, token: token)
 
         func stopForSafety(_ failure: String) {
             session.guardFailure = failure
@@ -208,7 +211,11 @@ extension CourtCore {
 
         case .toolCalled(let callID, let tool, let arguments):
             let result = (arguments["result"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if tool != .report {
+            if tool == .ask || tool == .propose {
+                tasks[id] = session
+                askKing(tool, arguments, callID: callID, delegation: delegation, session: session)
+                return
+            } else if tool != .report {
                 session.run.answer(callID, "That tool is \(name(.mantri))'s, not yours.", true)
             } else if result.isEmpty {
                 session.run.answer(callID, "The result is empty. Say what you found or did.", true)
@@ -596,6 +603,7 @@ extension CourtCore {
             delegation.outcome = "Whatever was written is kept in \(worktree.root.path), on branch \(worktree.branch)."
         }
         delegations[delegation.id] = delegation
+        withdrawQuestions(of: delegation)
         handedBack[delegation.id] = nil
         taskRetries[delegation.id] = nil
         taskRetryWaits.removeValue(forKey: delegation.id)?.cancel()
@@ -646,6 +654,7 @@ extension CourtCore {
             parts.append("What became of the files: \(outcome)")
         }
         if let told = toldWords(for: delegation) { parts.append(told) }
+        if let asked = askedWords(for: delegation) { parts.append(asked) }
         // The copy is gone once its work is in the King's folder, and the member's words may still name it.
         if delegation.branch != nil, let folder = delegation.folder, !FileManager.default.fileExists(atPath: folder) {
             parts.append(
@@ -690,6 +699,15 @@ extension CourtCore {
                 closeDelegation(delegation, as: .failed, result: Self.taskFolderGone, tellMantri: true)
                 continue
             }
+            // It was waiting for the King's answer: it goes on once the King answers.
+            if let question = openQuestion(of: delegation.id) {
+                note(
+                    delegation.persona,
+                    "The task was waiting for the King's answer to \"\(question.title)\" when the app closed. It carries on "
+                        + "once the King answers on its card.",
+                    orderID: delegation.orderID, delegationID: delegation.id)
+                continue
+            }
             let previous = resumable[delegation.id]
             note(
                 delegation.persona,
@@ -710,5 +728,7 @@ extension CourtCore {
         for order in stranded {
             end(order.id, as: .failed, reason: "The app closed while this order was running.")
         }
+        // A task waiting on the King's answer shows so.
+        refreshCourt()
     }
 }

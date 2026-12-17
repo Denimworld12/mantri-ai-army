@@ -6,7 +6,7 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
-    public static let version = 10
+    public static let version = 11
 }
 
 // MARK: - The court
@@ -193,6 +193,11 @@ public enum ActivityKind: String, Codable, Sendable {
     /// The King told the persona something from its task's card while it
     /// worked, straight into its session. See `CourtCommand.tellTask`.
     case told
+    /// A court member asked the King something, or proposed a plan, and
+    /// waits for the answer. See `CourtQuestion`.
+    case asked
+    /// The King answered a question or a plan. See `CourtCommand.answerQuestion`.
+    case answered
     /// A tool use was refused or failed.
     case refused
     /// A note from the app itself (stall flagged, order stopped, ...).
@@ -280,25 +285,28 @@ public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
     /// Which tool ran each step, oldest first. Empty for an order from
     /// before this was recorded.
     public var toolUses: [ToolUse]
+    /// What the order's tasks asked the King, open or not, oldest first.
+    public var questions: [CourtQuestion]
 
     public var id: String { order.id }
 
     public init(
         order: Order, delegations: [Delegation] = [], activity: [Activity] = [], report: Report? = nil,
-        toolUses: [ToolUse] = []
+        toolUses: [ToolUse] = [], questions: [CourtQuestion] = []
     ) {
         self.order = order
         self.delegations = delegations
         self.activity = activity
         self.report = report
         self.toolUses = toolUses
+        self.questions = questions
     }
 
     private enum CodingKeys: String, CodingKey {
-        case order, delegations, activity, report, toolUses
+        case order, delegations, activity, report, toolUses, questions
     }
 
-    /// A record written before tools were recorded has none.
+    /// A record written before tools, or questions, were recorded has none.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         order = try container.decode(Order.self, forKey: .order)
@@ -306,6 +314,167 @@ public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
         activity = try container.decode([Activity].self, forKey: .activity)
         report = try container.decodeIfPresent(Report.self, forKey: .report)
         toolUses = try container.decodeIfPresent([ToolUse].self, forKey: .toolUses) ?? []
+        questions = try container.decodeIfPresent([CourtQuestion].self, forKey: .questions) ?? []
+    }
+}
+
+// MARK: - Questions and plans for the King
+
+/// What a court member puts to the King in the middle of its task: one or
+/// more questions with options (`choice`), or a plan of steps (`plan`). The
+/// member's session waits for the answer; the rest of the court works on.
+public enum QuestionKind: String, Codable, Sendable {
+    case choice, plan
+}
+
+public enum QuestionStatus: String, Codable, Sendable {
+    /// Waiting on the King.
+    case open
+    /// The King answered, and the answer went to the task.
+    case answered
+    /// The task ended, or its order did, before the King answered.
+    case withdrawn
+}
+
+/// One option of a question, as a tile on its card.
+public struct QuestionOption: Codable, Sendable, Hashable {
+    public var label: String
+    /// A line saying what choosing it means.
+    public var detail: String?
+    /// The member recommends it.
+    public var isRecommended: Bool
+    /// What the member does if the King does not choose otherwise.
+    public var isDefault: Bool
+
+    public init(label: String, detail: String? = nil, isRecommended: Bool = false, isDefault: Bool = false) {
+        self.label = label
+        self.detail = detail
+        self.isRecommended = isRecommended
+        self.isDefault = isDefault
+    }
+}
+
+/// The trade-off between a question's options, as a small table.
+public struct Tradeoff: Codable, Sendable, Hashable {
+    public var columns: [String]
+    public var rows: [[String]]
+
+    public init(columns: [String], rows: [[String]]) {
+        self.columns = columns
+        self.rows = rows
+    }
+}
+
+/// One numbered question of a choice card.
+public struct QuestionItem: Codable, Sendable, Hashable {
+    public var prompt: String
+    /// Two or more. The King may also answer with words of their own ("Something else").
+    public var options: [QuestionOption]
+    public var tradeoff: Tradeoff?
+
+    public init(prompt: String, options: [QuestionOption], tradeoff: Tradeoff? = nil) {
+        self.prompt = prompt
+        self.options = options
+        self.tradeoff = tradeoff
+    }
+
+    /// The option the member falls back on, if it named one.
+    public var defaultIndex: Int? { options.firstIndex(where: \.isDefault) }
+}
+
+/// One step of a proposed plan.
+public struct PlanStep: Codable, Sendable, Hashable {
+    public var title: String
+    public var detail: String?
+
+    public init(title: String, detail: String? = nil) {
+        self.title = title
+        self.detail = detail
+    }
+}
+
+/// What the King made of a plan.
+public enum PlanVerdict: String, Codable, Sendable {
+    /// Carry it out.
+    case approve
+    /// Not yet: the King's words say what to change.
+    case critique
+    /// Do not carry it out.
+    case abandon
+}
+
+/// The King's answer to one question: one of its options, by index, or
+/// words of the King's own.
+public struct QuestionChoice: Codable, Sendable, Hashable {
+    public var option: Int?
+    public var other: String?
+
+    public init(option: Int? = nil, other: String? = nil) {
+        self.option = option
+        self.other = other
+    }
+}
+
+public struct QuestionAnswer: Codable, Sendable, Hashable {
+    /// One for each question of a choice card, in order. Empty for a plan.
+    public var choices: [QuestionChoice]
+    /// The King's verdict on a plan. `nil` for a choice card.
+    public var verdict: PlanVerdict?
+    /// Words the King added: the critique of a plan, or a note with a choice.
+    public var note: String?
+    public var answeredAt: Date
+
+    public init(choices: [QuestionChoice] = [], verdict: PlanVerdict? = nil, note: String? = nil, answeredAt: Date) {
+        self.choices = choices
+        self.verdict = verdict
+        self.note = note
+        self.answeredAt = answeredAt
+    }
+}
+
+/// A question or plan from a court member, shown to the King as a decision
+/// card, and kept in the records so that an open one survives a relaunch.
+public struct CourtQuestion: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var orderID: String
+    /// The task that asks. Its session waits for the answer.
+    public var delegationID: String
+    public var persona: PersonaID
+    public var kind: QuestionKind
+    /// A few words naming the decision.
+    public var title: String
+    /// Why the member asks, or how the plan fits, in its words.
+    public var context: String?
+    /// The questions of a choice card. Empty for a plan.
+    public var items: [QuestionItem]
+    /// The steps of a plan. Empty for a choice card.
+    public var steps: [PlanStep]
+    public var status: QuestionStatus
+    public var answer: QuestionAnswer?
+    /// Why it was withdrawn, when it was.
+    public var withdrawnBecause: String?
+    public var askedAt: Date
+    public var endedAt: Date?
+
+    public init(
+        id: String, orderID: String, delegationID: String, persona: PersonaID, kind: QuestionKind, title: String,
+        context: String? = nil, items: [QuestionItem] = [], steps: [PlanStep] = [], status: QuestionStatus = .open,
+        answer: QuestionAnswer? = nil, withdrawnBecause: String? = nil, askedAt: Date, endedAt: Date? = nil
+    ) {
+        self.id = id
+        self.orderID = orderID
+        self.delegationID = delegationID
+        self.persona = persona
+        self.kind = kind
+        self.title = title
+        self.context = context
+        self.items = items
+        self.steps = steps
+        self.status = status
+        self.answer = answer
+        self.withdrawnBecause = withdrawnBecause
+        self.askedAt = askedAt
+        self.endedAt = endedAt
     }
 }
 
@@ -787,6 +956,13 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// new order names the old one in `Order.followUpOf`. Refused with
     /// `replyRefused` when it cannot be given now.
     case followUp(orderID: String, text: String)
+    /// Answer a question or a plan a court member put to the King, from its
+    /// card. The answer goes straight into that task's session, which was
+    /// waiting for it; no other task is told. For a choice card, `choices`
+    /// holds one choice per question; for a plan, `verdict` says what to do
+    /// with it, and `note` holds a critique. Refused with `answerRefused`
+    /// when the question cannot be answered now.
+    case answerQuestion(questionID: String, choices: [QuestionChoice], verdict: PlanVerdict?, note: String?)
     /// Send the whole record of one order, its activity included, as `orderLoaded`.
     case loadOrder(orderID: String)
     /// Remove an order that has ended from the records, along with the
@@ -848,6 +1024,10 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     /// `delegationID` is set, `followUp` when it is not. `text` is what was
     /// written, so the card can hold it again.
     case replyRefused(orderID: String, delegationID: String?, text: String, reason: String)
+    /// A question or plan was put to the King, answered, or withdrawn.
+    case questionChanged(CourtQuestion)
+    /// An answer the King gave on a card was refused, and why. The card keeps the King's picks.
+    case answerRefused(questionID: String, reason: String)
 }
 
 /// The one seam between a client and the core: commands in, events out.
