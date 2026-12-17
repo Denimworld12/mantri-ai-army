@@ -430,6 +430,22 @@ private let kept = KeptWorktree(
         #expect(drawn as? String == html)
     }
 
+    /// On Windows Claude Code's own sandbox is not relied on, and its row also
+    /// carries a note saying it has one: the capability line must not deny it.
+    @Test func aToolWithNoSandboxMantriReliesOnIsWordedAlikeInBothWindows() async throws {
+        let abilities = BackendAbilities(
+            steering: .whileWorking, commandConfinement: .none, editConfinement: .none, canRemoveBuiltInTools: true,
+            resumes: true, listsModels: false)
+        let expected =
+            "Takes new instructions while it works; no sandbox MANTRI relies on: personas that change files cannot run on it; continues earlier conversations."
+        #expect(abilities.summary == expected)
+        let page = try await OpenPage()
+        let drawn = try await page.web.webView.callAsyncJavaScript(
+            "return abilityWords({steering: 'whileWorking', commandConfinement: 'none', resumes: true})",
+            arguments: [:], contentWorld: .page)
+        #expect(drawn as? String == expected)
+    }
+
     @Test func textMadeToBeSlowOrDeepIsStillDrawn() async throws {
         let page = try await OpenPage()
         try await page.run(

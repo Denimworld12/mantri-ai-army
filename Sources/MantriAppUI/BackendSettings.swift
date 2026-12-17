@@ -263,7 +263,7 @@ extension BackendAbilities {
         switch commandConfinement {
         case .proven: parts.append("commands sandboxed, and the sandbox is confirmed at start")
         case .declared: parts.append("commands sandboxed, unconfirmed")
-        case .none: parts.append("no sandbox: personas that change files cannot run on it")
+        case .none: parts.append("no sandbox MANTRI relies on: personas that change files cannot run on it")
         }
         if resumes { parts.append("continues earlier conversations") }
         return parts.joined(separator: "; ").prefix(1).uppercased() + parts.joined(separator: "; ").dropFirst() + "."
