@@ -353,7 +353,7 @@ function mantriRow(orders) {
   }
   const blocker = orderBlocker();
   if (blocker) return `<div class="says wraps warm">${ICONS.clock}<p id="blocker">${escape(blocker)}</p></div>`;
-  if (!orders.length) return "";
+  if (!orders.length) return greeting();
   const isWorking = status === "working";
   const words = status === "idle" ? "MANTRI has the order" : detail;
   return `<div class="says ${isWorking ? "warm" : ""}">${emblem("mantri")}<p class="clip">${escape(words)}${isWorking ? "…" : ""}</p></div>`;

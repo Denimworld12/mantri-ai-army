@@ -186,6 +186,7 @@ function draw() {
   drawCard();
   drawPage();
   drawDialog();
+  drawWindowState();
   for (const flight of flights) Scene.spark(...flight);
   flights = [];
   keepFocus();
