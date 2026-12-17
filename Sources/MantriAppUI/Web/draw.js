@@ -298,7 +298,11 @@ const SHOWN_ORDERS = 2;
 
 function drawTalk() {
   const orders = runningRecords();
-  const rows = ui.unread.map(recordOf).filter(Boolean).map(unreadRow);
+  const ready = ui.unread.map(recordOf).filter(Boolean).map(unreadRow);
+  // While a card or the settings cover the court, word of a report comes in front of them, not behind.
+  const isCovered = showsCourt() && !!(ui.card || ui.page);
+  drawNews(isCovered ? ready : []);
+  const rows = isCovered ? [] : ready;
   if (orders.length > SHOWN_ORDERS) {
     rows.push(`<div class="asked">${button("toggleOrders", "", `${orders.length - SHOWN_ORDERS} more under way`, { look: "text-button" })}</div>`);
   }
@@ -306,6 +310,16 @@ function drawTalk() {
   rows.push(mantriRow(orders));
   put("#lines", rows.join(""));
   drawOrderBox();
+}
+
+/** The reports that are ready, over the card or the settings, where the order box would be. The card makes room for them. */
+function drawNews(rows) {
+  const el = $("#news");
+  put(el, rows.join(""));
+  el.hidden = !rows.length;
+  el.inert = !!ui.dialog;
+  $("#app").classList.toggle("has-news", rows.length > 0);
+  $("#app").style.setProperty("--news", rows.length ? `${el.offsetHeight + 10}px` : "0px");
 }
 
 function unreadRow({ order }) {

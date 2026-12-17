@@ -818,7 +818,7 @@ button.panel-head:hover {
 /* ---------- The report card ---------- */
 #card-room {
   position: absolute;
-  inset: 44px calc(var(--right) + 20px) 54px calc(var(--left) + 20px);
+  inset: 44px calc(var(--right) + 20px) calc(54px + var(--news, 0px)) calc(var(--left) + 20px);
   display: grid;
   grid-template-rows: minmax(0, 1fr);
   place-items: center;
@@ -1167,6 +1167,29 @@ button.panel-head:hover {
   cursor: default;
 }
 
+/* ---------- Reports that are ready, in front of a card or the settings ---------- */
+#news {
+  position: absolute;
+  left: calc(var(--left) + 24px);
+  right: calc(var(--right) + 24px);
+  bottom: 54px;
+  max-width: 640px;
+  margin: 0 auto;
+  display: grid;
+  gap: 7px;
+  padding: 8px 14px;
+  background: var(--raise);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  z-index: 9;
+  animation: fade var(--move) var(--ease) both;
+}
+#page:not([hidden]) ~ #news {
+  left: 24px;
+  right: 24px;
+}
+
 /* ---------- Settings ---------- */
 #page {
   position: absolute;
@@ -1225,6 +1248,10 @@ button.panel-head:hover {
 }
 #page > .scroll {
   padding: 0 20px 26px 12px;
+}
+/* The end of a page can be scrolled clear of the reports that are ready. */
+#app.has-news #page > .scroll {
+  padding-bottom: calc(54px + var(--news));
 }
 #page > .scroll > div {
   max-width: 1010px;
