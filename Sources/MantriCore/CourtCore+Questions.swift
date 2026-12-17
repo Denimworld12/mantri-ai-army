@@ -108,7 +108,14 @@ extension CourtCore {
         default:
             return
         }
-        if case .toolUsed(_, let tool, _) = event, tool.hasPrefix("mcp__\(CourtTool.server)__") { return }
+        // The report of the court's own tool, in this runtime's spelling of it
+        // (Copilot's may come after the call): the call is what counts.
+        if case .toolUsed(_, let tool, _) = event, let session = tasks[id], let delegation = delegations[id],
+            let persona = court.persona(delegation.persona),
+            registry.backend(session.backend)?.courtToolNames(for: persona).contains(tool) == true
+        {
+            return
+        }
         // Asking again while the first is waited on is refused, in `askKing`.
         if case .toolCalled(_, let tool, _) = event, tool == .ask || tool == .propose { return }
         guard let question = openQuestion(of: id), var call = askCalls[question.id], call.token == token, !call.movedOn else {

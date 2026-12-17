@@ -127,44 +127,9 @@ func answer(_ question: CourtQuestion, from names: [PersonaID: String]) -> Court
     for (number, step) in question.steps.enumerated() {
         print("\(number + 1). \(step.title)" + (step.detail.map { " - \($0)" } ?? ""))
     }
-    let away = "The King cannot answer from here: the court runs in a terminal with nobody to ask."
-    guard isatty(fileno(stdin)) != 0 else {
-        line("ANSWER", "no terminal to answer in; \(who) is told so")
-        if question.kind == .plan {
-            return .answerQuestion(
-                questionID: question.id, choices: [], verdict: .critique,
-                note: away + " Do only what is safe and easy to undo, and say in your report what was left for the King.")
-        }
-        return .answerQuestion(
-            questionID: question.id, choices: question.items.map { _ in QuestionChoice(other: away + " Take your default, or your recommendation, and say so.") },
-            verdict: nil, note: nil)
-    }
-    func ask(_ prompt: String) -> String {
-        print(prompt, terminator: " ")
-        return (readLine() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if question.kind == .plan {
-        while true {
-            switch ask("Approve (a), critique (c) or abandon (x)?").lowercased() {
-            case "a": return .answerQuestion(questionID: question.id, choices: [], verdict: .approve, note: nil)
-            case "x": return .answerQuestion(questionID: question.id, choices: [], verdict: .abandon, note: nil)
-            case "c":
-                let words = ask("What should change?")
-                if !words.isEmpty { return .answerQuestion(questionID: question.id, choices: [], verdict: .critique, note: words) }
-            default: continue
-            }
-        }
-    }
-    let choices = question.items.enumerated().map { number, item -> QuestionChoice in
-        let fallback = item.defaultIndex.map { " (Return for \($0 + 1))" } ?? ""
-        while true {
-            let words = ask("Answer \(number + 1): an option's number, or your own words\(fallback):")
-            if words.isEmpty, let index = item.defaultIndex { return QuestionChoice(option: index) }
-            if let index = Int(words), item.options.indices.contains(index - 1) { return QuestionChoice(option: index - 1) }
-            if !words.isEmpty, Int(words) == nil { return QuestionChoice(other: words) }
-        }
-    }
-    return .answerQuestion(questionID: question.id, choices: choices, verdict: nil, note: nil)
+    return TerminalAnswer.answer(
+        question, who: who, inTerminal: isatty(fileno(stdin)) != 0,
+        readLine: { readLine() }, prompt: { print($0, terminator: " ") }, notice: { line("ANSWER", $0) })
 }
 
 func describe(_ readiness: BackendReadiness) -> String {
