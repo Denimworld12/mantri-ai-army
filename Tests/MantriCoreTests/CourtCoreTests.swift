@@ -632,7 +632,7 @@ struct CourtFixture {
         try await TestSupport.eventually { backend.sessions(of: .mantri).first?.answer(to: "c1") != nil }
         let answer = try #require(backend.sessions(of: .mantri).first?.answer(to: "c1"))
         #expect(answer.text.contains("Tell the King: The working folder holds git repositories of their own (alpha)."))
-        #expect(await log.activity.contains { $0.text.hasPrefix("The working folder holds git repositories of their own (alpha).") })
+        try await TestSupport.eventually { await log.activity.contains { $0.text.hasPrefix("The working folder holds git repositories of their own (alpha).") } }
 
         try fixture.write("the task's", to: "alpha/new.txt", in: folder)
         try fixture.write("the task's", to: "b.txt", in: folder)
