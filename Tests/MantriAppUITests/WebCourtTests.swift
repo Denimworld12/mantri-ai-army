@@ -1218,4 +1218,157 @@ private let kept = KeptWorktree(
         try await page.say(.replyRefused(orderID: "z", delegationID: nil, text: "Hi", reason: "That order is no longer in the records."))
         #expect(try await page.text("#notices .notice p") == "That order is no longer in the records.")
     }
+
+    // MARK: The last exchange, and where a card came from
+
+    @Test func theLastExchangeReadsAsATalkAboveTheOrderBox() async throws {
+        let page = try await OpenPage()
+        let first = OrderRecord(
+            order: order("a", "Add a flag", .reported), report: Report(id: "r", orderID: "a", text: "Done long ago.", createdAt: start))
+        let failed = OrderRecord(order: order("b", "Mend the build", .failed, failure: "Claude Code stopped answering."))
+        let atWork = OrderRecord(order: order("c", "Write the README"))
+        try await page.say(
+            snapshot(
+                orders: [first, failed, atWork],
+                personas: [PersonaState(persona: .mantri, status: .working, detail: "Considering the order", since: start)]))
+        try await page.run("ui.isHeld = true; setStillness(); draw()")
+        let rounds = "[...document.querySelectorAll('#lines .round')].map((r) => r.dataset.round + ':' + r.className).join()"
+        let opacities = "[...document.querySelectorAll('#lines .round')].map((r) => getComputedStyle(r).opacity).join()"
+
+        // The order at work, and the newest that ended before it: oldest first, each with MANTRI's word beside it.
+        #expect(try await page.string(rounds) == "b:round ended older,c:round")
+        #expect(try await page.text("#lines .round[data-round=b] .bubble") == "Mend the build")
+        #expect(try await page.text("#lines .round[data-round=b] .answer") == "Claude Code stopped answering.")
+        #expect(try await page.bool("$('#lines .round[data-round=b] .answer').classList.contains('red')"))
+        #expect(try await page.text("#lines .round[data-round=c] .answer") == "Considering the order…")
+        #expect(try await page.bool("$('#lines .round[data-round=c] .answer').classList.contains('warm')"))
+        #expect(try await page.bool("$('#lines .round[data-round=c] .answer svg')"))
+        // Only what is at work can be stopped from here.
+        #expect(try await page.string("[...document.querySelectorAll('#lines [data-action=stopOrder]')].map((b) => b.dataset.value).join()") == "c")
+        #expect(try await page.string(opacities) == "0.4,1")
+
+        // Once it reports, the order stays, with the first line of the report as MANTRI's word on it.
+        try await page.say(
+            .orderChanged(order("c", "Write the README", .reported)),
+            .reportArrived(Report(id: "r3", orderID: "c", text: "## Wrote the [README](https://example.com) **in full**\n\nIt has three parts.", createdAt: start)))
+        #expect(try await page.string("ui.card") == "c")
+        try await page.run("ACTIONS.closeCard(); draw()")
+        #expect(try await page.string(rounds) == "b:round ended older,c:round ended")
+        #expect(try await page.text("#lines .round[data-round=c] .answer") == "Wrote the README in full")
+        #expect(try await page.string("$('#lines .round[data-round=c] .answer p').title") == "Wrote the README in full")
+        #expect(try await page.number("document.querySelectorAll('#lines [data-action=stopOrder]').length") == 0)
+        // What has ended rests dim, the older dimmer still, until the pointer or the focus comes to it.
+        // A web view off the screen never has the focus, so the rule that lifts the dim is read from the page's style.
+        #expect(try await page.string(opacities) == "0.4,0.62")
+        let lifts = "[...document.styleSheets].flatMap((s) => [...s.cssRules]).find((r) => r.selectorText === '#lines:is(:hover, :focus-within) .round')?.style.opacity"
+        #expect(try await page.string(lifts) == "1")
+        try await page.press("#lines .round[data-round=b] .bubble")
+        #expect(try await page.string("ui.card") == "b")
+        try await page.run("ACTIONS.closeCard(); draw()")
+
+        // A report waiting to be read has its own row, and its order is not shown twice.
+        try await page.run("ui.draft = 'Half an ord'; draw()")
+        try await page.say(
+            .orderChanged(order("d", "Count the tests")),
+            .orderChanged(order("d", "Count the tests", .stopped, failure: "Stopped before it finished.")))
+        #expect(try await page.string(rounds) == "c:round ended older,d:round ended")
+        #expect(try await page.text("#lines .round[data-round=d] .answer") == "Stopped before it finished.")
+        try await page.say(
+            .orderChanged(order("e", "Count them again")),
+            .orderChanged(order("e", "Count them again", .reported)),
+            .reportArrived(Report(id: "r5", orderID: "e", text: "There are 40.", createdAt: start)))
+        #expect(try await page.string("ui.unread.join()") == "e")
+        #expect(try await page.text("#lines .says").hasPrefix("The report is ready: Count them again"))
+        #expect(try await page.string(rounds) == "c:round ended older,d:round ended")
+    }
+
+    @Test func ordersAtWorkComeFirstAndTheRestAreCounted() async throws {
+        let page = try await OpenPage()
+        let ended = OrderRecord(
+            order: order("a", "First", .reported), report: Report(id: "r", orderID: "a", text: "Done.", createdAt: start))
+        try await page.say(
+            snapshot(
+                orders: [ended, OrderRecord(order: order("b", "Second")), OrderRecord(order: order("c", "Third")), OrderRecord(order: order("d", "Fourth"))],
+                waiting: ["c", "d"]))
+        try await page.run("ui.isHeld = true; setStillness(); draw()")
+        // The one MANTRI is on, and the newest still waiting for it; the other is counted, and the ended one gives way.
+        #expect(try await page.string("[...document.querySelectorAll('#lines .round')].map((r) => r.dataset.round).join()") == "b,d")
+        #expect(try await page.text("#lines .round[data-round=b] .answer") == "MANTRI has the order")
+        #expect(try await page.text("#lines .round[data-round=d] .answer") == "Waiting for MANTRI, who hears one order at a time.")
+        #expect(try await page.text("#lines .round[data-round=d] .asked .mono") == "waiting")
+        #expect(try await page.text("#lines [data-action=toggleOrders]") == "1 more under way")
+    }
+
+    @Test func aReportsFirstLineIsReadAsPlainWords() async throws {
+        let page = try await OpenPage()
+        let cases: [(String, String)] = [
+            ("# The flag is in", "The flag is in"),
+            ("\n\n> Quoted **strongly**", "Quoted strongly"),
+            ("- [x] Ran `swift test` and _all_ passed", "Ran swift test and all passed"),
+            ("1. First [step](https://example.com)\n2. Second", "First step"),
+            ("---\n| a | b |\nA line after a rule", "A line after a rule"),
+            ("snake_case_names stay", "snake_case_names stay"),
+            ("", ""),
+        ]
+        for (text, words) in cases {
+            let json = String(data: try JSONEncoder().encode(text), encoding: .utf8)!
+            #expect(try await page.string("firstLine(\(json))") == words)
+        }
+    }
+
+    @Test func aCardSaysWhenItWasAskedForOrWhichCardItWasAReplyOn() async throws {
+        let page = try await OpenPage()
+        let first = OrderRecord(
+            order: order("a", "Add a flag", .reported), report: Report(id: "r", orderID: "a", text: "It is done.", createdAt: start))
+        let followUp = Order(
+            id: "b", text: "Document it too.", workspacePath: "/work/almanac", status: .reported, createdAt: start.addingTimeInterval(60),
+            followUpOf: "a")
+        let second = OrderRecord(order: followUp, report: Report(id: "r2", orderID: "b", text: "Documented.", createdAt: start))
+        try await page.say(snapshot(orders: [first, second]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+
+        // Under the title, when the King asked; the day and the folder stay above it.
+        #expect(try await page.text("#card-title") == "Your order: Add a flag")
+        #expect(try await page.text("#card-asked") == (try await page.string("('You asked · ' + clock(toDate(recordOf('a').order.createdAt))).replace(/\\s+/g, ' ')")))
+        #expect(try await page.text(".card-top .mono") == (try await page.string("(dayName(toDate(recordOf('a').order.createdAt)) + ' · almanac').replace(/\\s+/g, ' ')")))
+        #expect(try await page.string("$('.card').getAttribute('aria-describedby')") == "card-asked")
+
+        // A reply on another card says which card, with a way back to it.
+        try await page.run("ACTIONS.openCard('b'); draw()")
+        #expect(try await page.text("#card-asked") == (try await page.string("('You replied on Add a flag · ' + clock(toDate(recordOf('b').order.createdAt))).replace(/\\s+/g, ' ')")))
+        #expect(try await page.string("$('#card-asked [data-action=openCard]').ariaLabel") == "You replied on: Add a flag. Open it")
+        try await page.press("#card-asked [data-action=openCard]")
+        #expect(try await page.string("ui.card") == "a")
+
+        // Once that card is deleted, it says so, and links nowhere.
+        try await page.say(.orderDeleted(orderID: "a"))
+        try await page.run("ACTIONS.openCard('b'); draw()")
+        #expect(try await page.text("#card-asked").hasPrefix("You replied on an order since deleted · "))
+        #expect(try await !page.bool("$('#card-asked button')"))
+    }
+
+    @Test func aFollowUpShownAboveTheBoxIsNotEchoedAgain() async throws {
+        let page = try await OpenPage()
+        let reported = OrderRecord(
+            order: order("a", "Add a flag", .reported), report: Report(id: "r", orderID: "a", text: "It is done.", createdAt: start))
+        try await page.say(snapshot(orders: [reported]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+        try await page.run("const box = $('#reply-text'); box.focus(); box.value = 'Document it too.'; box.dispatchEvent(new Event('input', {bubbles: true}))")
+        try await page.press("#reply-send")
+        try await page.waitForCommand(.followUp(orderID: "a", text: "Document it too."))
+        // Until the court has it as an order, the chip is the only sign of it.
+        #expect(try await page.text("#lines .echo") == "followed up“Document it too.”")
+
+        let followUp = Order(
+            id: "b", text: "Document it too.", workspacePath: "/work/almanac", status: .running, createdAt: start.addingTimeInterval(60),
+            followUpOf: "a")
+        try await page.say(.orderChanged(followUp))
+        try await page.run("ACTIONS.closeCard(); draw()")
+        #expect(try await page.string("[...document.querySelectorAll('#lines .round')].map((r) => r.dataset.round).join()") == "a,b")
+        #expect(try await page.text("#lines .round[data-round=b] .bubble") == "Document it too.")
+        #expect(try await page.number("document.querySelectorAll('#lines .echo').length") == 0)
+        // What was told to a task is still echoed: it is not an order of its own.
+        try await page.run("ui.echoes.push({ text: 'Use pnpm.', to: 'SENAPATI', orderID: 'a', taskID: null }); draw()")
+        #expect(try await page.text("#lines .echo") == "told SENAPATI“Use pnpm.”")
+    }
 }
