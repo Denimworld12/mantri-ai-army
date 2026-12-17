@@ -1,9 +1,13 @@
 import CourtContract
 import SwiftUI
 
-/// The one window: the court on the left, reports in the middle, the
-/// selected order on the right, and the order box along the bottom.
+/// The previous window: the court on the left, reports in the middle, the
+/// selected order on the right, and the order box along the bottom. The new
+/// window, `WebCourtWindow`, is shown unless the King turns this one on.
 public struct CourtWindow: View {
+    /// The setting that shows this window in place of `WebCourtWindow`.
+    public static let settingKey = "showsPreviousWindow"
+
     @Bindable private var model: CourtViewModel
 
     public init(model: CourtViewModel) {

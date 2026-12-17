@@ -27,10 +27,52 @@ function put(target, html) {
     const scroll = el.querySelector(`[data-scroll="${name}"]`);
     if (scroll) scroll.scrollTop = top;
   }
-  if (active) withKey(active, el)?.focus({ preventScroll: true });
+  if (active) refocus(withKey(active, el));
   return true;
 }
 const withKey = (key, within = document) => within.querySelector(`[data-key="${CSS.escape(key)}"]`);
+
+/** True while the focus is put back where it was, which is not the King moving it. */
+let isRefocusing = false;
+function refocus(el) {
+  isRefocusing = true;
+  el?.focus({ preventScroll: true });
+  isRefocusing = false;
+}
+
+/** Puts a row of buttons in place, each with its own `data-key`. One that has
+    changed is changed where it stands, and the rest are left alone, so the
+    button with the focus keeps it and a screen reader is not told of it again
+    when only another one changed. Its own style is the scene's, and is kept. */
+function putEach(target, parts) {
+  const el = typeof target === "string" ? $(target) : target;
+  const html = parts.join("");
+  if (el.drawnHTML === html) return false;
+  el.drawnHTML = html;
+  const old = new Map([...el.children].map((child) => [child.dataset.key, child]));
+  const shaper = document.createElement("template");
+  const wanted = parts.map((part) => {
+    shaper.innerHTML = part;
+    const made = shaper.content.firstElementChild;
+    const was = old.get(made.dataset.key);
+    if (!was) return Object.assign(made, { drawnHTML: part, drawnInside: made.innerHTML });
+    if (was.drawnHTML !== part) {
+      for (const { name, value } of made.attributes) if (name !== "style" && was.getAttribute(name) !== value) was.setAttribute(name, value);
+      for (const { name } of [...was.attributes]) if (name !== "style" && !made.hasAttribute(name)) was.removeAttribute(name);
+      if (was.drawnInside !== made.innerHTML) was.innerHTML = made.innerHTML;
+      Object.assign(was, { drawnHTML: part, drawnInside: made.innerHTML });
+    }
+    return was;
+  });
+  const active = el.contains(document.activeElement) ? document.activeElement : null;
+  for (const child of [...el.children]) if (!wanted.includes(child)) child.remove();
+  wanted.forEach((node, i) => {
+    if (el.children[i] !== node) el.insertBefore(node, el.children[i] || null);
+  });
+  tick(el);
+  if (active?.isConnected && document.activeElement !== active) refocus(active);
+  return true;
+}
 
 /** A button that does `action` (an entry of ACTIONS) to `value`. `label` is HTML; `name` is read aloud in its place. */
 function button(action, value, label, { look = "button", name, tip, more = "" } = {}) {
@@ -151,7 +193,7 @@ function drawCourt() {
       },
     ),
   );
-  const isRedrawn = put("#bodies", centre + bodies.join(""));
+  const isRedrawn = putEach("#bodies", [centre, ...bodies]);
 
   const isCovered = !!(ui.card || ui.page || !showsCourt());
   $("#court").classList.toggle("covered", isCovered);
@@ -454,8 +496,11 @@ function drawCard() {
   room.inert = !!(ui.page || ui.dialog);
   room.hidden = !!ui.page;
   if (!record) {
+    // A card that had the focus hands it back to the button it was opened from.
+    const hadFocus = room.contains(document.activeElement);
     ui.card = null;
     put(room, "");
+    if (hadFocus) focusAfterCard();
     room.orderID = null;
     return;
   }

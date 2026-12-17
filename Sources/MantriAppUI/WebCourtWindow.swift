@@ -1,13 +1,10 @@
 import SwiftUI
 import WebKit
 
-/// The new window: the court as a moving scene, on one web page that fills
-/// the window to its edges. Off unless the King turns it on; `CourtWindow`
-/// stays the one shown otherwise.
+/// The window: the court as a moving scene, on one web page that fills the
+/// window to its edges. Shown unless the King goes back to `CourtWindow`
+/// from the View menu.
 public struct WebCourtWindow: View {
-    /// The setting that shows this window in place of `CourtWindow`.
-    public static let settingKey = "showsNewWindow"
-
     @Bindable private var court: WebCourt
 
     public init(court: WebCourt) {
@@ -22,7 +19,7 @@ public struct WebCourtWindow: View {
                         .font(.title2.weight(.semibold))
                     Text(failure)
                         .textSelection(.enabled)
-                    Text("Turn off New Window in the View menu to go on with the other one.")
+                    Text("Choose Previous Window in the View menu to go on with the other one.")
                         .foregroundStyle(.secondary)
                 }
                 .padding(32)
