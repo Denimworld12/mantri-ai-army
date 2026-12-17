@@ -287,7 +287,7 @@ public struct CourtState: Equatable, Sendable {
         case .keptWorktreesChanged(let kept):
             keptWorktrees = kept
 
-        case .notice(let text):
+        case .notice(let text), .settingRefused(let text):
             addNotice(text)
 
         case .folderRefused(let text):

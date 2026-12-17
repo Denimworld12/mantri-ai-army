@@ -120,7 +120,9 @@ public final class WebCourt: NSObject {
             guard let url = URL(string: address), ["http", "https", "mailto"].contains(url.scheme?.lowercased()) else { return }
             openURL(url)
         case .titleBarPressed(let clicks): titleBarPressed(clicks: clicks)
-        case .loadGeneral: Task { await tellGeneral() }
+        case .loadGeneral:
+            refusals["opensAtLogin"] = nil
+            Task { await tellGeneral() }
         case .setOpensAtLogin(let isOn): setOpensAtLogin(isOn)
         case .setNotifies(let isOn):
             refusals["notifies"] = nil

@@ -371,7 +371,7 @@ actor EventLog {
     var notices: [String] {
         events.compactMap {
             switch $0 {
-            case .notice(let text), .orderRefused(_, let text): return text
+            case .notice(let text), .settingRefused(let text), .orderRefused(_, let text): return text
             default: return nil
             }
         }

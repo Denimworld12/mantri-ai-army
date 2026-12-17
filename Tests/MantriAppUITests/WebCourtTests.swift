@@ -1228,6 +1228,11 @@ private let kept = KeptWorktree(
         #expect(try await !isOn("opensAtLogin"))
         #expect(try await page.string("court.notices.length") == "0")
 
+        // Opening the page afresh does not bring back a refusal whose cause may be gone.
+        page.mac.refusal = nil
+        try await page.run("post('loadGeneral')")
+        try await waitUntil("the refusal gone") { try await !page.bool("$('[data-setting=opensAtLogin] .refusal')") }
+
         // Notifications are DOOT's, and the app keeps the choice.
         try await page.press("\(switchOf("notifies"))")
         try await waitUntil("notifications off") { !page.mac.notifies }
@@ -1265,7 +1270,7 @@ private let kept = KeptWorktree(
         // The court refuses a member's tool: why is said under that member, not behind the settings.
         try await choose("select[data-persona=senapati]", "codex")
         try await page.waitForCommand(.chooseBackend(persona: .senapati, backend: .codex))
-        try await page.say(.notice("Codex cannot confine SENAPATI's changes to the working folder."))
+        try await page.say(.settingRefused("Codex cannot confine SENAPATI's changes to the working folder."))
         #expect(
             try await page.text(".item:has([data-key='tool:senapati']) .refusal") == "Codex cannot confine SENAPATI's changes to the working folder.")
         #expect(try await page.string("court.notices.length") == "0")
@@ -1275,10 +1280,17 @@ private let kept = KeptWorktree(
         try await page.run("$('#find-setting').dispatchEvent(new Event('change', {bubbles: true}))")
         #expect(try await page.bool("ui.saving === null"))
 
+        // An order failing in the same moment is not the answer to the setting: it goes to the notice list.
+        try await choose("select[data-switching]", "off")
+        try await page.say(.notice("The order could not be written."))
+        #expect(try await page.string("court.notices.map((n) => n.text).join()") == "The order could not be written.")
+        #expect(try await page.number("document.querySelectorAll('#page .refusal').length") == 1)
+        try await page.run("court.notices = []")
+
         // Once the court has answered, a later notice is the court's own again.
         try await choose("select[data-switching]", "off")
         try await page.say(.backendsChanged([tool(), models], BackendChoice(switchesTools: false)))
-        try await page.say(.notice("Something else entirely."))
+        try await page.say(.settingRefused("Something else entirely."))
         #expect(try await page.string("court.notices.map((n) => n.text).join()") == "Something else entirely.")
         #expect(try await page.number("document.querySelectorAll('#page .refusal').length") == 1)
 
@@ -1297,7 +1309,7 @@ private let kept = KeptWorktree(
         withPlay.accounts = [checking]
         // Every notice is its until the check ends, so the page is not told the usual way that it has heard them.
         await page.court.say(.backendsChanged([tool(), withPlay], BackendChoice()))
-        await page.court.say(.notice("Play is added but nobody is signed in to it yet."))
+        await page.court.say(.settingRefused("Play is added but nobody is signed in to it yet."))
         try await waitUntil("the word beside the account") {
             try await page.text(".item:has(form[data-backend=codex]) .refusal") == "Play is added but nobody is signed in to it yet."
         }

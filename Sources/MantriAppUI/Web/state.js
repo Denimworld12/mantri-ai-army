@@ -251,6 +251,10 @@ const TAKE = {
     court.keptWorktrees = kept;
   },
   notice({ _0: text }) {
+    addNotice(text);
+    tell(text);
+  },
+  settingRefused({ _0: text }) {
     if (sayBesideSetting(text)) return;
     addNotice(text);
     tell(text);
