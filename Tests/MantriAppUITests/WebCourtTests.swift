@@ -423,9 +423,15 @@ private let kept = KeptWorktree(
         #expect(try await page.number("$('.card').getBoundingClientRect().height") >= 300)
         #expect(try await page.bool("$('.card').getBoundingClientRect().bottom <= $('#news').getBoundingClientRect().top"))
         #expect(try await page.canUse("$('#card-foot [data-action=askToDelete]')"))
-        // The report at the far end of the list is scrolled to and read like any other.
+        // The report at the far end of the list starts out of reach. Scrolling the list itself
+        // brings it in, and nothing else on the page moves.
         let last = "[...$('#news').querySelectorAll('.says')].at(-1)"
-        try await page.run("\(last).scrollIntoView({ block: 'nearest' })")
+        let cardTop = try await page.number("$('.card').getBoundingClientRect().top")
+        #expect(try await !page.canUse(last))
+        try await page.run("$('#news').scrollTop = $('#news').scrollHeight")
+        #expect(try await page.number("$('#news').scrollTop") > 0)
+        #expect(try await page.number("$('#app').scrollTop") == 0)
+        #expect(try await page.number("$('.card').getBoundingClientRect().top") == cardTop)
         #expect(try await page.canUse(last))
     }
 
