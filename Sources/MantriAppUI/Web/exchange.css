@@ -22,6 +22,29 @@
 .says.answer.mute > svg {
   color: var(--mute);
 }
+/* MANTRI's reply as it is written: its newest words, with a quill-stroke caret after them. */
+.says.answer.writing p {
+  color: var(--text);
+}
+.says.answer.writing p::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 0.95em;
+  margin-left: 3px;
+  border-radius: 1px;
+  background: var(--warm);
+  vertical-align: -0.12em;
+  animation: writing-caret 1.1s steps(2, jump-none) infinite;
+}
+.still .says.answer.writing p::after {
+  animation: none;
+}
+@keyframes writing-caret {
+  50% {
+    opacity: 0;
+  }
+}
 
 /* ---------- Under a card's title ---------- */
 .asked-on {

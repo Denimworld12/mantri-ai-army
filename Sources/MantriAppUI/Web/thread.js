@@ -130,7 +130,7 @@ const THREAD_WIDTH = 38;
 
 /** One row: a small speaker label, the message and its time. A long message is cut short, with a way to open it. */
 function threadRow(row) {
-  const time = row.at === Infinity ? running(row.since) : row.at ? clock(row.at) : "";
+  const time = row.isWriting ? "writing" : row.at === Infinity ? running(row.since) : row.at ? clock(row.at) : "";
   let message = row.html;
   if (row.text != null) {
     const isLong = row.text.length > 5 * THREAD_WIDTH || row.text.split("\n").length > 5;
@@ -141,7 +141,7 @@ function threadRow(row) {
       `<div class="${isLong && !isOpen ? "cut" : ""}">${body}</div>` +
       (isLong ? button("toggleRow", row.id, isOpen ? "Show less" : "Show all", { look: "text-button", name: lineToggleName(isOpen, row.who, row.text) }) : "");
   }
-  return `<div class="trow is-${row.kind}${row.isBad ? " bad" : ""}" data-row="${escape(row.id)}"><span class="who mono">${escape(row.who)}</span><div class="msg">${message}</div><time class="mono">${time}</time></div>`;
+  return `<div class="trow is-${row.kind}${row.isBad ? " bad" : ""}${row.isWriting ? " is-writing" : ""}" data-row="${escape(row.id)}"><span class="who mono">${escape(row.who)}</span><div class="msg">${message}</div><time class="mono">${time}</time></div>`;
 }
 
 /** Sorts rows by time, the live rows last, each kept in the order it was added when two share a time. */
@@ -173,6 +173,16 @@ const workingRow = (record, task) =>
   since: toDate(task.startedAt),
   html: `<p><b>${escape(nameOf(task.persona))}</b> · <span class="mono">${escapeCommand(currentStep(record, task))}</span></p>`,
       };
+
+/** The reply a member is writing, as a live row of the thread: all of it so far, never cut short. */
+const writingRow = (id, who, text) => ({
+  id: `writing:${id}`,
+  kind: "member",
+  who,
+  at: Infinity,
+  isWriting: true,
+  html: `<div class="prose writing" aria-live="off">${markdown(text)}</div>`,
+});
 
 /** What became of a task once it ended, as the thread says it. */
 function taskEndRows(task) {
@@ -238,6 +248,9 @@ function orderThread(record) {
       rows.push({ id: `end:${order.id}`, kind: "app", who: "court", at: ended, isBad: order.status === "failed", text: why });
     }
     if (order.status !== "running") continue;
+    // MANTRI's reply as it is written, before the rows of work going on.
+    const writing = isMantrisTurnOn(order) && writingOf(order.id);
+    if (writing) rows.push(writingRow(order.id, "MANTRI", writing));
     const atWork = r.delegations.filter((t) => t.status === "running");
     for (const task of atWork) rows.push(workingRow(r, task));
     if (!atWork.length) {
@@ -266,6 +279,8 @@ function taskThread(record, task) {
     }
   }
   rows.push(...taskEndRows(task));
+  const writing = task.status === "running" && writingOf(record.order.id, task.id);
+  if (writing) rows.push(writingRow(task.id, who, writing));
   if (isTellable(record, task)) rows.push(workingRow(record, task));
   return inOrder(rows);
 }
@@ -301,6 +316,8 @@ function sessionView(record, task) {
       steps.push(`<li class="work-step is-note"><span>${inline(line.text)}</span></li>`);
     }
   });
+  const writing = isLive && writingOf(record.order.id, task.id);
+  if (writing) steps.push(`<li class="work-step is-said is-writing"><p>${inline(writing)}</p></li>`);
   const earlier = lines.length > STEP_LIMIT ? `<p class="note">${plural(lines.length - STEP_LIMIT, "earlier step")} are in Activity.</p>` : "";
   const nothing = isLoaded ? (isLive ? "Starting…" : "Nothing was recorded.") : "Fetching what happened…";
   const report = task.result

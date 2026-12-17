@@ -39,12 +39,24 @@ function firstLine(text) {
   ).trim();
 }
 
-/** MANTRI's word on one order: {words, colour}. MANTRI's live line is shown only on the order its turn is on;
-    another order whose tasks are at work says who has them. */
+/** How many characters of a reply being written the line above the box shows: its newest words. */
+const WRITING_SHOWN = 160;
+
+/** The newest words of a reply being written, as plain words on one line: its last line, from its end. */
+function newestWords(text) {
+  const last = text.split("\n").filter((l) => l.trim()).at(-1) || "";
+  const words = firstLine(last) || last.trim();
+  return words.length > WRITING_SHOWN ? `…${words.slice(-(WRITING_SHOWN - 1))}` : words;
+}
+
+/** MANTRI's word on one order: {words, colour, isWriting}. MANTRI's live line is shown only on the order its turn is on,
+    and while MANTRI writes there, its newest words; another order whose tasks are at work says who has them. */
 function answerOf(record) {
   const { order, report } = record;
   if (order.status === "running") {
     if (isWaiting(record)) return { words: "Waiting for MANTRI, who hears one order at a time.", colour: "mute" };
+    const writing = isMantrisTurnOn(order) && writingOf(order.id);
+    if (writing) return { words: newestWords(writing), colour: "warm", isWriting: true };
     const { status, detail } = personaState("mantri");
     if (isMantrisTurnOn(order) && status !== "idle" && detail) {
       const isWorking = status === "working";
@@ -68,13 +80,14 @@ function roundRow(record, { isOlder }) {
   const stop = isRunning ? button("stopOrder", order.id, "Stop order", { look: "text-button", name: `Stop order: ${order.text}` }) : "";
   const answer = answerOf(record);
   const looks = ["round", isRunning ? "" : "ended", isOlder ? "older" : ""].filter(Boolean).join(" ");
+  const says = ["says", "answer", answer.colour, answer.isWriting ? "writing" : ""].filter(Boolean).join(" ");
   return `<div class="${looks}" data-round="${escape(order.id)}"><div class="asked">${stop}<span class="mono mute">${when}</span>${button(
     "openCard",
     order.id,
     escape(order.text),
     // When it was given, to the second, for the keyboard as for the pointer (access.js).
     { look: "bubble clip", name: `${order.text} (your order, given ${exactTime(created)}; open it)`, tip: `${order.text}\ngiven ${exactTime(created)}` },
-  )}</div><div class="says answer ${answer.colour}">${emblem("mantri")}<p class="clip" tabindex="0" role="note" data-key="answer:${escape(order.id)}" data-tip="${escape(answer.words)}">${escape(answer.words)}</p></div></div>`;
+  )}</div><div class="${says}">${emblem("mantri")}<p class="clip" tabindex="0" role="note" data-key="answer:${escape(order.id)}" data-tip="${escape(answer.words)}">${escape(answer.words)}</p></div></div>`;
 }
 
 /** The rows of the last exchange, after a count of the orders at work not among them; and the orders it shows. */

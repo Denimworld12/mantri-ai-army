@@ -313,3 +313,24 @@
 .echo:hover {
   background: rgba(141, 148, 171, 0.12);
 }
+
+/* A reply as it is written (thread.js writingRow): the member's words so far, with a caret after the newest. */
+.trow.is-writing time {
+  color: var(--warm);
+}
+.trow.is-writing .writing > :last-child::after,
+.work-step.is-writing p::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 0.95em;
+  margin-left: 3px;
+  border-radius: 1px;
+  background: var(--warm);
+  vertical-align: -0.12em;
+  animation: writing-caret 1.1s steps(2, jump-none) infinite;
+}
+.still .trow.is-writing .writing > :last-child::after,
+.still .work-step.is-writing p::after {
+  animation: none;
+}
