@@ -85,7 +85,8 @@ function orderBlocker() {
 }
 
 /** The "Tools used" part of an order's report: for each member, in the order it first worked,
-    the tools it ran on and any switch the court made. Empty for an order from before tools were
+    each change of the tool it ran on, in sequence (a switch back to its own tool is listed again),
+    and any switch the court made. Empty for an order from before tools were
     recorded. The same lines as ToolsUsed.lines in the Court Contract. */
 function toolsUsed(record) {
   const lines = [];
@@ -93,7 +94,7 @@ function toolsUsed(record) {
     let line = lines.find((l) => l.persona === use.persona);
     if (!line) lines.push((line = { persona: use.persona, tools: [], switches: [] }));
     const tool = toolName(use.backend) + (use.model ? ` (${use.model})` : "");
-    if (!line.tools.includes(tool)) line.tools.push(tool);
+    if (line.tools[line.tools.length - 1] !== tool) line.tools.push(tool);
     if (use.switchedFrom && use.switchReason) {
       const from = toolName(use.switchedFrom);
       const to = toolName(use.backend);

@@ -303,7 +303,8 @@ public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
 }
 
 /// The "Tools used" part of an order's report: for each member, in the order
-/// it first worked, the tools it ran on and any switch the court made.
+/// it first worked, each change of the tool it ran on, in sequence (a switch
+/// back to its own tool is listed again), and any switch the court made.
 public enum ToolsUsed {
     public struct Line: Sendable, Hashable {
         public var persona: PersonaID
@@ -322,7 +323,7 @@ public enum ToolsUsed {
         for use in uses {
             if tools[use.persona] == nil { order.append(use.persona) }
             let name = toolName(use.backend) + (use.model.map { " (\($0))" } ?? "")
-            if tools[use.persona, default: []].contains(name) == false { tools[use.persona, default: []].append(name) }
+            if tools[use.persona, default: []].last != name { tools[use.persona, default: []].append(name) }
             if let from = use.switchedFrom, let why = use.switchReason {
                 let said =
                     switch why {
