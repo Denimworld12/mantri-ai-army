@@ -26,7 +26,7 @@ actor PretendCourt: CourtClient {
 
 /// A Mac whose login items, notification permission and version the test sets.
 @MainActor
-private final class PretendMac: MacSettings {
+final class PretendMac: MacSettings {
     var opensAtLogin = LoginItemState.off
     /// What macOS says when it will not change the login items, if it will not.
     var refusal: (any Error)?

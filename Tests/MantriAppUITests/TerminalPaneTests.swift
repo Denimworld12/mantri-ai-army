@@ -75,18 +75,7 @@ private final class Shells {
     }
 }
 
-private struct Late: Error, CustomStringConvertible {
-    var description: String
-}
-
-@MainActor
-private func waitUntil(_ what: String, _ isSo: () async throws -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(30))
-    while try await !isSo() {
-        guard ContinuousClock.now < deadline else { throw Late(description: "Waited too long for \(what)") }
-        try await Task.sleep(for: .milliseconds(10))
-    }
-}
+// `Late` and `waitUntil` are WebCourtTests' own, shared in the module.
 
 private let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
 private let ready = BackendReadiness.ready(version: "2.1.349 (Claude Code)", path: "/bin/claude")
