@@ -9,13 +9,16 @@
 # folder of its own and fails if the tests leave anything in it. `swift test`
 # runs the unit suites; the live acceptance tests in
 # Tests/AcceptanceTests need a signed-in `claude` CLI and skip themselves unless
-# MANTRI_LIVE_ACCEPTANCE=1, so they stay a local-only check.
+# MANTRI_LIVE_ACCEPTANCE=1, so they stay a local-only check. The cargo test
+# runs the guided installer for Windows (windows/installer, a Rust crate of
+# its own) against outputs recorded from Windows.
 #
 # The generator assumes a Linux runner with a Go toolchain. This is a Swift
 # package whose app is macOS-only, so ci.yml is corrected by hand after
-# generation: a macOS runner, no setup-go step, and a second job,
-# `linux-engine`, that builds and tests the engine in the official Swift image
-# for Ubuntu as an ordinary user. After `no-mistakes ci-workflow --force`,
-# reapply all three.
+# generation: a macOS runner, no setup-go step, and more jobs: `linux-engine`,
+# which builds and tests the engine in the official Swift image for Ubuntu as
+# an ordinary user, and `linux-engine-binary` with `windows-installer`, which
+# run the guided installer's WSL route on a Windows runner. After
+# `no-mistakes ci-workflow --force`, reapply all of them.
 commands:
-  test: 'swift build && Scripts/test-leaves-nothing.sh'
+  test: 'swift build && Scripts/test-leaves-nothing.sh && cargo test --manifest-path windows/installer/Cargo.toml --locked'
