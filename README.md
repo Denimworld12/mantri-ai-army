@@ -19,6 +19,7 @@ Starting platform: macOS. iOS, Android, and Windows follow later.
 - [Build and run](#build-and-run)
 - [Test](#test)
 - [Linux and WSL2 (engine only, preview)](#linux-and-wsl2-engine-only-preview)
+- [Native Windows (engine only, unproven)](#native-windows-engine-only-unproven)
 - [How it is put together](#how-it-is-put-together)
 - [Not decided yet](#not-decided-yet)
 - [License](#license)
@@ -209,6 +210,41 @@ A release build (`swift build -c release`) keeps its records in `~/.local/share/
 - No [installed dependencies](#installed-dependencies-in-a-task) in a task's copy on ext4, the disk WSL2 uses: it cannot clone, so they are left out, by the same rule as on a Mac disk that cannot. Disks that can clone (Btrfs, XFS) should get them, but that copying is untested: the disks it has been tried and tested on cannot clone.
 - Records from a Mac do not carry over: start fresh, and sign in to each tool again.
 - Not yet tried on a real Windows computer, or with a real order on a signed-in Linux account.
+
+## Native Windows (engine only, unproven)
+
+The engine and `mantri-court` also run on Windows itself, without WSL2, for a PC where virtualisation is not available. **None of it has been built or run on Windows yet**: it was written on a Mac, which cannot compile for Windows. The `windows-engine` CI jobs (Intel/AMD and Arm) are its first build and test; until they pass, treat this as untested code.
+
+```powershell
+swift build --product mantri-court
+$env:MANTRI_DATA_DIR = "$HOME\mantri-trial"
+.build\debug\mantri-court check
+.build\debug\mantri-court codex-sandbox setup
+.build\debug\mantri-court order --workspace C:\code\project "Have Acharya explain what is in this folder"
+```
+
+It needs Git for Windows, and Claude Code's and Codex's own Windows programs (`claude.exe`, `codex.exe`). npm's `.cmd` stand-ins are never started: `cmd.exe` cuts a session's long command line short. A release build keeps its records in `%LOCALAPPDATA%\MANTRI AI Army`.
+
+**What protection it gives.** Claude Code's Windows sandbox is new and not proven on this PC, so MANTRI does not rely on it. GitHub Copilot's own sandbox is not proven to hold there: it needs Windows 11 25H2 with KB5124010 (or 26H1 with KB5124006) or later, Copilot's own check can report it on when Windows has it turned off, an unsupported PC runs Copilot's commands without it, and on Windows its network rules hold only for programs that honour the proxy settings. MANTRI never lets either run a command unconfined. So on Windows:
+
+- MANTRI and ACHARYA may run on Claude Code or Copilot: they run no commands and change no files.
+- SENAPATI, who builds, runs on Codex, inside Codex's *elevated* Windows sandbox: its commands run as a separate local Windows account that Codex makes, with no network. `mantri-court codex-sandbox setup` sets it up once for each Codex account; Windows asks you to allow it, with administrator rights. Until it is set up, Codex is shown as not ready, and every Codex session also asks again before it starts. Codex's weaker *unelevated* sandbox is never used.
+- With Codex not ready, SENAPATI's work is refused with the reason: set up Codex's sandbox, or use the Linux route (WSL2), where Claude Code's and Copilot's sandboxes work. SENAPATI never moves to Copilot on Windows.
+- When a tool runs out, the switching order stays Claude Code, then Codex, then Copilot, skipping any tool a member may not use on this PC.
+- Tools and Accounts says, for each tool, how it is protected on this computer: what the system enforces, what only the tool itself checks, and which members may use it. A sandbox MANTRI does not rely on is not shown.
+- Claude Code is also started with `failIfUnavailable` for any persona that changes files, so it would end at once rather than run unconfined, should one ever be placed there.
+
+Every session runs in a Windows job object: stopping it, closing the console window, Ctrl-C, or the court ending in any way ends it with every command it started.
+
+**Risks, until it has run on a real PC.**
+
+- The Codex sandbox calls (`windowsSandbox/readiness`, `windowsSandbox/setupStart`) and the `[windows] sandbox = "elevated"` setting were read off Codex 0.166.0's own description of itself, not tried. If Codex reports its sandbox differently on Windows, SENAPATI is refused rather than run unconfined.
+- Commands Codex runs as its sandbox account are started by Windows outside MANTRI's job object; Codex ends them itself when it stops.
+- Codex keeps the sandbox's set-up record in each account's own Codex folder, so each Codex account asks for administrator rights once.
+- The sign-in is shared with MANTRI's Codex folder by a hard link, not a symbolic link (symbolic links need Developer Mode; hard links do not). Both Codexes then read and write one file, so a refresh token one has used is never used again by the other, which would sign it out. Only when your Codex folder is on another drive than MANTRI's records, where no hard link can be made, is the sign-in copied in and copied back after a session that refreshed it; then your own Codex and MANTRI's can sign each other out if both refresh at once.
+- Copilot's own adapter is added separately; the Windows rule for it is already in place where tools are chosen, so it applies as soon as Copilot is.
+- Context Mode is off on Windows. No [installed dependencies](#installed-dependencies-in-a-task) are copied into a task's folder: Windows' disks cannot clone them.
+- Most of the test suite plays `claude` and `codex` with POSIX shell, Python and Perl stand-ins, so on Windows CI runs only the suites that do not need them, with `WindowsEngineTests` for the calls into Windows itself.
 
 ## How it is put together
 

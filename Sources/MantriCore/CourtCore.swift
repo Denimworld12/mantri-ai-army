@@ -1,6 +1,10 @@
 import CourtContract
 import Foundation
 
+#if os(Windows)
+import WinSDK
+#endif
+
 /// The court with no window: the one object a client talks to.
 ///
 /// Commands come in through `send`, everything that happens goes out through
@@ -154,6 +158,8 @@ public actor CourtCore: CourtClient {
     var choice = BackendChoice()
     /// Every persona on this tool whatever the King chose (`MANTRI_BACKEND`).
     let backendOverride: BackendID?
+    /// What this computer lets each tool do (see `HostRules`).
+    let hostRules: HostRules
     /// Each account's readiness, by account id, as last checked.
     var accountReadiness: [String: BackendReadiness] = [:]
     var accountsBeingChecked: Set<String> = []
@@ -386,6 +392,7 @@ public actor CourtCore: CourtClient {
 
     init(
         court: CourtDefinition, store: sending CourtStore, registry: BackendRegistry, backendOverride: BackendID? = nil,
+        hostRules: HostRules = .current,
         notifier: (any NotificationPosting)?, stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
         worktreesFolder: URL, takesUpWork: Bool = true, taskLimits: TaskLimits = .standard,
         lock: CourtLock? = nil, git: Git = Git(),
@@ -405,6 +412,7 @@ public actor CourtCore: CourtClient {
         self.store = store
         self.registry = registry
         self.backendOverride = backendOverride.flatMap { registry.backend($0) == nil ? nil : $0 }
+        self.hostRules = hostRules
         self.dispatch = Dispatch(poster: notifier)
         self.git = git
         self.worktreesFolder = worktreesFolder
@@ -797,6 +805,12 @@ public actor CourtCore: CourtClient {
         var now = timespec()
         clock_gettime(CLOCK_MONOTONIC, &now)
         return TimeInterval(now.tv_sec) + TimeInterval(now.tv_nsec) / 1_000_000_000
+        #elseif os(Windows)
+        // Windows' unbiased interrupt time leaves out the time asleep, in
+        // tenths of a millionth of a second.
+        var ticks: ULONGLONG = 0
+        QueryUnbiasedInterruptTime(&ticks)
+        return TimeInterval(ticks) / 10_000_000
         #else
         #error("Read a clock that stands still while this platform sleeps.")
         #endif
@@ -905,6 +919,28 @@ public actor CourtCore: CourtClient {
         return "Context Mode: \(inUse)"
     }
 
+    /// Sets up Codex's Windows sandbox (see `CodexWindowsSandbox`) for each
+    /// Codex account, one after the other, then checks the tools again.
+    /// Windows asks the user to allow each one. Returns a line for each
+    /// account, and whether every one is set up.
+    public func setUpCodexWindowsSandbox() async -> (allSetUp: Bool, lines: [String]) {
+        guard let codex = registry.backend(.codex) as? CodexAppServerBackend, codex.windowsSandbox != nil else {
+            return (false, ["Codex's Windows sandbox is needed only on Windows; there is nothing to set up on \(Host.thisComputer)."])
+        }
+        var lines: [String] = []
+        var allSetUp = true
+        for account in accounts(of: .codex) {
+            if let failure = await codex.setUpWindowsSandbox(account: account) {
+                allSetUp = false
+                lines.append("\(account.label): \(failure)")
+            } else {
+                lines.append("\(account.label): Codex's Windows sandbox is set up.")
+            }
+        }
+        await send(.checkBackendsAgain)
+        return (allSetUp, lines)
+    }
+
     /// Why a session that has just started must not carry on, if it must not.
     func confinementFailure(
         of persona: CourtDefinition.Persona, on backend: BackendID, tools: [String], sandboxed: Bool
@@ -914,7 +950,10 @@ public actor CourtCore: CourtClient {
         if !extra.isEmpty {
             return "Stopped for safety: \(persona.info.name) was offered tools it should not have (\(extra.joined(separator: ", ")))."
         }
-        if !sandboxed {
+        // A tool that cannot confine commands on this computer may run a
+        // persona that runs none (see `HostRules`); its own tools were
+        // checked above.
+        if !sandboxed, !(hostRules.cannotConfineCommands(of: backend) && !persona.changesFiles) {
             return SandboxHelp.notConfined
         }
         return nil

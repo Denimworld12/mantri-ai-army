@@ -29,6 +29,9 @@ extension CourtCore {
             case limit
             /// No account of the chosen tool is signed in.
             case signedOut
+            /// The chosen tool cannot confine the persona's commands on
+            /// this computer (`HostRules`).
+            case notOnThisComputer
         }
         /// The tool chosen for the persona, and the one it runs on instead.
         var from: BackendID
@@ -75,9 +78,11 @@ extension CourtCore {
     /// Why `persona` may not run on `backend` at all, if it may not.
     ///
     /// The safety floor: a persona that changes files never runs on a tool
-    /// with no sandbox for its commands, and MANTRI, which may run nothing,
-    /// never runs on a tool whose own tools cannot be taken away.
+    /// with no sandbox for its commands, on this computer or at all, and
+    /// MANTRI, which may run nothing, never runs on a tool whose own tools
+    /// cannot be taken away.
     func policyRefusal(for persona: CourtDefinition.Persona, on backend: any SessionBackend) -> String? {
+        if let refusal = hostRefusal(for: persona, on: backend) { return refusal }
         if persona.changesFiles, backend.abilities.commandConfinement == .none {
             return "\(backend.displayName) has no sandbox for commands, so \(persona.info.name), who changes files, "
                 + "cannot run on it."
@@ -87,6 +92,12 @@ extension CourtCore {
                 + "cannot run on it."
         }
         return nil
+    }
+
+    /// Why `persona` may not run on `backend` on this computer, if it may
+    /// not: Claude Code on native Windows, for a persona that changes files.
+    func hostRefusal(for persona: CourtDefinition.Persona, on backend: any SessionBackend) -> String? {
+        hostRules.refusal(for: persona, on: backend.id, named: backend.displayName)
     }
 
     /// A tool that confines file changes less than the court promises is
@@ -118,8 +129,11 @@ extension CourtCore {
         }
         guard let persona else {
             guard let backendID, let backend = registry.backend(backendID) else { return }
-            // Every persona without an override follows the default.
+            // Every persona without an override follows the default. One
+            // that may not run on it on this computer works on another tool
+            // (see `resolvePlace`), so the default may still be chosen.
             for member in court.personas where member.info.kind != .service && choice.overrides[member.info.id] == nil {
+                if hostRefusal(for: member, on: backend) != nil { continue }
                 if let refusal = policyRefusal(for: member, on: backend) {
                     emit(.notice(refusal))
                     return
@@ -140,9 +154,15 @@ extension CourtCore {
                 return
             }
             warnOnce(for: member, on: backend)
-        } else if let refusal = policyRefusal(for: member, on: registry.backend(for: persona, choice: BackendChoice(courtDefault: choice.courtDefault))) {
-            emit(.notice(refusal))
-            return
+        } else {
+            // Following the default: as when the default is chosen, a
+            // persona that may not run on it on this computer works on
+            // another tool (see `resolvePlace`), so that is no refusal.
+            let defaultBackend = registry.backend(for: persona, choice: BackendChoice(courtDefault: choice.courtDefault))
+            if hostRefusal(for: member, on: defaultBackend) == nil, let refusal = policyRefusal(for: member, on: defaultBackend) {
+                emit(.notice(refusal))
+                return
+            }
         }
         persist { try store.setBackend(backendID, for: persona) }
         choice.overrides[persona] = backendID
@@ -192,7 +212,7 @@ extension CourtCore {
         }
         let trimmed = configPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let path = (trimmed as NSString).expandingTildeInPath
-        guard path.hasPrefix("/") else {
+        guard Host.isAbsolutePath(path) else {
             emit(.notice("The folder for a \(backend.displayName) account must be a full path, such as ~/.codex-work."))
             return
         }
@@ -404,8 +424,10 @@ extension CourtCore {
                 .appendingPathComponent(".\(backend.id.rawValue)-second")
             return BackendStatus(
                 id: backend.id, displayName: backend.displayName, readiness: readiness(of: backend.id),
-                abilities: backend.abilities, models: backendModels[backend.id] ?? [], accounts: accounts,
-                signInHint: backend.signInHint(folder: folder))
+                abilities: hostRules.abilities(of: backend.id, saying: backend.abilities), models: backendModels[backend.id] ?? [],
+                accounts: accounts,
+                signInHint: backend.signInHint(folder: folder),
+                protection: hostRules.protection(of: backend.id, named: backend.displayName, abilities: backend.abilities))
         }
     }
 
@@ -488,8 +510,18 @@ extension CourtCore {
     ///
     /// Returns `nil` when no account of the persona's tool is signed in and
     /// the work goes to no other tool.
+    ///
+    /// A persona that may not run on its tool on this computer (SENAPATI on
+    /// Claude Code on native Windows) works on another tool it may run on,
+    /// whatever the King allows, unless `MANTRI_BACKEND` holds every
+    /// persona on one tool. With no such tool signed in, the session is
+    /// placed on its own tool all the same, and the caller refuses it with
+    /// the plain reason.
     func resolvePlace(for persona: CourtDefinition.Persona, after previous: ResumePoint?, mayChangeTool: Bool) -> Resolution? {
         let chosen = backend(for: persona.info.id)
+        if hostRefusal(for: persona, on: chosen) != nil {
+            return placeElsewhere(persona, awayFrom: chosen, after: previous)
+        }
         if effectiveChoice.switchesTools, let why = nothingLeft(on: chosen.id) {
             if let earlierID = previous?.backend, earlierID != chosen.id, let earlier = registry.backend(earlierID),
                 policyRefusal(for: persona, on: earlier) == nil,
@@ -503,6 +535,26 @@ extension CourtCore {
             }
         }
         return resolvePlace(for: persona, on: chosen, after: previous, away: nil)
+    }
+
+    /// Where a session for `persona` runs when its own tool, `chosen`, may
+    /// not run it on this computer: the first other tool it may run on that
+    /// can take a session, or else one whose accounts are only resting at
+    /// their limit, where it waits as on its own tool. With neither, a
+    /// place on `chosen`, which the caller refuses.
+    private func placeElsewhere(
+        _ persona: CourtDefinition.Persona, awayFrom chosen: any SessionBackend, after previous: ResumePoint?
+    ) -> Resolution? {
+        // In the switching order (Claude Code, Codex, then Copilot): first a
+        // tool with room, then one whose every account is at its limit.
+        let allowed = backendOverride == nil ? registry.backends.filter { $0.id != chosen.id && policyRefusal(for: persona, on: $0) == nil } : []
+        let candidates = allowed.filter { nothingLeft(on: $0.id) == nil } + allowed.filter { nothingLeft(on: $0.id) == .limit }
+        for other in candidates {
+            let away = ToolSwitch(from: chosen.id, to: other.id, why: .notOnThisComputer)
+            if let resolved = resolvePlace(for: persona, on: other, after: previous, away: away) { return resolved }
+        }
+        let account = pickAccount(on: chosen.id) ?? BackendAccount.ordinary(chosen.id)
+        return .fresh(SessionPlace(backend: chosen, account: account), handoff: nil)
     }
 
     /// Where a session for `persona` runs on `backend`, given where its last one ran.
@@ -575,6 +627,9 @@ extension CourtCore {
             "every \(toolName(away.from)) account has reached its usage limit, so \(persona) continues on \(toolName(away.to))"
         case .signedOut:
             "no \(toolName(away.from)) account is signed in, so \(persona) continues on \(toolName(away.to))"
+        case .notOnThisComputer:
+            "\(toolName(away.from)) cannot be relied on to keep \(persona)'s commands inside the folder on this "
+                + "computer, so \(persona) continues on \(toolName(away.to))"
         }
     }
 
@@ -583,6 +638,9 @@ extension CourtCore {
         switch away.why {
         case .limit: "\(toolName(away.from)) reached its limit; \(name(persona)) continues on \(toolName(away.to))."
         case .signedOut: "No \(toolName(away.from)) account is signed in; \(name(persona)) continues on \(toolName(away.to))."
+        case .notOnThisComputer:
+            "\(toolName(away.from)) cannot be relied on to confine commands on this PC; \(name(persona)) works on "
+                + "\(toolName(away.to))."
         }
     }
 
@@ -598,6 +656,9 @@ extension CourtCore {
         switch away.why {
         case .limit: told = "\(toolName(away.from)) reached its limit, so \(name(persona)) continued on \(toolName(away.to))."
         case .signedOut: told = "No \(toolName(away.from)) account was signed in, so \(name(persona)) continued on \(toolName(away.to))."
+        case .notOnThisComputer:
+            told = "\(toolName(away.from)) cannot be relied on to confine commands on this PC, so \(name(persona)) "
+                + "worked on \(toolName(away.to))."
         }
         if toolSwitches[orderID, default: []].contains(told) == false { toolSwitches[orderID, default: []].append(told) }
         return switchWords(for: away, persona: persona)

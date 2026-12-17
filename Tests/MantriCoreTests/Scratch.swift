@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+@testable import MantriCore
+
 /// The temporary folders the tests make, and their removal.
 ///
 /// Every folder `TestSupport.temporaryFolder()` makes, with whatever the
@@ -40,13 +42,13 @@ enum Scratch {
             ProcessInfo.processInfo.environment["MANTRI_TEST_TEMP"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
                 ?? FileManager.default.temporaryDirectory)
         removeLeftoversOfEndedRuns(in: temporary)
-        let run = temporary.appendingPathComponent("\(runPrefix)\(getpid())")
+        let run = temporary.appendingPathComponent("\(runPrefix)\(ownID)")
         // Left by an earlier run that had this process id and was killed.
         remove(run)
         try! FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         // Only when every test has removed its folders: what one left stays
         // to be seen, and is removed by the next run.
-        atexit { rmdir(Scratch.run.path) }
+        atexit { FileSystem.removeEmptyFolder(Scratch.run.path) }
         return run
     }()
 
@@ -64,17 +66,26 @@ enum Scratch {
 
     /// The canonical path, as `pwd -P` and `Workspace` report it.
     static func canonical(_ url: URL) -> URL {
-        guard let resolved = realpath(url.path, nil) else { return url }
-        defer { free(resolved) }
-        return URL(fileURLWithPath: String(cString: resolved))
+        FileSystem.canonicalPath(url.path).map { URL(fileURLWithPath: $0) } ?? url
+    }
+
+    private static var ownID: Int32 { ProcessInfo.processInfo.processIdentifier }
+
+    /// Whether no process has the id `pid` any more.
+    private static func hasEnded(_ pid: Int32) -> Bool {
+        #if os(Windows)
+        return ProcessTree.startTime(of: pid) == nil
+        #else
+        return kill(pid, 0) == -1 && errno == ESRCH
+        #endif
     }
 
     /// Removes the folders of runs whose process has ended.
     private static func removeLeftoversOfEndedRuns(in temporary: URL) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? []
         for name in names where name.hasPrefix(runPrefix) {
-            guard let pid = Int32(name.dropFirst(runPrefix.count)), pid != getpid() else { continue }
-            if kill(pid, 0) == -1, errno == ESRCH { remove(temporary.appendingPathComponent(name)) }
+            guard let pid = Int32(name.dropFirst(runPrefix.count)), pid != ownID else { continue }
+            if hasEnded(pid) { remove(temporary.appendingPathComponent(name)) }
         }
     }
 
@@ -87,7 +98,7 @@ enum Scratch {
             guard manager.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue,
                 (try? folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true
             else { return }
-            chmod(folder.path, 0o700)
+            try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
             for name in (try? manager.contentsOfDirectory(atPath: folder.path)) ?? [] {
                 open(folder.appendingPathComponent(name))
             }

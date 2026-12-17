@@ -58,9 +58,8 @@ struct Workspace: Sendable, Equatable {
             throw Problem.missing(expanded)
         }
         guard isDirectory.boolValue else { throw Problem.notAFolder(expanded) }
-        guard let canonical = realpath(expanded, nil) else { throw Problem.missing(expanded) }
-        defer { free(canonical) }
-        let resolved = URL(fileURLWithPath: String(cString: canonical))
+        guard let canonical = FileSystem.canonicalPath(expanded) else { throw Problem.missing(expanded) }
+        let resolved = URL(fileURLWithPath: canonical)
         guard FileManager.default.isWritableFile(atPath: resolved.path) else {
             throw Problem.notWritable(resolved.path)
         }
@@ -90,9 +89,7 @@ struct Workspace: Sendable, Equatable {
 
     /// `path` as `realpath` gives it, or as it is if it does not exist yet.
     private static func canonical(_ path: String) -> String {
-        guard let resolved = realpath(path, nil) else { return URL(fileURLWithPath: path).standardizedFileURL.path }
-        defer { free(resolved) }
-        return String(cString: resolved)
+        FileSystem.canonicalPath(path) ?? URL(fileURLWithPath: path).standardizedFileURL.path
     }
 }
 
@@ -399,8 +396,8 @@ extension Workspace {
             let (theirs, copy) = (top.appendingPathComponent(path).path, worktree.root.appendingPathComponent(path).path)
             // What the King's folder does not have holds no repository of the
             // King's, and the court's own copies are left as they are.
-            guard !copied.contains(path), access(theirs, F_OK) == 0, access(copy + "/.git", F_OK) != 0 else { continue }
-            if access(theirs + "/.git", F_OK) == 0 {
+            guard !copied.contains(path), FileSystem.exists(theirs), !FileSystem.exists(copy + "/.git") else { continue }
+            if FileSystem.exists(theirs + "/.git") {
                 if Self.holdsFiles(worktree.root.appendingPathComponent(path)) { found.append(path) }
             } else {
                 waiting += Self.subfolders(of: copy).map { path + "/" + $0 }
@@ -413,27 +410,18 @@ extension Workspace {
     /// The folders directly in `path`. Links are not followed. Build output
     /// can be very large, so nothing is asked about each file on its own.
     private static func subfolders(of path: String) -> [String] {
-        guard let directory = opendir(path) else { return [] }
-        defer { closedir(directory) }
-        var names: [String] = []
-        while let entry = readdir(directory) {
-            guard entry.pointee.d_type == DT_DIR else { continue }
-            let name = FileSystem.name(of: entry)
-            if name != ".", name != ".." { names.append(name) }
-        }
-        return names
+        FileSystem.entries(of: path).entries.filter { $0.kind == FileSystem.folder }.map(\.name)
     }
 
     /// Whether `path` is a folder and not a file or a link; `nil` when nothing is there.
     private static func isFolder(_ path: String) -> Bool? {
-        var info = stat()
-        return lstat(path, &info) == 0 ? info.st_mode & S_IFMT == S_IFDIR : nil
+        FileSystem.kind(at: path).map { $0 == FileSystem.folder }
     }
 
     /// Whether `path` is a folder that is a repository or has one anywhere below it.
     private static func holdsRepository(_ path: String) -> Bool {
         isFolder(path) == true
-            && (access(path + "/.git", F_OK) == 0 || subfolders(of: path).contains { holdsRepository(path + "/" + $0) })
+            && (FileSystem.exists(path + "/.git") || subfolders(of: path).contains { holdsRepository(path + "/" + $0) })
     }
 
     /// Whether there is anything but folders in `folder`. Links are not followed.

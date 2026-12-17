@@ -70,7 +70,7 @@ function toolsPage() {
   const tools = court.backends.map((b) => {
     const version = b.readiness.ready ? `<span class="mono mute">${escape(shortVersion(b.readiness.ready.version))}</span>` : "";
     return item(
-      `<div class="item-row"><div class="words"><span>${escape(b.displayName)} ${version}</span><span class="note">${abilityWords(b.abilities)}</span></div><span class="chip ${b.readiness.ready ? "cyan" : "warm"}">${readinessWords(b.readiness)}</span></div>`,
+      `<div class="item-row"><div class="words"><span>${escape(b.displayName)} ${version}</span><span class="note">${abilityWords(b.abilities)}</span>${b.protection ? `<span class="note" data-protection>${escape(b.protection)}</span>` : ""}</div><span class="chip ${b.readiness.ready ? "cyan" : "warm"}">${readinessWords(b.readiness)}</span></div>`,
     );
   });
   return (

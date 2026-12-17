@@ -396,10 +396,14 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
     public var accounts: [AccountStatus]
     /// How to sign in to another account on it, in one line.
     public var signInHint: String
+    /// How well it keeps the court's work inside the working folder on this
+    /// computer, and so which members may use it, in plain words. `nil`
+    /// from a court that does not say.
+    public var protection: String?
 
     public init(
         id: BackendID, displayName: String, readiness: BackendReadiness, abilities: BackendAbilities,
-        models: [ModelChoice] = [], accounts: [AccountStatus] = [], signInHint: String = ""
+        models: [ModelChoice] = [], accounts: [AccountStatus] = [], signInHint: String = "", protection: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -408,6 +412,7 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
         self.models = models
         self.accounts = accounts
         self.signInHint = signInHint
+        self.protection = protection
     }
 }
 

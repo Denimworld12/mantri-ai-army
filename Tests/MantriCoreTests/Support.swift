@@ -280,12 +280,13 @@ enum TestSupport {
 
     /// A core over several backends, with its records and its tasks' folders in `folder`.
     static func core(
-        in folder: URL, registry: BackendRegistry, backendOverride: BackendID? = nil, shutdownTimeout: TimeInterval = 120,
+        in folder: URL, registry: BackendRegistry, backendOverride: BackendID? = nil, hostRules: HostRules = .current,
+        shutdownTimeout: TimeInterval = 120,
         turnRetryDelays: [TimeInterval] = [], now: @escaping @Sendable () -> Date = { Date() }
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")), registry: registry,
-            backendOverride: backendOverride, notifier: nil, stallAfter: 60, worktreesFolder: folder.appendingPathComponent("worktrees"),
+            backendOverride: backendOverride, hostRules: hostRules, notifier: nil, stallAfter: 60, worktreesFolder: folder.appendingPathComponent("worktrees"),
             shutdownTimeout: shutdownTimeout, turnRetryDelays: turnRetryDelays, now: now)
     }
 

@@ -85,7 +85,7 @@ function abilityWords(abilities) {
     {
       proven: "commands sandboxed, and the sandbox is confirmed at start",
       declared: "commands sandboxed, unconfirmed",
-      none: "no sandbox: personas that change files cannot run on it",
+      none: "no sandbox MANTRI relies on: personas that change files cannot run on it",
     }[abilities.commandConfinement],
   ];
   if (abilities.resumes) parts.push("continues earlier conversations");
