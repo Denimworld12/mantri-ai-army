@@ -969,7 +969,7 @@ struct CourtFixture {
             return nil
         }
         #expect(left.first?.delegationID == tasks.first { $0.persona == .senapati }?.id)
-        #expect(await log.activity.contains { $0.persona == .sarathi && $0.text == "ACHARYA is moving again." })
+        try await TestSupport.eventually { await log.activity.contains { $0.persona == .sarathi && $0.text == "ACHARYA is moving again." } }
         snapshot = try await log.snapshot(from: core)
         #expect(snapshot.personas.first { $0.persona == .sarathi }?.detail.hasPrefix("No word from SENAPATI for") == true)
 
