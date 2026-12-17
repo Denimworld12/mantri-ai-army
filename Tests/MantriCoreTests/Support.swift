@@ -269,13 +269,14 @@ enum TestSupport {
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
         shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
+        windowsPrograms: WindowsPrograms.Finding = .notOnWSL,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
             backend: backend, notifier: notifier, stallAfter: stallAfter,
             worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, taskLimits: taskLimits, git: git,
-            shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays, awake: awake)
+            windowsPrograms: windowsPrograms, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays, awake: awake)
     }
 
     /// A core over several backends, with its records and its tasks' folders in `folder`.

@@ -69,6 +69,12 @@ extension CourtCore {
             return nobodySignedIn(on: backend(for: persona.info.id))
         }
         let place = resolution.place
+        // Whatever the tool: in WSL2 a command that can start a Windows
+        // program can act outside any sandbox. Checked when a session would
+        // start, not when a tool is chosen, so the King's choices still stand.
+        if persona.changesFiles, let refusal = windowsPrograms.refusal(for: persona.info.name) {
+            return "Stopped for safety: \(refusal)"
+        }
         if let refusal = policyRefusal(for: persona, on: place.backend) {
             return "Stopped for safety: \(refusal)"
         }
