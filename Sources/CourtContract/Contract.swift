@@ -13,8 +13,10 @@ public enum CourtContract {
     /// card and held merges; 11 questions and plans; 12 GitHub actions and
     /// sign-ins from the window; 13 held work built on held work
     /// (`WaitingMerge.builtOn`); 14 the order MANTRI's turn is on
-    /// (`PersonaState.orderID`).
-    public static let version = 14
+    /// (`PersonaState.orderID`); 15 how a task's work was delivered
+    /// (`Delegation.delivery`) and held work's changes read line by line
+    /// (`readHeldChanges`).
+    public static let version = 15
 }
 
 // MARK: - The court
@@ -155,11 +157,15 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
     public var outcome: String?
     public var startedAt: Date
     public var endedAt: Date?
+    /// How its finished work was delivered, once it was merged or kept
+    /// aside. `nil` while it is at work or waits for the King's word, for a
+    /// task that changed nothing, and for one from before this was recorded.
+    public var delivery: Delivery?
 
     public init(
         id: String, orderID: String, persona: PersonaID, summary: String, brief: String,
         status: DelegationStatus, result: String? = nil, folder: String? = nil, branch: String? = nil,
-        outcome: String? = nil, startedAt: Date, endedAt: Date? = nil
+        outcome: String? = nil, startedAt: Date, endedAt: Date? = nil, delivery: Delivery? = nil
     ) {
         self.id = id
         self.orderID = orderID
@@ -173,6 +179,51 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
         self.outcome = outcome
         self.startedAt = startedAt
         self.endedAt = endedAt
+        self.delivery = delivery
+    }
+}
+
+/// How a task's finished work was delivered: merged into the King's folder,
+/// or kept on its branch, and who said so. It keeps the facts its Merge card
+/// showed, so that work merged without a card can be told the same way.
+public struct Delivery: Codable, Sendable, Hashable {
+    public enum Way: String, Codable, Sendable {
+        /// Merged into the King's folder.
+        case merged
+        /// Kept on its branch and not merged: the King chose not to merge
+        /// it, or it could not be merged.
+        case kept
+    }
+
+    public var way: Way
+    /// The King's click on its Merge card decided it. `false` when the court
+    /// did it on its own, in a folder that does not ask before merging.
+    public var byKing: Bool
+    /// The King's folder it was merged into, or was to be.
+    public var workspacePath: String
+    public var branch: String
+    /// The tip of the branch, shortened.
+    public var commit: String
+    public var files: [ChangedFile]
+    /// What the member said it checked, and what it said it did not. The
+    /// court runs no check of its own: these are as the member stated them.
+    public var checked: [String]
+    public var notChecked: [String]
+    public var at: Date
+
+    public init(
+        way: Way, byKing: Bool, workspacePath: String, branch: String, commit: String, files: [ChangedFile],
+        checked: [String] = [], notChecked: [String] = [], at: Date
+    ) {
+        self.way = way
+        self.byKing = byKing
+        self.workspacePath = workspacePath
+        self.branch = branch
+        self.commit = commit
+        self.files = files
+        self.checked = checked
+        self.notChecked = notChecked
+        self.at = at
     }
 }
 
@@ -1105,6 +1156,46 @@ public struct WaitingMerge: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+/// What held work changes, line by line: what merging it would bring into
+/// the King's folder, as git tells it against where the two part. It is
+/// only read: nothing in it is run, and nothing is changed by reading it.
+public struct HeldChanges: Codable, Sendable, Hashable {
+    /// The task whose held work it is.
+    public var delegationID: String
+    /// The tip of the branch it was read at, shortened.
+    public var commit: String
+    /// In the order of `WaitingMerge.files`.
+    public var files: [FileChanges]
+    /// Some files were left out, or cut short, because there is too much to show.
+    public var isCut: Bool
+    /// Why the changes could not be read, when they could not.
+    public var problem: String?
+
+    public init(delegationID: String, commit: String, files: [FileChanges], isCut: Bool = false, problem: String? = nil) {
+        self.delegationID = delegationID
+        self.commit = commit
+        self.files = files
+        self.isCut = isCut
+        self.problem = problem
+    }
+}
+
+/// One file's changes, as `git diff` tells them.
+public struct FileChanges: Codable, Sendable, Hashable {
+    public var path: String
+    /// The changed lines with the lines around them, from the first "@@"
+    /// on, as git writes them. `nil` when they are not shown: for a file git
+    /// does not tell in lines (`isBinary`), or one left out as too long.
+    public var lines: String?
+    public var isBinary: Bool
+
+    public init(path: String, lines: String?, isBinary: Bool = false) {
+        self.path = path
+        self.lines = lines
+        self.isBinary = isBinary
+    }
+}
+
 /// The folder and branch of a task whose work, or some of it, was not
 /// brought into the King's folder: it was stopped, it failed, its work
 /// clashed, or it wrote in a folder that is a repository of its own. They
@@ -1238,6 +1329,10 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// folders. Held work built on it is not merged either, since its branch
     /// holds this work too.
     case discardWork(delegationID: String)
+    /// Read what held work changes, line by line, and send it as
+    /// `heldChangesRead`. Only git's own diff of the branch is read: no
+    /// outside diff program or conversion runs, and nothing is changed.
+    case readHeldChanges(delegationID: String)
     /// Ask `gh` again who is signed in to GitHub, and report `githubChanged`.
     case checkGitHub
     /// Start signing in to one account of a tool, by `AccountStatus.id`.
@@ -1285,6 +1380,8 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case askBeforeMergingChanged(asks: Bool)
     /// The full list of work held for the King's word, whenever it changes.
     case waitingMergesChanged([WaitingMerge])
+    /// What held work changes, line by line, as `readHeldChanges` asked.
+    case heldChangesRead(HeldChanges)
     /// Who is signed in to `gh`, whenever it is checked.
     case githubChanged(GitHubStatus)
     /// A GitHub action a court member asked for, or a change to one.

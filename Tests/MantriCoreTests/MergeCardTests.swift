@@ -147,6 +147,54 @@ import Testing
         }
         #expect(changed.last?.outcome?.contains("is now in the King's working folder") == true)
         #expect(await log.activity.contains { $0.delegationID == task.id && $0.text.hasPrefix("The King merged the work.") })
+        // It is on record as delivered at the King's word, with the facts its card showed.
+        let delivery = try #require(changed.last?.delivery)
+        #expect(delivery.way == .merged && delivery.byKing)
+        #expect(delivery.commit == merge.commit && delivery.branch == merge.branch && delivery.workspacePath == merge.workspacePath)
+        #expect(delivery.files == merge.files)
+        #expect(delivery.checked == merge.checked && delivery.notChecked == merge.notChecked)
+        #expect(try await log.snapshot(from: core).orders.first?.delegations.first?.delivery == delivery)
+    }
+
+    @Test func heldWorkIsReadLineByLineAndNothingTheBranchOrTheKingsSettingsNameIsRun() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        // The King's own settings name an outside diff program, and a conversion that the folder's attributes ask for.
+        let tools = try TestSupport.temporaryFolder()
+        let ran = tools.appendingPathComponent("ran")
+        let program = tools.appendingPathComponent("tool.sh")
+        try "#!/bin/sh\ntouch '\(ran.path)'\necho converted\n".write(to: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        try git.run(["init", "--quiet"], in: workspace)
+        try git.run(["config", "diff.external", program.path], in: workspace)
+        try git.run(["config", "diff.shown.textconv", program.path], in: workspace)
+        try fixture.write("*.txt diff=shown\n", to: ".gitattributes", in: workspace)
+        try kingCommits("Attributes")
+        let task = try #require(try await order(core, log, files: [("hello.txt", "hello\n<script>alert(1)</script>\n")]).first)
+        let merges = await latestWaiting(log)
+        let merge = try #require(merges.first { $0.delegationID == task.id })
+
+        let seen = await log.events.count
+        try await send(.readHeldChanges(delegationID: task.id), to: core, log)
+        let read = await log.events.dropFirst(seen).compactMap { event -> HeldChanges? in
+            if case .heldChangesRead(let changes) = event { return changes }
+            return nil
+        }
+        let changes = try #require(read.first)
+        #expect(read.count == 1)
+        #expect(changes.delegationID == task.id && changes.commit == merge.commit && changes.problem == nil && !changes.isCut)
+        #expect(changes.files == [FileChanges(path: "hello.txt", lines: "@@ -0,0 +1,2 @@\n+hello\n+<script>alert(1)</script>")])
+        #expect(!FileManager.default.fileExists(atPath: ran.path))
+        // Reading changes nothing: the work still waits, and the King's folder is as it was.
+        #expect(await latestWaiting(log) == merges)
+        #expect(!folderHas(file: "hello.txt"))
+
+        // Work no longer held has nothing to read: the list of what is held is told again.
+        try await send(.discardWork(delegationID: task.id), to: core, log)
+        let after = await log.events.count
+        try await send(.readHeldChanges(delegationID: task.id), to: core, log)
+        let told = await Array(log.events.dropFirst(after))
+        #expect(!told.contains { if case .heldChangesRead = $0 { true } else { false } })
+        #expect(told.contains { if case .waitingMergesChanged = $0 { true } else { false } })
     }
 
     @Test func twoTasksWaitAtOnceAndEachMergesAfterTheFolderMovedOn() async throws {
@@ -190,6 +238,10 @@ import Testing
         #expect(!folderHas(file: "hello.txt"))
         #expect(branchExists("mantri/task-\(task.id)"))
         #expect(snapshot.orders.first?.delegations.first?.outcome?.hasPrefix("The King chose not to merge this work.") == true)
+        let delivery = try #require(snapshot.orders.first?.delegations.first?.delivery)
+        #expect(delivery.way == .kept && delivery.byKing)
+        #expect(delivery.files == [ChangedFile(path: "hello.txt", added: 1, removed: 0)])
+        #expect(delivery.branch == "mantri/task-\(task.id)")
         // Nothing is left to merge.
         try await send(.mergeWork(delegationID: task.id), to: core, log)
         #expect(!folderHas(file: "hello.txt"))
@@ -481,9 +533,21 @@ import Testing
 
         try await order(core, log)
         #expect(fixture.read("hello.txt", in: workspace) == "hello\n")
-        #expect(try await log.snapshot(from: core).waitingMerges.isEmpty)
-        // SENAPATI was told nothing of a review.
-        #expect(try #require(backend.sessions(of: .senapati).first).request.message.contains("moves your changes into the King's folder"))
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.waitingMerges.isEmpty)
+        // SENAPATI was told nothing of a review, but to say what it checked all the same.
+        let opening = try #require(backend.sessions(of: .senapati).first).request.message
+        #expect(opening.contains("moves your changes into the King's folder"))
+        #expect(opening.contains("\"Checked:\""))
+        // Merged on its own, it is on record with the same facts a Merge card would show.
+        let task = try #require(snapshot.orders.last?.delegations.first)
+        let delivery = try #require(task.delivery)
+        #expect(delivery.way == .merged && !delivery.byKing)
+        #expect(delivery.files == [ChangedFile(path: "hello.txt", added: 1, removed: 0)])
+        #expect(delivery.checked == ["ran the tests", "read the diff"])
+        #expect(delivery.notChecked == ["how it looks on a phone"])
+        #expect(delivery.branch == "mantri/task-\(task.id)" && delivery.workspacePath == path)
+        #expect(task.outcome?.contains("commit \(delivery.commit)") == true)
 
         // Another folder, new to the court, asks.
         let other = try TestSupport.temporaryFolder()
@@ -643,6 +707,34 @@ import Testing
         let fourth = try workspace.prepareWorktree(taskID: "t4", under: worktrees, git: git, buildingOn: base)
         #expect(fourth.builtOn == nil)
         #expect(!FileManager.default.fileExists(atPath: fourth.url.appendingPathComponent("one.txt").path))
+    }
+
+    @Test func heldChangesAreToldFileByFileAndWhatIsTooLongIsOnlyNamed() throws {
+        try write("one\ntwo\nthree\n", to: "a.txt", in: folder)
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("one\n2\nthree\n", to: "a.txt", in: worktree.url)
+        try Data([0, 1, 2, 255]).write(to: worktree.url.appendingPathComponent("b.png"))
+        try write((1...40).map { "line \($0)\n" }.joined(), to: "c.txt", in: worktree.url)
+        try write("d\n", to: "d.txt", in: worktree.url)
+        _ = try workspace.hold(worktree, message: "Edit", git: git)
+
+        let all = try workspace.heldChanges(of: worktree, git: git)
+        #expect(!all.isCut)
+        #expect(all.files.map(\.path) == ["a.txt", "b.png", "c.txt", "d.txt"])
+        #expect(all.files[0].lines == "@@ -1,3 +1,3 @@\n one\n-two\n+2\n three")
+        #expect(all.files[1] == FileChanges(path: "b.png", lines: nil, isBinary: true))
+        #expect(all.files[2].lines?.hasSuffix("+line 40") == true)
+        #expect(all.files[3].lines == "@@ -0,0 +1 @@\n+d")
+
+        // Too long for what is left to show: c.txt is only named, and what fits after it is still shown.
+        let cut = try workspace.heldChanges(of: worktree, git: git, lineLimit: 10)
+        #expect(cut.isCut)
+        #expect(cut.files.map(\.path) == ["a.txt", "b.png", "c.txt", "d.txt"])
+        #expect(cut.files[0].lines == all.files[0].lines)
+        #expect(cut.files[2] == FileChanges(path: "c.txt", lines: nil))
+        #expect(cut.files[3].lines == "@@ -0,0 +1 @@\n+d")
+        let few = try workspace.heldChanges(of: worktree, git: git, fileLimit: 1)
+        #expect(few.isCut && few.files[0].lines != nil && few.files[2].lines == nil && few.files[3].lines == nil)
     }
 
     @Test func aTaskThatChangedNothingHasNothingToHold() throws {
