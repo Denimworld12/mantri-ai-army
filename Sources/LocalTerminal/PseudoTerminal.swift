@@ -181,18 +181,9 @@ public final class PseudoTerminal: @unchecked Sendable {
         queue.async { [self] in
             guard !isClosing, !hasEnded else { return }
             isClosing = true
-            unwritten.removeAll()
             kill(-processID, SIGHUP)
             kill(processID, SIGHUP)
-            // The terminal stays open until the shell has gone (`reapIfEnded`
-            // shuts it). A shell that read the end of its terminal before it
-            // took the hang-up would exit as if told `exit`, and leave the jobs
-            // it runs in the background going. What it still writes is read and
-            // dropped, so it never waits on its own writes.
-            if isReaderSuspended, let reader {
-                reader.resume()
-                isReaderSuspended = false
-            }
+            shutTerminal()
             queue.asyncAfter(deadline: .now() + gracePeriod) { [self] in
                 guard !hasEnded else { return }
                 kill(-processID, SIGKILL)
@@ -226,8 +217,6 @@ public final class PseudoTerminal: @unchecked Sendable {
         while true {
             let count = buffer.withUnsafeMutableBytes { read(master, $0.baseAddress, Self.chunk) }
             if count > 0 {
-                // Once closing, nothing more is passed on.
-                if isClosing { continue }
                 onEvent(.output(Data(buffer[0..<count])))
                 if isHeld { return true }
                 continue
