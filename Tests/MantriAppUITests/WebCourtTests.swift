@@ -322,6 +322,47 @@ private let kept = KeptWorktree(
         #expect(page.copied == ["It is **done**.", "Done."])
     }
 
+    @Test func theReportSaysWhichToolEachMemberUsedAndWhyItSwitched() async throws {
+        let page = try await OpenPage()
+        let codex = tool(.codex, name: "Codex")
+        let uses = [
+            ToolUse(orderID: "a", persona: .mantri, backend: .claude, model: "claude-opus-5-5", at: start),
+            ToolUse(orderID: "a", persona: .senapati, delegationID: "t1", backend: .claude, model: "claude-opus-5-5", at: start),
+        ]
+        let old = OrderRecord(
+            order: order("old", "From before", .reported),
+            report: Report(id: "r0", orderID: "old", text: "Done long ago.", createdAt: start))
+        let record = OrderRecord(
+            order: order("a", "Add a flag", .reported), delegations: [task("t1", of: "a", "Add the flag", .completed, result: "Done.")],
+            report: Report(id: "r", orderID: "a", text: "It is done.", createdAt: start), toolUses: uses)
+        try await page.say(snapshot(backends: [tool(), codex], orders: [old, record]))
+        try await page.run("ui.card = 'old'; draw()")
+        // An order from before tools were recorded shows nothing more.
+        #expect(try await page.text("#card-body") == "Done long ago.")
+        #expect(try await page.string("document.querySelector('#card-tools').innerHTML") == "")
+
+        try await page.run("ui.card = 'a'; draw()")
+        try await page.say(
+            .toolUsed(
+                ToolUse(
+                    orderID: "a", persona: .senapati, delegationID: "t1", backend: .codex, model: "gpt-5.5", switchedFrom: .claude,
+                    switchReason: .limit, at: start)))
+        #expect(try await page.text("#card-tools legend") == "Tools used")
+        #expect(try await page.number("document.querySelectorAll('#card-tools li').length") == 2)
+        #expect(try await page.text("#card-tools li:first-child") == "MANTRI Claude Code (claude-opus-5-5)")
+        #expect(
+            try await page.text("#card-tools li:last-child")
+                == "SENAPATI Claude Code (claude-opus-5-5), then Codex (gpt-5.5) Claude Code reached its limit, so it went on on Codex.")
+
+        // The limit freed up and the next task went back on Claude Code: the list ends where the work did.
+        try await page.say(
+            .toolUsed(ToolUse(orderID: "a", persona: .senapati, delegationID: "t2", backend: .claude, model: "claude-opus-5-5", at: start)))
+        #expect(
+            try await page.text("#card-tools li:last-child")
+                == "SENAPATI Claude Code (claude-opus-5-5), then Codex (gpt-5.5), then Claude Code (claude-opus-5-5)"
+                + " Claude Code reached its limit, so it went on on Codex.")
+    }
+
     @Test func aReportWaitsQuietlyWhileTheKingIsWriting() async throws {
         let page = try await OpenPage()
         try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"))]))

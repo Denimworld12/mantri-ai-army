@@ -132,6 +132,10 @@ func printRecord(_ record: OrderRecord, names: [PersonaID: String]) {
         line("REPORT", "")
         print(report.text)
     }
+    let toolNames: [BackendID: String] = [.claude: "Claude Code", .codex: "Codex", .copilot: "GitHub Copilot"]
+    for used in ToolsUsed.lines(record.toolUses, toolName: { toolNames[$0] ?? $0.rawValue }) {
+        line("TOOLS", "\(names[used.persona] ?? "?"): \(used.tools)" + used.switches.map { " " + $0 }.joined())
+    }
     if let failure = record.order.failure { line("ENDED", failure) }
 }
 
@@ -384,6 +388,11 @@ case "order":
             if !kept.isEmpty { line("KEPT", "\(kept.count) task folder(s) kept aside") }
         case .waitingOrdersChanged(let orderIDs):
             if let orderID, orderIDs.contains(orderID) { line("ORDER", "waiting for \(names[.mantri] ?? "MANTRI")") }
+        case .toolUsed(let use):
+            line(
+                "TOOL",
+                "\(names[use.persona] ?? "?") on \(use.backend.rawValue)" + (use.model.map { " (\($0))" } ?? "")
+                    + (use.switchedFrom.map { ", switched from \($0.rawValue)" } ?? ""))
         case .readinessChanged(.notSignedIn) where orderID != nil:
             await core.send(.refresh)
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted:

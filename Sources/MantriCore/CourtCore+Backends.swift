@@ -638,6 +638,26 @@ extension CourtCore {
         return "Court note: " + told.joined(separator: " ")
     }
 
+    /// Records which tool and model a step of an order runs on now, and
+    /// tells the clients when that is new for the step. `away` is set when
+    /// the court switched the step off its member's own tool.
+    func recordToolUse(
+        on place: SessionPlace, request: SessionRequest, away: ToolSwitch?, orderID: String, delegationID: String?
+    ) {
+        let use = ToolUse(
+            orderID: orderID, persona: request.persona.info.id, delegationID: delegationID, backend: place.backend.id,
+            model: place.backend.modelInUse(for: request), switchedFrom: away?.from,
+            switchReason: away.map {
+                switch $0.why {
+                case .limit: .limit
+                case .signedOut: .signedOut
+                }
+            }, at: now())
+        var recorded = false
+        persist { recorded = try store.save(use) }
+        if recorded { emit(.toolUsed(use)) }
+    }
+
     static func switchKey(task id: String) -> String { "task:" + id }
     static func switchKey(order id: String) -> String { "order:" + id }
 

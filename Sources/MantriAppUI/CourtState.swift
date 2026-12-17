@@ -164,14 +164,24 @@ public struct CourtState: Equatable, Sendable {
 
     /// The name of the tool a persona runs on.
     public func toolName(for persona: PersonaID) -> String {
-        if let known = backend(for: persona) { return known.displayName }
-        let id = backendChoice.backend(for: persona)
+        toolName(backendChoice.backend(for: persona))
+    }
+
+    /// A tool's name as the settings screen shows it.
+    public func toolName(_ id: BackendID) -> String {
+        if let known = backends.first(where: { $0.id == id }) { return known.displayName }
         switch id {
         case .claude: return "Claude Code"
         case .codex: return "Codex"
         case .copilot: return "GitHub Copilot"
         default: return id.rawValue
         }
+    }
+
+    /// The "Tools used" lines of an order's report. Empty for an order from
+    /// before tools were recorded.
+    public func toolsUsed(in record: OrderRecord) -> [ToolsUsed.Line] {
+        ToolsUsed.lines(record.toolUses) { toolName($0) }
     }
 
     public func name(_ persona: PersonaID) -> String {
@@ -260,6 +270,10 @@ public struct CourtState: Equatable, Sendable {
             guard record.id == selectedOrderID else { return }
             records[index] = record
             loadedOrderIDs.insert(record.id)
+
+        case .toolUsed(let use):
+            guard let index = records.firstIndex(where: { $0.id == use.orderID }) else { return }
+            records[index].toolUses.append(use)
 
         case .orderDeleted(let orderID):
             records.removeAll { $0.id == orderID }

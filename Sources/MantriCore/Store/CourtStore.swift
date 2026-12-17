@@ -19,7 +19,7 @@ final class CourtStore {
     let url: URL
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
-    private static let schemaVersion: Int64 = 6
+    private static let schemaVersion: Int64 = 7
 
     init(url: URL) throws {
         try AppRecords.guardAgainstOpening(url)
@@ -39,6 +39,7 @@ final class CourtStore {
         if current < 4 { try addBackendsAndAccounts() }
         if current < 5 { try addStartPoints() }
         if current < 6 { try addHandBacks() }
+        if current < 7 { try addToolUses() }
     }
 
     private func createFirstSchema() throws {
@@ -233,6 +234,28 @@ final class CourtStore {
             try database.execute("ALTER TABLE delegations ADD COLUMN handed_back TEXT")
             try database.execute("ALTER TABLE delegations ADD COLUMN brought_in TEXT")
             try database.execute("PRAGMA user_version = 6")
+        }
+    }
+
+    /// Version 7: which tool and model ran each step of an order, and why
+    /// the court switched tools when it did. Orders from before have none.
+    private func addToolUses() throws {
+        try database.transaction {
+            try database.execute(
+                """
+                CREATE TABLE IF NOT EXISTS tool_uses (
+                    order_id TEXT NOT NULL,
+                    delegation_id TEXT,
+                    persona TEXT NOT NULL,
+                    backend TEXT NOT NULL,
+                    model TEXT,
+                    switched_from TEXT,
+                    switch_reason TEXT,
+                    at REAL NOT NULL
+                )
+                """)
+            try database.execute("CREATE INDEX IF NOT EXISTS tool_uses_by_order ON tool_uses(order_id, at)")
+            try database.execute("PRAGMA user_version = 7")
         }
     }
 
@@ -633,6 +656,16 @@ final class CourtStore {
             }
         }
 
+        for row in try database.query(
+            """
+            SELECT order_id, persona, delegation_id, backend, model, switched_from, switch_reason, at
+            FROM tool_uses \(condition) ORDER BY at, rowid
+            """, arguments)
+        {
+            guard let use = Self.toolUse(from: row), let index = indexByOrder[use.orderID] else { continue }
+            records[index].toolUses.append(use)
+        }
+
         for row in try database.query("SELECT id, order_id, text, created_at FROM reports \(condition)", arguments) {
             guard
                 let id = row[0].string, let orderID = row[1].string, let index = indexByOrder[orderID],
@@ -676,7 +709,7 @@ final class CourtStore {
     /// Removes an order and everything recorded under it.
     func deleteOrder(id: String) throws {
         try database.transaction {
-            for table in ["activity", "delegations", "reports", "inbox", "session_processes", "handoff_briefs"] {
+            for table in ["activity", "delegations", "reports", "inbox", "session_processes", "handoff_briefs", "tool_uses"] {
                 try database.execute("DELETE FROM \(table) WHERE order_id = ?", [.text(id)])
             }
             try database.execute("DELETE FROM orders WHERE id = ?", [.text(id)])
@@ -763,6 +796,42 @@ final class CourtStore {
                 .text(id), usage.room.map { .real($0) } ?? .null, Self.value(usage.resetsAt), Self.value(usage.measuredAt),
                 Self.value(usage.coolingUntil), Self.value(usage.lastUsedAt),
             ])
+    }
+
+    // MARK: Tools used
+
+    /// Records which tool and model a step of an order runs on, unless its
+    /// last record says the same. Returns whether it was recorded.
+    func save(_ use: ToolUse) throws -> Bool {
+        let last = try database.query(
+            """
+            SELECT backend, model FROM tool_uses WHERE order_id = ? AND persona = ? AND delegation_id IS ?
+            ORDER BY at DESC, rowid DESC LIMIT 1
+            """, [.text(use.orderID), .text(use.persona.rawValue), Self.value(use.delegationID)]
+        ).first
+        if let last, last[0].string == use.backend.rawValue, last[1].string == use.model { return false }
+        try database.execute(
+            """
+            INSERT INTO tool_uses (order_id, delegation_id, persona, backend, model, switched_from, switch_reason, at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                .text(use.orderID), Self.value(use.delegationID), .text(use.persona.rawValue), .text(use.backend.rawValue),
+                Self.value(use.model), Self.value(use.switchedFrom?.rawValue), Self.value(use.switchReason?.rawValue),
+                .real(use.at.timeIntervalSinceReferenceDate),
+            ])
+        return true
+    }
+
+    private static func toolUse(from row: [SQLiteValue]) -> ToolUse? {
+        guard let orderID = row[0].string, let persona = row[1].string.flatMap(PersonaID.init(rawValue:)),
+            let backend = row[3].string, let at = row[7].double
+        else { return nil }
+        return ToolUse(
+            orderID: orderID, persona: persona, delegationID: row[2].string, backend: BackendID(backend), model: row[4].string,
+            switchedFrom: row[5].string.map(BackendID.init(rawValue:)),
+            switchReason: row[6].string.flatMap(ToolUse.SwitchReason.init(rawValue:)),
+            at: Date(timeIntervalSinceReferenceDate: at))
     }
 
     // MARK: Handoff briefs

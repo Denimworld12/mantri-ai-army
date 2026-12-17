@@ -355,6 +355,10 @@ extension ClaudeCLIBackend {
         persona.models[.claude] ?? persona.tier.flatMap { modelsByTier[$0] }
     }
 
+    func modelInUse(for request: SessionRequest) -> String? {
+        modelOverride ?? Self.model(for: request.persona)
+    }
+
     /// Every tool name a session running as this persona may be offered.
     /// Anything beyond these means the session is not confined as intended.
     ///

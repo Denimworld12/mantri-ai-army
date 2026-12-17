@@ -204,6 +204,26 @@ struct CopilotBackendTests {
         #expect(errorOutput.contains("no-such-model"))
     }
 
+    @Test func theModelRecordedForAStepIsTheOneCopilotIsStartedOn() throws {
+        func started(_ backend: CopilotACPBackend, _ request: SessionRequest) -> String? {
+            let arguments = backend.arguments(for: request)
+            return arguments.firstIndex(of: "--model").map { arguments[$0 + 1] }
+        }
+        let plain = try request(.senapati, "Build it")
+        var named = plain
+        named.persona.models[.copilot] = "claude-sonnet-5.5"
+        let chosen = try request(.senapati, "Build it", model: "gpt-5.5")
+        let overridden = CopilotACPBackend(homesFolder: folder, modelOverride: "gpt-mini")
+        for request in [plain, named, chosen] {
+            #expect(backend.modelInUse(for: request) == started(backend, request))
+            #expect(overridden.modelInUse(for: request) == started(overridden, request))
+        }
+        #expect(backend.modelInUse(for: plain) == CopilotACPBackend.defaultModel)
+        #expect(backend.modelInUse(for: named) == "claude-sonnet-5.5")
+        #expect(backend.modelInUse(for: chosen) == "gpt-5.5")
+        #expect(overridden.modelInUse(for: chosen) == "gpt-mini")
+    }
+
     @Test func aSessionContinuesItsConversation() async throws {
         let events = try await collect(backend.run(request(.acharya, "Where were we?", resuming: "ses-7")))
         #expect(started(events)?.id == "ses-7")

@@ -280,6 +280,25 @@ struct CodexBackendTests {
         #expect(CodexAppServerBackend.sandbox(for: senapati).asked == "workspace-write")
     }
 
+    @Test func theModelRecordedForAStepIsTheOneTheThreadStartsOn() throws {
+        var named = try request(.senapati, "Build it")
+        named.persona.models[.codex] = "gpt-5.5"
+        var unnamed = named
+        unnamed.persona.models[.codex] = nil
+        let overridden = CodexAppServerBackend(locator: ProgramLocator(program: "codex"), homesFolder: folder, modelOverride: "gpt-mini")
+        for request in [named, unnamed] {
+            #expect(
+                backend.modelInUse(for: request) == CodexAppServerBackend.threadParameters(for: request)["model"] as? String)
+            #expect(
+                overridden.modelInUse(for: request)
+                    == CodexAppServerBackend.threadParameters(for: request, modelOverride: "gpt-mini")["model"] as? String)
+        }
+        #expect(backend.modelInUse(for: named) == "gpt-5.5")
+        // No model named: Codex chooses the account's default, which the court learns from Codex.
+        #expect(backend.modelInUse(for: unnamed) == nil)
+        #expect(overridden.modelInUse(for: unnamed) == "gpt-mini")
+    }
+
     @Test func aSandboxThatReachesBeyondTheFolderIsNotConfined() throws {
         let senapati = try persona(.senapati)
         func result(_ sandbox: [String: Any], policy: String = "never") -> [String: Any] {
