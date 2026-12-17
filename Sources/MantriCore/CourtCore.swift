@@ -54,6 +54,10 @@ public actor CourtCore: CourtClient {
         public var contextMode: String?
         /// How many tasks one order may give out, and how many may be at work at once.
         public var taskLimits = TaskLimits.standard
+        /// Whether a working folder the court has had no order in asks
+        /// before merging a task's work into it. A folder already in use
+        /// does not, until the King says so. See `CourtCore+Merges`.
+        public var newFoldersAskBeforeMerging = true
 
         public init(
             databaseURL: URL, stallAfter: TimeInterval = 120, claudePath: String? = nil, modelOverride: String? = nil
@@ -139,6 +143,8 @@ public actor CourtCore: CourtClient {
     let awake: @Sendable () -> TimeInterval
     /// See `Configuration.takesUpWork`.
     let takesUpWork: Bool
+    /// See `Configuration.newFoldersAskBeforeMerging`.
+    let newFoldersAskBeforeMerging: Bool
     /// Held for as long as this court is open, when it takes up work, so no
     /// other process takes up the same work. See `CourtLock`.
     private let lock: CourtLock?
@@ -174,7 +180,7 @@ public actor CourtCore: CourtClient {
     var addedAccounts: [CourtStore.AccountRecord] = []
     /// What is known of each account's allowance, by account id.
     var accountUsage: [String: CourtStore.AccountUsage] = [:]
-    private var workspace: Workspace?
+    var workspace: Workspace?
     private var workspaceChoices = 0
     private var ticker: Task<Void, Never>?
     private var listeners: [UUID: AsyncStream<CourtEvent>.Continuation] = [:]
@@ -250,6 +256,8 @@ public actor CourtCore: CourtClient {
     /// Orders being deleted, and tasks whose kept folder is being removed.
     var deleting: Set<String> = []
     var discarding: Set<String> = []
+    /// Tasks whose held work is being merged at the King's word.
+    var merging: Set<String> = []
 
     /// The pauses before a failed turn of MANTRI's, or a member's failed session, is tried again.
     public static let standardTurnRetryDelays: [TimeInterval] = [3, 8, 20]
@@ -375,17 +383,19 @@ public actor CourtCore: CourtClient {
             worktreesFolder: configuration.worktreesURL,
             takesUpWork: configuration.takesUpWork,
             taskLimits: configuration.taskLimits,
+            newFoldersAskBeforeMerging: configuration.newFoldersAskBeforeMerging,
             lock: lock,
             // An app started from the Dock has a bare PATH; look where the locator looks.
             git: Git(searchPath: locator.searchPath(for: URL(fileURLWithPath: "/usr/bin/git"))))
     }
 
-    /// A court over one backend, as the tests run it.
+    /// A court over one backend, as the tests run it. Unlike the app's,
+    /// its new folders merge by themselves unless a test says otherwise.
     init(
         court: CourtDefinition, store: sending CourtStore, backend: any SessionBackend,
         notifier: (any NotificationPosting)?, stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
         worktreesFolder: URL, takesUpWork: Bool = true, taskLimits: TaskLimits = .standard,
-        lock: CourtLock? = nil, git: Git = Git(),
+        newFoldersAskBeforeMerging: Bool = false, lock: CourtLock? = nil, git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         gitShutdownTimeout: TimeInterval = 120,
         turnRetryDelays: [TimeInterval] = CourtCore.standardTurnRetryDelays,
@@ -395,7 +405,7 @@ public actor CourtCore: CourtClient {
         try self.init(
             court: court, store: store, registry: BackendRegistry([backend]), notifier: notifier, stallAfter: stallAfter,
             toolStallAfter: toolStallAfter, worktreesFolder: worktreesFolder, takesUpWork: takesUpWork, taskLimits: taskLimits,
-            lock: lock, git: git,
+            newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, lock: lock, git: git,
             shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays,
             now: now, awake: awake)
     }
@@ -404,13 +414,14 @@ public actor CourtCore: CourtClient {
         court: CourtDefinition, store: sending CourtStore, registry: BackendRegistry, backendOverride: BackendID? = nil,
         notifier: (any NotificationPosting)?, stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
         worktreesFolder: URL, takesUpWork: Bool = true, taskLimits: TaskLimits = .standard,
-        lock: CourtLock? = nil, git: Git = Git(),
+        newFoldersAskBeforeMerging: Bool = false, lock: CourtLock? = nil, git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         gitShutdownTimeout: TimeInterval = 120,
         turnRetryDelays: [TimeInterval] = CourtCore.standardTurnRetryDelays,
         now: @escaping @Sendable () -> Date = { Date() },
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws {
+        self.newFoldersAskBeforeMerging = newFoldersAskBeforeMerging
         self.shutdownTimeout = shutdownTimeout
         self.gitShutdownTimeout = max(gitShutdownTimeout, shutdownTimeout)
         self.turnRetryDelays = turnRetryDelays
@@ -461,6 +472,10 @@ public actor CourtCore: CourtClient {
             (try? restored.checkApart(from: [store.url.deletingLastPathComponent(), worktreesFolder])) != nil
         {
             workspace = restored
+            // Decided now for a folder in use since before folders asked, so
+            // that it goes on merging by itself as it did.
+            _ = try Self.decideAsksBeforeMerging(
+                in: restored.path, store: store, newFoldersAsk: newFoldersAskBeforeMerging, recording: takesUpWork)
         }
     }
 
@@ -508,6 +523,12 @@ public actor CourtCore: CourtClient {
             await deleteOrder(orderID: orderID)
         case .removeKeptWorktree(let delegationID):
             await removeKeptWorktree(delegationID: delegationID)
+        case .setAskBeforeMerging(let asks):
+            setAskBeforeMerging(asks)
+        case .mergeWork(let delegationID):
+            await mergeWork(delegationID: delegationID)
+        case .discardWork(let delegationID):
+            discardWork(delegationID: delegationID)
         }
     }
 
@@ -588,7 +609,9 @@ public actor CourtCore: CourtClient {
             runningOrderIDs: records.map(\.id).filter { orders[$0] != nil },
             waitingOrderIDs: waitingOrderIDs,
             stalls: supervisor.flags,
-            keptWorktrees: keptWorktrees())
+            keptWorktrees: keptWorktrees(),
+            asksBeforeMerging: workspaceAsksBeforeMerging(),
+            waitingMerges: waitingMerges())
     }
 
     // MARK: - Commands
@@ -613,6 +636,7 @@ public actor CourtCore: CourtClient {
             workspace = chosen
             persist { try store.setWorkspacePath(chosen.path) }
             emit(.workspaceChanged(path: chosen.path))
+            emit(.askBeforeMergingChanged(asks: asksBeforeMerging(in: chosen.path)))
         } catch {
             emit(.folderRefused("\(error)"))
         }

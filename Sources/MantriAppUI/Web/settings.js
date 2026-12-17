@@ -43,8 +43,17 @@ function folderPage() {
     "",
     `<p>The court works in one folder at a time and keeps to it.</p>${item(
       `<div class="item-row">${ICONS.folder}<div class="words"><span>${path ? escape(lastFolder(path)) : "None chosen"}</span><span class="path">${escape(path || "")}</span></div>${choose}</div>${isBusy ? '<p class="note">It cannot change while an order is running.</p>' : ""}`,
-    )}`,
+    )}${path ? mergingSetting() : ""}`,
   );
+}
+
+/** Whether the working folder asks before a task's finished work is merged into it. Each folder keeps its own choice. */
+function mergingSetting() {
+  const asks = court.asksBeforeMerging;
+  const menu = `<select data-merging data-key="merging" aria-label="Ask before merging"><option value="on" ${asks ? "selected" : ""}>Ask me first</option><option value="off" ${asks ? "" : "selected"}>Merge by itself</option></select>`;
+  const waiting = court.waitingMerges.length ? ` ${plural(court.waitingMerges.length, "piece of work is", "pieces of work are")} waiting now.` : "";
+  return `${item(`<div class="item-row"><div class="words"><span>Ask before merging</span><span class="note">${asks ? "Finished work waits on its branch for you" : "Finished work is merged into this folder at once"}</span></div>${menu}</div>`)}
+  <p class="note">When this folder asks, a task's finished work is committed on its own branch and shown on a Merge card: why, what changed, and what was checked and what was not. Merge the branch brings it in; Discard keeps it under Kept folders. Changing this leaves work already waiting as it is.${waiting}</p>`;
 }
 
 /** A menu of tools for one member, or for the court's default when `persona` is empty. */
@@ -145,7 +154,7 @@ function keptPage() {
   return group(
     "Kept folders",
     `<span class="mono">${rows.length}</span>`,
-    `<p>The work of a task that was stopped, failed, could not be merged into your folder, or wrote inside another repository is kept in its own folder and on its own branch. Removing one deletes both.</p>${rows.join("") || '<p class="note">No task folders are kept.</p>'}`,
+    `<p>The work of a task that was stopped, failed, could not be merged into your folder, was not merged at your word, or wrote inside another repository is kept in its own folder and on its own branch. Removing one deletes both.</p>${rows.join("") || '<p class="note">No task folders are kept.</p>'}`,
   );
 }
 
