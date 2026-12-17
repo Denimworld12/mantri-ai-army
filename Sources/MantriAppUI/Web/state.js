@@ -1,0 +1,240 @@
+"use strict";
+/* What the window knows of the court.
+
+   Everything here comes from CourtEvents and nothing else, and keeps the shapes
+   of the Court Contract (version 6), so a field has the same name on both sides.
+   Dates arrive as Swift's JSONEncoder writes them: seconds since 2001. */
+
+const court = {
+  isLoaded: false,
+  members: [],
+  personas: {},
+  readiness: { unknown: {} },
+  /** What the last finished check found: `readiness`, except while a check runs. */
+  lastKnownReadiness: { unknown: {} },
+  backends: [],
+  backendChoice: { courtDefault: "claude", overrides: {} },
+  workspacePath: null,
+  /** Oldest first, each {order, delegations, activity, report}. */
+  records: [],
+  waitingOrderIDs: [],
+  stalls: [],
+  keptWorktrees: [],
+  /** Newest last, each {text, isFolderRefusal}, and each told once. */
+  notices: [],
+  /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
+  loadedOrderID: null,
+  /** Orders whose activity has been asked for and has not yet come. */
+  askedFor: new Set(),
+};
+
+/** How many refused folders are told of at once. An older one gives way to a newer. */
+const FOLDER_REFUSAL_LIMIT = 3;
+
+/** An enum case as Swift writes it: {"name": {…}}. */
+const caseOf = (value) => Object.keys(value)[0];
+const toDate = (seconds) => (seconds == null ? null : new Date(seconds * 1000 + 978307200000));
+
+/* ---------- Questions ---------- */
+
+const recordOf = (orderID) => court.records.find((r) => r.order.id === orderID) || null;
+const runningRecords = () => court.records.filter((r) => r.order.status === "running");
+/** Running, but not taken up yet: MANTRI hears one order at a time. */
+const isWaiting = (record) => court.waitingOrderIDs.includes(record.order.id);
+const personaState = (id) => court.personas[id] || { persona: id, status: "idle", detail: "", since: null };
+const member = (id) => court.members.find((m) => m.id === id) || { id, name: id.toUpperCase(), title: "", kind: "agent" };
+const nameOf = (id) => member(id).name;
+const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === delegationID) || null;
+const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
+
+/** The court is on show, not the setup screen. A later check leaves it there unless it finds the tool unusable. */
+const showsCourt = () => court.isLoaded && !!court.lastKnownReadiness.ready;
+const isChecking = () => !!court.readiness.checking;
+
+const toolIDOf = (persona) => court.backendChoice.overrides[persona] || court.backendChoice.courtDefault;
+const toolWithID = (id) => court.backends.find((b) => b.id === id) || null;
+const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", copilot: "GitHub Copilot" };
+const toolName = (id) => toolWithID(id)?.displayName || TOOL_NAMES[id] || id;
+const isResting = (account) => toDate(account.coolingUntil) > new Date();
+
+/** When MANTRI's tool has room again, if every signed-in account on it is resting at its limit. */
+function firstAccountFreeAt() {
+  const signedIn = (toolWithID(toolIDOf("mantri"))?.accounts || []).filter((a) => a.readiness.ready);
+  if (!signedIn.length || !signedIn.every(isResting)) return null;
+  return new Date(Math.min(...signedIn.map((a) => toDate(a.coolingUntil))));
+}
+
+/** Why an order cannot be given right now, or null if it can. Work under way does not stand in the way. */
+function orderBlocker() {
+  const tool = toolName(toolIDOf("mantri"));
+  if (isChecking()) return `Checking ${tool}…`;
+  if (!court.readiness.ready) return `${tool} is not ready.`;
+  if (!court.workspacePath) return "Choose a working folder first.";
+  const freeAt = firstAccountFreeAt();
+  if (!freeAt) return null;
+  return (
+    `Every ${tool} account is at its usage limit. The first one frees up at ${isToday(freeAt) ? clock(freeAt) : dayAndClock(freeAt)}. ` +
+    "If the limit was lifted sooner, choose Check again in Settings, Accounts."
+  );
+}
+
+/** An order's activity as it is listed: all but the lines shown above it already. Those are
+    MANTRI's last words when they are the report, and the note that repeats why an order ended. */
+function shownActivity(record) {
+  const shown = [...record.activity];
+  const drop = (kind, text) => {
+    const i = shown.findLastIndex((a) => a.persona === "mantri" && a.kind === kind);
+    if (i >= 0 && shown[i].text.trim() === text.trim()) shown.splice(i, 1);
+  };
+  if (record.report) drop("said", record.report.text);
+  if (record.order.failure) drop("note", record.order.failure);
+  return shown;
+}
+
+/* ---------- Changes ---------- */
+
+function addNotice(text, isFolderRefusal = false) {
+  if (court.notices.some((n) => n.text === text)) return;
+  court.notices.push({ text, isFolderRefusal });
+  const refusals = court.notices.filter((n) => n.isFolderRefusal);
+  if (refusals.length > FOLDER_REFUSAL_LIMIT) court.notices.splice(court.notices.indexOf(refusals[0]), 1);
+}
+
+function setReadiness(readiness) {
+  court.readiness = readiness;
+  if (!readiness.checking) court.lastKnownReadiness = readiness;
+}
+
+function setBackends(backends, choice) {
+  court.backends = backends;
+  // A dictionary whose keys are not strings is written as a flat list: key, value, key, value.
+  const flat = choice.overrides;
+  const overrides = {};
+  for (let i = 0; i < flat.length; i += 2) overrides[flat[i]] = flat[i + 1];
+  court.backendChoice = { courtDefault: choice.courtDefault, overrides };
+}
+
+const newRecord = (order) => ({ order, delegations: [], activity: [], report: null });
+
+/** Lets go of one order's activity and takes on another's. */
+function holdActivity(record) {
+  const left = recordOf(court.loadedOrderID);
+  if (left && left.order.id !== record.order.id) left.activity = [];
+  court.loadedOrderID = record.order.id;
+}
+
+/** What each CourtEvent changes, and what the window makes of it. */
+const TAKE = {
+  snapshot({ _0: s }) {
+    Object.assign(court, {
+      isLoaded: true,
+      members: s.court,
+      personas: Object.fromEntries(s.personas.map((p) => [p.persona, p])),
+      workspacePath: s.workspacePath ?? null,
+      records: s.orders.map((r) => ({ ...r, report: r.report ?? null })),
+      waitingOrderIDs: s.waitingOrderIDs,
+      stalls: s.stalls,
+      keptWorktrees: s.keptWorktrees,
+      loadedOrderID: null,
+    });
+    court.askedFor.clear();
+    setReadiness(s.readiness);
+    setBackends(s.backends, s.backendChoice);
+  },
+  readinessChanged({ _0: readiness }) {
+    setReadiness(readiness);
+  },
+  backendsChanged({ _0: backends, _1: choice }) {
+    setBackends(backends, choice);
+  },
+  workspaceChanged({ path }) {
+    court.workspacePath = path ?? null;
+  },
+  personaChanged({ _0: state }) {
+    court.personas[state.persona] = state;
+  },
+  orderChanged({ _0: order }) {
+    const record = recordOf(order.id);
+    if (!record) {
+      const added = newRecord(order);
+      court.records.push(added);
+      // A new order has no activity yet, so it is all here.
+      holdActivity(added);
+      orderGiven();
+      return;
+    }
+    const before = record.order.status;
+    record.order = order;
+    if (order.status === "running" || order.status === before) return;
+    court.waitingOrderIDs = court.waitingOrderIDs.filter((id) => id !== order.id);
+    court.stalls = court.stalls.filter((s) => s.orderID !== order.id);
+    orderEnded(record);
+  },
+  delegationChanged({ _0: task }) {
+    const record = recordOf(task.orderID);
+    if (!record) return;
+    const i = record.delegations.findIndex((t) => t.id === task.id);
+    const before = record.delegations[i]?.status;
+    if (i < 0) record.delegations.push(task);
+    else record.delegations[i] = task;
+    if (task.status !== before) taskChanged(task);
+  },
+  activity({ _0: line }) {
+    // An order whose activity is not held gets it all when it is loaded.
+    if (line.orderID === court.loadedOrderID) recordOf(line.orderID)?.activity.push(line);
+  },
+  reportArrived({ _0: report }) {
+    const record = recordOf(report.orderID);
+    if (!record) return;
+    record.report = report;
+    reportCarried(record);
+  },
+  stallsChanged({ _0: stalls }) {
+    const isNew = stalls.length > court.stalls.length;
+    court.stalls = stalls;
+    if (isNew) stallFlagged();
+  },
+  waitingOrdersChanged({ _0: ids }) {
+    court.waitingOrderIDs = ids;
+  },
+  orderLoaded({ _0: record }) {
+    const i = court.records.findIndex((r) => r.order.id === record.order.id);
+    court.askedFor.delete(record.order.id);
+    // Only the order on show holds its activity; the King may have moved on.
+    if (i < 0 || orderOnShow() !== court.records[i]) return;
+    court.records[i] = { ...record, report: record.report ?? null };
+    holdActivity(court.records[i]);
+  },
+  orderDeleted({ orderID }) {
+    court.records = court.records.filter((r) => r.order.id !== orderID);
+    court.waitingOrderIDs = court.waitingOrderIDs.filter((id) => id !== orderID);
+    court.stalls = court.stalls.filter((s) => s.orderID !== orderID);
+    court.keptWorktrees = court.keptWorktrees.filter((k) => k.orderID !== orderID);
+    court.askedFor.delete(orderID);
+    if (court.loadedOrderID === orderID) court.loadedOrderID = null;
+    orderForgotten(orderID);
+  },
+  keptWorktreesChanged({ _0: kept }) {
+    court.keptWorktrees = kept;
+  },
+  notice({ _0: text }) {
+    addNotice(text);
+    tell(text);
+  },
+  folderRefused({ _0: text }) {
+    addNotice(text, true);
+    tell(text);
+  },
+  orderRefused({ text, reason }) {
+    addNotice(reason);
+    tell(reason);
+    // Back into the box it was sent from, before anything typed since.
+    ui.draft = ui.draft ? `${text}\n${ui.draft}` : text;
+  },
+};
+
+/** Takes one CourtEvent. Before the first snapshot there is nothing to change. */
+function take(event) {
+  const name = caseOf(event);
+  if (court.isLoaded || name === "snapshot" || name === "notice") TAKE[name]?.(event[name]);
+}

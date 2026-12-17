@@ -1,0 +1,555 @@
+"use strict";
+/* Draws the court, the order box, the two corner panels and an order's card
+   from `court` (state.js) and `ui` (window.js). Each region is HTML put in place
+   only when it has changed, so the keyboard focus, a selection and a scroll
+   position stay where they are. Everything that did not come from this folder
+   is escaped on its way into the HTML. */
+
+const $ = (selector) => document.querySelector(selector);
+
+/* ---------- Small parts ---------- */
+
+/** Replaces a region when its HTML has changed. The focus, the scroll positions and what is typed inside it are kept. */
+function put(target, html) {
+  const el = typeof target === "string" ? $(target) : target;
+  if (el.drawnHTML === html) return false;
+  const active = el.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const scrolls = [...el.querySelectorAll("[data-scroll]")].map((s) => [s.dataset.scroll, s.scrollTop]);
+  const typed = [...el.querySelectorAll("input")].map((i) => [i.dataset.key, i.value]);
+  el.innerHTML = html;
+  el.drawnHTML = html;
+  tick(el);
+  for (const [key, value] of typed) {
+    const input = withKey(key, el);
+    if (input) input.value = value;
+  }
+  for (const [name, top] of scrolls) {
+    const scroll = el.querySelector(`[data-scroll="${name}"]`);
+    if (scroll) scroll.scrollTop = top;
+  }
+  if (active) withKey(active, el)?.focus({ preventScroll: true });
+  return true;
+}
+const withKey = (key, within = document) => within.querySelector(`[data-key="${CSS.escape(key)}"]`);
+
+/** A button that does `action` (an entry of ACTIONS) to `value`. `label` is HTML; `name` is read aloud in its place. */
+function button(action, value, label, { look = "button", name, tip, more = "" } = {}) {
+  const v = escape(value ?? "");
+  const spoken = name ? ` aria-label="${escape(name)}"` : "";
+  const title = tip ? ` title="${escape(tip)}"` : "";
+  return `<button class="${look}" data-action="${action}" data-value="${v}" data-key="${action}:${v}"${spoken}${title} ${more}>${label}</button>`;
+}
+const iconButton = (action, value, name, icon, more) => button(action, value, ICONS[icon], { look: "icon-button", name, tip: name, more });
+const dot = (colour = "") => `<span class="dot ${colour}"></span>`;
+const isNarrow = () => $("#app").clientWidth < 1180;
+
+/* ---------- The bar ---------- */
+
+function drawBar() {
+  const isBusy = runningRecords().length > 0;
+  const mark = '<span class="name" lang="hi">मंत्री</span>';
+  const path = court.workspacePath;
+  const reason = "The working folder cannot change while an order is running.";
+  put(
+    "#bar-left",
+    showsCourt()
+      ? button("chooseFolder", "", `${mark}<i></i><span class="clip">${path ? escape(lastFolder(path)) : "no folder chosen"}</span>`, {
+          look: "folder",
+          name: `Working folder: ${path || "none chosen"}. ${isBusy ? reason : "Change"}`,
+          tip: isBusy ? reason : path || "Choose a working folder",
+          more: isBusy ? 'aria-disabled="true"' : "",
+        })
+      : `<span class="folder">${mark}</span>`,
+  );
+  put(
+    "#bar-right",
+    iconButton("hold", "", ui.isHeld ? "Let the court move" : "Hold the court still", ui.isHeld ? "play" : "pause") +
+      iconButton("openPage", "folder", "Settings", "settings"),
+  );
+  $("#bar-left").hidden = $("#bar-right").hidden = !!ui.page;
+  $("#bar").inert = !!(ui.dialog || ui.page);
+}
+
+/* ---------- The court ---------- */
+
+const ATTENDANTS = ["acharya", "sarathi", "senapati", "doot"];
+let cast = [];
+
+/** Who is in the scene: a body for each task in hand, or one for a member at rest.
+    When the last order ends, its tasks stay in place until the King has read of it. */
+function present() {
+  const atWork = runningRecords().filter((r) => !isWaiting(r));
+  const lastEnded = atWork.length ? null : recordOf(ui.lastEnded);
+  const records = lastEnded ? [lastEnded] : atWork;
+  return ATTENDANTS.flatMap((persona) => {
+    const tasks = records.flatMap((record) => record.delegations.filter((t) => t.persona === persona).map((task) => ({ record, task })));
+    const live = tasks.filter(({ task }) => task.status === "running");
+    const ended = tasks.filter(({ task }) => task.status !== "running").at(-1);
+    const shown = live.length ? (ended?.task.status === "failed" ? [...live, ended] : live) : ended ? [ended] : [];
+    if (!shown.length) return [memberAtRest(persona)];
+    return shown.map(({ record, task }) => {
+      const isQuiet = !!stallOf(task.id);
+      const state = TASK_STATES[task.status];
+      return {
+        id: task.id,
+        persona,
+        record,
+        task,
+        state: isQuiet ? "flag" : state.look,
+        word: isQuiet ? "Gone quiet" : state.word,
+        since: task.status === "running" ? toDate(task.startedAt) : null,
+        about: task.summary,
+      };
+    });
+  });
+}
+
+/** A member with no task of its own: at rest, or a service at its own work. */
+function memberAtRest(persona) {
+  const { status, detail, since } = personaState(persona);
+  if (status === "idle") return { id: persona, persona, state: "idle", word: "", since: null, about: "" };
+  const isWatching = persona === "sarathi";
+  const look = status === "flagged" ? "flag" : isWatching || status === "waiting" ? "wait" : "work";
+  const word =
+    status === "flagged" ? "Flagged a task" : status === "waiting" ? "Waiting" : isWatching ? "Watching" : persona === "doot" ? "Carrying" : "Working";
+  return { id: persona, persona, state: look, word, since: toDate(since), about: detail.replace(/^Watching: /, "") };
+}
+
+function centreState() {
+  if (!court.workspacePath || !showsCourt()) return "off";
+  if (court.stalls.some((s) => s.persona === "mantri")) return "flag";
+  return { working: "work", waiting: "wait", flagged: "flag" }[personaState("mantri").status] || "idle";
+}
+
+function drawCourt() {
+  const before = cast;
+  cast = present();
+  // A body goes from rest to the task it is handed, and back, without leaving the path.
+  for (const x of cast) {
+    if (x.task && !Scene.find(x.id) && !cast.some((y) => y.id === x.persona)) Scene.rename(x.persona, x.id);
+    if (!x.task && !Scene.find(x.id)) Scene.rename(before.find((y) => y.persona === x.persona)?.id, x.id);
+  }
+
+  const { status, detail } = personaState("mantri");
+  const isOpen = (id) => `aria-expanded="${ui.member?.id === id}"`;
+  const centre = button("showDetails", "mantri", "", {
+    look: "body centre",
+    name: `MANTRI, ${member("mantri").title}. ${status === "idle" ? "Idle" : detail}. Show details`,
+    more: isOpen("mantri"),
+  });
+  const bodies = cast.map((x) =>
+    button(
+      "showDetails",
+      x.id,
+      `<span class="who">${escape(nameOf(x.persona))}</span>` +
+        (x.word ? `<span class="state">${x.word} ${running(x.since)}</span>` : "") +
+        (x.about ? `<span class="about">${escape(x.about)}</span>` : ""),
+      {
+        look: `body is-${x.state}`,
+        name: `${nameOf(x.persona)}, ${member(x.persona).title}. ${x.word || "Idle"}${x.about ? ": " + x.about : ""}. Show details`,
+        more: `${isOpen(x.id)} data-body="${escape(x.id)}"`,
+      },
+    ),
+  );
+  const isRedrawn = put("#bodies", centre + bodies.join(""));
+
+  const isCovered = !!(ui.card || ui.page || !showsCourt());
+  $("#court").classList.toggle("covered", isCovered);
+  $("#court").inert = !!(ui.page || ui.dialog || !showsCourt());
+  for (const id of ["#bodies", "#talk", "#notices"]) $(id).inert = !!ui.card;
+  Scene.cover(isCovered);
+  Scene.set(centreState(), cast.map(({ id, persona, state }) => ({ id, persona, state })));
+  if (isRedrawn) Scene.placeLabels();
+  placeOverlay();
+}
+
+/** One member's details: what it is doing, and the way to it. */
+function drawDetails() {
+  const el = $("#details");
+  const id = ui.member?.id;
+  const x = id === "mantri" ? { id, persona: id, state: centreState() } : cast.find((c) => c.id === id);
+  if (!x || ui.card || ui.page || !showsCourt()) {
+    ui.member = null;
+    el.hidden = true;
+    put(el, "");
+    Scene.hold(false);
+    return;
+  }
+  const { persona, task } = x;
+  const record = x.record || (persona === "mantri" ? runningRecords().find((r) => !isWaiting(r)) : null);
+  const state = personaState(persona);
+  const word = x.word || { idle: "Idle", working: "Working", waiting: "Waiting", flagged: "Flagged" }[state.status];
+  const colour = { work: "warm", fail: "red", flag: "red", wait: "cyan", done: "cyan" }[x.state] || "mute";
+  const row = (name, html, isStrong) => (html ? `<dt>${name}</dt><dd class="${isStrong ? "strong" : ""}">${html}</dd>` : "");
+  const now = !task
+    ? escape(state.detail || "Nothing in hand")
+    : task.status === "running"
+      ? `<span class="mono">${escapeCommand(state.detail)}</span>`
+      : task.status === "completed"
+        ? "Handed back to MANTRI"
+        : escape(task.outcome || "Nothing was handed back");
+  const tool =
+    member(persona).kind === "service"
+      ? ""
+      : escape(toolName(toolIDOf(persona))) + (court.backendChoice.overrides[persona] ? "" : ' <span class="mute">· court default</span>');
+  const actions = !record
+    ? ""
+    : button("openWork", `${record.order.id}|${task?.id || ""}`, task ? "Open its work" : "Open the order", { look: "button small" }) +
+      (task?.status === "running" ? stopTaskButton(task) : "");
+  put(
+    el,
+    `<div class="stem"></div>
+    <h3 id="details-title">${task ? `<span class="mono">${escape(task.id)}</span>` : `<b>${escape(nameOf(persona))}</b>`}${dot(colour)}<span>${word} ${running(x.since)}</span></h3>
+    <dl>${task ? row("Task", escape(task.summary), true) : row("Role", escape(member(persona).title), true)}${record ? row("Order", escape(record.order.text)) : ""}${row("Now", now)}</dl>
+    ${tool ? `<hr><dl>${row("Tool", tool)}</dl>` : ""}
+    ${actions ? `<div class="actions">${actions}</div>` : ""}`,
+  );
+  el.hidden = false;
+  Scene.hold(true);
+  placeOverlay();
+}
+const stopTaskButton = (task) =>
+  button("stopTask", task.id, "Stop task", { look: "button small bad", name: `Stop task: ${nameOf(task.persona)}, ${task.summary}` });
+
+/** Keeps the centre's button on the centre, and the details beside their member with a line between them. */
+function placeOverlay() {
+  const { x, y, r } = Scene.shape;
+  const centre = $(".centre");
+  if (centre) {
+    const size = r * 1.9;
+    centre.style.cssText = `opacity:1;width:${size}px;height:${size}px;left:${-size / 2}px;top:${-size / 2}px;transform:translate(${x}px,${y}px)`;
+  }
+  const el = $("#details");
+  if (!ui.member || el.hidden) return;
+  const isCentre = ui.member.id === "mantri";
+  const at = isCentre ? { x, y } : Scene.find(ui.member.id);
+  if (!at) return;
+  const TOP = 48;
+  const room = Scene.area;
+  const gap = isCentre ? r * 0.7 : 36;
+  const width = el.offsetWidth;
+  const height = el.offsetHeight;
+  const bottom = $("#app").clientHeight - 12;
+  const clampY = (value) => Math.max(TOP, Math.min(bottom - height, value));
+  const stem = el.firstElementChild;
+  const isAbove = at.y - gap - 20 - height >= TOP;
+  const isRightward = at.x >= x;
+  const beside = isRightward ? at.x + gap + 18 : at.x - gap - 18 - width;
+  if (!isAbove && beside >= room.x + 8 && beside + width <= room.x + room.w - 8) {
+    const top = clampY(at.y - 60);
+    el.style.transform = `translate(${beside}px,${top}px)`;
+    stem.hidden = false;
+    stem.style.cssText = `top:${at.y - top}px;width:17px;height:1px;${isRightward ? "right" : "left"}:100%`;
+    return;
+  }
+  const left = Math.max(room.x + 10, Math.min(room.x + room.w - width - 10, at.x - width / 2));
+  const top = clampY(isAbove ? at.y - gap - 18 - height : at.y + gap + (isCentre ? 18 : 44));
+  el.style.transform = `translate(${left}px,${top}px)`;
+  const length = isAbove ? at.y - gap - top - height : top - at.y - gap;
+  stem.hidden = length <= 0;
+  stem.style.cssText = `width:1px;left:${at.x - left}px;height:${length}px;${isAbove ? "top" : "bottom"}:100%`;
+}
+
+/* ---------- The talk: what is asked, what MANTRI says, and the order box ---------- */
+
+const SHOWN_ORDERS = 2;
+
+function drawTalk() {
+  const orders = runningRecords();
+  const rows = ui.unread.map(recordOf).filter(Boolean).map(unreadRow);
+  if (orders.length > SHOWN_ORDERS) {
+    rows.push(`<div class="asked">${button("toggleOrders", "", `${orders.length - SHOWN_ORDERS} more under way`, { look: "text-button" })}</div>`);
+  }
+  for (const record of orders.slice(0, SHOWN_ORDERS).reverse()) rows.push(askedRow(record));
+  rows.push(mantriRow(orders));
+  put("#lines", rows.join(""));
+  drawOrderBox();
+}
+
+function unreadRow({ order }) {
+  const hasFailed = order.status === "failed";
+  const text = escape(order.text);
+  return `<div class="says ${hasFailed ? "red" : ""}">${emblem("mantri")}<p class="clip">${hasFailed ? "An order failed" : "The report is ready"}: ${text}</p><span class="spacer"></span>${button(
+    "openCard",
+    order.id,
+    "Read",
+    { look: "button small main", name: `Read about: ${order.text}` },
+  )}${iconButton("setAside", order.id, "Put this aside; it stays in Orders", "remove")}</div>`;
+}
+
+function askedRow(record) {
+  const { order } = record;
+  return `<div class="asked">${button("stopOrder", order.id, "Stop order", { look: "text-button", name: `Stop order: ${order.text}` })}<span class="mono mute">${
+    isWaiting(record) ? "waiting" : running(toDate(order.createdAt))
+  }</span>${button("openCard", order.id, escape(order.text), { look: "bubble clip", name: `${order.text} (your order; open it)` })}</div>`;
+}
+
+/** The one line above the order box: what the King should know before giving the next order. */
+function mantriRow(orders) {
+  const { status, detail } = personaState("mantri");
+  if (!court.workspacePath) {
+    return `<div class="says first">${emblem("mantri")}<p>Choose a working folder to begin.</p>${button("chooseFolder", "", "Choose Folder…", { look: "button main" })}</div>`;
+  }
+  if (court.stalls.length) {
+    const isMantri = court.stalls.length === 1 && court.stalls[0].persona === "mantri";
+    const choice = isMantri ? "stop the order" : court.stalls.length > 1 ? "stop them" : "stop the task";
+    return `<div class="says wraps red">${ICONS.warning}<p>${escape(stallWords(court.stalls))} You can wait, or ${choice}.</p></div>`;
+  }
+  const blocker = orderBlocker();
+  if (blocker) return `<div class="says wraps warm">${ICONS.clock}<p id="blocker">${escape(blocker)}</p></div>`;
+  if (!orders.length) return "";
+  const isWorking = status === "working";
+  const words = status === "idle" ? "MANTRI has the order" : detail;
+  return `<div class="says ${isWorking ? "warm" : ""}">${emblem("mantri")}<p class="clip">${escape(words)}${isWorking ? "…" : ""}</p></div>`;
+}
+
+function drawOrderBox() {
+  const box = $("#order-box");
+  const text = $("#order-text");
+  const give = $("#give");
+  const isBlocked = !!orderBlocker();
+  if (text.value !== ui.draft) text.value = ui.draft;
+  box.classList.toggle("has-text", !!ui.draft);
+  box.classList.toggle("blocked", isBlocked);
+  // Measured as one line first, so the box can shrink again.
+  box.classList.remove("long");
+  text.style.height = "38px";
+  box.classList.toggle("long", text.scrollHeight > 44);
+  text.style.height = `${Math.min(158, Math.max(38, text.scrollHeight))}px`;
+  if (!give.firstChild) give.innerHTML = ICONS.give;
+  give.disabled = isBlocked || !ui.draft.trim();
+  give.tabIndex = ui.draft ? 0 : -1;
+  fit();
+}
+
+/** Tells the scene how much room it has between the panels, the bar and the order box. */
+function fit() {
+  const app = $("#app");
+  const PANEL = 304;
+  const left = ui.showsActivity ? PANEL : 0;
+  const right = ui.showsOrders ? PANEL : 0;
+  app.style.setProperty("--left", `${left}px`);
+  app.style.setProperty("--right", `${right}px`);
+  const top = 40 + (court.notices.length ? $("#notices").offsetHeight + 8 : 0);
+  const height = Math.max(120, $("#talk").offsetTop - top - 6);
+  Scene.size(app.clientWidth, app.clientHeight, { x: left, y: top, w: app.clientWidth - left - right, h: height });
+}
+
+function drawNotices() {
+  const rows = court.notices.map(
+    ({ text }, i) =>
+      `<div class="notice">${ICONS.warning}<p>${escape(text)}</p>${button("dismiss", i, "Dismiss", { look: "text-button", name: `Dismiss: ${text.slice(0, 60)}` })}</div>`,
+  );
+  if (rows.length > 1) rows.push(button("dismissAll", "", "Dismiss all", { look: "text-button" }));
+  put("#notices", rows.join(""));
+}
+
+/* ---------- The corner panels ---------- */
+
+/** The order the activity belongs to: the one whose card is open, or the newest at work, or the newest of all. */
+function orderOnShow() {
+  return recordOf(ui.card) || runningRecords().findLast((r) => !isWaiting(r)) || court.records.at(-1) || null;
+}
+
+const RECENT_ORDERS = 30;
+
+function drawPanels() {
+  const isHidden = !showsCourt() || !!ui.page;
+  for (const [id, isOpen] of [["#activity", ui.showsActivity], ["#orders", ui.showsOrders]]) {
+    $(id).hidden = isHidden;
+    $(id).classList.toggle("open", isOpen);
+  }
+  if (isHidden) return;
+  const record = orderOnShow();
+  const lines = record ? shownActivity(record) : [];
+  if (ui.showsActivity) drawActivity(record, lines);
+  else drawLatestActivity(lines.at(-1));
+  drawOrders();
+}
+
+function drawLatestActivity(latest) {
+  const words = latest && `${escape(nameOf(latest.persona))} · ${escape(plainText(latest.text.slice(0, 200)))}`;
+  put(
+    "#activity",
+    `<button class="panel-head" data-action="toggleActivity" data-key="toggleActivity:" aria-expanded="false">${dot(latest && runningRecords().length ? "warm" : "mute")}${words ? '<span class="spoken">Activity. Latest: </span>' : ""}<span class="clip">${words || "Activity"}</span><span class="spacer"></span>${latest ? `<time>${clock(toDate(latest.at))}</time>` : ""}${ICONS.up}</button>`,
+  );
+}
+
+/** The activity grows line by line, and an order can have thousands: what is there is left alone and new lines are added. */
+function drawActivity(record, lines) {
+  const title = record ? escape(record.order.text) : "";
+  put(
+    "#activity",
+    `<div class="panel"><button class="panel-head" data-action="toggleActivity" data-key="toggleActivity:" aria-expanded="true"><span class="caps" id="activity-title">Activity</span><span class="mono clip">${title}</span><span class="spacer"></span>${ICONS.down}</button><div class="scroll" data-scroll="activity" data-key="activity" id="log" tabindex="0" role="log" aria-labelledby="activity-title"></div></div>`,
+  );
+  const log = $("#log");
+  const isLoading = !!record && court.loadedOrderID !== record.order.id;
+  const ids = lines.map((line) => line.id);
+  const drawn = log.drawnIDs || [];
+  const isContinued = drawn.length > 0 && log.orderID === record?.order.id && drawn.every((id, i) => id === ids[i]);
+  const isAtBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
+  if (isContinued) log.insertAdjacentHTML("beforeend", lines.slice(drawn.length).map(activityLine).join(""));
+  else {
+    const nothing = isLoading ? "Fetching what happened…" : "Nothing has happened yet.";
+    log.innerHTML = lines.map(activityLine).join("") || `<p class="none">${nothing}</p>`;
+  }
+  log.drawnIDs = ids;
+  log.orderID = record?.order.id;
+  // A running order is followed, unless the King has scrolled up to read.
+  const isRunning = record?.order.status === "running";
+  if (isRunning && (isAtBottom || !isContinued) && ids.length !== drawn.length) log.scrollTop = log.scrollHeight;
+  if (!isRunning && !isContinued) log.scrollTop = 0;
+}
+
+/** About as many characters as fit in one line of the panel. */
+const LINE_WIDTH = 44;
+
+/** One line of activity. A long one is cut short, and always has a way to open it. */
+function activityLine(line) {
+  const limit = line.kind === "said" ? 4 : 2;
+  const isLong = line.text.length > limit * LINE_WIDTH || line.text.split("\n").length > limit;
+  const isOpen = !!ui.opened[line.id];
+  const words = line.kind === "tool" ? escapeCommand(line.text) : inline(line.text);
+  const who = nameOf(line.persona);
+  const toggle = isLong ? button("toggleLine", line.id, isOpen ? "Show less" : "Show all", { look: "text-button", name: lineToggleName(isOpen, who, line.text) }) : "";
+  return `<div class="line is-${line.kind}"><div class="from"><span>${escape(who)}</span>${line.kind === "refused" ? '<span class="red">refused or failed</span>' : ""}<time>${clockWithSeconds(toDate(line.at))}</time></div><p class="${isLong && !isOpen ? `cut-${limit}` : ""}">${words}</p>${toggle}</div>`;
+}
+const lineToggleName = (isOpen, who, text) => `${isOpen ? "Show less" : "Show all"} of ${who}'s line: ${plainText(text).slice(0, 80)}`;
+
+function orderRow(record) {
+  const { order } = record;
+  const state = orderState(record);
+  const created = toDate(order.createdAt);
+  const isAtWork = order.status === "running" && !isWaiting(record);
+  const end = isAtWork ? running(created) : order.status === "reported" ? (isToday(created) ? clock(created) : dayAndClock(created)) : state.word.toLowerCase();
+  return button("openCard", order.id, `${dot(state.colour)}<span class="clip">${escape(order.text)}</span><span class="spoken">, ${state.word}, </span><span class="mono">${end}</span>`, {
+    look: "row",
+    tip: order.text,
+    more: `aria-current="${ui.card === order.id}"`,
+  });
+}
+
+function drawOrders() {
+  const waiting = court.waitingOrderIDs.length;
+  const kept = court.keptWorktrees.length;
+  const keptRow = kept
+    ? button("openPage", "kept", `<span class="caps">Kept folders</span><span class="mono">${kept}</span><span class="spacer"></span>${ICONS.grow}`, { look: "panel-head kept" })
+    : "";
+  const list = [...court.records].reverse();
+  const rows = list.slice(0, RECENT_ORDERS).map(orderRow).join("") || '<p class="none">No orders yet.</p>';
+  const more = list.length > RECENT_ORDERS ? button("openPage", "orders", `All ${list.length} orders`, { look: "text-button" }) : "";
+  put(
+    "#orders",
+    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${waiting} waiting · ${runningRecords().length - waiting} working</span><span class="spacer"></span>${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("toggleOrders", "", ui.showsOrders ? "Close the orders panel" : "Open the orders panel", ui.showsOrders ? "down" : "up", `aria-expanded="${ui.showsOrders}"`)}</div>${ui.showsOrders ? `<div class="scroll" data-scroll="orders">${rows}${more}</div>` : ""}</div>`,
+  );
+  $("#orders").classList.toggle("has-kept", kept > 0);
+}
+
+/* ---------- An order's card: the report, and the court's work under it ---------- */
+
+function drawCard() {
+  const room = $("#card-room");
+  const record = recordOf(ui.card);
+  room.classList.toggle("full", ui.isCardFull);
+  room.inert = !!(ui.page || ui.dialog);
+  room.hidden = !!ui.page;
+  if (!record) {
+    ui.card = null;
+    put(room, "");
+    room.orderID = null;
+    return;
+  }
+  const isNew = room.orderID !== record.order.id;
+  if (isNew) {
+    room.drawnHTML = null;
+    put(
+      room,
+      `<article class="card rises" role="dialog" aria-labelledby="card-title" tabindex="-1" data-key="card"><header id="card-head"></header>
+      <div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-body"></div><div id="card-tasks"></div></div>
+      <footer id="card-foot"></footer></article>`,
+    );
+    room.orderID = record.order.id;
+  }
+  if (ui.task) ui.opened[ui.task] = true;
+  put("#card-head", cardHead(record));
+  put("#card-body", cardBody(record));
+  const tasks = record.delegations.map((task) => taskRow(record, task)).join("");
+  put("#card-tasks", tasks && `<fieldset class="tasks"><legend>The court's work</legend>${tasks}</fieldset>`);
+  put("#card-foot", cardFoot(record));
+  if (isNew) $(".card").focus({ preventScroll: true });
+  if (ui.task) {
+    const scroll = $("#card-scroll");
+    const task = scroll.querySelector(`details[data-opens="${CSS.escape(ui.task)}"]`);
+    if (task) scroll.scrollTop += task.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 20;
+    ui.task = null;
+  }
+}
+
+function cardHead(record) {
+  const { order } = record;
+  const state = orderState(record);
+  const created = toDate(order.createdAt);
+  const size = ui.isCardFull ? iconButton("resizeCard", "", "Make this smaller", "shrink") : iconButton("resizeCard", "", "Fill the window", "grow");
+  return `<div class="card-top"><span class="chip ${state.colour}">${dot()}${state.word}</span><span class="mono clip" title="${escape(order.workspacePath)}">${dayName(created)}, ${clock(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
+  <h2 id="card-title"><span class="spoken">Your order: </span>${escape(order.text)}</h2>`;
+}
+
+function cardBody(record) {
+  const { order, report } = record;
+  if (report) return `<div class="prose">${markdown(report.text)}</div>`;
+  if (isWaiting(record)) {
+    return `<div class="fact">${ICONS.clock}<span>Waiting for MANTRI, who hears one order at a time and is busy with another. This order is taken up as soon as MANTRI is free.</span></div>`;
+  }
+  if (order.status === "running") {
+    const stalls = court.stalls.filter((s) => s.orderID === order.id);
+    const said = record.activity.findLast((a) => a.persona === "mantri" && a.kind === "said");
+    const flag = stalls.length ? `<div class="fact bad">${ICONS.warning}<span>${escape(stallWords(stalls))}</span></div>` : "";
+    return `${flag}<div class="prose">${said ? markdown(said.text) : "<p>MANTRI has the order.</p>"}</div><p class="note">MANTRI's report will be here when the order ends.</p>`;
+  }
+  const hasFailed = order.status === "failed";
+  const why = order.failure ? `<div class="fact ${hasFailed ? "bad" : ""}">${hasFailed ? ICONS.warning : ICONS.info}<span>${escape(order.failure)}</span></div>` : "";
+  const note = hasFailed ? "There is no report. Activity shows what happened before it failed." : "There is no report for an order that was stopped.";
+  const kept = keptUnder(order.id).length
+    ? `<div class="fact">${ICONS.tray}<span>Work its tasks had written was kept aside, not brought into your folder.</span>${button("openPage", "kept", "Kept folders", { look: "button small" })}</div>`
+    : "";
+  return `${why}<p class="note">${note}</p>${kept}`;
+}
+
+function cardFoot(record) {
+  const { order, delegations, report } = record;
+  const state = orderState(record);
+  const count = delegations.length ? ` <span class="mute">· ${plural(delegations.length, "task")}</span>` : "";
+  const end =
+    order.status === "running"
+      ? button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
+      : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
+  const activity = ui.showsActivity ? "" : button("toggleActivity", "", "Activity", { tip: "Show what happened, line by line" });
+  const copy = report ? button("copyReport", order.id, "Copy report <kbd>⇧⌘C</kbd>", { look: "button main", name: "Copy report" }) : "";
+  return `<span class="outcome">${dot(state.colour)}<span>${state.ending}${count}</span></span>${end}${activity}${copy}`;
+}
+
+/** One task: who did it, what was handed back and where its files are. Its details open in place. */
+function taskRow(record, task) {
+  const stall = stallOf(task.id);
+  const state = TASK_STATES[task.status];
+  const colour = stall ? "red" : state.colour;
+  const who = nameOf(task.persona);
+  const isRunning = task.status === "running" && record.order.status === "running";
+  const result = task.result
+    ? `<div class="prose">${markdown(task.result)}</div>`
+    : isRunning
+      ? `<p class="note">Not handed back yet. Now: <span class="mono">${escapeCommand(personaState(task.persona).detail)}</span></p>`
+      : '<p class="note">Nothing was handed back.</p>';
+  const isKept = court.keptWorktrees.some((k) => k.delegationID === task.id);
+  const outcome = task.outcome
+    ? `<div class="fact">${ICONS.tray}<span>${escape(task.outcome)}</span>${isKept ? button("openPage", "kept", "Kept folders", { look: "button small" }) : ""}</div>`
+    : "";
+  const flag = stall ? `<div class="fact bad">${ICONS.warning}<span>${escape(stallWords([stall]))}</span></div>` : "";
+  const copy = task.result ? button("copyResult", task.id, "Copy result", { look: "button small", name: `Copy result: ${who}, ${task.summary}` }) : "";
+  const actions = copy + (isRunning ? stopTaskButton(task) : "");
+  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
+    ${flag}${result}${outcome}
+    <div><p class="label">The brief</p><p class="note brief">${escape(task.brief)}</p></div>
+    <p class="path">Task ${escape(task.id)}${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p>
+    ${actions ? `<div class="actions">${actions}</div>` : ""}</div></details>`;
+}
