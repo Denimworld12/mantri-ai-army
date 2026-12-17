@@ -382,7 +382,7 @@ final class CopilotSession: @unchecked Sendable {
         // A file not made yet: its folder is resolved, then its name added.
         let url = URL(fileURLWithPath: full).standardizedFileURL
         let parent = resolved(url.deletingLastPathComponent().path)
-        let candidate = parent + "/" + url.lastPathComponent
+        let candidate = resolved(parent + "/" + url.lastPathComponent)
         return candidate.hasPrefix(root + "/")
     }
 
