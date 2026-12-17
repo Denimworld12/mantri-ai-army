@@ -99,6 +99,13 @@ private func pdf(pages: Int) -> Data {
         let plain = AttachmentStore.checked(OrderAttachment(name: "  ", kind: .text, mimeType: "", data: Data("café".utf8)))
         #expect(plain.kind == .text && plain.mimeType == "text/plain" && plain.name == "Untitled")
     }
+
+    @Test func aTextOverFiveMegabytesIsKeptAsAFileAndTheOrderIsNotRefused() {
+        let big = OrderAttachment(name: "log.txt", kind: .text, mimeType: "text/plain", data: Data(repeating: 0x61, count: 5 * 1_048_576 + 1))
+        let checked = AttachmentStore.checked(big)
+        #expect(checked.kind == .file)
+        #expect(AttachmentLimits.refusal(of: [checked]) == nil)
+    }
 }
 
 // MARK: - Handing them to a session

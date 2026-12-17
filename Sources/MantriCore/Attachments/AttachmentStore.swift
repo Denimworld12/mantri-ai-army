@@ -92,7 +92,7 @@ struct AttachmentStore: Sendable {
                 checked.kind = .file
             }
         case .text:
-            if String(data: checked.data, encoding: .utf8) == nil || checked.data.contains(0) {
+            if checked.data.count > AttachmentLimits.textFile || String(data: checked.data, encoding: .utf8) == nil || checked.data.contains(0) {
                 checked.kind = .file
             } else if checked.mimeType.isEmpty {
                 checked.mimeType = "text/plain"
