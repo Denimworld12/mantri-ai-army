@@ -116,6 +116,7 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Stop Order: stop the order on show, while it runs | Cmd-Period | File |
 | Choose Folder… | Cmd-O | File |
 | Kept Folders… | Shift-Cmd-K | File |
+| Terminal: show or hide [your own terminal](#your-own-terminal) under the court | Control-\` | View |
 | Tools and Accounts… | Cmd-Comma | MANTRI AI Army |
 | Give the order typed in the box | Return or Cmd-Return | |
 | Close Tools and Accounts or Kept Folders | Return or Escape | |
@@ -129,12 +130,24 @@ The window's look and motion closely follow another product, so it must have a l
 - MANTRI stands in the middle and the court moves around it: one figure for each task at work, and one for each member at rest. A spark passes between two figures when something really does. MANTRI glows orange while it thinks, and rings run out from it when an order's first work is handed out; a member at work glows orange too. When an order fails MANTRI flushes red for a moment, and when one is stopped it dims and the court slows. Point at a figure, or press Return on it, to see what it is doing and to open or stop its work.
 - A report opens as a card over the court, with each task's result under it. If you are busy with something else, such as typing, a line above the order box says that it is ready. If another order's card or Settings is open, that line shows in front of it, and the card makes room for it, so you never have to close anything to see a report has come. **Read** opens the report. What you were typing and where the focus was stay as they were. A card that is open on the order that reports fills in with the report where it is.
 - Activity and Orders are small panels in the bottom corners. Tools, accounts, kept folders, the working folder and every past order are pages under Settings.
+- [Your own terminal](#your-own-terminal) opens in a pane under the court.
 - The court stops moving when its window is hidden, when something is open in front of it, when you press **Hold the court still**, and when Reduce Motion is on in System Settings.
 - It is always dark.
 
 The menu commands and shortcuts above work here; with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front.
 
 Everything in it can be reached with the keyboard: Tab goes through the top bar, the figures, the lines above the order box, the order box and the two panels. Return on a figure shows its details, and the focus goes to their first button if they have one; Escape puts them away and the focus goes back to the figure. Closing a report, a Settings page or a question puts the focus back on the button that opened it. VoiceOver reads a figure as its name, its role and what it is doing, and says aloud when a task starts or ends, an order ends, or a session goes quiet; it is not told when a figure only moves along its path.
+
+### Your own terminal
+
+The window has a terminal pane under the court: **Open Your Terminal** in the top strip, or Control-\` (**View > Terminal**), shows it and hides it again.
+
+- **It is yours, not the court's.** It runs your login shell (the one your user account names, as Terminal does), as you, in the working folder (your home folder when there is none), **outside every sandbox**: it can do whatever you can. Its first line says so. No member of the court can see it or type in it: the code that runs it (`LocalTerminal`) is used by the window alone, no court tool reaches it, and nothing typed or shown in it goes to a model or into the court's records.
+- **What it is for.** Signing in (`claude auth login`, `codex login`, `gh auth login`), building and testing what SENAPATI cannot (`npm install`, `swift test`; see [Known limits](#known-limits-in-m2)), finishing work that was kept aside (`git cherry-pick`), and looking around the folder, without leaving the window.
+- **Using it.** Hiding the pane leaves the shell running. **New Shell** in its strip ends the shell and starts another in the current working folder; after `exit`, Return starts a new one. Drag the pane's top edge to make it taller or shorter. Copy and paste are in the Edit menu, and a link a program prints opens in your browser. One shell at a time.
+- **Nothing is left behind.** New Shell, the page loading again, and quitting the app each hang the shell up, as closing a Terminal window does: the shell and the programs in front of it are sent a hang-up, and whatever is still running two seconds later is killed. Quitting waits for that, up to three seconds. If the app itself is killed, macOS hangs the terminal up. Programs you put out of the terminal's reach (`nohup`, `disown`) keep running, as they would after Terminal.
+- **How it works.** The app opens a pseudo-terminal, starts the shell on it with `posix_spawn` as the leader of a new session, with only the terminal open and the signals at their defaults, and passes the bytes between it and the page as base64 through the same bridge the page uses for the court (`TerminalRoom`). The page draws it with [xterm.js](#how-it-is-put-together). The page waits on nothing, and when the page falls behind the shell is held rather than its output piling up.
+- **Other systems.** Only the Mac has it now. Another frame (Windows, Linux) runs its own shell behind the same four page messages (`openTerminal`, `terminalInput`, `resizeTerminal`, `closeTerminal`) and three calls back into the page (`terminalStarted`, `terminalOutput`, `terminalEnded`); `terminal.js` and `TerminalRoom.swift` describe them, and the page is unchanged. Windows would use ConPTY, or a shell in WSL2 where the court runs. A phone has no local shell; reaching the Mac's from one would be a separate feature with its own security review.
 
 ## Test
 
@@ -193,7 +206,7 @@ swift run mantri-court model copilot default
 
 ```text
 MantriApp      SwiftUI shell: builds the core, hands it to the window, nothing else
-MantriAppUI    the window as a web page (Web/), and a hidden SwiftUI fallback. Depends only on CourtContract
+MantriAppUI    the window as a web page (Web/), and a hidden SwiftUI fallback. Depends only on CourtContract and LocalTerminal
    |  commands in / events out
 CourtContract  the Codable shapes that cross the seam (versioned)
    |
@@ -207,11 +220,14 @@ MantriCore     Foundation + SQLite only, no UI imports
    `- Workspace    the working folder, and the git worktree of each task
    |
 claude CLI / codex app-server / copilot --acp (your own installs and sign-ins)
+
+LocalTerminal  your own shell on a pseudo-terminal, for the window's terminal pane. Foundation only;
+               only MantriAppUI uses it, so nothing of the court's can reach it
 ```
 
 The window cannot reach a model, a session or the database: the `MantriAppUI` target does not depend on `MantriCore`, so the compiler enforces it. A phone or Windows client later is another client of the same seam.
 
-The window is a web page, so that one window can later serve every system. The page is the files in `Sources/MantriAppUI/Web`: plain HTML, CSS and JavaScript, with no build step and no libraries. `WebCourt` shows it in a web view and passes commands and events between the page and the court inside the app, as the JSON of `CourtCommand` and `CourtEvent`. No port is opened and no server runs, the page can load nothing but its own files, and a link in a report opens in your browser.
+The window is a web page, so that one window can later serve every system. The page is the files in `Sources/MantriAppUI/Web`: plain HTML, CSS and JavaScript, with no build step and no libraries but one. The one exception is [xterm.js](https://github.com/xtermjs/xterm.js) 6.0.0 with its fit add-on 0.11.0 (MIT), which draws [your own terminal](#your-own-terminal): a terminal is too large a thing to write again, and one page for every system is the reason the window is a web page. Its files are in `Web/xterm`, unchanged from the published packages, with their licences and a note of their versions and checksums. Since the page can type into your terminal, it keeps its rule of running only its own files: nothing a report or a model writes is ever run as script there. `WebCourt` shows it in a web view and passes commands and events between the page and the court inside the app, as the JSON of `CourtCommand` and `CourtEvent`. No port is opened and no server runs, the page can load nothing but its own files, and a link in a report opens in your browser.
 
 Personas are words, not code. To change what a persona is told or what it may do, edit `Sources/MantriCore/Court/Resources/court.json` and the prompt file beside it. A persona's `abilities` come from a fixed list (`read`, `search`, `edit`, `shell`, `web`), and each tool turns them into its own tools; its `tier` (`strong` or `fast`) picks the model, with an exact model per tool in `models` if wanted.
 
@@ -358,3 +374,5 @@ The window has not yet been tried with VoiceOver by a person; what it says, and 
 No license has been chosen yet; licensing is one of the open decisions listed above.
 
 The window's fonts are parts of Space Grotesk, JetBrains Mono and Poppins, each under the SIL Open Font License 1.1. Their licences are beside them in `Sources/MantriAppUI/Web/fonts`.
+
+The terminal pane uses xterm.js and its fit add-on, under the MIT License. Their licences are beside them in `Sources/MantriAppUI/Web/xterm`.
