@@ -1,0 +1,519 @@
+"use strict";
+/* The window at work: what the King has open, what each button and key does,
+   and the way to and from the app that holds this page.
+
+   The page is a client of the court like any other. Events come in through
+   `receive` and commands go out through `send`, both as the JSON that Swift's
+   JSONEncoder makes of CourtEvent and CourtCommand. What only the app can do
+   (the clipboard, Finder, the folder dialog, the menu bar) is asked for with a
+   message of its own; WebCourt.swift lists them all. */
+
+const ui = {
+  card: null, // the order whose card is open
+  isCardFull: false,
+  task: null, // the task to open in the card when it is next drawn
+  page: null, // the settings page, one of PAGES
+  pageOpener: null, // the button it was opened from
+  dialog: null, // {kind: "deleteOrder" or "removeKept", id}
+  dialogOpener: null,
+  member: null, // {id, isPinned}: whose details are out
+  showsActivity: false,
+  showsOrders: false,
+  isHeld: false, // the King has asked the court to hold still
+  draft: "",
+  unread: [], // orders that ended while the King was busy with something else
+  lastEnded: null,
+  opened: {}, // tasks, lines and forms whose details are open, by id
+};
+
+/* ---------- To and from the app ---------- */
+
+const post = (name, values = {}) => webkit.messageHandlers.court.postMessage(JSON.stringify({ [name]: values }));
+const send = (command) => post("send", { _0: command });
+
+/** Takes one CourtEvent as JSON. */
+function receive(json) {
+  take(JSON.parse(json));
+  drawSoon();
+}
+
+let drawing = 0;
+/** Draws once for any number of events taken together. A hidden window has no
+    animation frames, but the menu bar still has to follow what it would show. */
+function drawSoon() {
+  if (drawing) return;
+  drawing = document.hidden ? setTimeout(drawNow, 200) : requestAnimationFrame(drawNow);
+}
+function drawNow() {
+  drawing = 0;
+  draw();
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden || !drawing) return;
+  cancelAnimationFrame(drawing);
+  drawing = setTimeout(drawNow, 200);
+});
+
+/** The menu bar's commands that can be used now: each exactly when its button can. */
+function usableCommands() {
+  if (!court.isLoaded || ui.dialog) return [];
+  if (!showsCourt()) return ["tools"];
+  const commands = ["tools", "newOrder"];
+  if (!runningRecords().length) commands.push("chooseFolder");
+  if (court.keptWorktrees.length) commands.push("keptFolders");
+  if (orderToStop()) commands.push("stopOrder");
+  return commands;
+}
+/** The order Stop Order acts on: the one whose card is open, or the only one at work. Never a guess between two. */
+function orderToStop() {
+  if (ui.page) return null;
+  const record = ui.card ? recordOf(ui.card) : runningRecords().length === 1 ? runningRecords()[0] : null;
+  return record?.order.status === "running" ? record : null;
+}
+
+let told = null;
+function tellMenu() {
+  const commands = usableCommands();
+  if (told === String(commands)) return;
+  told = String(commands);
+  post("menuChanged", { _0: commands });
+}
+
+/** Does what a command in the menu bar says. */
+function runCommand(name) {
+  if (!usableCommands().includes(name)) return;
+  if (name === "tools") ACTIONS.openPage("tools");
+  if (name === "keptFolders") ACTIONS.openPage("kept");
+  if (name === "chooseFolder") ACTIONS.chooseFolder();
+  if (name === "stopOrder") ACTIONS.stopOrder(orderToStop().order.id);
+  if (name === "newOrder") Object.assign(ui, { page: null, card: null, member: null });
+  draw();
+  if (name === "newOrder") $("#order-text").focus();
+}
+
+/* ---------- What events mean for the window ---------- */
+
+/** Sparks to send at the next drawing, once the bodies they fly between are there. */
+let flights = [];
+const fly = (from, to, isWarm = false) => flights.push([from, to, isWarm]);
+
+function orderGiven() {
+  ui.card = null;
+  ui.lastEnded = null;
+  fly("box", "mid");
+}
+
+function taskChanged(task) {
+  if (task.status === "running") fly("mid", task.id);
+  else fly(task.id, "mid", true);
+  const words = { running: "is at work", completed: "handed the work back", failed: "did not finish", stopped: "was stopped" };
+  tell(`${nameOf(task.persona)} ${words[task.status]}: ${task.summary}`);
+}
+
+function orderEnded(record) {
+  const { id, status, text } = record.order;
+  ui.lastEnded = id;
+  tell(`${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped" }[status]}: ${text}`);
+  if (status === "failed") bringCard(id);
+}
+
+function reportCarried(record) {
+  fly("mid", "doot", true);
+  bringCard(record.order.id);
+}
+
+function stallFlagged() {
+  fly("sarathi", "mid");
+  tell(stallWords(court.stalls));
+}
+
+function orderForgotten(orderID) {
+  if (ui.card === orderID) ui.card = null;
+  if (ui.lastEnded === orderID) ui.lastEnded = null;
+  ui.unread = ui.unread.filter((id) => id !== orderID);
+}
+
+/** Opens the card of an order that has ended, or says so quietly if the King is in the middle of something. */
+function bringCard(orderID) {
+  const bring = () => {
+    if (!recordOf(orderID) || ui.card === orderID) return;
+    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member;
+    if (isBusy) ui.unread = [...ui.unread.filter((id) => id !== orderID), orderID];
+    else ui.card = orderID;
+    draw();
+  };
+  // The letter is seen to be carried first.
+  if (Scene.isStill || document.hidden) bring();
+  else setTimeout(bring, 1300);
+}
+
+/* ---------- Drawing ---------- */
+
+/** Asks for the activity of the order on show when it is not held. */
+function loadActivity() {
+  const id = orderOnShow()?.order.id;
+  if (!id || id === court.loadedOrderID || court.askedFor.has(id)) return;
+  court.askedFor.add(id);
+  send({ loadOrder: { orderID: id } });
+}
+
+let drawnBlocker = null;
+function draw() {
+  if (!court.isLoaded) return;
+  loadActivity();
+  drawnBlocker = orderBlocker();
+  drawSetup();
+  drawBar();
+  drawNotices();
+  drawPanels();
+  drawTalk();
+  drawCourt();
+  drawDetails();
+  drawCard();
+  drawPage();
+  drawDialog();
+  for (const flight of flights) Scene.spark(...flight);
+  flights = [];
+  keepFocus();
+  tellMenu();
+}
+
+setInterval(() => {
+  if (document.hidden) return;
+  tick();
+  // A resting account frees up by the clock, with no event to say so.
+  if (court.isLoaded && orderBlocker() !== drawnBlocker) draw();
+}, 1000);
+
+/** Says a change aloud to a screen reader. */
+function tell(text) {
+  const live = $("#live");
+  live.textContent = "";
+  setTimeout(() => (live.textContent = text), 60);
+}
+
+/** Says for a moment that something was done. */
+function toast(text) {
+  const el = $("#toast");
+  el.textContent = text;
+  el.classList.add("shown");
+  tell(text);
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => el.classList.remove("shown"), 1600);
+}
+
+/* ---------- The keyboard focus ---------- */
+
+let hadFocus = true; // something in the page had it, so something should have it again
+let usesKeys = false; // the last thing the King touched was the keyboard
+
+/** A button that did its work and went away hands the focus on, never to nowhere. */
+function keepFocus() {
+  if (hadFocus && document.activeElement === document.body && !ui.dialog) mainPlace()?.focus({ preventScroll: true });
+}
+/** Where the focus belongs when nothing else has it. */
+function mainPlace() {
+  if (ui.page) return $("#page nav [aria-current=true]");
+  if (ui.card) return $("#card-scroll");
+  if (!showsCourt()) return $("#setup .button.main:not([disabled])");
+  return court.workspacePath ? $("#order-text") : $("#lines .button");
+}
+/** Back to the button it was opened from, if that is still there. */
+function returnTo(key) {
+  const opener = key && withKey(key);
+  (opener?.checkVisibility() ? opener : mainPlace())?.focus({ preventScroll: true });
+}
+const focusAfterPage = () => returnTo(ui.pageOpener);
+const focusAfterDialog = () => returnTo(ui.dialogOpener);
+
+document.addEventListener("focusin", () => (hadFocus = true));
+
+/* ---------- What the buttons do ---------- */
+
+/** Every `data-action` in the window. The window is drawn again after each. */
+const ACTIONS = {
+  toggleActivity() {
+    ui.showsActivity = !ui.showsActivity;
+    if (isNarrow() && ui.showsActivity) ui.showsOrders = false;
+  },
+  toggleOrders() {
+    ui.showsOrders = !ui.showsOrders;
+    if (isNarrow() && ui.showsOrders) ui.showsActivity = false;
+  },
+  hold() {
+    ui.isHeld = !ui.isHeld;
+    setStillness();
+  },
+  openPage(page) {
+    if (!ui.page) ui.pageOpener = document.activeElement?.dataset.key;
+    ui.page = page;
+    ui.member = null;
+  },
+  closePage() {
+    ui.page = null;
+  },
+  chooseFolder() {
+    if (runningRecords().length) toast("The working folder cannot change while an order is running.");
+    else post("chooseFolder");
+  },
+  showDetails(id) {
+    if (ui.member?.id === id && ui.member.isPinned) ui.member = null;
+    else {
+      ui.member = { id, isPinned: true };
+      if (usesKeys) setTimeout(() => $("#details button")?.focus(), 0);
+    }
+  },
+  openWork(value) {
+    const [orderID, taskID] = value.split("|");
+    ACTIONS.openCard(orderID);
+    ui.task = taskID || null;
+  },
+  openCard(orderID) {
+    Object.assign(ui, { card: orderID, task: null, page: null, member: null });
+    ui.unread = ui.unread.filter((id) => id !== orderID);
+  },
+  closeCard() {
+    // An ended order's tasks leave the court once its card has been read.
+    if (ui.card === ui.lastEnded) ui.lastEnded = null;
+    ui.card = null;
+    ui.isCardFull = false;
+    setTimeout(() => mainPlace()?.focus(), 0);
+  },
+  resizeCard() {
+    ui.isCardFull = !ui.isCardFull;
+  },
+  setAside(orderID) {
+    ui.unread = ui.unread.filter((id) => id !== orderID);
+  },
+  stopTask(delegationID) {
+    ui.member = null;
+    send({ stopTask: { delegationID } });
+  },
+  stopOrder(orderID) {
+    send({ stopOrder: { orderID } });
+  },
+  toggleLine(id) {
+    ui.opened[id] = !ui.opened[id];
+    const line = orderOnShow()?.activity.find((a) => a.id === id);
+    const key = `toggleLine:${id}`;
+    const el = withKey(key)?.closest(".line");
+    if (!line || !el) return;
+    el.outerHTML = activityLine(line);
+    withKey(key).focus({ preventScroll: true });
+  },
+  copyReport(orderID) {
+    copy(recordOf(orderID).report.text);
+  },
+  copyResult(delegationID) {
+    copy(court.records.flatMap((r) => r.delegations).find((t) => t.id === delegationID).result);
+  },
+  copyCommand: copy,
+  reveal(path) {
+    post("reveal", { path });
+  },
+  askToDelete(orderID) {
+    ui.dialog = { kind: "deleteOrder", id: orderID };
+  },
+  askToRemove(delegationID) {
+    ui.dialog = { kind: "removeKept", id: delegationID };
+  },
+  cancel() {
+    ui.dialog = null;
+  },
+  confirm() {
+    const { kind, id } = ui.dialog;
+    ui.dialog = null;
+    send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
+  },
+  dismiss(index) {
+    court.notices.splice(Number(index), 1);
+  },
+  dismissAll() {
+    court.notices = [];
+  },
+  checkAgain() {
+    send({ checkBackendsAgain: {} });
+  },
+  useTool(backend) {
+    send({ chooseBackend: { backend } });
+  },
+  removeAccount(accountID) {
+    send({ removeAccount: { accountID } });
+  },
+};
+
+function copy(text) {
+  post("copy", { _0: text });
+  toast("Copied");
+}
+
+function giveOrder() {
+  const text = ui.draft.trim();
+  if (!text || orderBlocker()) return;
+  ui.draft = "";
+  send({ issueOrder: { text } });
+  draw();
+  $("#order-text").focus();
+}
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a");
+  if (link) {
+    // The page itself never goes anywhere.
+    event.preventDefault();
+    post("openLink", { _0: link.href });
+    return;
+  }
+  const pressed = event.target.closest("[data-action]");
+  if (!pressed) return;
+  const isOpen = !!ui.dialog;
+  ACTIONS[pressed.dataset.action](pressed.dataset.value);
+  if (!isOpen && ui.dialog) ui.dialogOpener = pressed.dataset.key;
+  draw();
+});
+
+document.addEventListener("change", (event) => {
+  const { persona } = event.target.dataset;
+  if (persona === undefined) return;
+  const command = {};
+  if (persona) command.persona = persona;
+  if (event.target.value) command.backend = event.target.value;
+  send({ chooseBackend: command });
+});
+
+document.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const { backend } = form.dataset;
+  const configPath = form.folder.value.trim();
+  if (!configPath) return form.folder.focus();
+  send({ addAccount: { backend, label: form.label.value.trim(), configPath } });
+  form.reset();
+  form.closest("details").open = false;
+});
+
+document.addEventListener(
+  "toggle",
+  ({ target }) => {
+    if (target.dataset?.opens) ui.opened[target.dataset.opens] = target.open;
+  },
+  true,
+);
+
+/* ---------- The order box ---------- */
+
+$("#order-text").addEventListener("input", (event) => {
+  ui.draft = event.target.value;
+  drawOrderBox();
+});
+$("#order-text").addEventListener("keydown", (event) => {
+  // A Return that picks a word in an input method is not a Return.
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+  if (event.shiftKey) return;
+  event.preventDefault();
+  if (event.altKey) document.execCommand("insertText", false, "\n");
+  else giveOrder();
+});
+$("#give").addEventListener("click", giveOrder);
+
+/* ---------- Details on hover and on focus ---------- */
+
+let hovering = 0;
+function peek(id) {
+  if (ui.member?.isPinned || ui.member?.id === id) return;
+  ui.member = id ? { id, isPinned: false } : null;
+  drawDetails();
+}
+const peekAfter = (delay, id) => {
+  clearTimeout(hovering);
+  hovering = setTimeout(() => peek(id), delay);
+};
+$("#court").addEventListener("pointerover", (event) => {
+  const body = event.target.closest(".body");
+  if (body) peekAfter(ui.member ? 0 : 90, body.dataset.value);
+  else if (event.target.closest("#details")) clearTimeout(hovering);
+  else peekAfter(220, null);
+});
+$("#court").addEventListener("pointerleave", () => peekAfter(0, null));
+$("#bodies").addEventListener("focusin", ({ target }) => {
+  if (target.matches(":focus-visible")) peek(target.dataset.value);
+});
+$("#bodies").addEventListener("focusout", ({ relatedTarget }) => {
+  if (!$("#details").contains(relatedTarget)) peek(null);
+});
+
+document.addEventListener("pointerdown", (event) => {
+  usesKeys = false;
+  const { target } = event;
+  if (!target.closest("button, input, textarea, summary, select, a")) hadFocus = false;
+  if (ui.member && !target.closest("#details, .body")) {
+    ui.member = null;
+    draw();
+  }
+  // The empty part of the top strip stands in for the title bar.
+  const isStrip = event.clientY < 44 && target.matches("#sky, #bar, #bar *, #page > header, #page > header *, #setup") && !target.closest("button");
+  if (isStrip && event.button === 0) {
+    event.preventDefault();
+    post("titleBarPressed", { clicks: event.detail });
+  }
+});
+
+/* ---------- Keys ---------- */
+
+/** Closes what is in front, one thing at a time. */
+function escapeKey() {
+  if (ui.dialog) ui.dialog = null;
+  else if (ui.page) ui.page = null;
+  else if (ui.member) {
+    const { id } = ui.member;
+    if ($("#details").contains(document.activeElement)) withKey(`showDetails:${id}`)?.focus();
+    // The focus may have brought them out again; Escape puts them away.
+    ui.member = null;
+  } else if (ui.card) ACTIONS.closeCard();
+  else return false;
+  return true;
+}
+
+/** Keeps Tab inside the dialog. */
+function turnInDialog(isBackwards) {
+  const buttons = [...$("#scrim").querySelectorAll("button")];
+  const next = buttons.indexOf(document.activeElement) + (isBackwards ? -1 : 1);
+  buttons.at(next % buttons.length).focus();
+}
+
+/** The keys the menu bar does not have. Its own commands come through `runCommand`. */
+document.addEventListener("keydown", (event) => {
+  usesKeys = true;
+  const { key, code, metaKey, altKey, shiftKey } = event;
+  let isHandled = true;
+  if (key === "Escape") isHandled = escapeKey();
+  else if (key === "Tab" && ui.dialog) turnInDialog(shiftKey);
+  else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
+  else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();
+  else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && recordOf(ui.card)?.report) ACTIONS.copyReport(ui.card);
+  else isHandled = false;
+  if (!isHandled) return;
+  event.preventDefault();
+  draw();
+});
+
+/* ---------- Start ---------- */
+
+const prefersStillness = matchMedia("(prefers-reduced-motion: reduce)");
+function setStillness() {
+  const isStill = ui.isHeld || prefersStillness.matches;
+  $("#app").classList.toggle("still", isStill);
+  Scene.still(isStill);
+}
+prefersStillness.addEventListener("change", setStillness);
+
+Scene.start($("#sky"), $("#bodies"), placeOverlay);
+setStillness();
+new ResizeObserver(() => {
+  if (!court.isLoaded) return;
+  if (isNarrow() && ui.showsActivity && ui.showsOrders) ui.showsActivity = false;
+  draw();
+}).observe($("#app"));
+// The म at the centre is drawn with a font that may come after the first picture.
+document.fonts.ready.then(() => court.isLoaded && draw());
+post("ready");

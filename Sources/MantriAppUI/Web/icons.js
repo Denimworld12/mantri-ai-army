@@ -1,0 +1,42 @@
+"use strict";
+/* Small pictures: plain line icons, and the figures drawn flat. */
+
+const icon = (shapes, weight = 1.35) =>
+  `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="${weight}" stroke-linecap="round" ` +
+  `stroke-linejoin="round" aria-hidden="true">${shapes}</svg>`;
+
+const ICONS = {
+  up: icon('<path d="M4 12.5l6-6 6 6"/>'),
+  down: icon('<path d="M4 7.5l6 6 6-6"/>'),
+  back: icon('<path d="M12.5 4l-6 6 6 6"/>'),
+  grow: icon('<path d="M11.5 3.5h5v5M16.5 3.5l-6 6M8.5 16.5h-5v-5M3.5 16.5l6-6"/>'),
+  shrink: icon('<path d="M16.5 8.5h-5v-5M11.5 8.5l5.5-5.5M3.5 11.5h5v5M8.5 11.5l-5.5 5.5"/>'),
+  close: icon('<path d="M4 10h12"/>'),
+  give: icon('<path d="M10 16V4.5M5 9.5l5-5 5 5"/>', 1.7),
+  pause: icon('<path d="M7 4.5v11M13 4.5v11"/>', 1.7),
+  play: icon('<path d="M6.5 4.5l9 5.5-9 5.5z"/>'),
+  folder: icon('<path d="M2.5 5.5h5l1.5 2h8.5v8.5h-15z"/>'),
+  settings: icon('<path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/>'),
+  warning: icon('<path d="M10 3l7.5 13.5h-15zM10 8.5v3.5M10 14.3v.1"/>'),
+  info: icon('<circle cx="10" cy="10" r="7"/><path d="M10 9.3v4M10 6.7v.1"/>'),
+  remove: icon('<path d="M5 5l10 10M15 5L5 15"/>', 1.8),
+  tray: icon('<path d="M10 3v8M7 8.5l3 3 3-3M3.5 12v4.5h13V12"/>'),
+  clock: icon('<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/>'),
+};
+
+/** One of the FIGURES, held still and drawn as a small picture. */
+function emblem(persona, weight = 0.075) {
+  const figure = FIGURES[persona];
+  const [cy, sy] = [Math.cos(-0.45), Math.sin(-0.45)];
+  const [cx, sx] = [Math.cos(0.3), Math.sin(0.3)];
+  const flat = figure.points.map(([x, y, z]) => {
+    const depth = z * cy - x * sy;
+    return `${(x * cy + z * sy).toFixed(2)} ${(y * cx - depth * sx).toFixed(2)}`;
+  });
+  const strong = figure.lines.filter(([, , strength]) => strength >= 0.7);
+  const path = strong.map(([a, b]) => `M${flat[a]}L${flat[b]}`).join("");
+  return (
+    `<svg viewBox="-1.25 -1.25 2.5 2.5" fill="none" stroke="currentColor" stroke-width="${weight}" ` +
+    `stroke-linecap="round" aria-hidden="true"><path d="${path}"/></svg>`
+  );
+}

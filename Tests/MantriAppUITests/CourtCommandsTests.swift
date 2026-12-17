@@ -56,6 +56,27 @@ private actor AskedCourt: CourtClient {
         #expect(!model.canStopSelectedOrder)
     }
 
+    @Test func eachMenuCommandDoesWhatItsButtonDoes() {
+        let model = CourtViewModel(client: AskedCourt())
+        for command in MenuCommand.allCases {
+            #expect(!model.canDo(command))
+            model.perform(command)
+        }
+        #expect(model.sheet == nil && !model.isChoosingFolder && model.orderBoxRequests == 0)
+
+        model.apply(snapshot(readiness: ready, kept: [kept]))
+        model.perform(.newOrder)
+        #expect(model.orderBoxRequests == 1)
+        model.perform(.tools)
+        #expect(model.sheet == .tools)
+        model.sheet = nil
+        model.perform(.keptFolders)
+        #expect(model.sheet == .keptFolders)
+        model.sheet = nil
+        model.perform(.chooseFolder)
+        #expect(model.isChoosingFolder)
+    }
+
     @Test func aCommandIsDisabledWheneverItsButtonIs() {
         let model = CourtViewModel(client: AskedCourt())
         func enabled() -> [Bool] {
