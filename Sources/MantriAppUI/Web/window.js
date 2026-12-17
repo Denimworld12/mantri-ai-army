@@ -832,4 +832,5 @@ new ResizeObserver(() => {
 }).observe($("#app"));
 // The म at the centre is drawn with a font that may come after the first picture.
 document.fonts.ready.then(() => court.isLoaded && draw());
+if (keysLetGo) post("setKeys", { keys: { ...keyChanges } });
 post("ready");

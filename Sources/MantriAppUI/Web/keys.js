@@ -146,9 +146,9 @@ for (const [id, keys] of Object.entries(window.launchKeys || {})) {
   if (KEY_COMMAND[id] && typeof keys === "string" && (keys === "" || !whyNotKeys(keys))) keyChanges[id] = keys;
 }
 
-// A kept key that no command can have, as from a file edited by hand, is let go by the app as well, once
-// the page can speak to it: the menu bar never has it.
-if (JSON.stringify(keyChanges) !== JSON.stringify(window.launchKeys || {})) setTimeout(() => post("setKeys", { keys: { ...keyChanges } }), 0);
+/** A kept key that no command can have, as from a file edited by hand, was let go: window.js tells the app
+    as the page starts, so the menu bar never has it either. */
+const keysLetGo = Object.keys(window.launchKeys || {}).length !== Object.keys(keyChanges).length;
 
 /** The keys a command has now: "" when it has none. */
 const keyOf = (id) => (Object.hasOwn(keyChanges, id) ? keyChanges[id] : (KEY_COMMAND[id]?.keys ?? ""));
