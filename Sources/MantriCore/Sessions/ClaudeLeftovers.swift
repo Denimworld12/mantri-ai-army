@@ -33,8 +33,8 @@ struct ClaudeLeftovers: Sendable {
     /// Removes the empty folders the session added. Call once the session's
     /// process has exited.
     func removeAfterSession() {
-        if !writesFolderExisted { rmdir(writesFolder.path) }
-        if !settingsFolderExisted { rmdir(settingsFolder.path) }
+        if !writesFolderExisted { FileSystem.removeEmptyFolder(writesFolder.path) }
+        if !settingsFolderExisted { FileSystem.removeEmptyFolder(settingsFolder.path) }
     }
 
     /// Keeps count of the sessions running in each folder, for all the

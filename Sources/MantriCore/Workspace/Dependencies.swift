@@ -4,6 +4,8 @@ import Foundation
 import Darwin
 #elseif os(Linux)
 import Glibc
+#elseif os(Windows)
+import CRT
 #else
 #error("Import this platform's C library.")
 #endif
@@ -42,7 +44,7 @@ extension Workspace {
     static let dependencyFolders = ["node_modules", "bower_components", ".venv", "venv", "Pods", "vendor/bundle"]
 
     /// Files never copied, as patterns in lower case. The last that matches decides.
-    private static let privateFiles =
+    static let privateFiles =
         [
             ".envrc", "*.env", ".npmrc", ".yarnrc", ".yarnrc.yml", ".netrc", "_netrc", ".pypirc", "pip.conf", ".git-credentials",
             ".htpasswd", ".pgpass", ".dockercfg", "credentials", "credentials.json", "*.key", "*.ppk", "*.jks", "*.keystore",
@@ -111,17 +113,16 @@ extension Workspace {
     private static func makePlace(for path: String, in root: String) -> Bool {
         if path == "vendor/bundle" || path.hasSuffix("/vendor/bundle") {
             let vendor = (path as NSString).deletingLastPathComponent
-            if isPlain(parentOf: vendor, in: root) { mkdir(root + "/" + vendor, 0o755) }
+            if isPlain(parentOf: vendor, in: root) { FileSystem.makeFolder(root + "/" + vendor, mode: 0o755) }
         }
         return isPlain(parentOf: path, in: root)
     }
 
     private static func reasonNotToCopy(_ from: String, to: String) -> String? {
-        var (theirs, ours) = (stat(), stat())
-        guard lstat(from, &theirs) == 0 else { return "it is gone" }
-        if theirs.st_mode & S_IFMT == S_IFLNK { return "it is a link to another place" }
-        guard theirs.st_mode & S_IFMT == S_IFDIR else { return "it is not a folder" }
-        return lstat(to, &ours) == 0 ? "it is committed, and the copy has it as it was committed" : nil
+        guard let theirs = FileSystem.kind(at: from) else { return "it is gone" }
+        if theirs == FileSystem.link { return "it is a link to another place" }
+        guard theirs == FileSystem.folder else { return "it is not a folder" }
+        return FileSystem.kind(at: to) != nil ? "it is committed, and the copy has it as it was committed" : nil
     }
 
     private struct CloneFailure: Error, CustomStringConvertible {
@@ -142,13 +143,14 @@ extension Workspace {
     /// file by file. So each folder inside is looked through first, and
     /// cloned whole if it is small and has nothing to leave out.
     static func clone(_ from: String, to: String, stop: GitStop?, secrets: inout [String]) throws {
-        guard mkdir(to, 0o700) == 0 else { throw CloneFailure(code: errno) }
+        let made = FileSystem.makeFolder(to, mode: 0o700)
+        guard made == 0 else { throw CloneFailure(code: made) }
         for (name, kind) in try entries(of: from) {
             try stop?.check()
             let (source, target) = (from + "/" + name, to + "/" + name)
             if isPrivate(name, kind) {
                 // A public certificate is named like a private key, and Python's `requests` does not load without its own.
-                guard kind == DT_REG, name.lowercased().hasSuffix(".pem"), holdsOnlyPublicKeys(source) else {
+                guard kind == FileSystem.file, name.lowercased().hasSuffix(".pem"), holdsOnlyPublicKeys(source) else {
                     secrets.append(source)
                     continue
                 }
@@ -166,8 +168,7 @@ extension Workspace {
             let failure = FileSystem.clone(source, to: target)
             guard failure == 0 else { throw CloneFailure(code: failure) }
         }
-        var original = stat()
-        if lstat(from, &original) == 0 { chmod(to, original.st_mode & 0o777 | 0o700) }
+        FileSystem.copyPermissions(of: from, to: to, adding: 0o700)
     }
 
     /// Whether `folder` has no more than `room` entries, all of them to be copied.
@@ -175,20 +176,15 @@ extension Workspace {
         for (name, kind) in try entries(of: folder) {
             room -= 1
             guard room >= 0, !isPrivate(name, kind), [FileSystem.folder, FileSystem.file, FileSystem.link].contains(kind) else { return false }
-            if kind == DT_DIR, try !canBeClonedWhole(folder + "/" + name, room: &room) { return false }
+            if kind == FileSystem.folder, try !canBeClonedWhole(folder + "/" + name, room: &room) { return false }
         }
         return true
     }
 
     private static func entries(of folder: String) throws -> [(name: String, kind: Int32)] {
-        guard let directory = opendir(folder) else { throw CloneFailure(code: errno) }
-        defer { closedir(directory) }
-        var entries: [(String, Int32)] = []
-        while let entry = readdir(directory) {
-            let name = FileSystem.name(of: entry)
-            if name != ".", name != ".." { entries.append((name, Int32(entry.pointee.d_type))) }
-        }
-        return entries
+        let (entries, failure) = FileSystem.entries(of: folder)
+        guard failure == 0 else { throw CloneFailure(code: failure) }
+        return entries.map { ($0.name, $0.kind) }
     }
 
     /// Whether something of this name inside a folder is never copied.
@@ -196,12 +192,12 @@ extension Workspace {
         let name = name.lowercased()
         if privateFolders.contains(name) { return true }
         // Code is often kept in a folder called `credentials`, say.
-        guard kind != DT_DIR else { return false }
+        guard kind != FileSystem.folder else { return false }
         var isPrivate = false
         for pattern in privateFiles {
             let allows = pattern.hasPrefix("!")
             guard allows == isPrivate else { continue }
-            if fnmatch(allows ? String(pattern.dropFirst()) : pattern, name, 0) == 0 { isPrivate = !allows }
+            if FileSystem.matches(allows ? String(pattern.dropFirst()) : pattern, name) { isPrivate = !allows }
         }
         return isPrivate
     }
@@ -283,10 +279,9 @@ extension Workspace {
     /// in a folder's place, and what is behind it is not the task's.
     private static func isPlain(parentOf path: String, in root: String) -> Bool {
         let parent = (path as NSString).deletingLastPathComponent
-        guard let top = realpath(root, nil) else { return false }
-        defer { free(top) }
-        guard let real = realpath(root + "/" + parent, nil) else { return false }
-        defer { free(real) }
-        return String(cString: real) == String(cString: top) + (parent.isEmpty ? "" : "/" + parent)
+        guard let top = FileSystem.canonicalPath(root), let real = FileSystem.canonicalPath(root + "/" + parent) else {
+            return false
+        }
+        return real == top + (parent.isEmpty ? "" : "/" + parent)
     }
 }

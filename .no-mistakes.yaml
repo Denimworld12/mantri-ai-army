@@ -13,9 +13,10 @@
 #
 # The generator assumes a Linux runner with a Go toolchain. This is a Swift
 # package whose app is macOS-only, so ci.yml is corrected by hand after
-# generation: a macOS runner, no setup-go step, and a second job,
+# generation: a macOS runner, no setup-go step, a second job,
 # `linux-engine`, that builds and tests the engine in the official Swift image
-# for Ubuntu as an ordinary user. After `no-mistakes ci-workflow --force`,
-# reapply all three.
+# for Ubuntu as an ordinary user, and a third, `windows-engine`, that builds
+# and tests it on native Windows (x64 and windows-11-arm). After
+# `no-mistakes ci-workflow --force`, reapply all four.
 commands:
   test: 'swift build && Scripts/test-leaves-nothing.sh'

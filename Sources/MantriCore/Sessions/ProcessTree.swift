@@ -4,6 +4,12 @@ import Foundation
 import Darwin
 #elseif os(Linux)
 import Glibc
+#elseif os(Windows)
+import WinSDK
+
+/// Windows numbers processes with a `DWORD`. The court keeps a process's
+/// number as an `Int32`, as the Mac and Linux do.
+typealias pid_t = Int32
 #else
 #error("Import this platform's C library.")
 #endif
@@ -19,7 +25,9 @@ enum ProcessTree {
         var group: pid_t
         /// Tells a process apart from a later one that was given the same
         /// id. On the Mac, seconds since 1970. On Linux, a number made of the
-        /// boot and the start tick, which no clock change can move.
+        /// boot and the start tick, which no clock change can move. On
+        /// Windows, when it was created, in seconds since 1970. Windows has
+        /// no process groups: there `group` is always 0.
         var startTime: TimeInterval
     }
 
@@ -62,6 +70,7 @@ enum ProcessTree {
         return found.values.sorted { $0.pid < $1.pid }
     }
 
+    #if os(macOS) || os(Linux)
     /// Sends `signal` to the group `group` leads and to each of `others`
     /// that is still the process it was.
     static func signal(_ signal: Int32, group: pid_t, others: [Entry]) {
@@ -97,6 +106,50 @@ enum ProcessTree {
         guard group > 0 else { return 0 }
         return all().contains { $0.group == group } ? group : 0
     }
+    #elseif os(Windows)
+    /// Ends `pid`, which must have started at `startTime`, with everything
+    /// it started. Windows has no way to ask any process to stop, so each
+    /// is ended at once; `grace` is how long to wait for them to be gone.
+    /// Blocks until done. Returns `false` if there was no such process.
+    ///
+    /// A session's own processes are ended through its job object instead
+    /// (see `LineProcess`); this is for a git command and for a session the
+    /// last launch left running.
+    @discardableResult
+    static func terminate(_ pid: pid_t, startedAt startTime: TimeInterval, grace: TimeInterval) -> Bool {
+        guard isAlive(pid, startedAt: startTime) else { return false }
+        let leader = Entry(pid: pid, parent: 0, group: 0, startTime: startTime)
+        // The leader first, so that it starts nothing more.
+        let first = [leader] + descendants(of: pid)
+        first.forEach(end)
+        // Taken again: commands started since the first look are ended too.
+        let left = first + descendants(of: pid)
+        left.forEach(end)
+        let deadline = Date().addingTimeInterval(grace)
+        while Date() < deadline, left.contains(where: { isAlive($0.pid, startedAt: $0.startTime) }) {
+            Sleep(50)
+        }
+        return true
+    }
+
+    /// Ends one process, if it is still the one that started at its time.
+    /// The time is checked on the same handle the process is ended through,
+    /// so a later process given the same number is never touched.
+    private static func end(_ entry: Entry) {
+        guard entry.pid > 0,
+            let process = OpenProcess(
+                DWORD(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION), false, DWORD(bitPattern: entry.pid)),
+            process != Windows.invalidHandle
+        else { return }
+        defer { CloseHandle(process) }
+        guard let seen = describe(process, pid: entry.pid), !seen.exited,
+            abs(seen.entry.startTime - entry.startTime) < 0.001
+        else { return }
+        TerminateProcess(process, 1)
+    }
+    #else
+    #error("End a process and everything it started on this platform.")
+    #endif
 
     /// A process as it was seen. One that has `exited` waits to be reaped.
     struct Seen: Equatable {
@@ -199,6 +252,63 @@ enum ProcessTree {
 
     private static let currentBootID: String =
         FileSystem.readSmallFile("/proc/sys/kernel/random/boot_id")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    #elseif os(Windows)
+    // Windows: a snapshot of every process says who started each, and each
+    // process's own handle says when it was created and whether it has
+    // ended. Windows never gives a process's children to another parent,
+    // so the parent a process names may have ended and its number been
+    // given to a later process; a parent created after its child is
+    // therefore not taken for its parent.
+
+    /// What `GetExitCodeProcess` says of a process still running.
+    private static let stillActive: DWORD = 259
+
+    private static func look(at pid: pid_t) -> Seen? {
+        guard pid > 0,
+            let process = OpenProcess(DWORD(PROCESS_QUERY_LIMITED_INFORMATION), false, DWORD(bitPattern: pid)),
+            process != Windows.invalidHandle
+        else { return nil }
+        defer { CloseHandle(process) }
+        return describe(process, pid: pid)
+    }
+
+    /// `pid` as its handle `process` shows it, with no parent.
+    private static func describe(_ process: HANDLE, pid: pid_t) -> Seen? {
+        var (created, exited, kernel, user) = (FILETIME(), FILETIME(), FILETIME(), FILETIME())
+        guard GetProcessTimes(process, &created, &exited, &kernel, &user) else { return nil }
+        var code: DWORD = 0
+        let running = GetExitCodeProcess(process, &code) && code == stillActive
+        return Seen(
+            entry: Entry(pid: pid, parent: 0, group: 0, startTime: Windows.date(of: created).timeIntervalSince1970),
+            exited: !running)
+    }
+
+    private static func lookAtAll() -> [Seen] {
+        guard let snapshot = CreateToolhelp32Snapshot(DWORD(TH32CS_SNAPPROCESS), 0), snapshot != Windows.invalidHandle
+        else { return [] }
+        defer { CloseHandle(snapshot) }
+        var listed: [(pid: pid_t, parent: pid_t)] = []
+        var process = PROCESSENTRY32W()
+        process.dwSize = DWORD(MemoryLayout<PROCESSENTRY32W>.size)
+        var more = Process32FirstW(snapshot, &process)
+        while more {
+            listed.append((pid_t(bitPattern: process.th32ProcessID), pid_t(bitPattern: process.th32ParentProcessID)))
+            more = Process32NextW(snapshot, &process)
+        }
+        // A process that cannot be opened (one of the system's own, or
+        // another user's) is none of the court's.
+        var found: [pid_t: Seen] = [:]
+        for (pid, _) in listed where pid > 0 {
+            if let seen = look(at: pid) { found[pid] = seen }
+        }
+        return listed.compactMap { pid, parent in
+            guard var seen = found[pid] else { return nil }
+            if let parentSeen = found[parent], parentSeen.entry.startTime <= seen.entry.startTime {
+                seen.entry.parent = parent
+            }
+            return seen
+        }
+    }
     #else
     #error("List this platform's processes, with who started each, its group and its start time.")
     #endif

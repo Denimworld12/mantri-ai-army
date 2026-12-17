@@ -1,3 +1,5 @@
+// Signals and process groups: macOS and Linux only. Windows' console ending is checked in WindowsEngineTests.
+#if !os(Windows)
 import CourtContract
 import Foundation
 import Testing
@@ -165,4 +167,5 @@ import Testing
         #expect(!locator.searchPath(for: URL(fileURLWithPath: "/usr/local/bin/claude")).contains("/mnt/c"))
     }
 }
+#endif
 #endif

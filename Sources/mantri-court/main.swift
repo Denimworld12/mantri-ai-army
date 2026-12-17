@@ -15,6 +15,7 @@ import MantriCore
 //   mantri-court show
 //   mantri-court folder <folder>
 //   mantri-court order --workspace <folder> "<order>"
+//   mantri-court codex-sandbox setup
 //
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set. A
 // debug build refuses the app's own records unless MANTRI_USE_APP_RECORDS=1.
@@ -39,7 +40,14 @@ import MantriCore
 // Closing the terminal, Ctrl-C and `kill` end the command the way a finished
 // order does: the court is shut down first, which stops every session it
 // started. Only a kill that cannot be caught (`kill -9`) leaves them running;
-// the next `order` or the app ends them then.
+// the next `order` or the app ends them then. On Windows, closing the console
+// window, Ctrl-C and Ctrl-Break do the same, and every session is in a job
+// object that ends it with this command however the command ends.
+//
+// `codex-sandbox setup` sets up Codex's Windows sandbox, which MANTRI needs
+// before Codex may work on Windows, for each Codex account. Windows asks to
+// allow it, with administrator rights, once for each. Elsewhere there is
+// nothing to set up and it exits 1.
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
@@ -57,6 +65,7 @@ let usage = """
       mantri-court show
       mantri-court folder <folder>
       mantri-court order --workspace <folder> "<order>"
+      mantri-court codex-sandbox setup
     """
 
 var arguments = Array(CommandLine.arguments.dropFirst())
@@ -82,6 +91,8 @@ case "account":
     }
 case "folder":
     guard arguments.count == 1 else { fail(usage) }
+case "codex-sandbox":
+    guard arguments == ["setup"] else { fail(usage) }
 case "order":
     guard arguments.count == 3, arguments[0] == "--workspace" else { fail(usage) }
     // The court takes no blank order and says nothing of it, so there would be nothing to wait for.
@@ -133,6 +144,14 @@ let signalSources = endingSignals.map { number in
     }
     source.resume()
     return source
+}
+#elseif os(Windows)
+ConsoleEnding.onEnd {
+    Task {
+        await core.shutdown()
+        // As a shell reports a command ended by Ctrl-C.
+        exit(130)
+    }
 }
 #else
 #error("Shut the court down when this platform's terminal closes or the command is stopped.")
@@ -315,6 +334,12 @@ case "show":
         }
         exit(0)
     }
+
+case "codex-sandbox":
+    line("CODEX", "Setting up Codex's Windows sandbox. Allow the Windows prompt when it appears.")
+    let (allSetUp, lines) = await core.setUpCodexWindowsSandbox()
+    for text in lines { line("CODEX", text) }
+    exit(allSetUp ? 0 : 1)
 
 case "folder":
     await core.send(.chooseWorkspace(path: arguments[0]))
