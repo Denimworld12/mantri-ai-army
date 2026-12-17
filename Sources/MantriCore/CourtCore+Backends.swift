@@ -157,9 +157,7 @@ extension CourtCore {
 
     /// The model the King chose for `backend`, if any.
     func chosenModel(on backend: BackendID) -> String? {
-        var model: String?
-        persist { model = try store.setting(Self.modelSettingKey(backend)) }
-        return model
+        chosenModels[backend]
     }
 
     static func modelSettingKey(_ backend: BackendID) -> String { "backend.model.\(backend.rawValue)" }
@@ -181,6 +179,7 @@ extension CourtCore {
             return
         }
         guard persist({ try store.setSetting(Self.modelSettingKey(backendID), model) }) else { return }
+        chosenModels[backendID] = model
         announceBackends()
     }
 

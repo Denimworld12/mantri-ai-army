@@ -167,6 +167,9 @@ public actor CourtCore: CourtClient {
     var accountsBeingChecked: Set<String> = []
     /// The models each tool offers, as last asked.
     var backendModels: [BackendID: [ModelChoice]] = [:]
+    /// The model the King chose for each tool, kept in memory so starting a
+    /// session never waits on the records.
+    var chosenModels: [BackendID: String] = [:]
     /// Accounts the King added. Every tool also has its ordinary account.
     var addedAccounts: [CourtStore.AccountRecord] = []
     /// What is known of each account's allowance, by account id.
@@ -445,6 +448,9 @@ public actor CourtCore: CourtClient {
             }
         }
         choice = try store.backendChoice(fallback: registry.fallback)
+        for backend in registry.backends {
+            if let model = try store.setting(Self.modelSettingKey(backend.id)) { chosenModels[backend.id] = model }
+        }
         addedAccounts = try store.addedAccounts()
         accountUsage = try store.accountUsage()
         // Read before any session of this launch is recorded beside them.

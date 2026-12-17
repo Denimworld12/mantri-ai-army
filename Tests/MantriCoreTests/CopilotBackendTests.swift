@@ -369,6 +369,26 @@ struct CopilotBackendTests {
         #expect(CopilotSession.paths(of: patch) == ["x.txt", "/etc/y"])
     }
 
+    @Test func aSymlinkInTheFolderThatLeadsOutsideIsNotInside() throws {
+        let work = try TestSupport.temporaryFolder()
+        let outside = try TestSupport.temporaryFolder()
+        let target = outside.appendingPathComponent("secret.txt")
+        try "x".write(to: target, atomically: true, encoding: .utf8)
+        let link = work.appendingPathComponent("link.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let dirLink = work.appendingPathComponent("dir")
+        try FileManager.default.createSymbolicLink(at: dirLink, withDestinationURL: outside)
+        #expect(!CopilotSession.isInside(link.path, work))
+        #expect(!CopilotSession.isInside("link.txt", work))
+        #expect(!CopilotSession.isInside(dirLink.appendingPathComponent("secret.txt").path, work))
+        // A link that stays inside is still inside.
+        let real = work.appendingPathComponent("real.txt")
+        try "y".write(to: real, atomically: true, encoding: .utf8)
+        let inner = work.appendingPathComponent("inner.txt")
+        try FileManager.default.createSymbolicLink(at: inner, withDestinationURL: real)
+        #expect(CopilotSession.isInside(inner.path, work))
+    }
+
     @Test func theRelayTalksOnlyToAProgramThatKnowsItsKey() async throws {
         let relay = try CourtRelay(folder: folder, offering: [.report])
         defer { relay.close() }
