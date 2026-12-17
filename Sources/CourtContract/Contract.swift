@@ -1172,8 +1172,11 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Set the King's working folder.
     case chooseWorkspace(path: String)
     /// Give MANTRI an order. Orders may be given while earlier ones are
-    /// still being worked on; MANTRI hears them in turn.
-    case issueOrder(text: String)
+    /// still being worked on; MANTRI hears them in turn. `attachments` go
+    /// with it, within `AttachmentLimits`: MANTRI is shown them, and every
+    /// task it gives out for the order is handed them. Optional so that a
+    /// client that sends none may leave the field out.
+    case issueOrder(text: String, attachments: [OrderAttachment]? = nil)
     /// Stop a running order and every session working on it.
     case stopOrder(orderID: String)
     /// Stop one running task and leave the rest of its order at work.

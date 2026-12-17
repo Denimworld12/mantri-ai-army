@@ -476,7 +476,8 @@ function giveOrder() {
   }
   ui.waitsToGo = false;
   ui.draft = "";
-  send({ issueOrder: { text } });
+  const attachments = takeAttachments(text);
+  send({ issueOrder: attachments ? { text, attachments } : { text } });
   draw();
   $("#order-text").focus();
 }

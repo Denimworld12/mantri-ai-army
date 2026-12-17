@@ -698,11 +698,11 @@ private let kept = KeptWorktree(
         }
         #expect(
             round == [
-                "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:", "bar-right/findPastWork:",
-                "bar-right/hold:", "bar-right/toggleTerminal:",
+                "order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:",
+                "bar-right/findPastWork:", "bar-right/hold:", "bar-right/toggleTerminal:",
                 "bar-right/openPage:folder", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
                 "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "order-box/order-text",
-                "activity/toggleActivity:",
+                "order-box/clip",
             ])
         // Shift-Tab goes back the same way.
         try await press(tab.0, tab.1, .shift)

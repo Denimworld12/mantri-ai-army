@@ -104,6 +104,17 @@ A court member's commands cannot reach GitHub: they have no network, and the san
 - **Claude Code, GitHub Copilot and `gh`** open a Terminal window with their own sign-in command (`claude auth login`, `copilot login`, `gh auth login`, with the account's configuration folder for an added account). Finish there, then choose **Check again**. The command is the court's own; the window never sends one.
 - The app never sees a sign-in: each tool keeps its own where it always does.
 
+### Files sent with an order
+
+Pictures, text files and other files can go with an order: press the clip in the order box, drop files anywhere on the window, or paste a picture or a long text (over 2,000 characters) into the box. Each waits above the words as a chip with its name and size, and **×** takes it out. Point at a picture's chip to see it larger; click a picture or a text, or press Return on it, to look at all of it before it goes, with **Remove from the order** and Escape to close. Other files, such as a PDF, do not open from the box.
+
+- **What may go.** Pictures (PNG, JPEG, GIF or WebP) up to 5 MB each and 25 MB together; up to four text files, each up to 5 MB; and other files, a bigger text among them, up to 25 MB together. What does not fit is not added, and a line under the chips says why. The court checks the same limits again.
+- **Where they are kept.** With the order, in `attachments/<order>` beside the records, for as long as the order is kept. Deleting the order deletes them.
+- **What MANTRI is given.** The first four pictures, shown to it; the first 2,000 characters of each text; and the name of every file. A note above the order says what came with it.
+- **What a task is given.** Every task MANTRI gives out for the order is handed all of them with its brief: every picture, each text whole up to 100,000 characters, and the rest named with the place it is kept. On Claude Code a PDF of up to 10 MB and 100 pages is shown whole too. A task taken up again in the same conversation is not handed them twice.
+- **How each tool is handed them.** Claude Code gets pictures and PDFs as content blocks of its first message. Codex reads each picture from its file (`localImage`). GitHub Copilot gets pictures as image blocks; it says it takes them (`promptCapabilities.image`). Codex and Copilot are shown no PDF; they are told where it is kept. What a tool cannot take in one message (on Claude Code a picture over 3.75 MB, which is 5 MB once encoded, or more than 18 MB of pictures and PDFs together) is named with the place it is kept instead.
+- **If the order is refused**, its words and its files go back into the box.
+
 ### Known limits in M2
 
 - A task starts from your folder's last commit. Changes you have not committed are not seen by SENAPATI, and MANTRI is told to say so.
@@ -249,6 +260,7 @@ Set `MANTRI_ACCEPTANCE_DIR` to keep the working folders, records, window picture
 export MANTRI_DATA_DIR=~/mantri-trial
 swift run mantri-court check
 swift run mantri-court order --workspace /path/to/folder "Have Acharya explain what is in this folder"
+swift run mantri-court order --workspace /path/to/folder --attach ~/Desktop/screen.png "What is wrong on this screen?"
 swift run mantri-court show
 swift run mantri-court backends
 swift run mantri-court use senapati codex

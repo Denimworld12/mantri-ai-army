@@ -25,6 +25,17 @@ struct SessionRequest: Sendable {
     /// The model the King chose for this tool, if any. A tool that takes no
     /// choice of model ignores it.
     var model: String? = nil
+    /// Files the King sent, handed over with the first message only: a
+    /// session that continues a conversation has had them already.
+    var attachments: [SessionAttachment] = []
+    /// How much of `attachments` the session is given.
+    var attachmentPolicy: AttachmentPolicy = .task
+
+    /// The first message with its attachments, in parts, as far as a tool
+    /// that can be shown what `reading` says.
+    func opening(_ reading: AttachmentReading) -> [AttachmentPart] {
+        AttachmentInput.parts(message: message, attachments: attachments, policy: attachmentPolicy, reading: reading)
+    }
 }
 
 /// Who an event in the stream belongs to.

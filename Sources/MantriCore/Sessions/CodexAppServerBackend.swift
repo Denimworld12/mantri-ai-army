@@ -408,7 +408,12 @@ final class CodexSession: @unchecked Sendable {
         self.offered = offered
         self.continuation = continuation
         self.queued = [request.message]
+        // The first message carries the attachments, in place of its words alone.
+        self.opening = request.attachments.isEmpty ? nil : AttachmentInput.codexInput(request.opening(.codex))
     }
+
+    /// The first message with its attachments, when it has any.
+    private var opening: [[String: Any]]?
 
     func failedToStart(_ reason: String) {
         lock.withLock { finished = true }
@@ -618,7 +623,12 @@ final class CodexSession: @unchecked Sendable {
 
     private func startTurn(_ messages: [String], isFirst: Bool) {
         guard let threadID else { return }
-        send(.startTurn(isFirst: isFirst, messages: messages), "turn/start", ["threadId": threadID, "input": Self.input(messages)])
+        var input = Self.input(messages)
+        if isFirst, let opening, !messages.isEmpty {
+            input = opening + Self.input(Array(messages.dropFirst()))
+            self.opening = nil
+        }
+        send(.startTurn(isFirst: isFirst, messages: messages), "turn/start", ["threadId": threadID, "input": input])
     }
 
     /// Closes the input once nothing is owed an answer: no stretch of work

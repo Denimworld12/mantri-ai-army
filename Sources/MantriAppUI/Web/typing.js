@@ -48,7 +48,10 @@ function sendWhenReady() {
   const text = ui.draft.trim();
   ui.waitsToGo = false;
   ui.draft = "";
-  if (text) send({ issueOrder: { text } });
+  if (!text) return;
+  // The files waiting in the box go with it, as with an order given at once (attach.js).
+  const attachments = takeAttachments(text);
+  send({ issueOrder: attachments ? { text, attachments } : { text } });
 }
 
 /* ---------- The order box ---------- */

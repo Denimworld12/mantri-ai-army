@@ -99,10 +99,14 @@ extension CourtCore {
                 + "given out for it still stands, and its results will be brought to you. Do not give it out again.\n\n"
                 + message
         }
+        let attached = attachmentsForMantri(of: order, items: items)
+        if let attached { message = attached.words + "\n\n" + message }
         if let handoff { message = handoff.text + "\n\n" + message }
-        let request = SessionRequest(
+        var request = SessionRequest(
             persona: court.orchestrator, message: message, folder: URL(fileURLWithPath: order.workspacePath),
             resumeSessionID: sessionID, account: place.account, model: chosenModel(on: place.backend.id))
+        request.attachments = attached?.files ?? []
+        request.attachmentPolicy = .orchestrator
         let run: SessionRun
         do {
             run = try place.backend.run(request)

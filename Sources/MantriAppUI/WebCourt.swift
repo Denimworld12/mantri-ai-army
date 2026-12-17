@@ -228,6 +228,7 @@ public final class WebCourt: NSObject {
         installStartScript(in: view)
         view.pageZoom = pageSize
         view.navigationDelegate = self
+        view.uiDelegate = self
         view.underPageBackgroundColor = .black
         view.setAccessibilityIdentifier("webCourt")
         view.load(URLRequest(url: PageFiles.start))

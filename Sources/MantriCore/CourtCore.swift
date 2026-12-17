@@ -555,8 +555,8 @@ public actor CourtCore: CourtClient {
             removeAccount(accountID)
         case .chooseWorkspace(let path):
             await chooseWorkspace(path: path)
-        case .issueOrder(let text):
-            issueOrder(text: text)
+        case .issueOrder(let text, let attachments):
+            issueOrder(text: text, attachments: attachments ?? [])
         case .stopOrder(let orderID):
             stopOrder(orderID: orderID)
         case .stopTask(let delegationID):
@@ -729,7 +729,7 @@ public actor CourtCore: CourtClient {
         return true
     }
 
-    private func issueOrder(text: String) {
+    private func issueOrder(text: String, attachments given: [OrderAttachment] = []) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !shuttingDown else { return }
         if let reason = newOrderRefusal() {
@@ -737,7 +737,7 @@ public actor CourtCore: CourtClient {
             return
         }
         guard let workspace else { return }
-        startOrder(text: text, in: workspace.path, heardAs: text)
+        startOrder(text: text, in: workspace.path, heardAs: text, attachments: given)
     }
 
     /// Why no new order can be given now, or `nil` if one can.
@@ -773,21 +773,34 @@ public actor CourtCore: CourtClient {
     var chosenFolder: String? { workspace?.path }
 
     /// Puts a new order on record, with what MANTRI is to hear of it, and
-    /// lets MANTRI take it up. Returns `false` if it could not be written.
+    /// lets MANTRI take it up, with the files `given` with it kept beside it.
+    /// Returns `false` if it could not be written, or its files not kept.
     @discardableResult
-    func startOrder(text: String, in folder: String, heardAs heard: String, followUpOf: String? = nil) -> Bool {
+    func startOrder(
+        text: String, in folder: String, heardAs heard: String, followUpOf: String? = nil, attachments given: [OrderAttachment] = []
+    ) -> Bool {
         let order = Order(
             id: UUID().uuidString, text: text, workspacePath: folder, status: .running, createdAt: now(),
             followUpOf: followUpOf)
+        // Kept before the order is saved, so an order on record always has its files.
+        if !given.isEmpty, let refusal = keepAttachments(given, for: order.id) {
+            emit(.orderRefused(text: text, reason: refusal))
+            return false
+        }
         let saved = persist {
             try store.save(
                 order,
                 heardAs: CourtStore.InboxItem(
                     id: UUID().uuidString, orderID: order.id, delegationID: nil, text: heard, createdAt: now()))
         }
-        guard saved else { return false }
+        guard saved else {
+            attachments.remove(for: order.id)
+            return false
+        }
         orders[order.id] = order
         emit(.orderChanged(order))
+        let kept = attachments.files(for: order.id)
+        if !kept.isEmpty { note(.mantri, Self.attachmentsLine(kept), orderID: order.id) }
         // MANTRI takes the order up at once if it is free, so the order is
         // shown waiting only when it really waits.
         pump()

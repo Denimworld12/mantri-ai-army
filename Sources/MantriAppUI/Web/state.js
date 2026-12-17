@@ -215,6 +215,7 @@ const TAKE = {
       if (order.followUpOf && ui.card && isInThreadOf(ui.card, order.id)) return;
       // A new order has no activity yet, so it is all here.
       holdActivity(added);
+      attachmentsGiven(order.text);
       orderGiven();
       return;
     }
@@ -326,6 +327,7 @@ const TAKE = {
     tell(reason);
     // Back into the box it was sent from, before anything typed since.
     ui.draft = ui.draft ? `${text}\n${ui.draft}` : text;
+    attachmentsBack(text);
   },
 };
 
