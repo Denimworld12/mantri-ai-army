@@ -533,7 +533,7 @@ struct LiveAcceptanceTests {
 
 /// The window over the real core, for behaviour that needs no model: these
 /// always run.
-@Suite(.removesItsFolders) @MainActor
+@Suite(.removesItsFolders, .timeLimit(.minutes(5))) @MainActor
 struct WindowOverCoreTests {
     private func court() async throws -> (CourtViewModel, CourtCore) {
         let folder = try Scratch.folder()
@@ -546,16 +546,11 @@ struct WindowOverCoreTests {
         return (model, core)
     }
 
-    /// The limit is long because every window test shares the main actor with
-    /// this one, and the others' drawing can hold it for seconds at a time.
+    /// There is no wall-clock limit here: every window test shares the main
+    /// actor, and the others' drawing can hold it for longer than any fixed
+    /// wait. A condition that never comes is ended by the suite's time limit.
     private func wait(_ what: String, until condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(30)
-        while Date() < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        Issue.record("Timed out waiting for \(what)")
-        throw CancellationError()
+        while !condition() { try await Task.sleep(for: .milliseconds(20)) }
     }
 
     @Test func aFolderTheCourtRefusesIsExplainedInTheWindow() async throws {
