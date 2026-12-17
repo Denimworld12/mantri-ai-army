@@ -7,12 +7,12 @@ The window MANTRI shows on a Windows PC. It shows the court as the Mac's new win
 - **What only Windows can do, the window does**: copying, opening a link in the browser (web and mail links only), Show in Explorer, the folder dialog, and notifications for a report or a failed order. The page asks for each with the same messages it sends the Mac app (`transport.js`, `WebCourt.swift`).
 - **Folders have two names.** A folder chosen in the Windows dialog reaches the engine by its Linux name, and a folder the engine names is shown in Explorer by its Windows one:
 
-  | Windows | The engine |
-  |---|---|
-  | `C:\Users\me\work` | `/mnt/c/Users/me/work` |
-  | `\\wsl.localhost\MANTRI\home\me\work` | `/home/me/work` |
+  | Windows | The engine | As the working folder |
+  |---|---|---|
+  | `\\wsl.localhost\MANTRI\home\me\work` | `/home/me/work` | yes |
+  | `C:\Users\me\work` | `/mnt/c/Users/me/work` | no: refused, but still shown in Explorer |
 
-  The dialog opens in `\\wsl.localhost\MANTRI\home`, since projects are faster in the Linux system's own folders. Network shares and other Linux systems are refused with the reason.
+  The dialog opens in `\\wsl.localhost\MANTRI\home`, where projects belong. A folder on a Windows drive (`C:`, `D:`, ...) is refused with the reason and where to work instead: MANTRI's setup lets its Linux system read the system drive but never change it, and does not mount other drives at all. Network shares and other Linux systems are refused the same way.
 - **Closing the window closes the engine's input**: the engine ends every session it started, then itself. One that has not ended after 20 seconds is ended by force.
 
 ## Developer settings

@@ -255,10 +255,23 @@ mod tests {
             [Action::ChooseFolder(Some(r"\\wsl.localhost\MANTRI\home".into()))]
         );
         assert_eq!(
-            bridge.folder_chosen(Ok(Some(r"C:\Users\me\work".into()))),
-            [Action::ToEngine(r#"{"chooseWorkspace":{"path":"/mnt/c/Users/me/work"}}"#.into())]
+            bridge.folder_chosen(Ok(Some(r"\\wsl.localhost\MANTRI\home\me\work".into()))),
+            [Action::ToEngine(r#"{"chooseWorkspace":{"path":"/home/me/work"}}"#.into())]
         );
         assert!(bridge.folder_chosen(Ok(None)).is_empty());
+    }
+
+    #[test]
+    fn a_windows_drive_folder_is_refused_on_the_page_and_never_reaches_the_engine() {
+        let mut bridge = wsl();
+        ready(&mut bridge);
+        match &bridge.folder_chosen(Ok(Some(r"C:\Users\me\work".into())))[..] {
+            [Action::ToPage(event)] => {
+                assert!(event.starts_with(r#"{"folderRefused":{"_0":""#), "{event}");
+                assert!(event.contains("can at most read Windows' drives"), "{event}");
+            }
+            other => panic!("not one refusal: {other:?}"),
+        }
     }
 
     #[test]
