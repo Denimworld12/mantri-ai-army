@@ -279,4 +279,20 @@ private let waitingForCodex = PersonaState(persona: .acharya, status: .waiting, 
         try await page.run("ACTIONS.openCard('q'); ui.cardTask = null; draw()")
         #expect(try await page.text("#thread-wait") == "Saved waits on MANTRI, busy with another order · MANTRI reads it next")
     }
+
+    @Test func wordsForATaskBetweenTriesAreSavedEvenWhileItsMemberWorksOnAnotherTask() async throws {
+        let page = try await WaitPage()
+        let record = OrderRecord(order: order("a"), delegations: [task("t1", of: "a")])
+        let held = HeldWords(id: "h1", orderID: "a", delegationID: "t1", text: "Only chapter one.", at: now)
+        let working = PersonaState(persona: .acharya, status: .working, detail: "2 tasks at work", since: now)
+        try await page.say(snapshot(orders: [record], personas: [working]), .orderLoaded(record))
+        try await page.run("ACTIONS.openCard('a'); ui.cardTask = 't1'; draw()")
+        #expect(try await page.string("$('#reply-text').placeholder").hasPrefix("Write to ACHARYA; it reads it when it carries on") == false)
+
+        try await page.say(.retryingTasksChanged(["t1"]))
+        try await page.run("ACTIONS.openCard('a'); ui.cardTask = 't1'; draw()")
+        #expect(try await page.string("$('#reply-text').placeholder").hasPrefix("Write to ACHARYA; it reads it when it carries on"))
+        try await page.say(.heldWordsChanged([held]))
+        #expect(try await page.text("#thread-wait") == "Saved waits on ACHARYA, starting again after an error · ACHARYA reads it first when it carries on")
+    }
 }

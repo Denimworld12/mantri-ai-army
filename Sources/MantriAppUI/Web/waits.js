@@ -193,7 +193,7 @@ function savedLine(record, task) {
     const own = tasks.find((t) => t.id === held.at(-1).delegationID);
     const who = nameOf(own.persona);
     const wait = signInWaitOf(own.id);
-    const on = wait ? `a sign-in to ${toolName(wait.backend)}` : personaState(own.persona).status === "waiting" ? `${who}, starting again after an error` : `${who}'s next session`;
+    const on = wait ? `a sign-in to ${toolName(wait.backend)}` : court.retryingTaskIDs.includes(own.id) ? `${who}, starting again after an error` : `${who}'s next session`;
     return { on, next: `${who} reads ${held.length > 1 ? "them" : "it"} first when it carries on` };
   }
   if (task) return null;
