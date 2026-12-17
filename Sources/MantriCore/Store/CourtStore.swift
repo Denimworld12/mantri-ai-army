@@ -273,6 +273,8 @@ final class CourtStore {
             guard let key = row[0].string, let value = row[1].string else { continue }
             if key == "backend.default" {
                 choice.courtDefault = BackendID(value)
+            } else if key == Self.toolSwitchingKey {
+                choice.switchesTools = value != "off"
             } else if key.hasPrefix("backend.persona."),
                 let persona = PersonaID(rawValue: String(key.dropFirst("backend.persona.".count)))
             {
@@ -288,6 +290,13 @@ final class CourtStore {
 
     func setBackend(_ backend: BackendID?, for persona: PersonaID) throws {
         try setSetting("backend.persona.\(persona.rawValue)", backend?.rawValue)
+    }
+
+    /// Switching tools is on unless it was turned off, so only "off" is kept.
+    private static let toolSwitchingKey = "backend.switching"
+
+    func setToolSwitching(_ allowed: Bool) throws {
+        try setSetting(Self.toolSwitchingKey, allowed ? nil : "off")
     }
 
     // MARK: Conversations

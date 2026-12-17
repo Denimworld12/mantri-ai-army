@@ -83,6 +83,11 @@ public final class CourtViewModel {
         send(.chooseBackend(persona: persona, backend: backend))
     }
 
+    /// Lets a persona whose tool has no account left go on on another tool, or keeps each on its own.
+    public func allowToolSwitching(_ allowed: Bool) {
+        send(.allowToolSwitching(allowed: allowed))
+    }
+
     public func addAccount(backend: BackendID, label: String, configPath: String) {
         send(.addAccount(backend: backend, label: label, configPath: configPath))
     }

@@ -57,6 +57,12 @@ function toolMenu(persona, chosen, name) {
   return `<select data-persona="${persona}" data-key="tool:${persona}" aria-label="${escape(name)}">${options.join("")}</select>`;
 }
 
+/** Whether a member whose tool runs out goes on on another tool. */
+function switchingMenu() {
+  const on = court.backendChoice.switchesTools;
+  return `<select data-switching data-key="switching" aria-label="When a tool runs out"><option value="on" ${on ? "selected" : ""}>Switch to another tool</option><option value="off" ${on ? "" : "selected"}>Stay on the chosen tool</option></select>`;
+}
+
 function toolsPage() {
   const { courtDefault, overrides } = court.backendChoice;
   const members = court.members.filter((m) => m.kind !== "service");
@@ -74,6 +80,8 @@ function toolsPage() {
       `<p>Every member runs on the court's default tool unless you choose another here.</p>
       ${row("mantri", "Court default", "Used by everyone without a tool of their own", toolMenu("", courtDefault, "Court default tool"))}
       ${members.map((m) => row(m.id, escape(m.name), escape(m.title), toolMenu(m.id, overrides[m.id], `${m.name}'s tool`))).join("")}
+      ${item(`<div class="item-row"><div class="words"><span>When a tool runs out</span><span class="note">Every account at its limit, or none signed in</span></div>${switchingMenu()}</div>`)}
+      <p class="note">When switching is on, a member whose tool runs out goes on on another tool that is signed in and has room, once for each task, and the order's report says so. This spends that tool's allowance.</p>
       <p class="note">When a member moves to another tool or account, its next session starts afresh there and is given a summary of the work so far from the court's records: the goal, what was decided, where things stand and what is left. Reasoning that was never written down as a decision or a result does not carry over.</p>`,
     ) + group("Tools", "", tools.join(""))
   );

@@ -13,7 +13,7 @@ const court = {
   /** What the last finished check found: `readiness`, except while a check runs. */
   lastKnownReadiness: { unknown: {} },
   backends: [],
-  backendChoice: { courtDefault: "claude", overrides: {} },
+  backendChoice: { courtDefault: "claude", overrides: {}, switchesTools: true },
   workspacePath: null,
   /** Oldest first, each {order, delegations, activity, report}. */
   records: [],
@@ -57,10 +57,16 @@ const TOOL_NAMES = { claude: "Claude Code", codex: "Codex", copilot: "GitHub Cop
 const toolName = (id) => toolWithID(id)?.displayName || TOOL_NAMES[id] || id;
 const isResting = (account) => toDate(account.coolingUntil) > new Date();
 
-/** When MANTRI's tool has room again, if every signed-in account on it is resting at its limit. */
+/** Whether a tool has a signed-in account that is not resting at its limit. */
+const hasRoom = (tool) => (tool?.accounts || []).some((a) => a.readiness.ready && !isResting(a));
+
+/** When MANTRI's tool has room again, if every signed-in account on it is resting at its limit
+    and the court may not take the order on to another tool that MANTRI can run on. */
 function firstAccountFreeAt() {
-  const signedIn = (toolWithID(toolIDOf("mantri"))?.accounts || []).filter((a) => a.readiness.ready);
+  const id = toolIDOf("mantri");
+  const signedIn = (toolWithID(id)?.accounts || []).filter((a) => a.readiness.ready);
   if (!signedIn.length || !signedIn.every(isResting)) return null;
+  if (court.backendChoice.switchesTools && court.backends.some((b) => b.id !== id && b.abilities.canRemoveBuiltInTools && hasRoom(b))) return null;
   return new Date(Math.min(...signedIn.map((a) => toDate(a.coolingUntil))));
 }
 
@@ -111,7 +117,7 @@ function setBackends(backends, choice) {
   const flat = choice.overrides;
   const overrides = {};
   for (let i = 0; i < flat.length; i += 2) overrides[flat[i]] = flat[i + 1];
-  court.backendChoice = { courtDefault: choice.courtDefault, overrides };
+  court.backendChoice = { courtDefault: choice.courtDefault, overrides, switchesTools: choice.switchesTools !== false };
 }
 
 const newRecord = (order) => ({ order, delegations: [], activity: [], report: null });

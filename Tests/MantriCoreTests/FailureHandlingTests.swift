@@ -10,6 +10,8 @@ import Testing
 ///
 /// An account named in the `signed-out` folder answers as the real CLI does
 /// with nobody signed in, whatever was planned; the plan is kept for later.
+/// A step with `limited` reports the account's limit reached until that
+/// time, as the CLI's `rate_limit_event` does, and fails as the refusal does.
 struct FakeClaude {
     let folder: URL
     let backend: ClaudeCLIBackend
@@ -63,6 +65,11 @@ struct FakeClaude {
         for member in step.get("delegate", []):
             call("delegate", {"to": member, "summary": "Work for " + member, "brief": "Do the work."})
         if "report" in step: call("report", {"result": step["report"]})
+        if "limited" in step:
+            reset = step["limited"]
+            send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": reset,
+                  "unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": reset}}}})
+            fail("Claude AI usage limit reached", "rate_limit")
         if "error" in step: fail(step["error"], *step.get("as", []))
         text = step.get("say", "Handed back.")
         send({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
@@ -501,6 +508,8 @@ struct FakeClaude {
         let codex = FakeBackend(id: .codex, displayName: "Codex")
         let core = try TestSupport.core(in: fixture.records, registry: BackendRegistry([backend, codex]))
         let log = await EventLog(core)
+        // Kept on its tool, so the sign-in is what MANTRI hears of.
+        await core.send(.allowToolSwitching(allowed: false))
         await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: fixture.workspace.path))
         await core.send(.chooseBackend(persona: .acharya, backend: .codex))
@@ -527,6 +536,8 @@ struct FakeClaude {
 
     @Test func aTaskMovedToASignedOutToolDuringAWaitIsToldThatToolsOwnSignIn() async throws {
         let (core, log) = try await coreOnAnAddedAccount()
+        // Kept on the tool it was moved to, so that tool's sign-in is what it is told.
+        await core.send(.allowToolSwitching(allowed: false))
         _ = try await orderBetweenTries(core, log)
         backend.script(.mantri, fixture.turn(saying: "My King, Codex is signed out."))
         await core.send(.chooseBackend(persona: .acharya, backend: .codex))

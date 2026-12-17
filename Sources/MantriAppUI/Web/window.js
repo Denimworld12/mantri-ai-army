@@ -373,6 +373,10 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("change", (event) => {
+  if (event.target.dataset.switching !== undefined) {
+    send({ allowToolSwitching: { allowed: event.target.value === "on" } });
+    return;
+  }
   const { persona } = event.target.dataset;
   if (persona === undefined) return;
   const command = {};
