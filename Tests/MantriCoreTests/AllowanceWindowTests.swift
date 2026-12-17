@@ -77,6 +77,8 @@ import Testing
         let second = AccountPicker.usage(after: session, was: first, at: now)
         #expect(second.week?.used == 0.95)
         #expect(abs((second.room ?? 1) - 0.05) < 0.0001)
+        // The week still holds once the session starts over.
+        #expect(abs((AccountPicker.knownRoom(second, now: now.addingTimeInterval(3700)) ?? 1) - 0.05) < 0.0001)
     }
 
     @Test func codexsWindowsAreTheSessionAndTheWeek() {
