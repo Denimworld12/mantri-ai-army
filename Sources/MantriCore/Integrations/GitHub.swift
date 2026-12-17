@@ -342,20 +342,17 @@ struct GitHubRequest: Sendable, Equatable {
         }
     }
 
-    /// Whether the King's own words name `repository` (`owner/name`): as
-    /// `owner/name` or its address on github.com, or with both the owner and
-    /// the name as words of their own. Case is not minded.
+    /// Whether the King's own words name `repository` (`owner/name`) exactly:
+    /// written as `owner/name` or as its address on github.com. The owner and
+    /// the name as two loose words do not count, since almost any two words of
+    /// an order would then name some repository. Case is not minded.
     static func isNamed(_ repository: String, inKingsWords words: [String]) -> Bool {
         let wanted = repository.lowercased()
-        let parts = wanted.split(separator: "/").map(String.init)
-        guard parts.count == 2 else { return false }
+        guard wanted.split(separator: "/").count == 2 else { return false }
         let token = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789._-/:@").inverted
-        let word = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789._-").inverted
         for text in words.map({ $0.lowercased() }) {
             let tokens = text.components(separatedBy: token).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".:")) }
             if tokens.contains(where: { self.repository($0)?.lowercased() == wanted }) { return true }
-            let plain = Set(text.components(separatedBy: word).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) })
-            if plain.contains(parts[0]) && plain.contains(parts[1]) { return true }
         }
         return false
     }

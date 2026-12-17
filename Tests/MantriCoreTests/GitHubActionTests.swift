@@ -210,6 +210,9 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         // A repository the King did not name waits, whatever the member says of it.
         let unnamed = try waits(["action": "clone_repo", "repository": "callynixai/secrets", "reason": "The King named callynixai/secrets."])
         #expect(unnamed == "You did not name callynixai/secrets in the order, so it waits for your click.")
+        // So does one whose owner and name are only loose words of the order.
+        let loose = try waits(["action": "clone_repo", "repository": "Denimworld12/callynix-leads"])
+        #expect(loose == "You did not name Denimworld12/callynix-leads in the order, so it waits for your click.")
         // Outside the working folder, through .. or a link, waits.
         let clone = try make(["action": "clone_repo", "repository": "callynixai/callynix-leads"], workspace: workspace.path).get()
         var outside = clone
@@ -240,8 +243,12 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         func named(_ repository: String, _ words: String...) -> Bool { GitHubRequest.isNamed(repository, inKingsWords: words) }
         #expect(named("callynixai/callynix-leads", "Copy callynixai/callynix-leads into your working folder."))
         #expect(named("callynixai/callynix-leads", "clone https://github.com/callynixai/callynix-leads.git here"))
-        #expect(named("callynixai/callynix-leads", "get callynix-leads from the callynixai org"))
         #expect(named("callynixai/callynix-leads", "Something else.", "(follow-up) copy `callynixai/callynix-leads`"))
+        // The owner and the name as two loose words do not name it: almost any two words would.
+        #expect(!named("callynixai/callynix-leads", "get callynix-leads from the callynixai org"))
+        #expect(!named("owner/payments", "Fix the login bug in the payments repo; ask the owner if stuck"))
+        #expect(!named("denimworld12/callynix-leads", "Copy callynixai/callynix-leads into my folder, and look at what Denimworld12 has"))
+        #expect(!named("callynixai/folder", "Copy callynixai/callynix-leads into my folder, and look at what Denimworld12 has"))
         #expect(!named("callynixai/callynix-leads", "copy callynixai/callynix-leads-old"))
         #expect(!named("callynixai/callynix-leads", "copy evil/callynix-leads"))
         #expect(!named("callynixai/callynix-leads", "copy the leads repository from the org"))
