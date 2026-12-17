@@ -509,8 +509,12 @@ document.addEventListener("pointerdown", (event) => {
 
 /* ---------- Keys ---------- */
 
-/** Closes what is in front, one thing at a time. */
+/** Closes what is in front, one thing at a time: a tip, a dialog, the settings,
+    a member's details, the corner panel the focus is in, and then the card. */
 function escapeKey() {
+  if (Tip.dismiss()) return true;
+  const panel = document.activeElement.closest("#activity.open, #orders.open");
+  const toggle = { activity: "toggleActivity", orders: "toggleOrders" }[panel?.id];
   if (ui.dialog) ui.dialog = null;
   else if (ui.page) ui.page = null;
   else if (ui.member) {
@@ -518,6 +522,10 @@ function escapeKey() {
     if ($("#details").contains(document.activeElement)) withKey(`showDetails:${id}`)?.focus();
     // The focus may have brought them out again; Escape puts them away.
     ui.member = null;
+  } else if (toggle) {
+    // The focus goes to the button that opened the panel, which stays when it closes.
+    withKey(`${toggle}:`, panel)?.focus();
+    ACTIONS[toggle]();
   } else if (ui.card) ACTIONS.closeCard();
   else return false;
   return true;
