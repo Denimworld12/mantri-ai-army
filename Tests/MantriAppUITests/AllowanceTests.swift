@@ -185,7 +185,7 @@ private func task(_ id: String, of orderID: String, _ status: DelegationStatus =
 
         let busy = account(.claude, session: window(0.8, resetsIn: 4 * hour))
         try await page.say(.backendsChanged([tool(.claude, "Claude Code", accounts: [busy])], BackendChoice()))
-        #expect(try await page.text("#allowance .allowance-line .mono") == "empty in 15m")
+        #expect(try await page.text("#allowance .allowance-line .mono") == "lasts 15m")
         #expect(try await page.bool("$('#allowance .allowance-line [role=meter]').classList.contains('warm')"))
     }
 
