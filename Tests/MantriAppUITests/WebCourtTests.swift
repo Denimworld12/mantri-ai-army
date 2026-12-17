@@ -1742,7 +1742,7 @@ extension WebCourtTests {
         }
         do {
             let value = try await page.text("#card-ask .count")
-            #expect(value == "1 of 2 picked · 1 default · 0 changed")
+            #expect(value == "1 of 2 chosen, 1 as the member set it, 0 changed")
         }
         do {
             let value = try await page.text("#card-ask .tradeoff summary")
@@ -1770,7 +1770,7 @@ extension WebCourtTests {
             #expect(value == "SENAPATI · waits for your answer; the rest of the court works on")
         }
 
-        // ⌘1 picks the recommended pnpm and moves to the next question; ⌘1 there picks Yes.
+        // ⌘1 picks the recommended pnpm and moves to the following question; ⌘1 there picks Yes.
         try await page.command("1", code: "Digit1")
         do {
             let value = try await page.text("#card-ask .ask-item:first-child .tile.picked b")
@@ -1784,7 +1784,7 @@ extension WebCourtTests {
         }
         do {
             let value = try await page.text("#card-ask .count")
-            #expect(value == "2 of 2 picked · 0 defaults · 2 changed")
+            #expect(value == "2 of 2 chosen, 0 as the member set it, 2 changed")
         }
 
         // ⌘Return sends it.

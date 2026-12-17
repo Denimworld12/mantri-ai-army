@@ -45,13 +45,13 @@ function draftOf(q) {
   return ui.answers[q.id];
 }
 
-/** "2 of 3 picked · 1 default · 1 changed" */
+/** "2 of 3 chosen, 1 as the member set it, 1 changed" */
 function pickedWords(q) {
   const d = draftOf(q);
   const picked = d.picks.filter((p) => p != null).length;
   const defaults = d.picks.filter((p, i) => p != null && p === defaultOf(q.items[i])).length;
   const changed = picked - defaults;
-  return `${picked} of ${q.items.length} picked · ${plural(defaults, "default")} · ${changed} changed`;
+  return `${picked} of ${q.items.length} chosen, ${defaults} as the member set it, ${changed} changed`;
 }
 
 /** The answer as the court takes it, or the reason it cannot be sent yet. */
@@ -471,7 +471,7 @@ const CARD_ACTIONS = {
     const n = Number(i);
     d.picks[n] = Number(o);
     d.touched[n] = true;
-    // On to the next question with nothing chosen, if there is one.
+    // On to the following question with nothing chosen, if there is one.
     const next = d.picks.findIndex((p, j) => j > n && !d.touched[j]);
     d.active = next >= 0 ? next : n;
     ui.activeQuestion = id;
@@ -576,7 +576,7 @@ function numberKey(n) {
   return false;
 }
 
-/** The card keys: ⌘1–⌘4, ⌘Return to send, ⌘J for the next question, ⇧⌘[ ⇧⌘] to page, ⇧⌘M to keep for later.
+/** The card keys: ⌘1–⌘4, ⌘Return to send, ⌘J to move the › on a question, ⇧⌘[ ⇧⌘] to go back and forth through the stack, ⇧⌘M to keep for later.
     Returns whether the key was one of them. */
 function cardKey({ code, key, metaKey, shiftKey, altKey }) {
   if (!metaKey || altKey || ui.dialog || ui.page || !showsCourt()) return false;

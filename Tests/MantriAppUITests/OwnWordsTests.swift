@@ -18,8 +18,11 @@ struct OwnWordsTests {
         init(_ text: String) throws {
             self.text = text
             let isOneWord = !text.contains(" ")
+            // A word boundary only where the phrase starts or ends with a letter,
+            // so a phrase ending in a mark ("picked ·") still matches.
+            let edge = { (c: Character?) in c.map { $0.isLetter || $0.isNumber } == true ? "\\b" : "" }
             pattern = try NSRegularExpression(
-                pattern: "\\b" + NSRegularExpression.escapedPattern(for: text) + "\\b",
+                pattern: edge(text.first) + NSRegularExpression.escapedPattern(for: text) + edge(text.last),
                 options: isOneWord ? [] : [.caseInsensitive])
         }
 
@@ -48,7 +51,7 @@ struct OwnWordsTests {
 
     @Test func noLabelOfTheReferenceAppIsShownInTheWindow() throws {
         let phrases = try Self.phrases()
-        #expect(phrases.count == 14)
+        #expect(phrases.count == 16)
         let files = try Self.shownFiles()
         // The scan reaches the page and the court, or it proves nothing.
         for name in ["cards.js", "draw.js", "settings.js", "allowance.js", "index.html", "CourtCore+Questions.swift", "main.swift"] {
@@ -78,5 +81,8 @@ struct OwnWordsTests {
         let fresh = try Phrase("NEW")
         #expect(fresh.isIn("`${fresh} NEW`"))
         #expect(!fresh.isIn("1 new. Open the first"))
+        let counter = try Phrase("picked ·")
+        #expect(counter.isIn("`${picked} of ${n} picked · ${plural(d, \"default\")}`"))
+        #expect(!counter.isIn("`${picked} of ${n} chosen, ${d} as the member set it`"))
     }
 }

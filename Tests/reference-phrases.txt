@@ -5,8 +5,9 @@
 # Swift source for them, so one cannot come back unnoticed.
 #
 # One phrase a line. A phrase of several words matches in any case; a single
-# word matches only as written, as a whole word, so the court's own wire
-# names (the verdicts "critique" and "abandon") and ordinary prose stay free.
+# word matches only as written. Neither matches inside a longer word, so the
+# court's own wire names (the verdicts "critique" and "abandon") and ordinary
+# prose stay free.
 Waiting on you
 Put aside
 Save and defer
@@ -21,6 +22,10 @@ Recheck
 Nudge
 Keep waiting
 Close as done
+# The question counter ("0 of 3 picked · 1 default") and the key list's
+# "next question" (feature-gap report rows C2 and Y1, review of PR 109).
+picked ·
+next question
 # The unseen-cards pill and the answer echo, quoted in the feature-gap report.
 NEW
 Chose
