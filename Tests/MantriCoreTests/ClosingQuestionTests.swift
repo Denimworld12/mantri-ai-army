@@ -84,6 +84,9 @@ let answerEndingOnSayGo = """
         ("Shall I open the PR?\n\nLet me know if you have any questions.", "Shall I open the PR?"),
         ("Please confirm this is the right repo.\n\nAnything else?\n\nHope this helps.", "Please confirm this is the right repo."),
         ("Should I delete anything else?", "Should I delete anything else?"),
+        ("My King, should I delete anything else?", "My King, should I delete anything else?"),
+        // A confirmation is never only a sign-off, whatever it ends on.
+        ("Please confirm this is the right repo, and tell me if you need anything else.", "Please confirm this is the right repo, and tell me if you need anything else."),
         // A sign-off in the same paragraph does not hide the question either.
         ("What name works for you? Let me know if you have any questions.", "What name works for you?"),
         ("Where should the folder go? Anything else I can help with?", "Where should the folder go?"),
