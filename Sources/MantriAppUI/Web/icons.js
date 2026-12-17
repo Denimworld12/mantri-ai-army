@@ -31,6 +31,7 @@ const ICONS = {
   list: icon('<path d="M7.5 5.5h9M7.5 10h9M7.5 14.5h9M3.5 5.5h.5M3.5 10h.5M3.5 14.5h.5"/>'),
   plug: icon('<path d="M7 3v4M13 3v4M5 7h10v2.5a5 5 0 0 1-10 0zM10 14.5V17"/>'),
   find: icon('<circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3l4.2 4.2"/>'),
+  aside: icon('<path d="M3.5 6h8M3.5 10h5M3.5 14h5M12 9.5l4 3-4 3"/>'),
 };
 
 /** One of the FIGURES, held still and drawn as a small picture. */

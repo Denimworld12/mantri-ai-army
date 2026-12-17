@@ -552,7 +552,7 @@ function drawCard() {
     put(
       room,
       `<article class="card has-thread ${ui.slide ? `slides-${ui.slide}` : "rises"}" role="dialog" aria-labelledby="card-title" aria-describedby="card-asked" tabindex="-1" data-key="card"><header id="card-head"></header>
-      <div class="card-main"><div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-ask"></div><div id="card-asks"></div><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>${THREAD_PARTS}</div>
+      <div class="card-main"><div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-ask"></div><div id="card-asks"></div><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div><div id="card-past"></div></div>${THREAD_PARTS}</div>
       <footer id="card-foot"></footer></article>`,
     );
     room.orderID = record.order.id;
@@ -563,21 +563,26 @@ function drawCard() {
   // A task's own work stands in for the report while it is open.
   const task = ui.cardTask && record.delegations.find((t) => t.id === ui.cardTask);
   if (!task) ui.cardTask = null;
+  // So does a past card being read again (reading.js).
+  const past = !task && pastCardOnShow(record);
+  const view = task?.id || past?.id || "";
   const scroll = $("#card-scroll");
-  if (scroll.view !== (task?.id || "")) scroll.scrollTop = 0;
-  scroll.view = task?.id || "";
+  if (scroll.view !== view) scroll.scrollTop = 0;
+  scroll.view = view;
   put("#card-head", cardHead(record));
-  put("#card-ask", askCards(record, task));
+  put("#card-ask", past ? "" : askCards(record, task));
   fillAskInputs();
   // GitHub actions waiting for the King's click on this order (see github.js).
-  put("#card-asks", cardAsks(record));
+  put("#card-asks", past ? "" : cardAsks(record));
   $(".card").classList.toggle("stacked", cardStackParts(record).isStacked);
-  put("#card-body", task ? sessionView(record, task) : cardBody(record));
-  put("#card-tools", task ? "" : cardTools(record));
-  const tasks = task ? "" : record.delegations.map((task) => taskRow(record, task)).join("");
+  put("#card-body", task ? sessionView(record, task) : past ? pastView(record, past) : cardBody(record));
+  put("#card-tools", task || past ? "" : cardTools(record));
+  const tasks = task || past ? "" : record.delegations.map((task) => taskRow(record, task)).join("");
   put("#card-tasks", tasks && `<fieldset class="tasks"><legend>The court's work</legend>${tasks}</fieldset>`);
+  put("#card-past", task || past ? "" : pastCardsList(record));
   put("#card-foot", cardFoot(record));
   drawThread(record);
+  afterCard();
   if (isNew) $(".card").focus({ preventScroll: true });
   if (ui.task) {
     const scroll = $("#card-scroll");
@@ -595,13 +600,15 @@ function cardHead(record) {
   const { kind, pager } = cardStackParts(record);
   // When and where, to the second and in full, for the keyboard as for the pointer.
   const when = `Given ${exactTime(created)}\nin ${order.workspacePath}`;
-  return `<div class="card-top"><span class="chip ${state.colour}">${orderMark(record, "")}${state.word}</span>${kind ? ` ${kind} ` : ""}<span class="mono clip" tabindex="0" role="note" data-key="card-when" aria-label="${escape(when)}" data-tip="${escape(when)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${pager}${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
-  <h2 id="card-title"><span class="spoken">Your order: </span>${escape(order.text)}</h2>${askedOn(record)}`;
+  // Its key and the model MANTRI ran on, then find, past cards and put aside (reading.js).
+  return `<div class="card-top"><span class="chip ${state.colour}">${orderMark(record, "")}${state.word}</span>${kind ? ` ${kind} ` : ""}${keyChip(record)}<span class="mono clip" tabindex="0" role="note" data-key="card-when" aria-label="${escape(when)}" data-tip="${escape(when)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span>${modelChip(record)}<span class="spacer"></span>${pager}${headButtons(record)}${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
+  ${findBar()}<h2 id="card-title"><span class="spoken">Your order: </span>${escape(order.text)}</h2>${askedOn(record)}`;
 }
 
 function cardBody(record) {
-  const { order, report } = record;
-  if (report) return `<div class="prose">${markdown(report.text)}</div>`;
+  const { order } = record;
+  // The newest of the reports in its thread, marked where it was revised (reading.js).
+  if (cardVersions(record).length) return reportBody(record);
   if (isWaiting(record)) {
     return `<div class="fact">${ICONS.clock}<span>Waiting for MANTRI, who hears one order at a time and is busy with another. This order is taken up as soon as MANTRI is free.</span></div>`;
   }
@@ -634,7 +641,8 @@ function cardTools(record) {
 }
 
 function cardFoot(record) {
-  const { order, delegations, report } = record;
+  const { order, delegations } = record;
+  const report = shownReport(record);
   const state = orderState(record);
   const count = delegations.length ? ` <span class="mute">· ${plural(delegations.length, "task")}</span>` : "";
   const end =
@@ -694,7 +702,7 @@ function mergeBody(merge) {
   const problem = merge.problem ? `<div class="fact bad">${ICONS.warning}<span>It could not be merged, and your folder was left as it was: ${escape(merge.problem)}</span></div>` : "";
   return `${problem}
   <div class="you-asked"><p class="label">You asked</p><p>${escape(merge.orderText)}</p></div>
-  <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${markdown(merge.why) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
+  <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${richMarkdown(merge.why) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
   <section class="merge-part"><h3 class="label">What changed <span class="mono">${plural(merge.files.length, "file")} · ${lineCounts(added, removed)}</span></h3>${files ? `<ul class="merge-files">${files}</ul>` : '<p class="note">No file is changed against what the task started from.</p>'}</section>
   <section class="merge-part"><h3 class="label">Checked</h3>${list(merge.checked, `${escape(who)} did not say what it checked.`)}</section>
   <section class="merge-part"><h3 class="label">Not checked</h3>${list(merge.notChecked, `${escape(who)} did not say what it left unchecked.`)}</section>
@@ -723,7 +731,7 @@ function taskRow(record, task) {
   const who = nameOf(task.persona);
   const isRunning = task.status === "running" && record.order.status === "running";
   const result = task.result
-    ? `<div class="prose">${markdown(task.result)}</div>`
+    ? `<div class="prose">${richMarkdown(task.result)}</div>`
     : isRunning
       ? `<p class="note">Not handed back yet. Now: <span class="mono">${escapeCommand(personaState(task.persona).detail)}</span></p>`
       : '<p class="note">Nothing was handed back.</p>';

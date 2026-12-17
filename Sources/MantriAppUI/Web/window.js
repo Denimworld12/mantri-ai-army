@@ -47,6 +47,10 @@ const ui = {
   showsAside: false, // the fold of what was put aside is open
   front: null, // the key, in the stack, of the card in front
   slide: null, // "next" or "previous": the card in front came by paging, and slides in from that side
+  pastCard: null, // the past card being read again on the open card: "report:" or "ask:" and its id (see reading.js)
+  cardFind: null, // {orderID, query, at, count, reveal}: Find in this card, while it is open
+  change: -1, // the part that changed last brought into view by Show what changed
+  toPastCards: false, // the past cards are to be brought into view at the next drawing
 };
 
 /** What `ui.card` holds, before a task's id, while that task's held work is on show. */
@@ -203,6 +207,7 @@ function orderEnded(record) {
 /** The card was brought by the court, not opened from a button. */
 function reportCarried(record) {
   fly("mid", "doot", true);
+  cardRevised(record);
   bringCard(record.order.id);
 }
 
@@ -430,7 +435,7 @@ const ACTIONS = {
   },
   openCard(orderID) {
     if (ui.card !== orderID) ui.cardOpener = placeOf(pressed);
-    if (ui.card !== orderID) Object.assign(ui, { cardTask: null, replyError: null });
+    if (ui.card !== orderID) Object.assign(ui, { cardTask: null, replyError: null, pastCard: null, cardFind: null, change: -1 });
     Object.assign(ui, { card: orderID, task: null, page: null, member: null });
     ui.unread = ui.unread.filter((id) => id !== orderID);
   },
@@ -453,6 +458,7 @@ const ACTIONS = {
     ui.cardTask = null;
     ui.replyError = null;
     ui.isCardFull = false;
+    Object.assign(ui, { pastCard: null, cardFind: null, change: -1 });
   },
   resizeCard() {
     ui.isCardFull = !ui.isCardFull;
@@ -480,7 +486,8 @@ const ACTIONS = {
     withKey(key).focus({ preventScroll: true });
   },
   copyReport(orderID) {
-    copy(recordOf(orderID).report.text);
+    // The version on show: the newest, or the past one being read.
+    copy(shownReport(recordOf(orderID)).text);
   },
   copyResult(delegationID) {
     copy(court.records.flatMap((r) => r.delegations).find((t) => t.id === delegationID).result);
@@ -537,7 +544,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, CARD_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, CARD_ACTIONS, READING_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -751,7 +758,9 @@ function escapeKey() {
     // The focus goes to the button that opened the panel, which stays when it closes.
     withKey(`${toggle}:`, panel)?.focus();
     ACTIONS[toggle]();
-  } else if (ui.cardTask && ui.cardTaskIsInner) ui.cardTask = null;
+  } else if (ui.cardFind && ui.card) closeFind();
+  else if (ui.pastCard && ui.card) ui.pastCard = null;
+  else if (ui.cardTask && ui.cardTaskIsInner) ui.cardTask = null;
   else if (ui.card) ACTIONS.closeCard();
   else return false;
   return true;
@@ -780,8 +789,8 @@ document.addEventListener("keydown", (event) => {
   } else if (ui.page && !ui.dialog && metaKey && code === "KeyF") $("#find-setting").focus();
   else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
   else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();
-  else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && recordOf(ui.card)?.report) ACTIONS.copyReport(ui.card);
-  else isHandled = cardKey(event);
+  else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && shownReport(recordOf(ui.card))) ACTIONS.copyReport(ui.card);
+  else isHandled = cardKey(event) || readingKey(event);
   if (!isHandled) return;
   event.preventDefault();
   draw();

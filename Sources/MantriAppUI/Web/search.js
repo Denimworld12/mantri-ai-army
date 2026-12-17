@@ -66,7 +66,7 @@ const COMMANDS = [
       if (ui.page) return "Settings is open. Go back to the court first.";
       const record = recordOf(ui.card);
       if (!record) return "No card is open. Open an order's card first.";
-      return record.report ? null : "This order has no report yet.";
+      return shownReport(record) ? null : "This order has no report yet.";
     },
     run: () => ACTIONS.copyReport(ui.card),
   },
