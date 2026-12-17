@@ -173,10 +173,12 @@ public final class PseudoTerminal: @unchecked Sendable {
     }
 
     /// Hangs the terminal up, as closing a Terminal window does: the shell
-    /// and the programs in front of it are sent SIGHUP. What has not ended
-    /// after the grace period is killed. `ended` follows once the shell has
-    /// gone. Programs the King put out of the terminal's reach (`nohup`,
-    /// `disown`) carry on, as they would after Terminal.
+    /// and the programs in front of it are sent SIGHUP. If the shell itself
+    /// has not ended after the grace period, it and its own process group are
+    /// killed. `ended` follows once the shell has gone. Nothing else is killed:
+    /// a program that ignores the hang-up (`nohup`, `disown`, `trap '' HUP`),
+    /// in a job of its own, carries on once the shell has gone, as it would
+    /// after Terminal.
     public func close() {
         queue.async { [self] in
             guard !isClosing, !hasEnded else { return }
