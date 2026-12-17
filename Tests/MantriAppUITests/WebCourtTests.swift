@@ -1136,16 +1136,16 @@ private let kept = KeptWorktree(
                 files: [ChangedFile(path: "\(id).txt", added: 1, removed: 0)], createdAt: start, builtOn: builtOn)
         }
         let first = merge("t1", "Write the greeting")
-        let second = merge("t2", "Test the greeting", builtOn: "t1")
+        let second = merge("t2", "Test the <b>greeting</b>", builtOn: "t1")
         try await page.say(snapshot(asksBeforeMerging: true, merges: [first, second]))
 
         // Only the top of the stack is offered above the order box.
         let lines = try await page.text("#lines")
-        #expect(lines.contains("Ready to merge: Test the greeting"))
+        #expect(lines.contains("Ready to merge: Test the <b>greeting</b>"))
         #expect(!lines.contains("Write the greeting"))
 
         try await page.press("#lines [data-action=openMerge]")
-        #expect(try await page.text("#card-title") == "Ready to merge: Test the greeting")
+        #expect(try await page.text("#card-title") == "Ready to merge: Test the <b>greeting</b>")
         #expect(try await page.text("#card-body").contains("Built onThis task started from earlier work of the same order"))
         #expect(try await page.text("#card-body").contains("What changed, with the work it was built on"))
         #expect(try await page.text("#card-foot").contains("Merging brings it and the 1 earlier task it was built on into almanac"))
@@ -1154,9 +1154,11 @@ private let kept = KeptWorktree(
         try await page.press("#card-body [data-action=openMerge]")
         #expect(try await page.text("#card-title") == "Ready to merge: Write the greeting")
         #expect(try await page.text("#card-body").contains("Later work of this order was built on this"))
+        // Its summary is shown as written, not read as markup.
+        #expect(try await page.text("#card-body").contains("Test the <b>greeting</b>"))
         try await page.press("#card-foot [data-action=askToDiscard]")
         #expect(try await page.text("#dialog-title") == "Discard this and the work built on it?")
-        #expect(try await page.text("#dialog-text").contains("\"Test the greeting\""))
+        #expect(try await page.text("#dialog-text").contains("\"Test the <b>greeting</b>\""))
         try await page.press("#scrim [data-action=confirm]")
         try await page.waitForCommand(.discardWork(delegationID: "t1"))
 

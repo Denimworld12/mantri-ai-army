@@ -659,7 +659,7 @@ function mergeBody(merge) {
   const who = nameOf(merge.persona);
   const under = mergesUnder(merge);
   const over = mergesOver(merge.delegationID);
-  const others = (merges) => `<ul class="merge-list">${merges.map((m) => `<li>${button("openMerge", m.delegationID, m.summary, { look: "text-button" })}</li>`).join("")}</ul>`;
+  const others = (merges) => `<ul class="merge-list">${merges.map((m) => `<li>${button("openMerge", m.delegationID, escape(m.summary), { look: "text-button" })}</li>`).join("")}</ul>`;
   const builtOn = under.length
     ? `<section class="merge-part"><h3 class="label">Built on</h3><p class="note">This task started from earlier work of the same order that waits too, so merging it brings that in as well:</p>${others(under)}</section>`
     : "";
