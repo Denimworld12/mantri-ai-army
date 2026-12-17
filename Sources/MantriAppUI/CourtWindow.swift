@@ -136,10 +136,12 @@ struct SetupView: View {
         switch readiness {
         case .unknown, .checking:
             "The court works through the \(toolName) program on this Mac."
+        case .notInstalled where program == "codex":
+            "\(toolName) is set to run the court, through Codex, OpenAI's command-line program, using your own account. It was not found on this Mac."
+        case .notInstalled where program == "copilot":
+            "\(toolName) is set to run the court, through GitHub Copilot's command-line program, using your own account. It was not found on this Mac."
         case .notInstalled:
-            program == "codex"
-                ? "\(toolName) is set to run the court, through Codex, OpenAI's command-line program, using your own account. It was not found on this Mac."
-                : "The court works through Claude Code, Anthropic's command-line program, using your own account. It was not found on this Mac."
+            "The court works through Claude Code, Anthropic's command-line program, using your own account. It was not found on this Mac."
         case .notSignedIn(let version, let path):
             "\(toolName) \(BackendReadiness.shortVersion(version)) was found at \(path), but nobody is signed in. The court uses your sign-in; this app never sees it."
         case .unusable(let reason):
@@ -162,6 +164,13 @@ struct SetupView: View {
                 "Sign in by running `codex login` and following what it asks.",
                 "Come back here and choose Check again.",
             ]
+        case .notInstalled where program == "copilot":
+            [
+                "Open the Terminal app.",
+                "Install GitHub Copilot by running: `brew install --cask copilot-cli`",
+                "Sign in by running `copilot login` and following what it asks.",
+                "Come back here and choose Check again.",
+            ]
         case .notInstalled:
             [
                 "Open the Terminal app.",
@@ -173,6 +182,12 @@ struct SetupView: View {
             [
                 "Open the Terminal app.",
                 "Run `codex login` and follow what it asks.",
+                "Come back here and choose Check again.",
+            ]
+        case .notSignedIn where program == "copilot":
+            [
+                "Open the Terminal app.",
+                "Run `copilot login` and follow what it asks.",
                 "Come back here and choose Check again.",
             ]
         case .notSignedIn:

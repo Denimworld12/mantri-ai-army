@@ -325,6 +325,54 @@ import Testing
         #expect(codex.sessions(of: .senapati).first?.stopCount ?? 0 > 0)
     }
 
+    // MARK: - Three tools
+
+    private var copilot: FakeBackend {
+        FakeBackend(
+            id: .copilot, displayName: "GitHub Copilot",
+            abilities: BackendAbilities(
+                steering: .whileWorking, commandConfinement: .proven, editConfinement: .declared, canRemoveBuiltInTools: true,
+                resumes: true, listsModels: true))
+    }
+
+    @Test func workGoesOnOnCopilotWhenClaudeAndCodexHaveNothingLeft() async throws {
+        let copilot = self.copilot
+        codex.readiness = .notSignedIn(version: "test", path: "/fake/codex")
+        let (core, log) = try await core([claude, codex, copilot])
+        claude.script(.mantri, mantriGivesOut())
+        claude.script(.senapati, limited(.senapati, "s-1"))
+        copilot.script(.senapati, fixture.work(.senapati, session: "ses-s", reporting: "Built."))
+        copilot.script(.mantri, fixture.turn(saying: "My King, it is built."))
+        await core.send(.issueOrder(text: "Build the thing"))
+        _ = try await log.order(.reported)
+
+        #expect(codex.sessions.isEmpty)
+        #expect(copilot.sessions(of: .senapati).count == 1)
+        let said = await activity(log)
+        #expect(said.contains { $0.hasPrefix("Claude Code reached its limit; SENAPATI continues on GitHub Copilot.") })
+        #expect(try await lastRecord(log, core).delegations.map(\.status) == [.completed])
+    }
+
+    @Test func codexComesBeforeCopilotAndATaskStillMovesOnlyOnce() async throws {
+        let copilot = self.copilot
+        let (core, log) = try await core([claude, codex, copilot])
+        claude.script(.mantri, mantriGivesOut())
+        claude.script(.senapati, limited(.senapati, "s-1"))
+        codex.script(.senapati, limited(.senapati, "thr-s", words: "You've hit your usage limit."))
+        // MANTRI's own account is spent, and Codex's too, so MANTRI goes on on Copilot.
+        copilot.script(.mantri, fixture.turn(saying: "My King, it could not be done."))
+        await core.send(.issueOrder(text: "Build the thing"))
+        _ = try await log.order(.reported)
+
+        #expect(claude.sessions(of: .senapati).count == 1)
+        #expect(codex.sessions(of: .senapati).count == 1)
+        // A task moves once: from Claude Code to Codex, and no further.
+        #expect(copilot.sessions(of: .senapati).isEmpty)
+        let record = try await lastRecord(log, core)
+        #expect(record.delegations.map(\.status) == [.failed])
+        #expect(await activity(log).filter { $0.contains("SENAPATI continues on") }.count == 1)
+    }
+
     @Test func workThatChangesFilesNeverMovesToAToolWithNoSandbox() async throws {
         let open = FakeBackend(
             id: .copilot, displayName: "Open Tool",

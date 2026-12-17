@@ -37,6 +37,11 @@ public actor CourtCore: CourtClient {
         public var codexPath: String?
         /// Run every persona on Codex on this model. For cheap test runs.
         public var codexModelOverride: String?
+        /// Use this exact `copilot` program instead of searching for one.
+        public var copilotPath: String?
+        /// Run every persona on GitHub Copilot on this model, whatever the
+        /// King chose. For cheap test runs.
+        public var copilotModelOverride: String?
         /// Run every persona on this tool, whatever the King chose. For development.
         public var backendOverride: String?
         /// Whether this court carries work out. `false` for a client that
@@ -65,7 +70,8 @@ public actor CourtCore: CourtClient {
         /// Developer overrides, all optional:
         /// `MANTRI_DATA_DIR`, `MANTRI_STALL_SECONDS`, `MANTRI_TOOL_STALL_SECONDS`,
         /// `MANTRI_CLAUDE_PATH`, `MANTRI_MODEL`, `MANTRI_CONTEXT_MODE`, `MANTRI_CODEX_PATH`,
-        /// `MANTRI_CODEX_MODEL`, `MANTRI_BACKEND`, `MANTRI_MAX_TASKS_PER_ORDER`, `MANTRI_MAX_TASKS_AT_ONCE`.
+        /// `MANTRI_CODEX_MODEL`, `MANTRI_COPILOT_PATH`, `MANTRI_COPILOT_MODEL`, `MANTRI_BACKEND`,
+        /// `MANTRI_MAX_TASKS_PER_ORDER`, `MANTRI_MAX_TASKS_AT_ONCE`.
         public static func standard(environment: [String: String] = ProcessInfo.processInfo.environment) -> Configuration {
             let folder: URL
             if let override = environment["MANTRI_DATA_DIR"], !override.isEmpty {
@@ -85,6 +91,8 @@ public actor CourtCore: CourtClient {
             configuration.contextMode = environment["MANTRI_CONTEXT_MODE"].flatMap { $0.isEmpty ? nil : $0 }
             configuration.codexPath = environment["MANTRI_CODEX_PATH"].flatMap { $0.isEmpty ? nil : $0 }
             configuration.codexModelOverride = environment["MANTRI_CODEX_MODEL"].flatMap { $0.isEmpty ? nil : $0 }
+            configuration.copilotPath = environment["MANTRI_COPILOT_PATH"].flatMap { $0.isEmpty ? nil : $0 }
+            configuration.copilotModelOverride = environment["MANTRI_COPILOT_MODEL"].flatMap { $0.isEmpty ? nil : $0 }
             configuration.backendOverride = environment["MANTRI_BACKEND"].flatMap { $0.isEmpty ? nil : $0 }
             if let count = environment["MANTRI_MAX_TASKS_PER_ORDER"].flatMap(Int.init), count > 0 {
                 configuration.taskLimits.perOrder = count
@@ -332,7 +340,7 @@ public actor CourtCore: CourtClient {
     /// A court that takes up work refuses to open, with a plain message,
     /// while another process has a court at work on the same records.
     public init(configuration: Configuration, notifier: (any NotificationPosting)?) throws {
-        // Before anything is made there: no lock, no records, no Codex homes.
+        // Before anything is made there: no lock, no records, no Codex or Copilot homes.
         try AppRecords.guardAgainstOpening(configuration.databaseURL)
         try AppRecords.guardAgainstOpening(configuration.worktreesURL)
         // Taken before the records are read, so that what this court finds
@@ -351,6 +359,11 @@ public actor CourtCore: CourtClient {
                     locator: ProgramLocator(program: "codex", explicitPath: configuration.codexPath),
                     homesFolder: dataFolder.appendingPathComponent("codex-homes"),
                     modelOverride: configuration.codexModelOverride),
+                // Last in the switching order: after Claude Code and Codex.
+                CopilotACPBackend(
+                    locator: ProgramLocator(program: "copilot", explicitPath: configuration.copilotPath),
+                    homesFolder: dataFolder.appendingPathComponent("copilot-homes"),
+                    modelOverride: configuration.copilotModelOverride),
             ]),
             backendOverride: configuration.backendOverride.map(BackendID.init(rawValue:)),
             notifier: notifier,
@@ -469,6 +482,8 @@ public actor CourtCore: CourtClient {
             chooseBackend(backend, for: persona)
         case .allowToolSwitching(let allowed):
             allowToolSwitching(allowed)
+        case .chooseModel(let backend, let model):
+            chooseModel(model, for: backend)
         case .addAccount(let backend, let label, let configPath):
             await addAccount(backend: backend, label: label, configPath: configPath)
         case .removeAccount(let accountID):

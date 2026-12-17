@@ -322,8 +322,10 @@ enum CodexRPC {
         return line(object)
     }
 
-    static func notification(_ method: String) -> Data {
-        line(["jsonrpc": "2.0", "method": method])
+    static func notification(_ method: String, _ params: [String: Any]? = nil) -> Data {
+        var object: [String: Any] = ["jsonrpc": "2.0", "method": method]
+        if let params { object["params"] = params }
+        return line(object)
     }
 
     static func response(id: Any, result: [String: Any]) -> Data {

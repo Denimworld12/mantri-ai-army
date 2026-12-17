@@ -92,6 +92,7 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     private var _refuses: Set<PersonaID> = []
     private var _onRun: (@Sendable (SessionRequest) -> Void)?
     private var _ordinaryFolder: URL?
+    private var _defaultModel: String?
 
     var readiness: BackendReadiness {
         get { lock.withLock { _readiness } }
@@ -124,6 +125,12 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     }
 
     func ordinarySignInFolder() -> URL? { ordinaryFolder }
+
+    /// The model its sessions run on unless the King chooses one; `nil` takes no choice.
+    var defaultModel: String? {
+        get { lock.withLock { _defaultModel } }
+        set { lock.withLock { _defaultModel = newValue } }
+    }
 
     func signInCommand(folder: String?) -> String {
         (folder.map { "CONFIG='\($0)' " } ?? "") + "\(id.rawValue) login"

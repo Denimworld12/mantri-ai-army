@@ -6,7 +6,7 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
-    public static let version = 7
+    public static let version = 8
 }
 
 // MARK: - The court
@@ -396,10 +396,17 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
     public var accounts: [AccountStatus]
     /// How to sign in to another account on it, in one line.
     public var signInHint: String
+    /// The model every session on the tool runs on unless the King chooses
+    /// another. `nil` for a tool that takes no choice of model, whose
+    /// personas run on the models the court names for them.
+    public var defaultModel: String?
+    /// The model the King chose for the tool, if any. See `CourtCommand.chooseModel`.
+    public var chosenModel: String?
 
     public init(
         id: BackendID, displayName: String, readiness: BackendReadiness, abilities: BackendAbilities,
-        models: [ModelChoice] = [], accounts: [AccountStatus] = [], signInHint: String = ""
+        models: [ModelChoice] = [], accounts: [AccountStatus] = [], signInHint: String = "",
+        defaultModel: String? = nil, chosenModel: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -408,7 +415,12 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
         self.models = models
         self.accounts = accounts
         self.signInHint = signInHint
+        self.defaultModel = defaultModel
+        self.chosenModel = chosenModel
     }
+
+    /// The model the tool's sessions run on: the King's choice, or the default.
+    public var modelInUse: String? { chosenModel ?? defaultModel }
 }
 
 /// Which tool each persona runs on: one court-wide default, and an
@@ -568,6 +580,10 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Let a persona whose tool has no account left to use go on on another
     /// tool, or keep every persona on its own tool. See `BackendChoice.switchesTools`.
     case allowToolSwitching(allowed: Bool)
+    /// Run every session on `backend` on `model`, or on the tool's default
+    /// model when it is `nil`. Only for a tool that takes a choice of model
+    /// (`BackendStatus.defaultModel`).
+    case chooseModel(backend: BackendID, model: String?)
     /// Register another sign-in on a tool, kept in `configPath`, a folder
     /// of the tool's own configuration. The app makes the folder if needed.
     case addAccount(backend: BackendID, label: String, configPath: String)

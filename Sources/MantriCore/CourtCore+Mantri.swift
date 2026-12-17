@@ -102,7 +102,7 @@ extension CourtCore {
         if let handoff { message = handoff.text + "\n\n" + message }
         let request = SessionRequest(
             persona: court.orchestrator, message: message, folder: URL(fileURLWithPath: order.workspacePath),
-            resumeSessionID: sessionID, account: place.account)
+            resumeSessionID: sessionID, account: place.account, model: chosenModel(on: place.backend.id))
         let run: SessionRun
         do {
             run = try place.backend.run(request)

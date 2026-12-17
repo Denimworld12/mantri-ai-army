@@ -87,6 +87,11 @@ function abilityWords(abilities) {
       declared: "commands sandboxed, unconfirmed",
       none: "no sandbox: personas that change files cannot run on it",
     }[abilities.commandConfinement],
+    {
+      proven: "file changes kept to the folder by the system",
+      declared: "file changes kept to the folder only by the tool's own check, not by the system",
+      none: "file changes not kept to the folder",
+    }[abilities.editConfinement],
   ];
   if (abilities.resumes) parts.push("continues earlier conversations");
   const line = parts.join("; ");
@@ -100,6 +105,7 @@ function setupWords() {
   const id = toolIDOf("mantri");
   const tool = toolName(id);
   const isCodex = id === "codex";
+  const isCopilot = id === "copilot";
   const name = caseOf(court.readiness);
   const found = court.readiness[name];
   const terminal = "Open the Terminal app.";
@@ -110,16 +116,20 @@ function setupWords() {
         title: `${tool} is not installed`,
         reason: isCodex
           ? `${tool} is set to run the court, through Codex, OpenAI's command-line program, using your own account. It was not found on this Mac.`
-          : "The court works through Claude Code, Anthropic's command-line program, using your own account. It was not found on this Mac.",
+          : isCopilot
+            ? `${tool} is set to run the court, through GitHub Copilot's command-line program, using your own account. It was not found on this Mac.`
+            : "The court works through Claude Code, Anthropic's command-line program, using your own account. It was not found on this Mac.",
         steps: isCodex
           ? [terminal, "Install Codex by running: `brew install codex`", "Sign in by running `codex login` and following what it asks.", comeBack]
-          : [terminal, "Install Claude Code by running: `curl -fsSL https://claude.ai/install.sh | bash`", "Sign in by running `claude` and following what it asks.", comeBack],
+          : isCopilot
+            ? [terminal, "Install GitHub Copilot by running: `brew install --cask copilot-cli`", "Sign in by running `copilot login` and following what it asks.", comeBack]
+            : [terminal, "Install Claude Code by running: `curl -fsSL https://claude.ai/install.sh | bash`", "Sign in by running `claude` and following what it asks.", comeBack],
       };
     case "notSignedIn":
       return {
         title: `${tool} is not signed in`,
         reason: `${tool} ${shortVersion(found.version)} was found at ${found.path}, but nobody is signed in. The court uses your sign-in; this app never sees it.`,
-        steps: [terminal, `Run \`${isCodex ? "codex login" : "claude auth login"}\` and follow what it asks.`, comeBack],
+        steps: [terminal, `Run \`${isCodex ? "codex login" : isCopilot ? "copilot login" : "claude auth login"}\` and follow what it asks.`, comeBack],
       };
     case "unusable":
       return {
