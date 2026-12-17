@@ -377,6 +377,14 @@ actor EventLog {
         }
     }
 
+    /// Refusals of a setting command alone, which the window says beside that setting.
+    var settingRefusals: [String] {
+        events.compactMap {
+            if case .settingRefused(let text) = $0 { return text }
+            return nil
+        }
+    }
+
     var folderRefusals: [String] {
         events.compactMap {
             if case .folderRefused(let text) = $0 { return text }
