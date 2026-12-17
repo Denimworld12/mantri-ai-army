@@ -226,6 +226,7 @@ function draw() {
   drawDialog();
   drawTerminal();
   drawFinder();
+  drawWindowState();
   for (const flight of flights) Scene.spark(...flight);
   flights = [];
   keepFocus();

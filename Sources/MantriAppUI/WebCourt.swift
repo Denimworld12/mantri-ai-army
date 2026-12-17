@@ -22,17 +22,24 @@ public final class WebCourt: NSObject {
     /// The menu commands the page can take now.
     private var usableCommands: Set<MenuCommand> = []
     private var orderToShow: String?
+    /// When the page stopped lately, within `lossWindow`.
+    @ObservationIgnored private var losses: [Date] = []
+    /// When the page last stopped, until the page loaded again has been told.
+    @ObservationIgnored private var lostAt: Date?
 
     @ObservationIgnored private let client: any CourtClient
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
     @ObservationIgnored private var listening: Task<Void, Never>?
-    @ObservationIgnored private let commands: AsyncStream<CourtCommand>.Continuation
+    @ObservationIgnored private var commands: AsyncStream<CourtCommand>.Continuation
     /// The King's own shells, shown in the page's terminal pane. Never the court's.
     @ObservationIgnored let terminals: TerminalRoom
     @ObservationIgnored private(set) lazy var webView = makeWebView()
 
     private static let log = Logger(subsystem: "MantriAppUI", category: "WebCourt")
+    /// The page is loaded again by itself after it stops, unless it stopped this many times within `lossWindow`.
+    static let lossLimit = 3
+    static let lossWindow: TimeInterval = 60
 
     public convenience init(client: any CourtClient) {
         self.init(
@@ -53,10 +60,7 @@ public final class WebCourt: NSObject {
         self.copyText = copyText
         self.openURL = openURL
         self.terminals = terminals
-        // One at a time, so the court hears them in the order the King gave them.
-        let (stream, continuation) = AsyncStream<CourtCommand>.makeStream()
-        commands = continuation
-        Task { for await command in stream { await client.send(command) } }
+        commands = Self.commandLine(to: client)
         super.init()
         terminals.callPage = { [weak self] script, arguments in
             guard let self else { return }
@@ -67,6 +71,14 @@ public final class WebCourt: NSObject {
     /// Hangs up the King's shells as the app quits, and waits until they have gone.
     public func closeTerminals() async {
         await terminals.closeAllAndWait()
+    }
+
+    /// Carries commands to the court one at a time, so it hears them in the
+    /// order the King gave them.
+    private static func commandLine(to client: any CourtClient) -> AsyncStream<CourtCommand>.Continuation {
+        let (stream, continuation) = AsyncStream<CourtCommand>.makeStream()
+        Task { for await command in stream { await client.send(command) } }
+        return continuation
     }
 
     deinit {
@@ -80,19 +92,52 @@ public final class WebCourt: NSObject {
         failure = nil
         // A page that loaded again has no terminal open: the shells it showed go.
         terminals.closeAll()
+        if let lostAt {
+            self.lostAt = nil
+            webView.callAsyncJavaScript(
+                "windowWasReopened(at)", arguments: ["at": lostAt.timeIntervalSince1970 * 1000], in: nil, in: .page)
+        }
         guard listening == nil else {
             commands.yield(.refresh)
             return
         }
+        listen(checkingTools: true)
+    }
+
+    private func listen(checkingTools: Bool) {
         listening = Task { [weak self, client, commands] in
             let events = await client.events()
             commands.yield(.refresh)
-            commands.yield(.checkBackends)
-            commands.yield(.checkGitHub)
+            if checkingTools {
+                commands.yield(.checkBackends)
+                commands.yield(.checkGitHub)
+            }
             for await event in events {
                 await self?.deliver(event)
             }
         }
+    }
+
+    /// The page has waited too long for the court's first answer. A command
+    /// the court is still busy with holds up every one after it, and the ask
+    /// for everything may be one of those; so the page gets a new line for its
+    /// commands and a new stream of events, and the court is asked again. What
+    /// was already sent on the old line still reaches the court, after the
+    /// command it is busy with.
+    private func reconnect() {
+        listening?.cancel()
+        commands.finish()
+        commands = Self.commandLine(to: client)
+        listen(checkingTools: false)
+    }
+
+    /// Loads the page again: the failure view's Try Again, or the page's own
+    /// Reload after it was opened again. Stops that came before are forgiven.
+    func tryAgain() {
+        failure = nil
+        losses = []
+        usableCommands = []
+        webView.load(URLRequest(url: PageFiles.start))
     }
 
     private func deliver(_ event: CourtEvent) async {
@@ -136,6 +181,8 @@ public final class WebCourt: NSObject {
         case .terminalInput(let id, let data): terminals.input(id: id, base64: data)
         case .resizeTerminal(let id, let columns, let rows): terminals.resize(id: id, size: .init(columns: columns, rows: rows))
         case .closeTerminal(let id): terminals.close(id: id)
+        case .reconnect: reconnect()
+        case .reloadWindow: tryAgain()
         }
     }
 
@@ -229,6 +276,10 @@ enum PageMessage: Decodable {
     case resizeTerminal(id: String, columns: Int, rows: Int)
     /// Hang it up.
     case closeTerminal(id: String)
+    /// The court has not answered the page; open the way to it again.
+    case reconnect
+    /// Load the page again.
+    case reloadWindow
 }
 
 extension WebCourt: WKScriptMessageHandler {
@@ -256,9 +307,19 @@ extension WebCourt: WKNavigationDelegate {
         failure = error.localizedDescription
     }
 
+    /// The page stopped. It is loaded again, and told so; but a page that
+    /// keeps stopping is left for the King to try again.
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         usableCommands = []
         terminals.closeAll()
+        let now = Date()
+        losses = losses.filter { now.timeIntervalSince($0) < Self.lossWindow } + [now]
+        guard losses.count < Self.lossLimit else {
+            lostAt = nil
+            failure = "Its page stopped \(losses.count) times within a minute, so it was not loaded again by itself."
+            return
+        }
+        lostAt = now
         webView.load(URLRequest(url: PageFiles.start))
     }
 }

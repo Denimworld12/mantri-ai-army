@@ -20,8 +20,12 @@ public struct WebCourtWindow: View {
                         .font(.title2.weight(.semibold))
                     Text(failure)
                         .textSelection(.enabled)
-                    Button("Use the Fallback Window") { usesFallbackWindow = true }
-                        .padding(.top, 8)
+                    HStack {
+                        Button("Try Again") { court.tryAgain() }
+                            .keyboardShortcut(.defaultAction)
+                        Button("Use the Fallback Window") { usesFallbackWindow = true }
+                    }
+                    .padding(.top, 8)
                     Text("It shows the same court. Turn it off in the View menu to come back.")
                         .foregroundStyle(.secondary)
                 }

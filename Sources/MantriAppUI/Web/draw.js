@@ -367,7 +367,9 @@ function mantriRow() {
     return `<div class="says wraps red">${ICONS.warning}<p>${escape(stallWords(court.stalls))} You can wait, or ${choice}.</p></div>`;
   }
   const blocker = orderBlocker();
-  return blocker ? `<div class="says wraps warm">${ICONS.clock}<p id="blocker">${escape(blocker)}</p></div>` : "";
+  if (blocker) return `<div class="says wraps warm">${ICONS.clock}<p id="blocker">${escape(blocker)}</p></div>`;
+  // With nothing under way, MANTRI greets the King with starters (states.js).
+  return runningRecords().length ? "" : greeting();
 }
 
 function drawOrderBox() {
