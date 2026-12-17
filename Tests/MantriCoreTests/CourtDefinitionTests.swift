@@ -35,12 +35,14 @@ import Testing
     }
 
     /// The owner's report: a go-ahead asked in a report's words has no button to press, so the court is told to ask
-    /// for one with `ask` and its options, which become buttons the King answers with one press.
+    /// for one with `ask` and its options, which become buttons the King picks from and sends.
     @Test func theCourtIsToldToAskForAGoAheadWithOptionsNotInAReport() throws {
         let court = try TestSupport.court()
         for member in court.agents {
             let prompt = try #require(member.prompt)
             #expect(prompt.contains("When you need the King's go-ahead or a choice, ask with the `ask` tool and its options"), "\(member.info.name)")
+            // A step MANTRI hands down to be asked about first must wait for the King's go-ahead.
+            #expect(prompt.contains("When MANTRI's brief says to ask the King first, call `ask` before you change anything, and if the answer is not a go-ahead, do not do that step: report what you found."), "\(member.info.name)")
         }
         let mantri = try #require(court.orchestrator.prompt)
         #expect(mantri.contains("tell them in the brief to ask the King first with their `ask` tool, with options"))

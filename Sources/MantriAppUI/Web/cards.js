@@ -460,6 +460,7 @@ function answerAsk(value) {
     tell(why);
     return;
   }
+  // A question read from a report never takes a quick answer: quick answers come only from an ask's options.
   if (choice !== "type") return;
   const box = ui.card && recordOf(ui.card) && closingAsk(recordOf(ui.card))?.reportID === reportID ? $("#reply-text") : $("#order-text");
   setTimeout(() => box?.focus(), 0);
