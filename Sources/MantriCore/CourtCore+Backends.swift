@@ -418,8 +418,10 @@ extension CourtCore {
                 .appendingPathComponent(".\(backend.id.rawValue)-second")
             return BackendStatus(
                 id: backend.id, displayName: backend.displayName, readiness: readiness(of: backend.id),
-                abilities: backend.abilities, models: backendModels[backend.id] ?? [], accounts: accounts,
-                signInHint: backend.signInHint(folder: folder))
+                abilities: hostRules.abilities(of: backend.id, saying: backend.abilities), models: backendModels[backend.id] ?? [],
+                accounts: accounts,
+                signInHint: backend.signInHint(folder: folder),
+                protection: hostRules.protection(of: backend.id, named: backend.displayName, abilities: backend.abilities))
         }
     }
 
@@ -537,9 +539,11 @@ extension CourtCore {
     private func placeElsewhere(
         _ persona: CourtDefinition.Persona, awayFrom chosen: any SessionBackend, after previous: ResumePoint?
     ) -> Resolution? {
+        // In the switching order (Claude Code, Codex, then Copilot): first a
+        // tool with room, then one whose every account is at its limit.
         let allowed = backendOverride == nil ? registry.backends.filter { $0.id != chosen.id && policyRefusal(for: persona, on: $0) == nil } : []
-        let other = allowed.first { nothingLeft(on: $0.id) == nil } ?? allowed.first { nothingLeft(on: $0.id) == .limit }
-        if let other {
+        let candidates = allowed.filter { nothingLeft(on: $0.id) == nil } + allowed.filter { nothingLeft(on: $0.id) == .limit }
+        for other in candidates {
             let away = ToolSwitch(from: chosen.id, to: other.id, why: .notOnThisComputer)
             if let resolved = resolvePlace(for: persona, on: other, after: previous, away: away) { return resolved }
         }
@@ -618,8 +622,8 @@ extension CourtCore {
         case .signedOut:
             "no \(toolName(away.from)) account is signed in, so \(persona) continues on \(toolName(away.to))"
         case .notOnThisComputer:
-            "\(toolName(away.from)) cannot keep \(persona)'s commands inside the folder on this computer, so \(persona) "
-                + "continues on \(toolName(away.to))"
+            "\(toolName(away.from)) cannot be relied on to keep \(persona)'s commands inside the folder on this "
+                + "computer, so \(persona) continues on \(toolName(away.to))"
         }
     }
 
@@ -629,7 +633,8 @@ extension CourtCore {
         case .limit: "\(toolName(away.from)) reached its limit; \(name(persona)) continues on \(toolName(away.to))."
         case .signedOut: "No \(toolName(away.from)) account is signed in; \(name(persona)) continues on \(toolName(away.to))."
         case .notOnThisComputer:
-            "\(toolName(away.from)) cannot confine commands on this PC; \(name(persona)) works on \(toolName(away.to))."
+            "\(toolName(away.from)) cannot be relied on to confine commands on this PC; \(name(persona)) works on "
+                + "\(toolName(away.to))."
         }
     }
 
@@ -646,7 +651,8 @@ extension CourtCore {
         case .limit: told = "\(toolName(away.from)) reached its limit, so \(name(persona)) continued on \(toolName(away.to))."
         case .signedOut: told = "No \(toolName(away.from)) account was signed in, so \(name(persona)) continued on \(toolName(away.to))."
         case .notOnThisComputer:
-            told = "\(toolName(away.from)) cannot confine commands on this PC, so \(name(persona)) worked on \(toolName(away.to))."
+            told = "\(toolName(away.from)) cannot be relied on to confine commands on this PC, so \(name(persona)) "
+                + "worked on \(toolName(away.to))."
         }
         if toolSwitches[orderID, default: []].contains(told) == false { toolSwitches[orderID, default: []].append(told) }
         return switchWords(for: away, persona: persona)

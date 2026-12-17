@@ -151,6 +151,13 @@ struct BackendSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let protection = backend.protection {
+                // How well it keeps the work in the folder on this computer.
+                Text(protection)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(backend.accounts) { account in
                 AccountRow(account: account) { model.removeAccount(account.id) }
             }
