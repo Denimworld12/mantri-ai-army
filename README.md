@@ -116,9 +116,11 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Stop Order: stop the order on show, while it runs | Cmd-Period | File |
 | Choose Folder… | Cmd-O | File |
 | Kept Folders… | Shift-Cmd-K | File |
+| Find Past Work…: look through past orders, reports and tasks | Shift-Cmd-F | Edit |
 | Tools and Accounts… | Cmd-Comma | MANTRI AI Army |
 | Give the order typed in the box | Return or Cmd-Return | |
 | Close Tools and Accounts or Kept Folders | Return or Escape | |
+| Find Past Work: empty the search, then close it | Escape, then Escape again | |
 
 ### The window
 
@@ -130,6 +132,7 @@ The window's look and motion closely follow another product, so it must have a l
 - A report opens as a card over the court, with each task's result under it. If you are busy with something else, such as typing, a line above the order box says that it is ready. If another order's card or Settings is open, that line shows in front of it, and the card makes room for it, so you never have to close anything to see a report has come. **Read** opens the report. What you were typing and where the focus was stay as they were. A card that is open on the order that reports fills in with the report where it is.
 - Activity and Orders are small panels in the bottom corners. Tools, accounts, kept folders, the working folder and every past order are pages under Settings.
 - The court stops moving when its window is hidden, when something is open in front of it, when you press **Hold the court still**, and when Reduce Motion is on in System Settings.
+- **Find Past Work** (Shift-Cmd-F) looks through every order, report and task on record, in every working folder, whether it finished, failed, was stopped or is still at work. Each word typed has to be found, in any order. Capitals and the style of quote marks make no difference: a curly quote finds a straight one.
 - It is always dark.
 
 The menu commands and shortcuts above work here; with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front.
