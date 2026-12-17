@@ -105,7 +105,8 @@ function drawBar() {
   );
   put(
     "#bar-right",
-    iconButton("hold", "", ui.isHeld ? "Let the court move" : "Hold the court still", ui.isHeld ? "play" : "pause") +
+    iconButton("findPastWork", "", "Find past work (⇧⌘F)", "findPast") +
+      iconButton("hold", "", ui.isHeld ? "Let the court move" : "Hold the court still", ui.isHeld ? "play" : "pause") +
       iconButton("openPage", "folder", "Settings", "settings"),
   );
   $("#bar-left").hidden = $("#bar-right").hidden = !!ui.page;

@@ -531,7 +531,7 @@ private let kept = KeptWorktree(
         try await page.say(snapshot(readiness: .notInstalled))
         try await expectUsable([.tools])
         try await page.say(snapshot(kept: [kept]))
-        try await expectUsable([.tools, .newOrder, .chooseFolder, .keptFolders])
+        try await expectUsable([.tools, .newOrder, .findPastWork, .chooseFolder, .keptFolders])
         page.web.perform(.chooseFolder)
         try await waitUntil("the folder dialog") { page.web.isChoosingFolder }
         #expect(usable().isEmpty)
@@ -543,11 +543,11 @@ private let kept = KeptWorktree(
 
         // Stop Order acts on the one order at work, or the one whose card is open, and never guesses.
         try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"))]))
-        try await expectUsable([.tools, .newOrder, .stopOrder])
+        try await expectUsable([.tools, .newOrder, .findPastWork, .stopOrder])
         try await page.say(.orderChanged(order("b", "Second")))
-        try await expectUsable([.tools, .newOrder])
+        try await expectUsable([.tools, .newOrder, .findPastWork])
         try await page.run("ACTIONS.openCard('a'); draw()")
-        try await expectUsable([.tools, .newOrder, .stopOrder])
+        try await expectUsable([.tools, .newOrder, .findPastWork, .stopOrder])
         page.web.perform(.stopOrder)
         try await page.waitForCommand(.stopOrder(orderID: "a"))
         #expect(await !page.court.commands.contains(.stopOrder(orderID: "b")))
@@ -691,13 +691,14 @@ private let kept = KeptWorktree(
         // control the focus leaves the page, and comes back in at the top.
         try await page.run("$('#order-text').focus()")
         var round: [String] = []
-        for _ in 0..<16 {
+        for _ in 0..<17 {
             try await press(tab.0, tab.1)
             round.append(try await focused())
         }
         #expect(
             round == [
-                "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:", "bar-right/hold:",
+                "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:", "bar-right/findPastWork:",
+                "bar-right/hold:",
                 "bar-right/openPage:folder", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
                 "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "order-box/order-text",
                 "activity/toggleActivity:",

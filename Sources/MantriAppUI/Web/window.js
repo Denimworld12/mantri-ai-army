@@ -59,7 +59,7 @@ document.addEventListener("visibilitychange", () => {
 function usableCommands() {
   if (!court.isLoaded || ui.dialog) return [];
   if (!showsCourt()) return ["tools"];
-  const commands = ["tools", "newOrder"];
+  const commands = ["tools", "newOrder", "findPastWork"];
   if (!runningRecords().length) commands.push("chooseFolder");
   if (court.keptWorktrees.length) commands.push("keptFolders");
   if (orderToStop()) commands.push("stopOrder");
@@ -83,8 +83,10 @@ function tellMenu() {
 /** Does what a command in the menu bar says. */
 function runCommand(name) {
   if (!usableCommands().includes(name)) return;
+  if (name !== "findPastWork") closeFinder();
   if (name === "tools") ACTIONS.openPage("tools");
   if (name === "keptFolders") ACTIONS.openPage("kept");
+  if (name === "findPastWork") ACTIONS.findPastWork();
   if (name === "chooseFolder") ACTIONS.chooseFolder();
   if (name === "stopOrder") ACTIONS.stopOrder(orderToStop().order.id);
   if (name === "newOrder") Object.assign(ui, { page: null, card: null, cardOpener: null, member: null });
@@ -151,7 +153,7 @@ function orderForgotten(orderID) {
 function bringCard(orderID) {
   const bring = () => {
     if (!recordOf(orderID) || ui.card === orderID) return;
-    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member;
+    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member || finder.isOpen;
     if (isBusy) ui.unread = [...ui.unread.filter((id) => id !== orderID), orderID];
     else Object.assign(ui, { card: orderID, cardOpener: null });
     draw();
@@ -186,6 +188,7 @@ function draw() {
   drawCard();
   drawPage();
   drawDialog();
+  drawFinder();
   for (const flight of flights) Scene.spark(...flight);
   flights = [];
   keepFocus();
@@ -234,6 +237,7 @@ function keepFocus() {
 }
 /** Where the focus belongs when nothing else has it. */
 function mainPlace() {
+  if (finder.isOpen) return $("#finder-text");
   if (ui.page) return $("#page nav [aria-current=true]");
   if (ui.card) return $("#card-scroll");
   if (!showsCourt()) return $("#setup .button.main:not([disabled])");
@@ -281,6 +285,9 @@ const ACTIONS = {
   },
   closePage() {
     ui.page = null;
+  },
+  findPastWork() {
+    openFinder();
   },
   chooseFolder() {
     if (runningRecords().length) toast("The working folder cannot change while an order is running.");

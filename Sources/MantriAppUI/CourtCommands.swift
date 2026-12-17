@@ -3,7 +3,7 @@ import SwiftUI
 /// What the menu bar's own commands do. The raw values are the names the new
 /// window's page knows them by.
 enum MenuCommand: String, Codable, CaseIterable {
-    case tools, newOrder, stopOrder, chooseFolder, keptFolders
+    case tools, newOrder, stopOrder, chooseFolder, keptFolders, findPastWork
 }
 
 /// The window the menu bar's commands go to.
@@ -23,6 +23,8 @@ extension CourtViewModel: CourtMenuTarget {
         case .stopOrder: canStopSelectedOrder
         case .chooseFolder: canChooseFolder
         case .keptFolders: canShowKeptFolders
+        // Only the app's window can look through past work.
+        case .findPastWork: false
         }
     }
 
@@ -34,6 +36,7 @@ extension CourtViewModel: CourtMenuTarget {
         case .stopOrder: stopSelectedOrder()
         case .chooseFolder: isChoosingFolder = true
         case .keptFolders: sheet = .keptFolders
+        case .findPastWork: break
         }
     }
 
@@ -79,6 +82,9 @@ public struct CourtCommands: Commands {
             Divider()
             CourtCommandButton("Choose Folder…", key: "o", .chooseFolder, target: target)
             CourtCommandButton("Kept Folders…", key: "k", modifiers: [.command, .shift], .keptFolders, target: target)
+        }
+        CommandGroup(after: .textEditing) {
+            CourtCommandButton("Find Past Work…", key: "f", modifiers: [.command, .shift], .findPastWork, target: target)
         }
         CommandGroup(after: .toolbar) {
             // The fallback window is hidden: it is turned on with
