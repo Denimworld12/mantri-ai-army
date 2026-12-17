@@ -85,6 +85,15 @@ Each working folder has its own **Ask before merging** setting, under **Settings
 - Work waiting on a Merge card is in the records, so it is still waiting after a relaunch. An order cannot be deleted while its work waits: merge or discard it first.
 - From a terminal, `mantri-court show` lists the work waiting, and `mantri-court merge <task id>` and `mantri-court discard <task id>` answer it.
 
+### Directions, the folder's rules and saved orders
+
+What you would otherwise say with every order is said once.
+
+- **Directions.** **Settings > Directions** holds the working folder's standing directions, such as "Use pnpm, never npm". MANTRI is given every one in force with each order you give in that folder (not with what the court hands back to it), and every task with its brief, so a member hears them even when MANTRI's brief leaves them out. An order that says otherwise wins. Each folder has its own, up to 40 of up to 2,000 characters each. **Change** and **Remove** act in place; the history below them keeps the last 200 changes, what each was before, and when, and **Put back** brings back one removed. A task's activity says what it was given besides its brief.
+- **The folder's own rules.** Claude Code, Codex and GitHub Copilot are kept from reading a folder's rules files and skills by themselves (`--setting-sources ''`, `project_doc_max_bytes = 0`, `--no-custom-instructions`), so every member runs on the court's instructions alone. Instead the court gives each task, with its brief and the same on every tool, the rules in `AGENTS.md`, `CLAUDE.md` and `.github/copilot-instructions.md` at the top of the folder it works in, marked as the folder's words rather than the court's or yours, up to 20,000 characters of each. A file whose words are the same as one already given, or that only points at one (`@AGENTS.md`), is given once. Skills (a folder with a `SKILL.md` under `.claude/skills` or `.agents/skills`) are named with what each is for, and the task reads one when its work calls for it. Only files inside the folder are read; a link that leads out of it is left out. **Settings > Working folder** shows what was found and when, with **Check again**, and a switch to stop giving them in a folder whose files you do not trust. SENAPATI reads them from its own copy, so it gets the rules as last committed.
+- **Saved orders.** **Settings > Saved orders** keeps orders you give again, by name, for every folder. **Use** puts one in the order box, after anything already there, for you to look over and give; nothing is given by itself. They are also offered beside the greeting's starters and found with Cmd-K. An order's card has **Use again**, which puts that order's words in the box, and a mark to save it under a name.
+- From a terminal, `mantri-court show` lists the folder's directions and what was found of its rules.
+
 ### GitHub, through the app
 
 A court member's commands cannot reach GitHub: they have no network, and the sandbox cannot read the keychain where `gh` keeps its sign-in. So a member whose work needs GitHub asks for it with the court's `github` tool, and the app does it for you:
@@ -168,7 +177,7 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Tools and Accounts… | Cmd-Comma | MANTRI AI Army |
 | Actual Size, Zoom In, Zoom Out: show the window from 80% to 150% | Cmd-0, Cmd-Plus (or Cmd-Equals), Cmd-Minus | View |
 | Bring back your last order into the empty order box | Up Arrow | |
-| Find a Command…: search every command with its keys, every Settings page and every order | Cmd-K | View |
+| Find a Command…: search every command with its keys, every Settings page, every saved order and every order | Cmd-K | View |
 | Give the order typed in the box | Return or Cmd-Return | |
 | Close Tools and Accounts or Kept Folders | Return or Escape | |
 | On a decision card: choose option 1 to 4 of the question marked › (the Recommended option is listed first, so it is Cmd-1) | Cmd-1 to Cmd-4 | |

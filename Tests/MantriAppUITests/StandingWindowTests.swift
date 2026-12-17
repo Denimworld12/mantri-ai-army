@@ -1,0 +1,195 @@
+import CourtContract
+import Foundation
+import Testing
+
+@testable import MantriAppUI
+
+/// Directions, the folder's own rules and saved orders, in the window's page
+/// as it runs in the app: the shipped files in a web view, fed with real
+/// court events.
+
+private let ready = BackendReadiness.ready(version: "2.1.349 (Claude Code)", path: "/bin/claude")
+private let start = Date(timeIntervalSince1970: 1_790_000_000)
+
+private let members = [
+    PersonaInfo(id: .mantri, name: "MANTRI", title: "Chief minister", kind: .orchestrator),
+    PersonaInfo(id: .acharya, name: "ACHARYA", title: "Scholar", kind: .agent),
+    PersonaInfo(id: .senapati, name: "SENAPATI", title: "General", kind: .agent),
+    PersonaInfo(id: .sarathi, name: "SARATHI", title: "Charioteer", kind: .service),
+    PersonaInfo(id: .doot, name: "DOOT", title: "Messenger", kind: .service),
+]
+
+private func snapshot(orders: [OrderRecord] = [], standing: Standing? = Standing()) -> CourtEvent {
+    .snapshot(
+        CourtSnapshot(
+            court: members, personas: members.map { PersonaState(persona: $0.id, status: .idle, detail: "", since: start) },
+            readiness: ready, workspacePath: "/work/almanac", orders: orders,
+            runningOrderIDs: orders.filter { $0.order.status == .running }.map(\.id), stalls: [], standing: standing))
+}
+
+private func direction(_ id: String, _ text: String, minutes: Double = 0) -> Direction {
+    Direction(id: id, text: text, createdAt: start.addingTimeInterval(minutes * 60), changedAt: start.addingTimeInterval(minutes * 60))
+}
+
+private func saved(_ id: String, _ name: String, _ text: String) -> OrderTemplate {
+    OrderTemplate(id: id, name: name, text: text, createdAt: start, changedAt: start)
+}
+
+private let rules = FolderRules(
+    files: [RulesFile(path: "AGENTS.md", characters: 1_200)],
+    skills: [FolderSkill(name: "release", summary: "Cut a release.", path: ".claude/skills/release/SKILL.md")], given: true,
+    checkedAt: start)
+
+extension OpenPage {
+    /// Types into a box of the settings page as a person does: the box changes and says so.
+    func typeInSetting(_ words: String, into key: String) async throws {
+        let json = String(decoding: try JSONEncoder().encode(words), as: UTF8.self)
+        try await run(
+            "const box = withKey('\(key)'); box.focus(); box.value = \(json); box.dispatchEvent(new Event('input', {bubbles: true}))")
+    }
+    func value(of key: String) async throws -> String { try await string("withKey('\(key)')?.value ?? 'missing'") }
+    func submit(_ key: String) async throws { try await run("withKey('\(key)').closest('form').requestSubmit()") }
+    func openPage(_ page: String) async throws { try await run("ACTIONS.openPage('\(page)'); draw()") }
+}
+
+@Suite(.serialized) @MainActor struct StandingWindowTests {
+    @Test func directionsAreAddedChangedAndRemovedFromTheirPage() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        try await page.openPage("directions")
+        #expect(try await page.text("#page-body [data-setting=directions] > header .mono") == "0 in force")
+        #expect(try await page.text("#page-body .none").hasPrefix("None yet."))
+
+        // What is typed outlasts a drawing for an event that changes the page.
+        try await page.typeInSetting("Use pnpm, never npm.", into: "new-direction")
+        let old = DirectionChange(directionID: "d0", kind: .removed, text: "Use yarn.", at: start)
+        try await page.say(.standingChanged(Standing(history: [old], folderRules: rules)))
+        #expect(try await page.text("#page-body [data-setting=directionHistory] > header .mono") == "1 change")
+        #expect(try await page.value(of: "new-direction") == "Use pnpm, never npm.")
+        try await page.submit("new-direction")
+        try await page.waitForCommand(.addDirection(text: "Use pnpm, never npm."))
+        #expect(try await page.value(of: "new-direction") == "")
+
+        let pnpm = direction("d1", "Use pnpm, never npm.")
+        let english = direction("d2", "Write British English.", minutes: 5)
+        let history = [
+            DirectionChange(directionID: "d1", kind: .added, text: pnpm.text, at: start),
+            DirectionChange(directionID: "d2", kind: .added, text: english.text, at: english.createdAt),
+            DirectionChange(directionID: "d3", kind: .added, text: "Ask before deleting.", at: english.createdAt),
+            DirectionChange(directionID: "d3", kind: .removed, text: "Ask before deleting.", at: english.createdAt),
+        ]
+        try await page.say(.standingChanged(Standing(directions: [pnpm, english], history: history)))
+        #expect(try await page.text("#page-body [data-setting=directions] > header .mono") == "2 in force")
+        #expect(
+            try await page.string("[...document.querySelectorAll('.direction .said')].map((s) => s.textContent).join(' | ')")
+                == "Use pnpm, never npm. | Write British English.")
+
+        // Changing one: its words in a box, sent with ⌘⏎.
+        try await page.press(".direction [data-action=editDirection][data-value=d2]")
+        #expect(try await page.value(of: "edit-direction") == "Write British English.")
+        try await page.typeInSetting("Write British English, with -ise.", into: "edit-direction")
+        try await page.run(
+            "withKey('edit-direction').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', metaKey: true, bubbles: true, cancelable: true}))")
+        try await page.waitForCommand(.changeDirection(id: "d2", text: "Write British English, with -ise."))
+        #expect(try await page.bool("!withKey('edit-direction')"))
+
+        // Escape leaves a change unsaved, and Settings open.
+        try await page.press(".direction [data-action=editDirection][data-value=d1]")
+        try await page.typeInSetting("Use yarn.", into: "edit-direction")
+        try await page.press(key: "Escape")
+        #expect(try await page.bool("!withKey('edit-direction') && ui.page === 'directions'"))
+        #expect(await !page.court.commands.contains(.changeDirection(id: "d1", text: "Use yarn.")))
+
+        try await page.press(".direction [data-action=removeDirection][data-value=d1]")
+        try await page.waitForCommand(.removeDirection(id: "d1"))
+
+        // The history, newest first, can put back what was removed.
+        #expect(
+            try await page.string("[...document.querySelectorAll('.history .change .chip')].map((c) => c.textContent).join(' ')")
+                == "Removed Added Added Added")
+        try await page.press(".history [data-action=putBackDirection]")
+        try await page.waitForCommand(.addDirection(text: "Ask before deleting."))
+
+        // A refusal is said beside the directions.
+        try await page.typeInSetting("Use pnpm, never npm.", into: "new-direction")
+        try await page.submit("new-direction")
+        try await page.say(.settingRefused("That direction is already in force here."))
+        #expect(try await page.text("#page-body [data-setting=directions] .refusal") == "That direction is already in force here.")
+    }
+
+    @Test func theWorkingFolderPageShowsTheFoldersOwnRules() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(standing: Standing(folderRules: rules)))
+        try await page.openPage("folder")
+        #expect(try await page.text("[data-setting=rules] .item-row .note") == "Found AGENTS.md and 1 skill; each task is given them")
+        #expect(try await page.text("[data-setting=rules] .found-rules").contains("Cut a release."))
+        #expect(try await page.text("[data-setting=rules] .found-rules li .note").contains("1,200 characters"))
+        #expect(try await page.string("$('[data-setting=rules] [role=switch]').ariaChecked") == "true")
+
+        try await page.press("[data-setting=rules] [data-action=giveFolderRules]")
+        try await page.waitForCommand(.giveFolderRules(gives: false))
+        try await page.press("[data-setting=rules] [data-action=checkFolderRules]")
+        try await page.waitForCommand(.checkFolderRules)
+
+        var off = rules
+        off.given = false
+        try await page.say(.standingChanged(Standing(folderRules: off)))
+        #expect(try await page.text("[data-setting=rules] .item-row .note") == "Found AGENTS.md and 1 skill; tasks are not given them")
+        try await page.say(.standingChanged(Standing(folderRules: FolderRules(checkedAt: start))))
+        #expect(try await page.text("[data-setting=rules] .item-row .note") == "No rules file or skill at the top of this folder")
+
+        // Find a setting finds it by the file's name.
+        try await page.run("const f = $('#find-setting'); f.value = 'agents.md'; f.dispatchEvent(new Event('input', {bubbles: true}))")
+        #expect(try await page.text("#page-list") == "The folder's own rulesWorking folder")
+    }
+
+    @Test func aSavedOrderComesBackWithOneClick() async throws {
+        let page = try await OpenPage()
+        let tidy = saved("t1", "Weekly tidy", "Tidy the README.\n\nThen run the tests.")
+        let ended = OrderRecord(
+            order: Order(id: "a", text: "Find the slow test and speed it up", workspacePath: "/work/almanac", status: .reported, createdAt: start),
+            report: Report(id: "r", orderID: "a", text: "My King, done.", createdAt: start))
+        try await page.say(snapshot(orders: [ended], standing: Standing(templates: [tidy])))
+
+        // From the greeting, with nothing under way.
+        try await page.press("#lines [data-action=useSaved][data-value=t1]")
+        try await waitUntil("the box to have the saved order") { try await page.string("$('#order-text').value") == tidy.text }
+
+        // From ⌘K, after what is in the box already.
+        try await page.run("toggleSearch(); draw()")
+        try await page.run("const s = $('#search-text'); s.value = 'tidy'; s.dispatchEvent(new Event('input', {bubbles: true}))")
+        #expect(try await page.text("#search-list").contains("Use saved order: Weekly tidy"))
+        try await page.run("runFound('saved:t1'); draw()")
+        try await waitUntil("the box to have it twice") {
+            try await page.string("$('#order-text').value") == "\(tidy.text)\n\n\(tidy.text)"
+        }
+        try await page.run("ui.draft = ''; draw()")
+
+        // From an order's card: Use again, or save it.
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        try await page.press("#card-foot [data-action=useAgain]")
+        try await waitUntil("the order's words in the box") { try await page.string("$('#order-text').value") == ended.order.text }
+        #expect(try await page.bool("!ui.card"))
+        try await page.run("ui.draft = ''; ACTIONS.openCard('a'); draw()")
+        try await page.press("#card-foot [data-action=saveOrder]")
+        #expect(try await page.string("ui.page") == "saved")
+        #expect(try await page.value(of: "new-saved-name") == "Find the slow test and speed it up")
+        #expect(try await page.value(of: "new-saved-text") == ended.order.text)
+        try await page.typeInSetting("Slow test", into: "new-saved-name")
+        try await page.submit("new-saved-name")
+        try await page.waitForCommand(.saveTemplate(name: "Slow test", text: ended.order.text))
+
+        // On its page: change, use and remove.
+        try await page.press("#page-body [data-action=editSaved][data-value=t1]")
+        #expect(try await page.value(of: "edit-saved-text") == tidy.text)
+        try await page.typeInSetting("Weekly tidy-up", into: "edit-saved-name")
+        try await page.submit("edit-saved-name")
+        try await page.waitForCommand(.changeTemplate(id: "t1", name: "Weekly tidy-up", text: tidy.text))
+        try await page.press("#page-body [data-action=removeSaved][data-value=t1]")
+        try await page.waitForCommand(.removeTemplate(id: "t1"))
+        try await page.press("#page-body [data-action=useSaved][data-value=t1]")
+        try await waitUntil("the page to close with the order in the box") {
+            try await page.bool("!ui.page && $('#order-text').value === \(String(decoding: try JSONEncoder().encode(tidy.text), as: UTF8.self))")
+        }
+    }
+}

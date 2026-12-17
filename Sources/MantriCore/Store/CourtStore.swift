@@ -14,7 +14,8 @@ import Foundation
 /// which is how `Date` holds them, so a time read back equals the time
 /// written. Converting through the Unix epoch loses the last bits.
 final class CourtStore {
-    private let database: SQLiteDatabase
+    /// Open to the store's other files (`CourtStore+Standing`), never beyond the store.
+    let database: SQLiteDatabase
     /// The records file. The folder it is in is the court's own.
     let url: URL
 
@@ -27,6 +28,7 @@ final class CourtStore {
         database = try SQLiteDatabase(url: url)
         try migrate()
         try addAllowanceWindows()
+        try addStanding()
     }
 
     /// Each account's allowance windows, beside `account_usage`. Made when

@@ -7,10 +7,12 @@
 const PAGES = {
   general: { title: "General", icon: "settings", draw: generalPage },
   folder: { title: "Working folder", icon: "folder", draw: folderPage },
+  directions: { title: "Directions", icon: "signpost", draw: directionsPage },
   tools: { title: "Tools", icon: "tools", draw: toolsPage },
   accounts: { title: "Accounts", icon: "person", draw: accountsPage },
   integrations: { title: "Integrations", icon: "plug", draw: integrationsPage },
   kept: { title: "Kept folders", icon: "tray", draw: keptPage },
+  saved: { title: "Saved orders", icon: "bookmark", draw: savedOrdersPage },
   orders: { title: "Orders", icon: "list", draw: ordersPage },
 };
 const PAGE_ORDER = Object.keys(PAGES);
@@ -23,6 +25,10 @@ const SETTINGS = [
   { page: "general", id: "version", name: "Version", words: "about build release number" },
   { page: "folder", id: "folder", name: "Working folder", words: "workspace project directory repository change choose" },
   { page: "folder", id: "merging", name: "Ask before merging", words: "merge card branch hold review discard approve" },
+  { page: "folder", id: "rules", name: "The folder's own rules", words: "agents.md claude.md copilot instructions skills rules file check" },
+  { page: "directions", id: "directions", name: "Directions", words: "standing preferences always never rules instructions every order brief" },
+  { page: "directions", id: "directionHistory", name: "History of directions", words: "changes past removed changed added when" },
+  { page: "saved", id: "saved", name: "Saved orders", words: "templates reuse again repeat give use" },
   { page: "tools", id: "courtDefault", name: "Court default tool", words: "backend claude code codex copilot" },
   { page: "tools", id: "memberTools", name: "Each member's tool", words: "mantri acharya senapati persona backend who runs" },
   { page: "tools", id: "switching", name: "When a tool runs out", words: "switch switching limit allowance fallback another tool" },
@@ -82,6 +88,7 @@ function drawPage() {
     $("#page > .scroll").scrollTop = 0;
   }
   put(body, PAGES[ui.page].draw());
+  fillStandingFields(body);
   if (wasHidden) $("#page nav [aria-current=true]").focus();
   if (ui.sought) showSought();
 }
@@ -170,7 +177,7 @@ function folderPage() {
     `<p>The court works in one folder at a time and keeps to it.</p>${item(
       `<div class="item-row">${ICONS.folder}<div class="words"><span>${path ? escape(lastFolder(path)) : "None chosen"}</span><span class="path">${escape(path || "")}</span></div>${choose}</div>${isBusy ? '<p class="note">It cannot change while an order is running.</p>' : ""}`,
       "folder",
-    )}${path ? mergingSetting() : ""}`,
+    )}${path ? mergingSetting() + folderRulesSetting() : ""}`,
   );
 }
 

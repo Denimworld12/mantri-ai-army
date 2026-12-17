@@ -537,7 +537,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, CARD_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -606,6 +606,7 @@ document.addEventListener("change", (event) => {
 document.addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.target;
+  if (form.dataset.form) return submitStanding(form);
   const { backend } = form.dataset;
   const configPath = form.folder.value.trim();
   if (!configPath) return form.folder.focus();

@@ -2219,11 +2219,11 @@ extension WebCourtTests {
         try await page.say(snapshot())
         try await page.run("ui.isHeld = true; setStillness()")
         try await page.press("#bar-right [data-action=openPage]")
-        #expect(try await page.string(Self.pageList) == "General|Working folder|Tools|Accounts|Integrations|Kept folders|Orders")
+        #expect(try await page.string(Self.pageList) == "General|Working folder|Directions|Tools|Accounts|Integrations|Kept folders|Saved orders|Orders")
         #expect(try await page.string("ui.page") == "general")
         #expect(try await page.string("document.activeElement.dataset.key") == "openPage:general")
         // Each entry has its own picture, and the list sits to the left of the page it opens.
-        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 7)
+        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 9)
         #expect(try await page.bool("$('#page-list').getBoundingClientRect().right <= $('#page-body').getBoundingClientRect().left"))
         #expect(try await page.string("$('#page-list [aria-current=true]').textContent") == "General")
         try await page.press("#page-list [data-value=accounts]")
@@ -2263,7 +2263,7 @@ extension WebCourtTests {
         #expect(try await page.string("ui.page") == "tools")
         #expect(try await page.string("document.activeElement.dataset.key") == "switching")
         #expect(try await page.bool("document.activeElement.closest('[data-setting=switching]').classList.contains('sought')"))
-        #expect(try await page.string(Self.pageList) == "General|Working folder|Tools|Accounts|Integrations|Kept folders|Orders")
+        #expect(try await page.string(Self.pageList) == "General|Working folder|Directions|Tools|Accounts|Integrations|Kept folders|Saved orders|Orders")
         #expect(try await page.string("$('#find-setting').value") == "")
 
         // A click on one found does the same; one with no control of its own takes the focus itself.
@@ -2432,7 +2432,7 @@ extension WebCourtTests {
         try await page.press(key: "ArrowDown")
         #expect(try await focusedPage() == "folder/openPage:folder")
         try await page.press(key: "ArrowDown")
-        #expect(try await focusedPage() == "tools/openPage:tools")
+        #expect(try await focusedPage() == "directions/openPage:directions")
         try await page.press(key: "ArrowUp")
         #expect(try await focusedPage() == "folder/openPage:folder")
         // Right and left too, and the ends of the list are ends.
@@ -2441,7 +2441,7 @@ extension WebCourtTests {
         #expect(try await focusedPage() == "general/openPage:general")
         try await page.press(key: "ArrowRight")
         #expect(try await focusedPage() == "folder/openPage:folder")
-        try await page.run("for (let i = 0; i < 9; i++) arrowInPage('ArrowRight'); draw()")
+        try await page.run("for (let i = 0; i < 11; i++) arrowInPage('ArrowRight'); draw()")
         #expect(try await page.string("ui.page") == "orders")
 
         // From a button on the page, right and left still turn it, and the focus stays in the settings.

@@ -390,6 +390,17 @@ case "show":
         if snapshot.workspacePath != nil {
             line("MERGING", snapshot.asksBeforeMerging ? "asks before merging" : "merges by itself")
         }
+        for (index, direction) in (snapshot.standing?.directions ?? []).enumerated() {
+            line("DIRECTION", "\(index + 1). \(direction.text)")
+        }
+        if let rules = snapshot.standing?.folderRules {
+            let found = rules.files.map(\.path) + rules.skills.map { "skill \($0.name)" }
+            line(
+                "RULES",
+                found.isEmpty
+                    ? "none found in the folder"
+                    : found.joined(separator: ", ") + (rules.given ? ", given to each task" : ", not given to tasks"))
+        }
         for merge in snapshot.waitingMerges { printWaitingMerge(merge, names: names) }
         exit(0)
     }
@@ -542,7 +553,7 @@ case "order":
                     + "GitHub action, so it is not run. Give the order in the app to run it.")
             await core.send(.declineGitHubAction(actionID: action.id))
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
-            .githubActionChanged, .signInChanged:
+            .githubActionChanged, .signInChanged, .standingChanged:
             break
         }
         // DOOT's delivery note is the last thing that happens for an order.
