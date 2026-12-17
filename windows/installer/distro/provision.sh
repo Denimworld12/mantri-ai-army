@@ -19,6 +19,11 @@
 #             the system drive read-only and with nothing started from it
 #   claude    installs Claude Code for the user, from Anthropic
 #   codex     installs Codex for the user, from OpenAI's releases
+#   copilot   installs GitHub Copilot's CLI for the user, from GitHub, or
+#             updates one older than MANTRI needs
+#   node      installs Node.js (LTS) from nodejs.org, checked against its
+#             published SHA-256, if no Node of that line or later is there
+#   python    installs Python 3 with venv and pip, from Ubuntu
 #   probe     checks each sandbox starts and holds (key=value lines)
 #
 # Only POSIX sh: the Linux system is a fresh Ubuntu, whose sh is dash.
@@ -33,6 +38,10 @@ PACKAGES="bubblewrap socat git ca-certificates curl tar gzip libsqlite3-0 libstd
 WSL_CONF=/etc/wsl.conf
 FSTAB=/etc/fstab
 MARK="# MANTRI"
+# The oldest Copilot MANTRI's court can use: it must take instructions mid-task.
+COPILOT_MIN=1.0.125
+# The Node.js line installed when a project needs Node and none is there.
+NODE_MAJOR=24
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'mantri-provision: %s\n' "$*" >&2; exit 1; }
@@ -119,6 +128,46 @@ signed_in() {
     esac
 }
 
+# Whether dotted version $1 is $2 or later.
+at_least() {
+    [ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | head -n 1)" = "$2" ]
+}
+
+# Copilot's version and whether somebody is signed in, from a short-lived
+# `copilot --acp` asked as MANTRI's engine asks it: initialize, then open a
+# session in an empty folder, which lists the account's models only when
+# somebody is signed in. Nothing goes to a model. Prints "version signed",
+# signed being yes, no or unknown.
+copilot_state() {
+    program=$home/.local/bin/copilot
+    [ -x "$program" ] || { say "none unknown"; return; }
+    folder=$(as_user mktemp -d)
+    out=$(mktemp)
+    # Input stays open until the session's answer is in, or ten seconds pass.
+    (printf '%s\n' \
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"mantri","title":"MANTRI AI Army","version":"1"}}}' \
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":\"$folder\",\"mcpServers\":[]}}"
+        waited=0
+        while [ "$waited" -lt 25 ] && ! grep -q '"id":2' "$out" 2>/dev/null; do sleep 0.4; waited=$((waited + 1)); done
+    ) | (cd "$folder" && as_user timeout 15 "$program" --acp --no-custom-instructions --disable-builtin-mcps >"$out" 2>/dev/null) || true
+    answer=$(cat "$out")
+    rm -rf "$folder" "$out"
+    version=$(printf '%s' "$answer" | grep -o '"agentInfo":{[^}]*' | grep -o '"version":"[0-9][0-9.]*' | head -n 1 | cut -d'"' -f4)
+    [ -n "$version" ] || version=$(as_user timeout 30 "$program" --version 2>/dev/null | grep -o '[0-9][0-9.]*[0-9]' | head -n 1 || true)
+    if printf '%s' "$answer" | grep '"id":2' | grep -q '"availableModels"'; then
+        signed=yes
+    elif printf '%s' "$answer" | grep '"id":2' | grep -q '"error"'; then
+        signed=no
+    else
+        signed=unknown
+    fi
+    say "${version:-unknown} $signed"
+}
+
+node_version() { command -v node >/dev/null 2>&1 && node --version 2>/dev/null | tr -d v || say none; }
+python_version() { command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null || say none; }
+python_complete() { package_installed python3-venv && package_installed python3-pip; }
+
 machine() {
     case $(uname -m) in
         x86_64 | amd64) say x86_64 ;;
@@ -153,10 +202,17 @@ check)
         say "codex=$(tool_version codex)"
         say "claude_signed_in=$(signed_in claude auth status)"
         say "codex_signed_in=$(signed_in codex login status)"
+        copilot=$(copilot_state)
+        say "copilot=${copilot% *}"
+        say "copilot_signed_in=${copilot#* }"
     else
         say "claude=none"
         say "codex=none"
+        say "copilot=none"
     fi
+    say "copilot_min=$COPILOT_MIN"
+    say "node=$(node_version)"
+    if python_complete; then say "python=$(python_version)"; else say "python=none"; fi
     ;;
 
 user)
@@ -215,6 +271,45 @@ codex)
     install -d -o "$user" -g "$user" "$home/.local" "$home/.local/bin"
     install -m 755 -o "$user" -g "$user" "$found" "$home/.local/bin/codex"
     [ "$(tool_version codex)" != none ] || fail "Codex did not install."
+    ;;
+
+copilot)
+    copilot=$(copilot_state)
+    version=${copilot% *}
+    if [ "$version" != none ] && [ "$version" != unknown ] && at_least "$version" "$COPILOT_MIN"; then exit 0; fi
+    # GitHub's installer puts the copilot program in ~/.local/bin for an ordinary user.
+    as_user sh -c 'cd "$HOME" && curl -fsSL https://gh.io/copilot-install | bash' >&2
+    copilot=$(copilot_state)
+    version=${copilot% *}
+    [ "$version" != none ] || fail "GitHub Copilot did not install."
+    [ "$version" = unknown ] || at_least "$version" "$COPILOT_MIN" || fail "GitHub Copilot $version is older than $COPILOT_MIN."
+    ;;
+
+node)
+    have=$(node_version)
+    if [ "$have" != none ] && at_least "$have" "$NODE_MAJOR.0.0"; then exit 0; fi
+    case $(machine) in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) fail "no Node.js for $(uname -m)" ;; esac
+    base="https://nodejs.org/dist/latest-v$NODE_MAJOR.x"
+    folder=$(mktemp -d)
+    trap 'rm -rf "$folder"' EXIT
+    curl -fsSL "$base/SHASUMS256.txt" -o "$folder/SHASUMS256.txt"
+    name=$(grep -o "node-v[0-9.]*-linux-$arch.tar.xz" "$folder/SHASUMS256.txt" | head -n 1)
+    [ -n "$name" ] || fail "nodejs.org lists no Node.js $NODE_MAJOR for linux-$arch."
+    curl -fsSL "$base/$name" -o "$folder/$name"
+    (cd "$folder" && grep " $name\$" SHASUMS256.txt | sha256sum -c - >/dev/null) || fail "the Node.js download did not match its SHA-256."
+    command -v xz >/dev/null 2>&1 || { DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends xz-utils >/dev/null; }
+    rm -rf /opt/node && mkdir -p /opt/node
+    tar -xJf "$folder/$name" -C /opt/node --strip-components=1
+    for program in node npm npx corepack; do ln -sf "/opt/node/bin/$program" "/usr/local/bin/$program"; done
+    at_least "$(node_version)" "$NODE_MAJOR.0.0" || fail "Node.js did not install."
+    ;;
+
+python)
+    if python_complete && [ "$(python_version)" != none ]; then exit 0; fi
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -q
+    apt-get install -y -q --no-install-recommends python3 python3-venv python3-pip
+    python_complete || fail "Python did not install."
     ;;
 
 probe)
@@ -293,9 +388,25 @@ EOF2
         say "codex_sandbox=absent"
         say "codex_windows_programs=absent"
     fi
+
+    # Copilot's sandbox can be seen only once a command runs, which needs a
+    # model: the engine reads it from each session's own records and stops a
+    # session whose commands are not confined. Here: it is new enough, and
+    # Linux lets an ordinary user make a sandbox (user namespaces).
+    copilot=$(copilot_state)
+    version=${copilot% *}
+    if [ "$version" = none ]; then
+        say "copilot_sandbox=absent"
+    elif [ "$version" = unknown ] || ! at_least "$version" "$COPILOT_MIN"; then
+        say "copilot_sandbox=no"
+    elif as_user bwrap --unshare-user --ro-bind / / true >/dev/null 2>&1; then
+        say "copilot_sandbox=per-session"
+    else
+        say "copilot_sandbox=no"
+    fi
     ;;
 
 *)
-    fail "usage: provision.sh <check|user|packages|wslconf|claude|codex|probe> <user> <drive>"
+    fail "usage: provision.sh <check|user|packages|wslconf|claude|codex|copilot|node|python|probe> <user> <drive>"
     ;;
 esac

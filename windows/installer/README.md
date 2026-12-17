@@ -1,6 +1,6 @@
 # MANTRI for Windows: the guided installer (WSL route)
 
-This sets MANTRI up on a Windows PC for the **Full protection** route: MANTRI's engine runs inside a small Linux system of its own, in WSL2, where Claude Code and Codex can both keep their commands in your project folder. It checks what the PC already has, shows a short plain list of steps, and installs only what is missing.
+This sets MANTRI up on a Windows PC for the **Full protection** route: MANTRI's engine runs inside a small Linux system of its own, in WSL2, where Claude Code, Codex and GitHub Copilot all keep their commands in your project folder. It checks what the PC already has, shows a short plain list of steps, and installs only what is missing.
 
 This is a Rust crate of its own. It is not part of a Cargo workspace: the Windows window (`windows/frame`) is another crate and links this one as a library later.
 
@@ -17,9 +17,10 @@ This is a Rust crate of its own. It is not part of a Cargo workspace: the Window
 | Linux programs | - | `bubblewrap socat git ca-certificates curl tar gzip libsqlite3-0 libstdc++6 ...` |
 | Windows programs switched off | - | `/etc/wsl.conf`: `[interop] enabled = false`, `appendWindowsPath = false`, no drive mounted by itself; `/etc/fstab` mounts only the system drive, read-only and with nothing started from it. Applied with `wsl.exe --terminate MANTRI`, which never stops your other Linux systems |
 | MANTRI's engine | - | Sent on standard input (no Windows drive needed) and checked against its SHA-256 before it replaces the old one |
-| Claude Code, Codex | - | Each from its maker, for the `mantri` user: Claude's installer, Codex's release for Linux |
+| Claude Code, Codex, GitHub Copilot | - | Each from its maker, for the `mantri` user: Claude's installer, Codex's release for Linux, GitHub's Copilot installer. Copilot must be 1.0.125 or later (the first that takes instructions mid-task); an older one is updated |
+| Project toolchains | - | Git comes with the Linux programs. Node.js (the long-term support line, from nodejs.org, checked against its published SHA-256) and Python 3 with venv and pip, each only when missing; the frame can leave either out (`Config::toolchains`). Building work has no internet, so a project's own packages must already be in its folder |
 | Protection check | - | See below; again each time MANTRI opens and after Claude or Codex is updated |
-| Sign-ins | you | A window with the tool's own sign-in; Codex with a code, since MANTRI's Linux system cannot open a browser |
+| Sign-ins | you | A window with the tool's own sign-in; Codex and Copilot with a code, since MANTRI's Linux system cannot open a browser. One signed-in tool is enough to start |
 
 Each step is checked first and skipped when it is already done; after each step everything is checked again. A fresh PC sees one approval and one restart.
 
@@ -30,9 +31,18 @@ Each step is checked first and skipped when it is already done; after each step 
 In WSL2 a Linux program can start a Windows program, such as `/mnt/c/Windows/System32/cmd.exe`, by its path. The Windows program runs as you, outside Linux and outside any sandbox. MANTRI's Linux system switches this off, and two checks prove it:
 
 - **The engine's own proof** (`mantri-court probe`, in `Sources/MantriCore/Platform/WindowsPrograms.swift`). It runs each time the engine opens, and at setup. As the same user the sessions run as, with nothing taken away, it tries every `cmd.exe` on a Windows drive three ways: by its path, through a link, and as a copy on Linux's own disk (which only interop being off stops). The drives come from the mount table, wherever `[automount] root` puts them and whatever links point into them, and from the single-letter folders in `/mnt` and the automount root. `wsl.conf` must also say `enabled = false` under `[interop]`. A sandboxed command can do no more than this probe can, so if the probe cannot start a Windows program, neither can a command in a session. **If the proof fails, the engine refuses SENAPATI** with a plain message; MANTRI and ACHARYA, who run no commands, still work.
-- **The sandboxes** (`provision.sh probe`): Linux user namespaces work (bubblewrap's need); Claude Code's first event, with a placeholder key and a throwaway settings folder (no account, no cost), says its sandbox is on; Codex's sandbox lets a write in the folder and stops one outside it, and cannot start `cmd.exe` either.
+- **The sandboxes** (`provision.sh probe`): Linux user namespaces work (bubblewrap's need); Claude Code's first event, with a placeholder key and a throwaway settings folder (no account, no cost), says its sandbox is on; Codex's sandbox lets a write in the folder and stops one outside it, and cannot start `cmd.exe` either. Copilot's sandbox shows itself only once a command runs, which needs a model and the account's allowance, so here Copilot is checked to be new enough and Linux able to make a sandbox; MantriCore's Copilot adapter reads the sandbox each Copilot session runs under from Copilot's own records and stops a session whose commands are not confined.
 
-The setup screen shows what was proven in plain words, such as "MANTRI's Linux system cannot start Windows programs. This is switched off on purpose, and checked each time MANTRI opens."
+What protects each tool, as the setup screen says it:
+
+| Tool | Commands | File edits |
+|---|---|---|
+| Claude Code | Linux (bubblewrap) locks them to the project folder, no internet | Claude's own rules |
+| Codex | Linux locks them to the project folder, no internet | Linux, as commands |
+| GitHub Copilot | Copilot's own sandbox, which Linux enforces: project folder, no internet; checked by MANTRI at the start of every session | Only Copilot's own check, not Linux: weaker than the other two |
+| All three | Cannot start Windows programs: switched off, and proven each time MANTRI opens | |
+
+**Copilot in the engine.** Running Copilot sessions needs MantriCore's Copilot adapter, which is in [pull request 87](https://github.com/Denimworld12/mantri-ai-army/pull/87) and not yet on this branch. The installer side here stands on its own: it installs, updates, signs in and checks Copilot inside MANTRI's Linux system, and its minimum version (1.0.125) matches the adapter's.
 
 ## For the frame
 
@@ -90,3 +100,4 @@ Exit codes: 0 ready, 1 needs something (approval, restart, sign-in), 2 cannot be
 - **Claude's sign-in shows a link to open**, since MANTRI's Linux system cannot open a browser; the frame should offer to open it.
 - **WSL shuts an idle Linux system down after 15 seconds.** The frame keeps MANTRI's running by holding its `wsl.exe` child; known WSL 3.0.3 bug: it stops taking new commands (microsoft/WSL#42029).
 - **Codex's sandbox command** (`codex sandbox linux --full-auto`) is read as Codex 0.166 names it; a later Codex that renames it makes that check say "unknown", not "passed".
+- **Copilot on Linux is unproven here.** Its installer (`gh.io/copilot-install`), its sign-in and its sandbox inside WSL have not been run: the Docker proof could not run on this Mac (its disk was full), and Copilot's sandbox can only be seen in a real session. Whether a Copilot session is confined is checked by the engine each time, once pull request 87 lands. Copilot's sign-in state is read the way the engine reads it (an ACP session that lists the account's models; nothing goes to a model).

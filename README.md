@@ -219,7 +219,7 @@ A release build (`swift build -c release`) keeps its records in `~/.local/share/
 
 ## Windows: the guided installer (WSL route)
 
-`windows/installer` sets MANTRI up on a Windows PC for the "Full protection" route: MANTRI's engine in a small Linux system of its own, in WSL2. It checks what the PC has, shows a short plain list of steps, and installs only what is missing: WSL's Windows features (one administrator approval, then perhaps one restart, after which MANTRI opens again by itself), MANTRI's own Ubuntu 24.04 apart from any of yours, the Linux programs the sandbox needs, a `wsl.conf` that switches Windows programs off, the engine, Claude Code and Codex, and the sign-ins. Then it proves the protection holds, and does again each time MANTRI opens.
+`windows/installer` sets MANTRI up on a Windows PC for the "Full protection" route: MANTRI's engine in a small Linux system of its own, in WSL2. It checks what the PC has, shows a short plain list of steps, and installs only what is missing: WSL's Windows features (one administrator approval, then perhaps one restart, after which MANTRI opens again by itself), MANTRI's own Ubuntu 24.04 apart from any of yours, the Linux programs the sandbox needs, a `wsl.conf` that switches Windows programs off, the engine, Claude Code, Codex and GitHub Copilot, Node.js and Python for your projects, and the sign-ins. Then it proves the protection holds, and does again each time MANTRI opens.
 
 It is a library for the Windows window (`windows/frame`, built separately) and a small command line, `mantri-installer`. It is built and tested on a Mac and in Linux, but not yet run on a Windows PC: [its README](windows/installer/README.md) says what only a real PC proves.
 
