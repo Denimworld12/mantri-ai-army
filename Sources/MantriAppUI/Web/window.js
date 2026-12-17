@@ -809,4 +809,6 @@ new ResizeObserver(() => {
 }).observe($("#app"));
 // The म at the centre is drawn with a font that may come after the first picture.
 document.fonts.ready.then(() => court.isLoaded && draw());
-post("ready");
+// Only once the files after this one have run too: the Mac starts sending the court's news on "ready",
+// and until typing.js has run the order box has neither its words nor the keyboard.
+document.addEventListener("DOMContentLoaded", () => post("ready"), { once: true });

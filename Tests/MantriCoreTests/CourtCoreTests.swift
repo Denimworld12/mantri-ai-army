@@ -343,6 +343,8 @@ struct CourtFixture {
                 "message": ["content": [["type": "tool_use", "id": "t", "name": "Bash", "input": ["command": command]]]],
             ])
         }
+        // The task is said to be at work in the same step as its session starts, which may still be under way.
+        try await TestSupport.eventually { backend.sessions(of: .senapati).first != nil }
         try #require(backend.sessions(of: .senapati).first).push(used + fixture.reports("Built."))
 
         let order = try await log.order(.reported)
@@ -569,6 +571,7 @@ struct CourtFixture {
         // Meanwhile the King changes the same file.
         try fixture.write("the King's version", to: "a.txt", in: workspace)
         try git.run(["-c", "user.name=King", "-c", "user.email=king@example.com", "commit", "-am", "Mine"], in: workspace)
+        try await TestSupport.eventually { backend.sessions(of: .senapati).first != nil }
         try #require(backend.sessions(of: .senapati).first).push(fixture.reports("Edited a.txt."))
 
         _ = try await log.order(.reported)
@@ -974,8 +977,9 @@ struct CourtFixture {
             return nil
         }
         #expect(left.first?.delegationID == tasks.first { $0.persona == .senapati }?.id)
-        #expect(await log.activity.contains { $0.persona == .sarathi && $0.text == "ACHARYA is moving again." })
+        // The note comes after the flags, in the same step; the snapshot comes after both.
         snapshot = try await log.snapshot(from: core)
+        #expect(await log.activity.contains { $0.persona == .sarathi && $0.text == "ACHARYA is moving again." })
         #expect(snapshot.personas.first { $0.persona == .sarathi }?.detail.hasPrefix("No word from SENAPATI for") == true)
 
         // A flagged session that ends takes its flag with it.

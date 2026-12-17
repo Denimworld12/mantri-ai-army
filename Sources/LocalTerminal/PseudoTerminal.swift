@@ -179,13 +179,24 @@ public final class PseudoTerminal: @unchecked Sendable {
     /// a program that ignores the hang-up (`nohup`, `disown`, `trap '' HUP`),
     /// in a job of its own, carries on once the shell has gone, as it would
     /// after Terminal.
+    ///
+    /// The terminal's end stays open, and what the shell still writes is read
+    /// and dropped, until the shell has gone. A shell that finds the terminal
+    /// shut before it has dealt with the hang-up can end without passing it on
+    /// to its jobs, which then run on.
     public func close() {
         queue.async { [self] in
             guard !isClosing, !hasEnded else { return }
             isClosing = true
+            unwritten.removeAll()
+            // Nothing is shown any more, and a shell kept from writing could not end.
+            isHeld = false
+            if isReaderSuspended, let reader {
+                reader.resume()
+                isReaderSuspended = false
+            }
             kill(-processID, SIGHUP)
             kill(processID, SIGHUP)
-            shutTerminal()
             queue.asyncAfter(deadline: .now() + gracePeriod) { [self] in
                 guard !hasEnded else { return }
                 kill(-processID, SIGKILL)
@@ -219,7 +230,7 @@ public final class PseudoTerminal: @unchecked Sendable {
         while true {
             let count = buffer.withUnsafeMutableBytes { read(master, $0.baseAddress, Self.chunk) }
             if count > 0 {
-                onEvent(.output(Data(buffer[0..<count])))
+                if !isClosing { onEvent(.output(Data(buffer[0..<count]))) }
                 if isHeld { return true }
                 continue
             }
