@@ -202,7 +202,7 @@ private final class PageWithTerminal {
         try await page.type("\u{3}")
         try await waitUntil("Control-C") { shell.written.hasSuffix("\u{3}") }
         // The court heard none of it.
-        #expect(await page.court.commands.allSatisfy { [.refresh, .checkBackends].contains($0) })
+        #expect(await page.court.commands.allSatisfy { [.refresh, .checkBackends, .checkGitHub].contains($0) })
     }
 
     @Test func itsSizeGoesToTheShell() async throws {

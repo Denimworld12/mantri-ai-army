@@ -111,7 +111,7 @@ function setTerminalHeight(height) {
 function drawTerminal() {
   const el = $("#terminal");
   el.inert = !!ui.dialog;
-  const where = pane.folder ? `<span class="where clip" title="${escape(pane.folder)}">${escape(lastFolder(pane.folder))}</span>` : "";
+  const where = pane.folder ? `<span class="where clip" tabindex="0" role="note" aria-label="${escape(`In ${pane.folder}`)}" data-tip="${escape(pane.folder)}">${escape(lastFolder(pane.folder))}</span>` : "";
   put(
     "#terminal > header",
     `<span class="label">Terminal</span><span class="whose">your own, not the court's</span>${where}` +

@@ -37,11 +37,13 @@
 /* The strips along the top touch the window's edge, and rows fill the width
    of their scrolling list: their rings are drawn just inside them. */
 :is(#bar, #page > header) :focus-visible,
-.row:focus-visible {
+.row:focus-visible,
+.group-head:focus-visible {
   outline-offset: -2px;
 }
 /* The order box shows the focus on its own edge, which the text inside it fills. */
-#order-box:has(textarea:focus-visible) {
+#order-box:has(textarea:focus-visible),
+#reply-field:has(textarea:focus-visible) {
   border-color: var(--cyan);
 }
 /* A button at the end of a list has room around it for its ring. */

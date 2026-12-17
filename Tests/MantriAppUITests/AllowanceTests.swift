@@ -141,7 +141,7 @@ private func task(_ id: String, of orderID: String, _ status: DelegationStatus =
         #expect(try await page.text("\(first) th") == "Work")
         #expect(try await page.string("[...$('\(first)').querySelectorAll('[role=meter]')].map((m) => m.ariaValueNow)") == "42,9")
         #expect(try await page.string("$('\(first) [role=meter]').ariaValueText").hasPrefix("Session: 42% used · starts over at"))
-        #expect(try await page.string("$('\(first)').title").hasPrefix("Claude Code, Work. session 42% used"))
+        #expect(try await page.string("$('\(first)').dataset.tip").hasPrefix("Claude Code, Work. session 42% used"))
         #expect(try await page.text("#allowance tbody:first-of-type .allowance-line:last-child .mono") == "not reported yet")
         #expect(try await page.text("#allowance tbody:last-of-type .allowance-line").contains("out until"))
         #expect(try await page.bool("$('#allowance tbody:last-of-type [role=meter]').classList.contains('red')"))

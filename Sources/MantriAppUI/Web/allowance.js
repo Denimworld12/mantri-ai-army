@@ -81,7 +81,7 @@ function meter(name, window, account, now = new Date()) {
   const used = window ? Math.round(window.used * 100) : 0;
   const colour = PACE_COLOURS[pace(window, account, now)];
   const words = `${WINDOW_NAMES[name]}: ${windowWords(window, now)}`;
-  return `<span class="meter ${colour}" role="meter" aria-label="${escape(WINDOW_NAMES[name])}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${escape(words)}" title="${escape(words)}"><i style="width:${used}%"></i></span>`;
+  return `<span class="meter ${colour}" role="meter" aria-label="${escape(WINDOW_NAMES[name])}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${escape(words)}"><i style="width:${used}%"></i></span>`;
 }
 
 /* ---------- The Accounts page of the settings ---------- */
@@ -134,7 +134,7 @@ function allowanceLine({ tool, account }, now) {
   ].filter(Boolean);
   const cell = (name) =>
     `<td>${hasWindows(account) ? meter(name, windows[name], account, now) : '<span class="meter" aria-hidden="true"></span>'}</td>`;
-  return `<tr class="allowance-line" title="${escape(said.join(". "))}"><th scope="row" class="name">${escape(account.label)}</th>${cell("session")}${cell("week")}<td class="mono ${fact?.colour || ""}">${fact ? escape(fact.words) : ""}</td></tr>`;
+  return `<tr class="allowance-line" tabindex="0" aria-label="${escape(said.join(". "))}" data-tip="${escape(said.join(". "))}"><th scope="row" class="name">${escape(account.label)}</th>${cell("session")}${cell("week")}<td class="mono ${fact?.colour || ""}">${fact ? escape(fact.words) : ""}</td></tr>`;
 }
 
 /** The panel at the top right of the court: one line per signed-in account, under its tool. */

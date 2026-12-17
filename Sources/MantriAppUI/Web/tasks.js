@@ -160,6 +160,7 @@ function groupedRow(record, group) {
   const { order } = record;
   const state = orderState(record);
   const created = toDate(order.createdAt);
+  const given = `Given ${exactTime(created)}`;
   const mark = { needs: "needs", work: "work", waiting: "wait", done: "done", dropped: order.status === "failed" ? "fail" : "stop" }[group];
   const end = order.status === "running" ? running(created) : at(toDate(order.endedAt ?? order.createdAt));
   const wait = reasonOf(record, group);
@@ -169,8 +170,8 @@ function groupedRow(record, group) {
   const row = button(
     "openCard",
     order.id,
-    `${groupMark(mark)}<span class="what"><span class="clip">${escape(order.text)}</span>${why}</span><span class="spoken">, ${state.word}, </span><span class="mono">${end}</span>`,
-    { look: `row${why ? " has-why" : ""}`, tip: order.text, more: `aria-current="${ui.card === order.id}"` },
+    `${groupMark(mark)}<span class="what"><span class="clip">${escape(order.text)}</span>${why}</span><span class="spoken">, ${state.word}, </span><span class="mono">${end}</span><span class="spoken">. ${given}</span>`,
+    { look: `row${why ? " has-why" : ""}`, tip: `${order.text}\n${given}`, more: `aria-current="${ui.card === order.id}"` },
   );
   const ways = rowWays(record);
   return ways ? `<div class="order-entry">${row}${ways}</div>` : row;
@@ -189,7 +190,7 @@ function rowWays(record) {
       chips.push(
         button("openTask", `${order.id}|${task.id}`, `${escape(who)}<span class="clip">${escape(task.summary)}</span>`, {
           look,
-          name: `Open ${who}'s work${asking ? ", waiting on your answer" : ""}: ${task.summary}`,
+          name: `Open ${who}'s work and talk to it${asking ? ", waiting on your answer" : ""}: ${task.summary}`,
           tip: `Open ${who}'s work and talk to it`,
         }),
       );

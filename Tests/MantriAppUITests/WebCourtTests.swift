@@ -720,7 +720,7 @@ private let kept = KeptWorktree(
         // control the focus leaves the page, and comes back in at the top.
         try await page.run("$('#order-text').focus()")
         var round: [String] = []
-        for _ in 0..<17 {
+        for _ in 0..<21 {
             try await press(tab.0, tab.1)
             round.append(try await focused())
         }
@@ -729,7 +729,7 @@ private let kept = KeptWorktree(
                 "order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:",
                 "bar-right/findCommand:", "bar-right/findPastWork:", "bar-right/hold:", "bar-right/toggleTerminal:",
                 "bar-right/openPage:general", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
-                "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "order-box/order-text",
+                "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "lines/answer:a", "order-box/order-text",
                 "order-box/clip",
             ])
         // Shift-Tab goes back the same way.
@@ -1354,7 +1354,7 @@ private let kept = KeptWorktree(
         try await page.run("ACTIONS.closeCard(); draw()")
         #expect(try await page.string(rounds) == "b:round ended older,c:round ended")
         #expect(try await page.text("#lines .round[data-round=c] .answer") == "Wrote the README in full")
-        #expect(try await page.string("$('#lines .round[data-round=c] .answer p').title") == "Wrote the README in full")
+        #expect(try await page.string("$('#lines .round[data-round=c] .answer p').dataset.tip") == "Wrote the README in full")
         #expect(try await page.number("document.querySelectorAll('#lines [data-action=stopOrder]').length") == 0)
         // What has ended rests dim, the older dimmer still, until the pointer or the focus comes to it.
         // A web view off the screen never has the focus, so the rule that lifts the dim is read from the page's style.
@@ -2031,8 +2031,11 @@ extension WebCourtTests {
         #expect(try await page.string("document.activeElement.id") == "search-text")
         let rows = try await foundRows(page)
         #expect(
-            Array(rows.prefix(9)) == [
+            Array(rows.prefix(12)) == [
                 "New order | ⌘N | ",
+                "Go to the order box | ⌘L | ",
+                "Find past work… | ⇧⌘F | ",
+                "Open your terminal | ⌃` | ",
                 "Stop order | ⌘. | ",
                 "Copy report | ⇧⌘C | No card is open. Open an order's card first.",
                 "Choose folder… | ⌘O | The working folder cannot change while an order is running.",
@@ -2216,11 +2219,11 @@ extension WebCourtTests {
         try await page.say(snapshot())
         try await page.run("ui.isHeld = true; setStillness()")
         try await page.press("#bar-right [data-action=openPage]")
-        #expect(try await page.string(Self.pageList) == "General|Working folder|Tools|Accounts|Kept folders|Orders")
+        #expect(try await page.string(Self.pageList) == "General|Working folder|Tools|Accounts|Integrations|Kept folders|Orders")
         #expect(try await page.string("ui.page") == "general")
         #expect(try await page.string("document.activeElement.dataset.key") == "openPage:general")
         // Each entry has its own picture, and the list sits to the left of the page it opens.
-        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 6)
+        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 7)
         #expect(try await page.bool("$('#page-list').getBoundingClientRect().right <= $('#page-body').getBoundingClientRect().left"))
         #expect(try await page.string("$('#page-list [aria-current=true]').textContent") == "General")
         try await page.press("#page-list [data-value=accounts]")
@@ -2241,7 +2244,7 @@ extension WebCourtTests {
             return try await page.string(Self.pageList)
         }
         // By its name, by a word it does not show, whatever the case, accents or quotes.
-        #expect(try await find("login") == "Open at loginGeneral|AccountsAccounts")
+        #expect(try await find("login") == "Open at loginGeneral|AccountsAccounts|GitHub sign-inIntegrations|Sign in to the toolsIntegrations")
         #expect(try await find("STARTUP") == "Open at loginGeneral")
         #expect(try await find("member\u{2019}s") == "Each member's toolTools")
         #expect(try await find("modèl") == "ModelTools")
@@ -2260,7 +2263,7 @@ extension WebCourtTests {
         #expect(try await page.string("ui.page") == "tools")
         #expect(try await page.string("document.activeElement.dataset.key") == "switching")
         #expect(try await page.bool("document.activeElement.closest('[data-setting=switching]').classList.contains('sought')"))
-        #expect(try await page.string(Self.pageList) == "General|Working folder|Tools|Accounts|Kept folders|Orders")
+        #expect(try await page.string(Self.pageList) == "General|Working folder|Tools|Accounts|Integrations|Kept folders|Orders")
         #expect(try await page.string("$('#find-setting').value") == "")
 
         // A click on one found does the same; one with no control of its own takes the focus itself.

@@ -102,7 +102,7 @@ function reopenedNotice(at) {
 /** A button of this file: as `button` makes them, but done here rather than through ACTIONS. */
 function stateButton(action, value, label, { look = "button", name } = {}) {
   const v = escape(value ?? "");
-  const spoken = name ? ` aria-label="${escape(name)}" title="${escape(name)}"` : "";
+  const spoken = name ? ` aria-label="${escape(name)}" data-tip="${escape(name)}"` : "";
   return `<button class="${look}" data-state="${action}" data-value="${v}" data-key="${action}:${v}"${spoken}>${label}</button>`;
 }
 

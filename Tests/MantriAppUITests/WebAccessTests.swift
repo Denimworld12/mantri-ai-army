@@ -149,6 +149,8 @@ private let checks = """
       // A member is ringed by corners of its own, and the order box by its edge.
       if (el.matches(".body")) return /7cd9ff/i.test(getComputedStyle(el, "::before").getPropertyValue("--b")) ? "" : `${name}: no corners`;
       if (el.id === "order-text") return getComputedStyle($("#order-box")).borderTopColor === "rgb(124, 217, 255)" ? "" : `${name}: the box is not lit`;
+      // A card's reply box, beside its thread, the same way.
+      if (el.id === "reply-text") return getComputedStyle($("#reply-field")).borderTopColor === "rgb(124, 217, 255)" ? "" : `${name}: the box is not lit`;
       const style = getComputedStyle(el);
       if (style.outlineStyle === "none" || parseFloat(style.outlineWidth) < 2) return `${name}: no ring`;
       const reach = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
@@ -187,11 +189,13 @@ extension WebCourtTests {
         ]
         for step in steps {
             try await page.run("\(step); draw()")
-            #expect(try await page.string("tipProblems()") == "", "after \(step)")
+            let problems = try await page.string("tipProblems()")
+            #expect(problems == "", "after \(step)")
         }
         // Facts that were there: a busy folder says why it cannot change, a row its whole order and when it was given.
         #expect(try await page.string("$('#bar-left button').dataset.tip") == "The working folder cannot change while an order is running.")
-        #expect(try await page.string("withKey('openCard:b', $('#orders')).dataset.tip").hasPrefix("Write the README\nGiven "))
+        // (The Orders panel lists orders under way and those ended in the last week; these ended long ago, so take one under way.)
+        #expect(try await page.string("withKey('openCard:a', $('#orders')).dataset.tip").hasPrefix("Add a flag\nGiven "))
     }
 
     @Test func aFactComesWithTheKeyboardsFocusAndEscapePutsItAwayFirst() async throws {
@@ -203,20 +207,21 @@ extension WebCourtTests {
         let tip = "($('#tip') && !$('#tip').hidden ? $('#tip').textContent : '')"
 
         // Tab onto a button whose fact a pointer would find: the fact is shown at once.
-        try await page.run("$('#bar-left button').focus()")
+        try await page.run("$('#bar-right [data-action=findPastWork]').focus()")
         try await keys.tab()
         #expect(try await keys.focused() == "bar-right/hold:")
         #expect(try await page.string(tip) == "Let the court move")
         // It sits inside the window, clear of the button.
         #expect(try await page.bool("$('#tip').getBoundingClientRect().top >= $('#bar-right [data-action=hold]').getBoundingClientRect().bottom"))
-        // Tab on: the next button's fact takes its place.
+        // Tab on: the next button's fact takes its place (past the terminal's button, to Settings).
+        try await keys.tab()
         try await keys.tab()
         #expect(try await page.string(tip) == "Settings")
         // Escape puts the fact away and nothing else: the card stays, and so does the focus.
         try await keys.escape()
         #expect(try await page.string(tip) == "")
         #expect(try await page.string("ui.card") == "b")
-        #expect(try await keys.focused() == "bar-right/openPage:folder")
+        #expect(try await keys.focused() == "bar-right/openPage:general")
         // The card's own facts: when and where it was given, to the second and in full.
         try await page.run("$('#card-head [data-action=resizeCard]').focus()")
         try await keys.tab(backwards: true)
@@ -330,12 +335,18 @@ extension WebCourtTests {
         try await page.say(everyState())
         try await page.run("ui.isHeld = true; setStillness(); ACTIONS.toggleOrders(); draw()")
 
-        // Each order's row has its own shape, even where two states share a colour (waiting and reported).
-        let rows = try await page.string(
-            "[...$('#orders').querySelectorAll('.row')].map((r) => r.dataset.value + ':' + r.querySelector('[data-mark]').dataset.mark).join()")
-        #expect(rows == "w:ring,a:dot,d:square,c:cross,b:check")
-        #expect(try await page.string("$('#orders [data-value=w] .mark').getAttribute('class')") == "mark cyan")
-        #expect(try await page.string("$('#orders [data-value=b] .mark').getAttribute('class')") == "mark cyan")
+        // The Orders panel marks each row by the group it is in, each group with its own shape (tasks.js);
+        // it lists orders under way and those ended in the last week, and these ended long ago.
+        let rowsIn = { (place: String) in
+            "[...$('\(place)').querySelectorAll('.row')].map((r) => r.dataset.value + ':' + r.querySelector('[data-mark]').dataset.mark).sort().join()"
+        }
+        #expect(try await page.string(rowsIn("#orders")) == "a:work,w:wait")
+        // The Orders page lists them all: each order's row has its own shape, even where two states share a colour (waiting and reported).
+        try await page.run("ACTIONS.openPage('orders'); draw()")
+        #expect(try await page.string(rowsIn("#page")) == "a:dot,b:check,c:cross,d:square,w:ring")
+        #expect(try await page.string("$('#page [data-value=w] .mark').getAttribute('class')") == "mark cyan")
+        #expect(try await page.string("$('#page [data-value=b] .mark').getAttribute('class')") == "mark cyan")
+        try await page.run("ACTIONS.closePage(); draw()")
         // Every look the court gives a member has its own shape, too.
         #expect(try await page.number("new Set(['work', 'wait', 'done', 'fail', 'flag', 'stop'].map((l) => LOOK_MARKS[l])).size") == 6)
 

@@ -214,9 +214,9 @@ function chip(item) {
   // A picture or a text opens to be looked at; other files do not open from the box.
   const body =
     item.kind === "file"
-      ? `<span class="chip-face" title="${escape(item.name)}">${words}</span>`
-      : `<button class="chip-face" data-open="${item.id}" data-key="open:${item.id}" aria-label="Look at ${escape(label)}" title="${escape(item.name)}">${words}</button>`;
-  return `<li class="attachment is-${item.kind}">${body}<button class="chip-remove" data-remove="${item.id}" data-key="remove:${item.id}" aria-label="Remove ${escape(item.name)} from the order" title="Remove from the order">${ICONS.remove}</button></li>`;
+      ? `<span class="chip-face" tabindex="0" role="note" aria-label="${escape(label)}" data-tip="${escape(item.name)}">${words}</span>`
+      : `<button class="chip-face" data-open="${item.id}" data-key="open:${item.id}" aria-label="Look at ${escape(label)}" data-tip="${escape(item.name)}">${words}</button>`;
+  return `<li class="attachment is-${item.kind}">${body}<button class="chip-remove" data-remove="${item.id}" data-key="remove:${item.id}" aria-label="Remove ${escape(item.name)} from the order" data-tip="Remove ${escape(item.name)} from the order">${ICONS.remove}</button></li>`;
 }
 
 function drawAttached() {

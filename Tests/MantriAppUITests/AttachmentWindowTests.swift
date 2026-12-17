@@ -111,7 +111,7 @@ private let start = Date(timeIntervalSince1970: 1_790_000_000)
 @Suite(.serialized) @MainActor struct AttachmentWindowTests {
     @Test func filesWaitInTheBoxAsChipsAndGoWithTheOrder() async throws {
         let box = try await OrderBox()
-        #expect(try await box.string("$('#clip').ariaLabel") == "Add files")
+        #expect(try await box.string("$('#clip').ariaLabel").hasPrefix("Add files"))
         #expect(try await box.bool("$('#attached').hidden"))
         try await box.add(
             """

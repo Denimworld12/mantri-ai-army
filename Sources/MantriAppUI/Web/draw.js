@@ -675,7 +675,7 @@ function drawMergeCard(room, merge) {
 
 function mergeHead(merge) {
   const size = ui.isCardFull ? iconButton("resizeCard", "", "Make this smaller", "shrink") : iconButton("resizeCard", "", "Fill the window", "grow");
-  return `<div class="card-top"><span class="chip ${merge.problem ? "red" : "cyan"}">${dot()}Merge</span><span class="mono clip" title="${escape(merge.workspacePath)}">${escape(nameOf(merge.persona))} · ${escape(merge.delegationID.slice(0, 8))} · ${escape(lastFolder(merge.workspacePath))}</span><span class="spacer"></span>${size}${iconButton("closeCard", "", "Close this card (Esc)", "close")}</div>
+  return `<div class="card-top"><span class="chip ${merge.problem ? "red" : "cyan"}">${dot()}Merge</span><span class="mono clip" tabindex="0" role="note" aria-label="${escape(`${nameOf(merge.persona)} · ${merge.delegationID.slice(0, 8)}, in ${merge.workspacePath}`)}" data-tip="${escape(merge.workspacePath)}">${escape(nameOf(merge.persona))} · ${escape(merge.delegationID.slice(0, 8))} · ${escape(lastFolder(merge.workspacePath))}</span><span class="spacer"></span>${size}${iconButton("closeCard", "", "Close this card (Esc)", "close")}</div>
   <h2 id="card-title"><span class="spoken">Ready to merge: </span>${escape(merge.summary)}</h2>`;
 }
 
@@ -688,7 +688,7 @@ function mergeBody(merge) {
   const added = counted.reduce((sum, f) => sum + f.added, 0);
   const removed = counted.reduce((sum, f) => sum + f.removed, 0);
   const files = merge.files
-    .map((f) => `<li><span class="mono clip" title="${escape(f.path)}">${escape(f.path)}</span><span class="spacer"></span><span class="mono">${f.added == null ? '<span class="mute">not counted in lines</span>' : lineCounts(f.added, f.removed)}</span></li>`)
+    .map((f) => `<li><span class="mono clip" tabindex="0" role="note" data-tip="${escape(f.path)}">${escape(f.path)}</span><span class="spacer"></span><span class="mono">${f.added == null ? '<span class="mute">not counted in lines</span>' : lineCounts(f.added, f.removed)}</span></li>`)
     .join("");
   const list = (items, none) => (items.length ? `<ul class="merge-list">${items.map((i) => `<li>${inline(i)}</li>`).join("")}</ul>` : `<p class="note">${none}</p>`);
   const problem = merge.problem ? `<div class="fact bad">${ICONS.warning}<span>It could not be merged, and your folder was left as it was: ${escape(merge.problem)}</span></div>` : "";
