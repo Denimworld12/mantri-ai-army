@@ -133,7 +133,7 @@ This runs the unit tests and skips the live acceptance tests. Each test removes 
 Scripts/test-leaves-nothing.sh
 ```
 
-which gives them a temporary folder of their own (`MANTRI_TEST_TEMP`) and fails if anything is left in it. CI runs the tests this way.
+which gives them a temporary folder of their own (`MANTRI_TEST_TEMP`) and fails if anything is left in it. It also runs at most twice as many tests at once as the Mac has processors, since many tests start real processes and wait on real time limits, which a machine running every test at once cannot keep. CI runs the tests this way.
 
 ### Live acceptance tests
 

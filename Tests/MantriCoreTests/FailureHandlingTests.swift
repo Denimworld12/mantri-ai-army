@@ -260,7 +260,7 @@ struct FakeClaude {
         await core.send(.issueOrder(text: "Think hard"))
         #expect(try await ended("Think hard", log).status == .failed)
 
-        try await TestSupport.eventually(within: 5) { !fixture.notifier.posted.isEmpty }
+        try await TestSupport.eventually { !fixture.notifier.posted.isEmpty }
         try await Task.sleep(for: .milliseconds(100))
         #expect(fixture.notifier.posted.count == 1)
         let posted = try #require(fixture.notifier.posted.first)
@@ -357,8 +357,8 @@ struct FakeClaude {
         let (order, task) = try await orderBetweenTries(core, log)
         backend.script(.mantri, fixture.turn(saying: "It was stopped."))
         await core.send(.stopTask(delegationID: task.id))
-        #expect(try await log.delegation(.stopped, within: 5).id == task.id)
-        #expect(try await log.order(.reported, within: 5).id == order.id)
+        #expect(try await log.delegation(.stopped).id == task.id)
+        #expect(try await log.order(.reported).id == order.id)
 
         let second = try CourtFixture()
         let (other, otherLog) = try await second.readyCore(turnRetryDelays: [600])
@@ -368,7 +368,7 @@ struct FakeClaude {
         let running = try await otherLog.order(.running)
         try await TestSupport.eventually { await otherLog.activity.contains { $0.text.hasPrefix("The session ended with an error") } }
         await other.send(.stopOrder(orderID: running.id))
-        _ = try await otherLog.order(.stopped, within: 5)
+        _ = try await otherLog.order(.stopped)
         #expect(second.backend.sessions(of: .acharya).count == 1)
         #expect(await other.taskRetryWaits.isEmpty)
         #expect(second.notifier.posted.isEmpty)
@@ -474,7 +474,7 @@ struct FakeClaude {
         backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "At work."))
         backend.script(.acharya, [fixture.starts(.acharya, session: "a-1")] + signedOut)
         await core.send(.issueOrder(text: "Plan"))
-        let failed = try await log.order(.failed, within: 5)
+        let failed = try await log.order(.failed)
         #expect(failed.failure?.hasPrefix("No Claude Code account is signed in. To sign in, run “") == true)
         let snapshot = try await log.snapshot(from: core)
         #expect(snapshot.orders.first?.delegations.map(\.status) == [.failed])
@@ -610,7 +610,7 @@ struct FakeClaude {
         }
 
         backend.sessions(of: .mantri)[0].push(dropped)
-        let failed = try await log.order(.failed, within: 5)
+        let failed = try await log.order(.failed)
         #expect(
             failed.failure
                 == "The working folder is no longer at \(fixture.workspace.path). Choose it again, then give the order again.")
