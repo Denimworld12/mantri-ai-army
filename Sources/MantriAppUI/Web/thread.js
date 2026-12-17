@@ -331,11 +331,13 @@ const THREAD_PARTS = `<aside id="card-thread" aria-labelledby="thread-title"><he
   <div class="scroll" id="thread-rows" data-key="thread-rows" tabindex="0" role="log" aria-labelledby="thread-title"></div>
   <div id="card-reply"><p id="reply-note" class="note"></p><div id="reply-field"><label class="spoken" id="reply-label" for="reply-text">Anything to add?</label><textarea id="reply-text" rows="1" data-key="reply-text"></textarea><button class="button small main" id="reply-send" data-key="reply-send" title="Chat (Return)">Chat <kbd>⏎</kbd></button></div><p id="reply-error" class="red" role="alert" hidden></p></div></aside>`;
 
-/** The chips above the order box: the King's last words on cards, each opening the card it was said on. */
-function echoRow() {
+/** The chips above the order box: the King's last words on cards, each opening the card it was said on.
+    A follow-up already shown as one of the `rounds` above the box (exchange.js) is not shown twice. */
+function echoRow(rounds = []) {
+  const isShown = (e) => !e.to && rounds.some((r) => r.order.followUpOf && r.order.text === e.text && isInThreadOf(e.orderID, r.order.id));
   const chips = ui.echoes
     .map((e, i) => ({ e, i }))
-    .filter(({ e }) => recordOf(e.orderID))
+    .filter(({ e }) => recordOf(e.orderID) && !isShown(e))
     .map(({ e, i }) =>
       button("openEcho", i, `<span class="mono">${e.to ? `told ${escape(e.to)}` : "followed up"}</span><span class="clip">“${escape(e.text)}”</span>`, {
         look: "echo",

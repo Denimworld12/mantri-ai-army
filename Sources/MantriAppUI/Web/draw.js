@@ -294,21 +294,17 @@ function placeOverlay() {
 
 /* ---------- The talk: what is asked, what MANTRI says, and the order box ---------- */
 
-const SHOWN_ORDERS = 2;
-
 function drawTalk() {
-  const orders = runningRecords();
   const ready = ui.unread.map(recordOf).filter(Boolean).map(unreadRow);
   // While a card or the settings cover the court, word of a report comes in front of them, not behind.
   const isCovered = showsCourt() && !!(ui.card || ui.page);
   drawNews(isCovered ? ready : []);
   const rows = isCovered ? [] : ready;
-  if (orders.length > SHOWN_ORDERS) {
-    rows.push(`<div class="asked">${button("toggleOrders", "", `${orders.length - SHOWN_ORDERS} more under way`, { look: "text-button" })}</div>`);
-  }
-  for (const record of orders.slice(0, SHOWN_ORDERS).reverse()) rows.push(askedRow(record));
-  rows.push(echoRow());
-  rows.push(mantriRow(orders));
+  // The last exchange, chat-style: see exchange.js.
+  const exchange = exchangeRows();
+  rows.push(...exchange.rows);
+  rows.push(echoRow(exchange.rounds));
+  rows.push(mantriRow());
   put("#lines", rows.join(""));
   drawOrderBox();
 }
@@ -334,16 +330,9 @@ function unreadRow({ order }) {
   )}${iconButton("setAside", order.id, "Put this aside; it stays in Orders", "remove")}</div>`;
 }
 
-function askedRow(record) {
-  const { order } = record;
-  return `<div class="asked">${button("stopOrder", order.id, "Stop order", { look: "text-button", name: `Stop order: ${order.text}` })}<span class="mono mute">${
-    isWaiting(record) ? "waiting" : running(toDate(order.createdAt))
-  }</span>${button("openCard", order.id, escape(order.text), { look: "bubble clip", name: `${order.text} (your order; open it)` })}</div>`;
-}
-
-/** The one line above the order box: what the King should know before giving the next order. */
-function mantriRow(orders) {
-  const { status, detail } = personaState("mantri");
+/** The one line above the order box: what the King should know before giving the next order.
+    MANTRI's word on each order is beside the order (see exchange.js). */
+function mantriRow() {
   if (!court.workspacePath) {
     return `<div class="says first">${emblem("mantri")}<p>Choose a working folder to begin.</p>${button("chooseFolder", "", "Choose Folder…", { look: "button main" })}</div>`;
   }
@@ -353,11 +342,7 @@ function mantriRow(orders) {
     return `<div class="says wraps red">${ICONS.warning}<p>${escape(stallWords(court.stalls))} You can wait, or ${choice}.</p></div>`;
   }
   const blocker = orderBlocker();
-  if (blocker) return `<div class="says wraps warm">${ICONS.clock}<p id="blocker">${escape(blocker)}</p></div>`;
-  if (!orders.length) return "";
-  const isWorking = status === "working";
-  const words = status === "idle" ? "MANTRI has the order" : detail;
-  return `<div class="says ${isWorking ? "warm" : ""}">${emblem("mantri")}<p class="clip">${escape(words)}${isWorking ? "…" : ""}</p></div>`;
+  return blocker ? `<div class="says wraps warm">${ICONS.clock}<p id="blocker">${escape(blocker)}</p></div>` : "";
 }
 
 function drawOrderBox() {
@@ -525,7 +510,7 @@ function drawCard() {
     room.drawnHTML = null;
     put(
       room,
-      `<article class="card has-thread rises" role="dialog" aria-labelledby="card-title" tabindex="-1" data-key="card"><header id="card-head"></header>
+      `<article class="card has-thread rises" role="dialog" aria-labelledby="card-title" aria-describedby="card-asked" tabindex="-1" data-key="card"><header id="card-head"></header>
       <div class="card-main"><div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>${THREAD_PARTS}</div>
       <footer id="card-foot"></footer></article>`,
     );
@@ -559,8 +544,8 @@ function cardHead(record) {
   const state = orderState(record);
   const created = toDate(order.createdAt);
   const size = ui.isCardFull ? iconButton("resizeCard", "", "Make this smaller", "shrink") : iconButton("resizeCard", "", "Fill the window", "grow");
-  return `<div class="card-top"><span class="chip ${state.colour}">${dot()}${state.word}</span><span class="mono clip" title="${escape(order.workspacePath)}">${dayName(created)}, ${clock(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
-  <h2 id="card-title"><span class="spoken">Your order: </span>${escape(order.text)}</h2>`;
+  return `<div class="card-top"><span class="chip ${state.colour}">${dot()}${state.word}</span><span class="mono clip" title="${escape(order.workspacePath)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
+  <h2 id="card-title"><span class="spoken">Your order: </span>${escape(order.text)}</h2>${askedOn(record)}`;
 }
 
 function cardBody(record) {
