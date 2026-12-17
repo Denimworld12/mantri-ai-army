@@ -110,7 +110,9 @@ final class TerminalRoom {
     /// loaded again has no terminal open. The page hears nothing more of them.
     func closeAll() {
         for entry in open.values {
-            closing[entry.token] = entry.shell
+            // One that has ended, with its last output still on its way to the
+            // page, has nothing left to wait for: no other `ended` will come.
+            if entry.ending == nil { closing[entry.token] = entry.shell }
             entry.shell.close()
         }
         open.removeAll()

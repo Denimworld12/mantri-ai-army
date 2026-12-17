@@ -35,6 +35,7 @@ private final class FakeShell: PaneShell, @unchecked Sendable {
     private var sizesGiven: [PseudoTerminal.Size] = []
     private var holdsGiven: [Bool] = []
     private var closesGiven = 0
+    private var hasEnded = false
 
     init(folder: URL, size: PseudoTerminal.Size, events: @escaping @Sendable (PseudoTerminal.Event) -> Void) {
         self.folder = folder
@@ -50,13 +51,20 @@ private final class FakeShell: PaneShell, @unchecked Sendable {
     func write(_ data: Data) { lock.withLock { typed.append(data) } }
     func resize(_ size: PseudoTerminal.Size) { lock.withLock { sizesGiven.append(size) } }
     func holdOutput(_ isHeld: Bool) { lock.withLock { holdsGiven.append(isHeld) } }
-    /// Ends at once, as a shell that takes its hang-up does.
+    /// Ends at once, as a shell that takes its hang-up does. Once it has
+    /// ended it says nothing more, as `PseudoTerminal` does.
     func close() {
-        lock.withLock { closesGiven += 1 }
-        say(.ended(.killed(signal: SIGHUP)))
+        let isOver = lock.withLock {
+            closesGiven += 1
+            return hasEnded
+        }
+        if !isOver { say(.ended(.killed(signal: SIGHUP))) }
     }
 
-    func say(_ event: PseudoTerminal.Event) { events(event) }
+    func say(_ event: PseudoTerminal.Event) {
+        if case .ended = event { lock.withLock { hasEnded = true } }
+        events(event)
+    }
     func say(_ text: String) { say(.output(Data(text.utf8))) }
 }
 
@@ -305,6 +313,34 @@ private final class PageWithTerminal {
         // The app quits.
         await page.web.closeTerminals()
         #expect(shells.started[1].closes == 1)
+        #expect(room.isEmpty)
+    }
+
+    @Test func quittingDoesNotWaitOnAShellThatEndedWhileItsLastOutputWasOnItsWay() async throws {
+        var shell: FakeShell?
+        let room = TerminalRoom(home: folder) { folder, size, events in
+            let made = FakeShell(folder: folder, size: size, events: events)
+            shell = made
+            return made
+        }
+        var isSlow = true
+        room.callPage = { script, _ in
+            while isSlow, script.contains("terminalOutput") { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        defer { isSlow = false }
+        room.openTerminal(id: "a", folder: folder.path, size: .init(columns: 80, rows: 24))
+        let fake = try #require(shell)
+
+        // Its last words are still on their way to the page when it ends.
+        fake.say("bye")
+        fake.say(.ended(.exited(0)))
+        // The room hears the shell on the main queue, in order: this comes after both.
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+
+        // The app quits before the page has taken them.
+        let began = ContinuousClock.now
+        await room.closeAllAndWait()
+        #expect(ContinuousClock.now - began < .seconds(1))
         #expect(room.isEmpty)
     }
 
