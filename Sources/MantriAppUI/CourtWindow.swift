@@ -1,9 +1,16 @@
 import CourtContract
 import SwiftUI
 
-/// The one window: the court on the left, reports in the middle, the
-/// selected order on the right, and the order box along the bottom.
+/// The fallback window: the court on the left, reports in the middle, the
+/// selected order on the right, and the order box along the bottom. The app's
+/// window is `WebCourtWindow`; this one is shown only when the hidden setting
+/// below is turned on.
 public struct CourtWindow: View {
+    /// The hidden setting that shows this window in place of `WebCourtWindow`.
+    public static let settingKey = "usesFallbackWindow"
+    /// The setting's value while it has not been set: off, so the app's window is shown.
+    public static let isOnByDefault = false
+
     @Bindable private var model: CourtViewModel
 
     public init(model: CourtViewModel) {

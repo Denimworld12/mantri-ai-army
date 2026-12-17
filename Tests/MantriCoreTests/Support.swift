@@ -206,10 +206,16 @@ final class FakeNotifier: NotificationPosting, @unchecked Sendable {
     }
     private let lock = NSLock()
     private var _posted: [Posted] = []
+    private var _orderIDs: [String] = []
     var posted: [Posted] { lock.withLock { _posted } }
+    /// The order each notification is about, in the same order as `posted`.
+    var orderIDs: [String] { lock.withLock { _orderIDs } }
 
-    func post(title: String, body: String, identifier: String) async -> Bool {
-        lock.withLock { _posted.append(Posted(title: title, body: body)) }
+    func post(title: String, body: String, identifier: String, orderID: String) async -> Bool {
+        lock.withLock {
+            _posted.append(Posted(title: title, body: body))
+            _orderIDs.append(orderID)
+        }
         return true
     }
 }

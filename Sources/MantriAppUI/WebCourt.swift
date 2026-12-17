@@ -4,7 +4,7 @@ import Observation
 import WebKit
 import os
 
-/// The new window's link to the court. The window is a web page shipped with
+/// The window's link to the court. The window is a web page shipped with
 /// the app, so that one window can later serve every system; this carries
 /// commands and events between the page and the court, inside the app. No port
 /// is opened and no server runs.
@@ -20,6 +20,7 @@ public final class WebCourt: NSObject {
     private(set) var failure: String?
     /// The menu commands the page can take now.
     private var usableCommands: Set<MenuCommand> = []
+    private var orderToShow: String?
 
     @ObservationIgnored private let client: any CourtClient
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
@@ -79,6 +80,7 @@ public final class WebCourt: NSObject {
         do {
             let json = String(decoding: try JSONEncoder().encode(event), as: UTF8.self)
             _ = try await webView.callAsyncJavaScript("receive(json)", arguments: ["json": json], contentWorld: .page)
+            await showWaitingOrder()
         } catch {
             // While the page loads again it hears nothing, and then asks for everything.
             Self.log.error("An event did not reach the window: \(error)")
@@ -164,6 +166,20 @@ extension WebCourt: CourtMenuTarget {
         guard canDo(command) else { return }
         webView.window?.makeFirstResponder(webView)
         webView.callAsyncJavaScript("runCommand(name)", arguments: ["name": command.rawValue], in: nil, in: .page)
+    }
+
+    /// A click on a notification can come before the page has loaded and heard
+    /// the court, so the order waits until it has.
+    func showOrder(_ orderID: String) {
+        webView.window?.makeFirstResponder(webView)
+        orderToShow = orderID
+        Task { await showWaitingOrder() }
+    }
+
+    private func showWaitingOrder() async {
+        guard let id = orderToShow else { return }
+        let isShown = try? await webView.callAsyncJavaScript("return showOrder(id)", arguments: ["id": id], contentWorld: .page) as? Bool
+        if isShown == true, orderToShow == id { orderToShow = nil }
     }
 }
 

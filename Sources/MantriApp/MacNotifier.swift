@@ -2,8 +2,14 @@ import CourtContract
 import Foundation
 import UserNotifications
 
-/// DOOT's way out of the window on a Mac: system notifications.
+/// DOOT's way out of the window on a Mac: system notifications. A click on
+/// one opens the order it is about.
 final class MacNotifier: NSObject, NotificationPosting, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    private static let orderKey = "orderID"
+
+    /// Opens an order in the window. Set once, before `prepare`.
+    var openOrder: @MainActor (String) -> Void = { _ in }
+
     /// Notifications need a real app bundle; a bare binary has none to post from.
     private var center: UNUserNotificationCenter? {
         Bundle.main.bundleIdentifier == nil ? nil : .current()
@@ -16,7 +22,7 @@ final class MacNotifier: NSObject, NotificationPosting, UNUserNotificationCenter
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    func post(title: String, body: String, identifier: String) async -> Bool {
+    func post(title: String, body: String, identifier: String, orderID: String) async -> Bool {
         guard let center else { return false }
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
@@ -26,6 +32,7 @@ final class MacNotifier: NSObject, NotificationPosting, UNUserNotificationCenter
         content.title = title
         content.body = body
         content.sound = .default
+        content.userInfo = [Self.orderKey: orderID]
         do {
             try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
             return true
@@ -38,5 +45,12 @@ final class MacNotifier: NSObject, NotificationPosting, UNUserNotificationCenter
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+            let orderID = response.notification.request.content.userInfo[Self.orderKey] as? String
+        else { return }
+        await openOrder(orderID)
     }
 }

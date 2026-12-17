@@ -637,5 +637,6 @@ public protocol CourtClient: Sendable {
 /// because posting a system notification is a platform matter.
 public protocol NotificationPosting: Sendable {
     /// Returns `true` when the notification was handed to the system.
-    func post(title: String, body: String, identifier: String) async -> Bool
+    /// `orderID` is the order it is about, which a click on it opens.
+    func post(title: String, body: String, identifier: String, orderID: String) async -> Bool
 }

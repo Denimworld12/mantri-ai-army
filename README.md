@@ -36,7 +36,7 @@ One window. You type an order to MANTRI. MANTRI answers, or gives the work to th
 | ACHARYA | Teacher and strategist | Its own model session for each task. Reads and searches; cannot change anything. |
 | SENAPATI | Commander | Its own model session for each task. Edits files and runs commands, only inside a copy of your working folder made for that task. |
 | SARATHI | Charioteer | App code. Watches every running session and flags each one that goes quiet; you can stop that one task, or the whole order. |
-| DOOT | Messenger | App code. Posts a macOS notification when MANTRI's report arrives, or when an order fails, with the order and the reason. The report text reads as plain sentences: headings, list dashes, tables and link marks are dropped, and a link shows as its words. An order you stopped posts none. |
+| DOOT | Messenger | App code. Posts a macOS notification when MANTRI's report arrives, or when an order fails, with the order and the reason. The report text reads as plain sentences: headings, list dashes, tables and link marks are dropped, and a link shows as its words. Clicking one brings the window forward with that order open. An order you stopped posts none. |
 
 ### What M2 added to M1
 
@@ -119,11 +119,11 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Give the order typed in the box | Return or Cmd-Return | |
 | Close Tools and Accounts or Kept Folders | Return or Escape | |
 
-### The new window (preview)
+### The window
 
-**View > New Window (Preview)** shows a new design in place of the window described here. It is off until you turn it on, the choice is remembered, and you can go back at any time; both show the same court and the same records, and the work goes on while you change. Text typed in an order box stays in that window's box.
+This is the app's window. It is one web page, made to be the same window, with the same look and motion, on every system: on the Mac now, and later in a browser on Windows and Linux and on a phone.
 
-The new window's look and motion closely follow another product, so it must have a lawyer's review before any public release, demo or marketing picture.
+The window's look and motion closely follow another product, so it must have a lawyer's review before any public release, demo or marketing picture.
 
 - MANTRI stands in the middle and the court moves around it: one figure for each task at work, and one for each member at rest. A spark passes between two figures when something really does. MANTRI glows orange while it thinks, and rings run out from it when an order's first work is handed out; a member at work glows orange too. When an order fails MANTRI flushes red for a moment, and when one is stopped it dims and the court slows. Point at a figure, or press Return on it, to see what it is doing and to open or stop its work.
 - A report opens as a card over the court, with each task's result under it. If you are busy with something else, such as typing, a line above the order box says that it is ready.
@@ -131,7 +131,9 @@ The new window's look and motion closely follow another product, so it must have
 - The court stops moving when its window is hidden, when something is open in front of it, when you press **Hold the court still**, and when Reduce Motion is on in System Settings.
 - It is always dark.
 
-The menu commands and shortcuts above work in it too; with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front.
+The menu commands and shortcuts above work here; with two orders at work, Stop Order waits until you open one of them. It adds Option-Cmd-1 for Activity, Option-Cmd-2 for Orders, Shift-Cmd-C to copy the report on show, Option-Return or Shift-Return for a new line in the order box, and Escape to close what is in front.
+
+Everything in it can be reached with the keyboard: Tab goes through the top bar, the figures, the lines above the order box, the order box and the two panels. Return on a figure shows its details, and the focus goes to their first button if they have one; Escape puts them away and the focus goes back to the figure. Closing a report, a Settings page or a question puts the focus back on the button that opened it. VoiceOver reads a figure as its name, its role and what it is doing, and says aloud when a task starts or ends, an order ends, or a session goes quiet; it is not told when a figure only moves along its path.
 
 ## Test
 
@@ -188,7 +190,7 @@ swift run mantri-court account add codex Work ~/.codex-work
 
 ```text
 MantriApp      SwiftUI shell: builds the core, hands it to the window, nothing else
-MantriAppUI    the window, and the new one as a web page (Web/). Depends only on CourtContract
+MantriAppUI    the window as a web page (Web/), and a hidden SwiftUI fallback. Depends only on CourtContract
    |  commands in / events out
 CourtContract  the Codable shapes that cross the seam (versioned)
    |
@@ -206,7 +208,7 @@ claude CLI / codex app-server (your own installs and sign-ins)
 
 The window cannot reach a model, a session or the database: the `MantriAppUI` target does not depend on `MantriCore`, so the compiler enforces it. A phone or Windows client later is another client of the same seam.
 
-The new window is a web page, so that one window can later serve every system. The page is the files in `Sources/MantriAppUI/Web`: plain HTML, CSS and JavaScript, with no build step and no libraries. `WebCourt` shows it in a web view and passes commands and events between the page and the court inside the app, as the JSON of `CourtCommand` and `CourtEvent`. No port is opened and no server runs, the page can load nothing but its own files, and a link in a report opens in your browser.
+The window is a web page, so that one window can later serve every system. The page is the files in `Sources/MantriAppUI/Web`: plain HTML, CSS and JavaScript, with no build step and no libraries. `WebCourt` shows it in a web view and passes commands and events between the page and the court inside the app, as the JSON of `CourtCommand` and `CourtEvent`. No port is opened and no server runs, the page can load nothing but its own files, and a link in a report opens in your browser.
 
 Personas are words, not code. To change what a persona is told or what it may do, edit `Sources/MantriCore/Court/Resources/court.json` and the prompt file beside it. A persona's `abilities` come from a fixed list (`read`, `search`, `edit`, `shell`, `web`), and each tool turns them into its own tools; its `tier` (`strong` or `fast`) picks the model, with an exact model per tool in `models` if wanted.
 
@@ -295,6 +297,8 @@ Each persona can run on Claude Code or on Codex. **Tools and Accounts…** in th
 
 ### Developer settings
 
+The fallback window, an earlier window in SwiftUI with the court, the orders and the open order side by side, is hidden. If the page cannot open, the screen shown has a button for it; otherwise turn it on with `defaults write com.mantri.ai-army usesFallbackWindow -bool true`. While it is on, **View > Fallback Window** turns it off again. It shows the same court and the same records, and the work goes on while you change.
+
 Environment variables read at launch, all optional:
 
 | Variable | What it does | Default |
@@ -314,15 +318,24 @@ Environment variables read at launch, all optional:
 
 ## Not decided yet
 
-The persona prompts, the wording in the window, the plain system look, the new window that may replace it, the bundle identifier and ad hoc signing are working placeholders. Voice and wording, the royal-court visual design, licensing and distribution are open decisions and are not settled by this code.
+The persona prompts, the wording in the window, the window's look, the hidden fallback window, the bundle identifier and ad hoc signing are working placeholders. Voice and wording, the royal-court visual design, licensing and distribution are open decisions and are not settled by this code.
 
 Two things M2 does in the simplest way, which are also open:
 
 - SENAPATI's parallel tasks have no names of their own. Each is shown as SENAPATI with its task's summary and id.
 - A finished task's work is merged into your working folder straight away, as in M1 where SENAPATI wrote there directly. Holding it on its branch for you to review first would be a different choice.
 
+The hidden [fallback window](#developer-settings) is still in the app until it is decided that it can go. What it has that the app's window does not:
+
+- The court, the list of orders and the open order on show side by side. In the app's window an open report covers the court and the order box.
+- A light look, and the Mac's own controls, font and accent colour. The app's window is always dark.
+- A court that stands still. In the app's window the figures move unless the court is held still or Reduce Motion is on.
+- Text selection and copying in the Mac's own text views. In the app's window they are the web view's.
+
+The window has not yet been tried with VoiceOver by a person; what it says, and where the keyboard goes, are checked by the tests and in a browser.
+
 ## License
 
 No license has been chosen yet; licensing is one of the open decisions listed above.
 
-The new window's fonts are parts of Space Grotesk, JetBrains Mono and Poppins, each under the SIL Open Font License 1.1. Their licences are beside them in `Sources/MantriAppUI/Web/fonts`.
+The window's fonts are parts of Space Grotesk, JetBrains Mono and Poppins, each under the SIL Open Font License 1.1. Their licences are beside them in `Sources/MantriAppUI/Web/fonts`.
