@@ -1,6 +1,7 @@
 import AppKit
 import CourtContract
 import Foundation
+import ObjectiveC
 import SwiftUI
 import Testing
 
@@ -19,6 +20,20 @@ private func layOut(_ view: some View, size: CGSize) -> NSView {
     window.contentView = hosting
     hosting.layoutSubtreeIfNeeded()
     return hosting
+}
+
+/// Runs `body` while this process takes `style` for the Mac's own scroll bar
+/// style, as a Mac set to always show them (legacy) or to show them when
+/// scrolling (overlay) does. AppKit works the Mac's setting out a moment after
+/// the process starts and then gives every scroll view that style, so a style
+/// set on one scroll view alone does not hold.
+@MainActor
+private func withMacScrollers<T>(_ style: NSScroller.Style, _ body: () async throws -> T) async throws -> T {
+    let getter = try #require(class_getClassMethod(NSScroller.self, #selector(getter: NSScroller.preferredScrollerStyle)))
+    let fixed: @convention(block) (AnyObject) -> Int = { _ in style.rawValue }
+    let original = method_setImplementation(getter, imp_implementationWithBlock(fixed))
+    defer { method_setImplementation(getter, original) }
+    return try await body()
 }
 
 /// Draws a view offscreen.
@@ -303,16 +318,12 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
             record.report = Report(id: "r", orderID: "a", text: text, createdAt: at)
             let hosting = layOut(OrderDetail(state: state(orders: [record]), stop: { _ in }, scrollerStyle: style), size: size)
             let scroll = try #require(scrollView(in: hosting))
-            // The style under test, whatever this Mac is set to. AppKit puts
-            // the Mac's own style back when it first learns of it, which can
-            // come at any moment early on, so the style is set until it holds.
             let overflows = paragraphs > 1
             let expectedWidth = overflows && style == .legacy ? size.width - gutter : size.width
-            for _ in 0..<50 {
-                scroll.scrollerStyle = style
-                try await Task.sleep(for: .milliseconds(20))
+            // AppKit gives the scroll view the Mac's style, now the one under test.
+            try await waitUntil("the scroll view to be laid out for its scroll bars") {
                 hosting.layoutSubtreeIfNeeded()
-                if scroll.scrollerStyle == style, scroll.contentSize.width == expectedWidth { break }
+                return scroll.scrollerStyle == style && scroll.contentSize.width == expectedWidth
             }
             #expect(scroll.scrollerStyle == style)
             #expect(scroll.contentSize.width == expectedWidth)
@@ -330,8 +341,10 @@ private func leftmostInk(_ bitmap: NSBitmapImageRep, rows: Int) -> Int? {
             }
             return 0
         }
-        let short = try await rightEdge(paragraphs: 1)
-        let long = try await rightEdge(paragraphs: 60)
+        // The style under test, whatever this Mac is set to.
+        let (short, long) = try await withMacScrollers(style) {
+            (try await rightEdge(paragraphs: 1), try await rightEdge(paragraphs: 60))
+        }
         #expect(short > size.width / 2)
         #expect(short == long)
         // Room is set aside only for a scroll bar that takes it.
