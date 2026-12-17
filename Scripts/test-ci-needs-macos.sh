@@ -96,6 +96,34 @@ printf 'struct App {}\n' > "$repo/Sources/MantriApp/App.swift"
 commit
 check "the Mac app" true "$base"
 
+# One change per path rule, and per alternative within a rule.
+for path in \
+    Sources/MantriAppUI/Window.swift \
+    Sources/MantriCore/Platform/Process.swift \
+    Package.swift \
+    Package.resolved \
+    Scripts/build.sh \
+    .github/workflows/ci.yml \
+    Tests/MantriAppUITests/WindowTests.swift \
+    Tests/AcceptanceTests/CourtTests.swift
+do
+    start
+    mkdir -p "$repo/$(dirname -- "$path")"
+    printf 'x\n' > "$repo/$path"
+    commit
+    check "$path" true "$base"
+done
+
+start
+printf '#if os(Linux)\nimport Glibc\n#endif\n' > "$repo/Sources/MantriCore/LinuxOnly.swift"
+commit
+check "Swift with os(Linux) only" true "$base"
+
+start
+printf '#if canImport(Darwin)\nimport Darwin\n#endif\n' > "$repo/Sources/MantriCore/DarwinOnly.swift"
+commit
+check "Swift with canImport(...) only" true "$base"
+
 start
 printf 'Mantri again\n' > "$repo/README.md"
 commit
