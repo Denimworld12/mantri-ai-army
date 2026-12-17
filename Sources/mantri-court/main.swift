@@ -16,6 +16,8 @@ import MantriCore
 //   mantri-court show
 //   mantri-court folder <folder>
 //   mantri-court order --workspace <folder> "<order>"
+//   mantri-court merge <task id>
+//   mantri-court discard <task id>
 //
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set. A
 // debug build refuses the app's own records unless MANTRI_USE_APP_RECORDS=1.
@@ -28,6 +30,11 @@ import MantriCore
 // another tool, or keeps every persona on its own tool. `model` sets the model
 // every session on a tool that takes a choice of model (GitHub Copilot) runs
 // on; `default` goes back to the tool's own default.
+//
+// `merge` and `discard` answer a task's work that waits to be merged, as its
+// Merge card in the app does: `show` lists it. `merge` exits 1 when the work
+// could not be merged and is still waiting, and says why. Like `order`, they
+// refuse to start while the app is at work on the records.
 //
 // Only `order` carries work out. `check`, `show` and `folder` look and never
 // take up what the app left unfinished: that would start sessions this
@@ -56,6 +63,8 @@ let usage = """
       mantri-court show
       mantri-court folder <folder>
       mantri-court order --workspace <folder> "<order>"
+      mantri-court merge <task id>
+      mantri-court discard <task id>
     """
 
 var arguments = Array(CommandLine.arguments.dropFirst())
@@ -81,7 +90,7 @@ case "account":
     guard (arguments.first == "add" && arguments.count == 4) || (arguments.first == "remove" && arguments.count == 2) else {
         fail(usage)
     }
-case "folder":
+case "folder", "merge", "discard":
     guard arguments.count == 1 else { fail(usage) }
 case "order":
     guard arguments.count == 3, arguments[0] == "--workspace" else { fail(usage) }
@@ -96,7 +105,10 @@ default:
 let core: CourtCore
 do {
     var configuration = CourtCore.Configuration.standard()
-    configuration.takesUpWork = verb == "order"
+    // `merge` and `discard` change the records and the folder, so they hold
+    // the records as `order` does. They check no tool, so nothing left
+    // unfinished is taken up.
+    configuration.takesUpWork = ["order", "merge", "discard"].contains(verb)
     // `use` and `switching` change the saved choice, so it is the saved choice
     // that must show whether the change was made; MANTRI_BACKEND would hide it.
     if verb == "use" || verb == "switching" { configuration.backendOverride = nil }
@@ -119,6 +131,16 @@ func describe(_ readiness: BackendReadiness) -> String {
     case .unusable(let reason): "unusable: \(reason)"
     case .badProgramSetting(let variable, let path): "unusable: \(variable) is set to \(path), which is not a program that can be run"
     }
+}
+
+func printWaitingMerge(_ merge: WaitingMerge, names: [PersonaID: String]) {
+    let added = merge.files.compactMap(\.added).reduce(0, +)
+    let removed = merge.files.compactMap(\.removed).reduce(0, +)
+    line(
+        "WAITING \(merge.delegationID)",
+        "\(names[merge.persona] ?? "?"): \(merge.summary). \(merge.files.count) file(s), +\(added) -\(removed), commit "
+            + "\(merge.commit) on \(merge.branch). mantri-court merge \(merge.delegationID), or discard \(merge.delegationID)")
+    if let problem = merge.problem { line("WAITING \(merge.delegationID)", "Could not be merged: \(problem)") }
 }
 
 func printRecord(_ record: OrderRecord, names: [PersonaID: String]) {
@@ -288,7 +310,37 @@ case "show":
         for kept in snapshot.keptWorktrees {
             line("KEPT", "\(names[kept.persona] ?? "?") \(kept.status.rawValue): \(kept.summary) at \(kept.path) on \(kept.branch)")
         }
+        if snapshot.workspacePath != nil {
+            line("MERGING", snapshot.asksBeforeMerging ? "asks before merging" : "merges by itself")
+        }
+        for merge in snapshot.waitingMerges { printWaitingMerge(merge, names: names) }
         exit(0)
+    }
+
+case "merge", "discard":
+    let id = arguments[0]
+    var asked = false
+    await core.send(.refresh)
+    for await event in events {
+        switch event {
+        case .snapshot(let snapshot):
+            let waiting = snapshot.waitingMerges.contains { $0.delegationID == id }
+            guard asked else {
+                guard waiting else { fail("No work of task \(id) is waiting to be merged.") }
+                asked = true
+                // Done by the time the refresh after it is answered.
+                await core.send(verb == "merge" ? .mergeWork(delegationID: id) : .discardWork(delegationID: id))
+                await core.send(.refresh)
+                break
+            }
+            exit(waiting ? 1 : 0)
+        case .activity(let activity) where activity.delegationID == id:
+            line("TASK \(id)", activity.text)
+        case .notice(let text):
+            fail(text)
+        default:
+            break
+        }
     }
 
 case "folder":
@@ -386,6 +438,8 @@ case "order":
             accepted = path
         case .keptWorktreesChanged(let kept):
             if !kept.isEmpty { line("KEPT", "\(kept.count) task folder(s) kept aside") }
+        case .waitingMergesChanged(let merges):
+            for merge in merges where merge.orderID == orderID { printWaitingMerge(merge, names: names) }
         case .waitingOrdersChanged(let orderIDs):
             if let orderID, orderIDs.contains(orderID) { line("ORDER", "waiting for \(names[.mantri] ?? "MANTRI")") }
         case .toolUsed(let use):
@@ -395,7 +449,7 @@ case "order":
                     + (use.switchedFrom.map { ", switched from \($0.rawValue)" } ?? ""))
         case .readinessChanged(.notSignedIn) where orderID != nil:
             await core.send(.refresh)
-        case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted:
+        case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged:
             break
         }
         // DOOT's delivery note is the last thing that happens for an order.

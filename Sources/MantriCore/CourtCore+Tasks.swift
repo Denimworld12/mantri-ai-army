@@ -152,11 +152,19 @@ extension CourtCore {
         guard court.persona(delegation.persona)?.worksInOwnCopy == true, let folder = delegation.folder,
             let kingsFolder = orders[delegation.orderID]?.workspacePath, folder != kingsFolder
         else { return delegation.brief }
+        let handingBack =
+            asksBeforeMerging(in: kingsFolder)
+            ? "When you hand back, the court commits your changes on your own branch, and the King reviews them before "
+                + "they are merged into the King's folder. In your answer name files by their path inside the folder, not "
+                + "by the copy's full path. End your answer with a line that starts \"Checked:\" and names what you ran "
+                + "or looked at to be sure the work is right, such as tests or a build, and a line that starts "
+                + "\"Not checked:\" and names what you did not or could not check. Separate several with semicolons."
+            : "When you hand back, the court moves your changes into the King's folder and removes the copy, so in your "
+                + "answer name files by their path inside the folder, not by the copy's full path."
         return """
             [Court note] You are working in \(folder). It is your own copy of the King's working folder, \(kingsFolder), \
             made for this task. Where the brief names a file in the King's folder, use the same file in your copy. \
-            When you hand back, the court moves your changes into the King's folder and removes the copy, so in your \
-            answer name files by their path inside the folder, not by the copy's full path.\
+            \(handingBack)\
             \(repositoriesLeftEmpty[delegation.id].map { " " + Self.emptyRepositoriesNote($0) } ?? "")\
             \(dependencies[delegation.id].flatMap(Self.words(for:)).map { " " + $0 } ?? "")
 
@@ -380,13 +388,15 @@ extension CourtCore {
         // Until it is done the task is neither at work nor ended: `landing`
         // keeps its order from being closed underneath it.
         landing.insert(delegation.id)
-        let outcome = await bringIn(delegation, for: order, again: again)
+        let (outcome, held) = await bringIn(delegation, for: order, result: result, again: again)
         landing.remove(delegation.id)
         // The King may have stopped the order while git was at work. The
         // work is where git left it all the same, so the task is recorded
         // as it ended; only MANTRI is no longer told.
         let orderEnding = endings[order.id] != nil
         closeDelegation(delegation, as: .completed, result: result, outcome: outcome, tellMantri: !orderEnding)
+        // Once the task is on record as ended, with what it handed back.
+        if held { announceWaitingMerges() }
         if orderEnding { settleEnding(of: order.id) }
     }
 
@@ -459,7 +469,9 @@ extension CourtCore {
 
     /// Records a finished task's files and brings them into the King's
     /// working folder. Returns what happened, in words; `nil` for a task
-    /// that works in the folder itself and has nothing to bring in.
+    /// that works in the folder itself and has nothing to bring in. In a
+    /// folder that asks before merging the files are committed and held on
+    /// the task's branch instead, with `held` set (see `CourtCore+Merges`).
     ///
     /// What became of the files is written to the records before the
     /// task's copy is removed, so that a crash while git removes it leaves
@@ -468,50 +480,57 @@ extension CourtCore {
     ///
     /// The git work runs off the actor. Nothing here reads the court's
     /// state after the wait; the caller does.
-    private func bringIn(_ delegation: Delegation, for order: Order, again: HandBack? = nil) async -> String? {
-        guard let worktree = worktree(of: delegation) else { return nil }
+    private func bringIn(
+        _ delegation: Delegation, for order: Order, result: String, again: HandBack? = nil
+    ) async -> (outcome: String?, held: Bool) {
+        guard let worktree = worktree(of: delegation) else { return (nil, false) }
         let workspace = Workspace(url: URL(fileURLWithPath: order.workspacePath))
         let git = git
         if let broughtIn = again?.broughtIn {
             // Only a folder the court made is ever deleted by hand.
             let ours = worktree.root.standardizedFileURL.path.hasPrefix(worktreesFolder.standardizedFileURL.path + "/")
             await offActor { ours ? workspace.removeWhatIsLeft(of: worktree, git: git) : workspace.remove(worktree, git: git) }
-            return broughtIn
+            return (broughtIn, false)
         }
-        let message =
-            "\(delegation.summary)\n\nTask \(delegation.id), carried out by \(name(delegation.persona)) for the order:\n\(order.text)"
+        let message = Self.commitMessage(
+            summary: delegation.summary, taskID: delegation.id, by: name(delegation.persona), order: order.text)
         let resuming = again != nil
-        let (leftOut, landed) = await offActor {
+        let holds = asksBeforeMerging(in: order.workspacePath)
+        let (leftOut, landed, files) = await offActor {
             // Asked first: bringing the work in removes the copy these are in.
             let leftOut = workspace.filesLeftOut(of: worktree, git: git)
-            return (
-                leftOut,
-                Result {
-                    resuming
-                        ? try workspace.landAgain(worktree, message: message, git: git)
-                        : try workspace.land(worktree, message: message, git: git, removing: false)
-                }
-            )
+            let landed = Result {
+                if holds { return try workspace.hold(worktree, message: message, git: git, again: resuming) }
+                return resuming
+                    ? try workspace.landAgain(worktree, message: message, git: git)
+                    : try workspace.land(worktree, message: message, git: git, removing: false)
+            }
+            // What held work changes, for the King to see before it is merged.
+            let held = (try? landed.get())?.heldCommit != nil
+            return (leftOut, landed, held ? (try? workspace.changes(of: worktree, git: git)) ?? [] : [])
         }
         let landing: Landing
         do {
             landing = try landed.get()
         } catch let gone as Workspace.CopyGone {
-            return gone.description
+            return (gone.description, false)
         } catch {
-            return "The work could not be recorded (\(error)). The files are kept in \(worktree.root.path)."
+            return ("The work could not be recorded (\(error)). The files are kept in \(worktree.root.path).", false)
         }
         let outcome = Self.describe(landing, of: worktree, leftOut: leftOut)
+        if let commit = landing.heldCommit {
+            recordWaitingMerge(of: delegation, commit: commit, files: files, result: result)
+        }
         if landing.removesCopy {
             persist { try store.saveBroughtIn(outcome, forDelegation: delegation.id) }
             await offActor { workspace.remove(worktree, git: git) }
         }
-        return outcome
+        return (outcome, landing.heldCommit != nil)
     }
 
     /// What became of a task's files, in words. `leftOut` are those the
     /// King's ignore rules keep out of every commit.
-    private static func describe(_ landing: Landing, of worktree: TaskWorktree, leftOut: [String]) -> String {
+    static func describe(_ landing: Landing, of worktree: TaskWorktree, leftOut: [String]) -> String {
         var ignored = ""
         if !leftOut.isEmpty {
             ignored = " Not brought in, because the folder's ignore rules leave them out: \(Workspace.examples(of: leftOut)). "
@@ -526,6 +545,11 @@ extension CourtCore {
             return
                 "The work is recorded as commit \(commit) on branch \(worktree.branch), but it could not be brought into "
                 + "the King's working folder (\(reason)). It is kept in \(worktree.root.path)."
+        case .held(let commit):
+            return
+                "The work is recorded as commit \(commit) on branch \(worktree.branch) and has not been merged into the "
+                + "King's working folder: the folder asks before merging, so it waits on a Merge card for the King to merge "
+                + "or discard it. It is kept in \(worktree.root.path) until then."
         case .leftInCopy(let folders, let rest):
             let apart =
                 "Changes were made in \(Workspace.examples(of: folders)), which is or holds a separate git repository, so they "
@@ -537,7 +561,7 @@ extension CourtCore {
             case .landed(let commit, let target):
                 return landedText(commit, target) + " But not all of it: " + apart
                     + (ignored.isEmpty ? "" : ignored + "They are in the copy too.")
-            case .kept, .leftInCopy: return describe(rest, of: worktree, leftOut: leftOut) + " " + apart
+            case .kept, .held, .leftInCopy: return describe(rest, of: worktree, leftOut: leftOut) + " " + apart
             }
         }
     }

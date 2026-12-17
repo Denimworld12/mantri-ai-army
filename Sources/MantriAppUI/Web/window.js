@@ -9,7 +9,7 @@
    message of its own; WebCourt.swift lists them all. */
 
 const ui = {
-  card: null, // the order whose card is open
+  card: null, // the order whose card is open, or MERGE_CARD and a task whose held work is on show
   cardOpener: null, // where the button it was opened from is, as placeOf gives it
   isCardFull: false,
   task: null, // the task to open in the card when it is next drawn
@@ -30,7 +30,11 @@ const ui = {
   replies: {}, // what is written in a card's reply box and not yet sent, by where it goes (see replyTarget)
   replyError: null, // {key, reason}: why the court refused the last reply
   echoes: [], // the King's last words on cards, newest last (see echoRow)
+  answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
 };
+
+/** What `ui.card` holds, before a task's id, while that task's held work is on show. */
+const MERGE_CARD = "merge:";
 
 /* ---------- To and from the app ---------- */
 
@@ -144,6 +148,20 @@ function reportCarried(record) {
 function stallFlagged() {
   fly("sarathi", "mid");
   tell(stallWords(court.stalls));
+}
+
+/** Held work the King answered is gone from the list once the court has done what was asked; work still
+    there could not be merged, and its card says why. */
+function mergesChanged(before) {
+  for (const [id, answer] of ui.answered) {
+    if (mergeOf(id)) {
+      if (mergeOf(id).problem) ui.answered.delete(id);
+      continue;
+    }
+    ui.answered.delete(id);
+    if (before.some((m) => m.delegationID === id)) toast(answer === "merge" ? "Merged into your folder" : "Not merged; kept under Kept folders");
+  }
+  if (court.waitingMerges.length > before.length) tell(`Work is ready to merge: ${court.waitingMerges.at(-1).summary}`);
 }
 
 function orderForgotten(orderID) {
@@ -314,6 +332,17 @@ const ACTIONS = {
     Object.assign(ui, { card: orderID, task: null, page: null, member: null });
     ui.unread = ui.unread.filter((id) => id !== orderID);
   },
+  openMerge(delegationID) {
+    ACTIONS.openCard(MERGE_CARD + delegationID);
+  },
+  mergeWork(delegationID) {
+    ui.answered.set(delegationID, "merge");
+    send({ mergeWork: { delegationID } });
+  },
+  discardWork(delegationID) {
+    ui.answered.set(delegationID, "discard");
+    send({ discardWork: { delegationID } });
+  },
   closeCard() {
     // An ended order's tasks leave the court once its card has been read.
     if (ui.card === ui.lastEnded) ui.lastEnded = null;
@@ -424,6 +453,10 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("change", (event) => {
+  if (event.target.dataset.merging !== undefined) {
+    send({ setAskBeforeMerging: { asks: event.target.value === "on" } });
+    return;
+  }
   if (event.target.dataset.switching !== undefined) {
     send({ allowToolSwitching: { allowed: event.target.value === "on" } });
     return;

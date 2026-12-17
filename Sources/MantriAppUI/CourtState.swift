@@ -42,6 +42,10 @@ public struct CourtState: Equatable, Sendable {
     public static let folderRefusalLimit = 3
     /// Task folders kept aside (`KeptWorktree` says why).
     public var keptWorktrees: [KeptWorktree] = []
+    /// Whether the working folder asks before merging. Only the new window
+    /// shows it, with the work held for a merge.
+    public var asksBeforeMerging = false
+    public var waitingMerges: [WaitingMerge] = []
     /// The order shown in the detail pane. Moving away from an order lets
     /// go of its activity, so only the order being looked at holds it.
     public var selectedOrderID: String? {
@@ -205,6 +209,8 @@ public struct CourtState: Equatable, Sendable {
             waitingOrderIDs = snapshot.waitingOrderIDs
             stalls = snapshot.stalls
             keptWorktrees = snapshot.keptWorktrees
+            asksBeforeMerging = snapshot.asksBeforeMerging
+            waitingMerges = snapshot.waitingMerges
             if selectedRecord == nil {
                 selectedOrderID = snapshot.runningOrderIDs.last ?? snapshot.orders.last?.id
             }
@@ -281,11 +287,18 @@ public struct CourtState: Equatable, Sendable {
             waitingOrderIDs.removeAll { $0 == orderID }
             stalls.removeAll { $0.orderID == orderID }
             keptWorktrees.removeAll { $0.orderID == orderID }
+            waitingMerges.removeAll { $0.orderID == orderID }
             loadedOrderIDs.remove(orderID)
             if selectedOrderID == orderID { selectedOrderID = records.last?.id }
 
         case .keptWorktreesChanged(let kept):
             keptWorktrees = kept
+
+        case .askBeforeMergingChanged(let asks):
+            asksBeforeMerging = asks
+
+        case .waitingMergesChanged(let merges):
+            waitingMerges = merges
 
         case .notice(let text):
             addNotice(text)

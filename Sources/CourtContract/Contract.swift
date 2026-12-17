@@ -587,13 +587,18 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var stalls: [StallFlag]
     /// Task folders kept aside (`KeptWorktree` says why), oldest first.
     public var keptWorktrees: [KeptWorktree]
+    /// Whether the working folder asks before a task's work is merged into
+    /// it. `false` when no folder is chosen.
+    public var asksBeforeMerging: Bool
+    /// Finished work held on its branch for the King to merge or discard, oldest first.
+    public var waitingMerges: [WaitingMerge]
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
         readiness: BackendReadiness, backends: [BackendStatus] = [], backendChoice: BackendChoice = BackendChoice(),
         workspacePath: String?, orders: [OrderRecord],
         runningOrderIDs: [String], waitingOrderIDs: [String] = [], stalls: [StallFlag],
-        keptWorktrees: [KeptWorktree] = []
+        keptWorktrees: [KeptWorktree] = [], asksBeforeMerging: Bool = false, waitingMerges: [WaitingMerge] = []
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -607,6 +612,75 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.waitingOrderIDs = waitingOrderIDs
         self.stalls = stalls
         self.keptWorktrees = keptWorktrees
+        self.asksBeforeMerging = asksBeforeMerging
+        self.waitingMerges = waitingMerges
+    }
+}
+
+/// One file a task's work changes, with its lines added and removed.
+public struct ChangedFile: Codable, Sendable, Hashable {
+    /// From the top of the King's repository.
+    public var path: String
+    /// `nil` for a file git does not count in lines, such as an image.
+    public var added: Int?
+    public var removed: Int?
+
+    public init(path: String, added: Int?, removed: Int?) {
+        self.path = path
+        self.added = added
+        self.removed = removed
+    }
+}
+
+/// A task's finished work, committed on its own branch and held there,
+/// because its working folder asks before merging. It stays until the King
+/// merges it into the folder or discards it, across relaunches.
+public struct WaitingMerge: Codable, Sendable, Hashable, Identifiable {
+    /// The task whose work it is.
+    public var delegationID: String
+    public var orderID: String
+    public var persona: PersonaID
+    /// The task's short label.
+    public var summary: String
+    /// The King's order the task was given under, word for word.
+    public var orderText: String
+    /// What the member handed back, in its own words: why the work is as it is.
+    public var why: String
+    /// The King's folder it would be merged into.
+    public var workspacePath: String
+    public var branch: String
+    /// The tip of the branch, shortened.
+    public var commit: String
+    public var files: [ChangedFile]
+    /// What the member said it checked, and what it said it did not, one
+    /// item each. Empty when it did not say.
+    public var checked: [String]
+    public var notChecked: [String]
+    /// Why the last try to merge it did not go through, if one did not.
+    public var problem: String?
+    public var createdAt: Date
+
+    public var id: String { delegationID }
+
+    public init(
+        delegationID: String, orderID: String, persona: PersonaID, summary: String, orderText: String, why: String,
+        workspacePath: String, branch: String, commit: String, files: [ChangedFile], checked: [String] = [],
+        notChecked: [String] = [], problem: String? = nil, createdAt: Date
+    ) {
+        self.delegationID = delegationID
+        self.orderID = orderID
+        self.persona = persona
+        self.summary = summary
+        self.orderText = orderText
+        self.why = why
+        self.workspacePath = workspacePath
+        self.branch = branch
+        self.commit = commit
+        self.files = files
+        self.checked = checked
+        self.notChecked = notChecked
+        self.problem = problem
+        self.createdAt = createdAt
     }
 }
 
@@ -721,6 +795,15 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Remove the folder and the branch a task's work was kept aside in.
     /// The work on them is gone afterwards.
     case removeKeptWorktree(delegationID: String)
+    /// Whether the working folder asks before a task's work is merged into
+    /// it. When it asks, finished work is committed on its branch and held
+    /// there as a `WaitingMerge`. Work already held stays held.
+    case setAskBeforeMerging(asks: Bool)
+    /// Merge held work into its folder, the way work that does not wait is.
+    /// If it cannot go through it stays held, and says why.
+    case mergeWork(delegationID: String)
+    /// Do not merge held work. Its folder and branch stay, under the kept folders.
+    case discardWork(delegationID: String)
 }
 
 /// Everything the core tells its clients.
@@ -749,6 +832,11 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case orderDeleted(orderID: String)
     /// The full list of kept task folders, whenever it changes.
     case keptWorktreesChanged([KeptWorktree])
+    /// Whether the working folder asks before merging, whenever it changes
+    /// or another folder is chosen.
+    case askBeforeMergingChanged(asks: Bool)
+    /// The full list of work held for the King's word, whenever it changes.
+    case waitingMergesChanged([WaitingMerge])
     /// Something the King should be told that belongs to no order.
     case notice(String)
     /// The working folder the King chose was refused, and why.

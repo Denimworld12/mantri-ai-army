@@ -20,6 +20,10 @@ const court = {
   waitingOrderIDs: [],
   stalls: [],
   keptWorktrees: [],
+  /** Whether the working folder asks before a task's work is merged into it. */
+  asksBeforeMerging: false,
+  /** Finished work held on its branch for the King to merge or discard, oldest first. */
+  waitingMerges: [],
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -46,6 +50,7 @@ const member = (id) => court.members.find((m) => m.id === id) || { id, name: id.
 const nameOf = (id) => member(id).name;
 const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === delegationID) || null;
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
+const mergeOf = (delegationID) => court.waitingMerges.find((m) => m.delegationID === delegationID) || null;
 
 /** The court is on show, not the setup screen. A later check leaves it there unless it finds the tool unusable. */
 const showsCourt = () => court.isLoaded && !!court.lastKnownReadiness.ready;
@@ -164,6 +169,8 @@ const TAKE = {
       waitingOrderIDs: s.waitingOrderIDs,
       stalls: s.stalls,
       keptWorktrees: s.keptWorktrees,
+      asksBeforeMerging: !!s.asksBeforeMerging,
+      waitingMerges: s.waitingMerges ?? [],
       loadedOrderID: null,
     });
     court.askedFor.clear();
@@ -244,12 +251,21 @@ const TAKE = {
     court.waitingOrderIDs = court.waitingOrderIDs.filter((id) => id !== orderID);
     court.stalls = court.stalls.filter((s) => s.orderID !== orderID);
     court.keptWorktrees = court.keptWorktrees.filter((k) => k.orderID !== orderID);
+    court.waitingMerges = court.waitingMerges.filter((m) => m.orderID !== orderID);
     court.askedFor.delete(orderID);
     if (court.loadedOrderID === orderID) court.loadedOrderID = null;
     orderForgotten(orderID);
   },
   keptWorktreesChanged({ _0: kept }) {
     court.keptWorktrees = kept;
+  },
+  askBeforeMergingChanged({ asks }) {
+    court.asksBeforeMerging = asks;
+  },
+  waitingMergesChanged({ _0: merges }) {
+    const before = court.waitingMerges;
+    court.waitingMerges = merges;
+    mergesChanged(before);
   },
   notice({ _0: text }) {
     addNotice(text);

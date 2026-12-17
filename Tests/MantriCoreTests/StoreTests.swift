@@ -202,6 +202,44 @@ import Testing
         #expect(try store.toldLines(delegationID: "t3") == [])
     }
 
+    @Test func recordsFromVersionSevenHaveNoWorkWaitingAndCanHoldSome() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .reported, createdAt: date(1)))
+            try store.save(
+                Delegation(
+                    id: "t", orderID: "o", persona: .senapati, summary: "s", brief: "b", status: .completed, result: "Done.",
+                    folder: "/trees/t", branch: "mantri/task-t", startedAt: date(2)),
+                worktreeRoot: "/trees/t", startedFrom: "abc refs/heads/main")
+        }
+        do {
+            // As version 7 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in ["DROP TABLE waiting_merges", "PRAGMA user_version = 7"] { try old.execute(sql) }
+        }
+        let store = try CourtStore(url: databaseURL)
+        #expect(try store.waitingMerges().isEmpty)
+        #expect(try store.asksBeforeMerging(in: "/work") == nil)
+        let files = [ChangedFile(path: "a.txt", added: 2, removed: 1)]
+        try store.saveWaitingMerge(
+            delegationID: "t", orderID: "o", commit: "abc1234", files: files, checked: ["tests"], notChecked: [], at: date(3))
+        try store.setMergeProblem("CONFLICT", forDelegation: "t")
+        let held = try #require(try store.waitingMerges().first)
+        #expect(held.merge.files == files)
+        #expect(held.merge.why == "Done.")
+        #expect(held.merge.orderText == "a")
+        #expect(held.merge.problem == "CONFLICT")
+        #expect(held.worktreeRoot == "/trees/t")
+        #expect(held.startedFrom == "abc refs/heads/main")
+        // Held again, it is the same work, with no problem yet.
+        try store.saveWaitingMerge(
+            delegationID: "t", orderID: "o", commit: "abc1234", files: files, checked: ["tests"], notChecked: [], at: date(4))
+        #expect(try store.waitingMerges().map(\.merge.problem) == [nil])
+        #expect(try store.waitingMerges().map(\.merge.createdAt) == [date(3)])
+        try store.deleteOrder(id: "o")
+        #expect(try store.waitingMerges().isEmpty)
+    }
+
     @Test func tasksFromVersionFiveAreBroughtForwardAsNotHandedBack() throws {
         do {
             let store = try CourtStore(url: databaseURL)
@@ -655,7 +693,8 @@ import Testing
             .refresh, .checkBackends, .checkBackendsAgain, .chooseWorkspace(path: "/work"), .issueOrder(text: "Go"), .stopOrder(orderID: "o1"),
             .stopTask(delegationID: "t1"), .loadOrder(orderID: "o1"), .deleteOrder(orderID: "o1"),
             .removeKeptWorktree(delegationID: "t1"), .tellTask(delegationID: "t1", text: "Use pnpm."),
-            .followUp(orderID: "o1", text: "And the README."),
+            .followUp(orderID: "o1", text: "And the README."), .setAskBeforeMerging(asks: true), .mergeWork(delegationID: "t1"),
+            .discardWork(delegationID: "t1"),
         ]
         let decodedCommands = try JSONDecoder().decode([CourtCommand].self, from: JSONEncoder().encode(commands))
         #expect(decodedCommands == commands)
@@ -696,6 +735,14 @@ import Testing
                 KeptWorktree(
                     delegationID: "t1", orderID: "o", persona: .senapati, summary: "s", status: .failed, path: "/trees/t1",
                     branch: "mantri/task-t1", endedAt: at)
+            ]),
+            .askBeforeMergingChanged(asks: false),
+            .waitingMergesChanged([
+                WaitingMerge(
+                    delegationID: "t1", orderID: "o", persona: .senapati, summary: "s", orderText: "t", why: "r",
+                    workspacePath: "/w", branch: "mantri/task-t1", commit: "abc1234",
+                    files: [ChangedFile(path: "a.txt", added: 1, removed: 0), ChangedFile(path: "b.png", added: nil, removed: nil)],
+                    checked: ["tests"], notChecked: ["the phone"], problem: "CONFLICT", createdAt: at)
             ]),
         ]
         let decodedEvents = try JSONDecoder().decode([CourtEvent].self, from: JSONEncoder().encode(events))

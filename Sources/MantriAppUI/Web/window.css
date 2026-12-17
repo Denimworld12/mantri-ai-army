@@ -972,6 +972,66 @@ button.panel-head:hover {
   border: 0;
   border-top: 1px solid var(--line);
 }
+/* The Merge card: work held on its branch until the King merges or discards it. */
+.you-asked {
+  border-radius: 10px;
+  background: var(--raise);
+  padding: 9px 13px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.merge-part {
+  margin-top: 18px;
+}
+.merge-part > .label {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.merge-part > .label .mono {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.merge-files,
+.merge-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.merge-files li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+}
+.merge-files li:first-child {
+  border-top: 0;
+}
+.merge-list li {
+  position: relative;
+  padding: 3px 0 3px 16px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.merge-list li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.85em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--line-2);
+}
+.plus {
+  color: var(--cyan);
+}
+.minus {
+  color: var(--red);
+}
 .tools-used {
   border: 1px solid var(--line);
   border-radius: 10px;

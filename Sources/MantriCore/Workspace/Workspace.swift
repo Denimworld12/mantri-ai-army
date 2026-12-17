@@ -1,3 +1,4 @@
+import CourtContract
 import Foundation
 
 /// The King's working folder. SENAPATI works in a copy of it made for each
@@ -170,6 +171,9 @@ enum Landing: Sendable, Equatable {
     /// Committed, but it could not be brought in. The branch and the
     /// worktree are kept exactly as they are.
     case kept(commit: String, reason: String)
+    /// Committed, and held on its branch for the King to merge: the folder
+    /// asks before merging. The branch and the worktree are kept as they are.
+    case held(commit: String)
     /// `rest` is what became of everything else, but the task also wrote in
     /// `folders`, which are repositories of their own, and a commit cannot
     /// hold those files. The worktree, the only place they are, is kept.
@@ -180,7 +184,7 @@ enum Landing: Sendable, Equatable {
     var removesCopy: Bool {
         switch self {
         case .unchanged, .landed: true
-        case .kept, .leftInCopy: false
+        case .kept, .held, .leftInCopy: false
         }
     }
 }
@@ -463,6 +467,56 @@ extension Workspace {
     /// could not be committed (`Landing.leftInCopy`). Without `removing`
     /// that is left for the caller to do, with `remove`.
     func land(_ worktree: TaskWorktree, message: String, git: Git, removing: Bool = true) throws -> Landing {
+        let left = try commitWork(of: worktree, message: message, git: git)
+        let landing = try bringIn(worktree, git: git)
+        guard left.isEmpty else {
+            return .leftInCopy(folders: left.map { Self.name($0, in: worktree) }, rest: landing)
+        }
+        if removing, landing.removesCopy { remove(worktree, git: git) }
+        return landing
+    }
+
+    /// Records a finished task's work as one commit on its branch, as
+    /// `land` does, but leaves it there: the King's folder is not touched,
+    /// and the copy is kept. It is `held`, unless the task changed nothing.
+    ///
+    /// `again` is for a task that handed its work back while the app was at
+    /// work on it before: work already in the King's folder is told as
+    /// brought in, and a copy that is gone is `CopyGone`, as for `landAgain`.
+    func hold(_ worktree: TaskWorktree, message: String, git: Git, again: Bool = false) throws -> Landing {
+        if again {
+            if let commit = try alreadyBroughtIn(worktree, git: git) {
+                return .landed(commit: commit, onto: try checkedOut(git: git))
+            }
+            guard FileManager.default.fileExists(atPath: worktree.root.path) else {
+                let kept =
+                    branchExists(worktree, git: git)
+                    && (try? ownCommits(of: worktree, besidesOtherBranches: false, git: git))?.isEmpty == false
+                throw CopyGone(worktree: worktree, branchKept: kept)
+            }
+        }
+        let left = try commitWork(of: worktree, message: message, git: git)
+        let own = try ownCommits(of: worktree, besidesOtherBranches: worktree.startedFrom == nil, git: git)
+        let held: Landing = own.isEmpty ? .unchanged : .held(commit: try git.run(["rev-parse", "--short", worktree.branch], in: url))
+        return left.isEmpty ? held : .leftInCopy(folders: left.map { Self.name($0, in: worktree) }, rest: held)
+    }
+
+    /// What the task's own commits change, file by file, against what it
+    /// started from. Renames are told as a file removed and a file added.
+    func changes(of worktree: TaskWorktree, git: Git) throws -> [ChangedFile] {
+        let base = try worktree.startedFrom?.commit ?? git.run(["merge-base", "HEAD", worktree.branch], in: url)
+        // "<added>\t<removed>\t<path>" for each, with "-" for both for a file not counted in lines.
+        return try git.list(["diff", "--numstat", "--no-renames", "-z", base, worktree.branch, "--"], in: url).compactMap { entry in
+            let parts = entry.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count == 3 else { return nil }
+            return ChangedFile(path: String(parts[2]), added: Int(parts[0]), removed: Int(parts[1]))
+        }
+    }
+
+    /// Commits whatever the task wrote in its copy that a commit can hold.
+    /// Returns the folders, from the top of the copy, that it wrote in and
+    /// that a commit cannot hold, because each is or holds a repository.
+    private func commitWork(of worktree: TaskWorktree, message: String, git: Git) throws -> [String] {
         let written = try repositoriesWrittenIn(worktree, git: git)
         let ignored = try repositoriesIgnored(writtenIn: worktree, git: git)
         // Git passes over files in the folder of a link by itself. One with a
@@ -481,14 +535,8 @@ extension Workspace {
         if !git.succeeds(["diff-index", "--cached", "--quiet", "HEAD", "--"], in: worktree.root) {
             try git.run(identity(git, in: worktree.root) + ["commit", "-m", message], in: worktree.root)
         }
-        let landing = try bringIn(worktree, git: git)
         let apart = held.union(written).union(ignored)
-        let left = apart.filter { !Self.pathAndFoldersAbove($0).dropLast().contains(where: apart.contains) }.sorted()
-        guard left.isEmpty else {
-            return .leftInCopy(folders: left.map { Self.name($0, in: worktree) }, rest: landing)
-        }
-        if removing, landing.removesCopy { remove(worktree, git: git) }
-        return landing
+        return apart.filter { !Self.pathAndFoldersAbove($0).dropLast().contains(where: apart.contains) }.sorted()
     }
 
     /// The task's copy is gone and its work is not in the King's folder.

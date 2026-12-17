@@ -19,7 +19,7 @@ final class CourtStore {
     let url: URL
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
-    private static let schemaVersion: Int64 = 8
+    private static let schemaVersion: Int64 = 9
 
     init(url: URL) throws {
         try AppRecords.guardAgainstOpening(url)
@@ -41,6 +41,7 @@ final class CourtStore {
         if current < 6 { try addHandBacks() }
         if current < 7 { try addToolUses() }
         if current < 8 { try addFollowUps() }
+        if current < 9 { try addWaitingMerges() }
     }
 
     private func createFirstSchema() throws {
@@ -273,6 +274,28 @@ final class CourtStore {
         }
     }
 
+    /// Version 9: finished work held on its branch until the King merges or
+    /// discards it, for a folder that asks before merging. The task's own
+    /// row holds the rest: its branch, its copy and what it handed back.
+    private func addWaitingMerges() throws {
+        try database.transaction {
+            try database.execute(
+                """
+                CREATE TABLE IF NOT EXISTS waiting_merges (
+                    delegation_id TEXT PRIMARY KEY,
+                    order_id TEXT NOT NULL,
+                    commit_id TEXT NOT NULL,
+                    files TEXT NOT NULL,
+                    checked TEXT NOT NULL,
+                    not_checked TEXT NOT NULL,
+                    problem TEXT,
+                    created_at REAL NOT NULL
+                )
+                """)
+            try database.execute("PRAGMA user_version = 9")
+        }
+    }
+
     // MARK: Settings
 
     var workspacePath: String? {
@@ -334,6 +357,18 @@ final class CourtStore {
 
     func setToolSwitching(_ allowed: Bool) throws {
         try setSetting(Self.toolSwitchingKey, allowed ? nil : "off")
+    }
+
+    private static func askBeforeMergingKey(_ path: String) -> String { "merge.ask:\(path)" }
+
+    /// Whether the working folder at `path` asks before merging; `nil` when
+    /// that was never decided for it.
+    func asksBeforeMerging(in path: String) throws -> Bool? {
+        try setting(Self.askBeforeMergingKey(path)).map { $0 == "on" }
+    }
+
+    func setAsksBeforeMerging(_ asks: Bool, in path: String) throws {
+        try setSetting(Self.askBeforeMergingKey(path), asks ? "on" : "off")
     }
 
     // MARK: Conversations
@@ -732,7 +767,9 @@ final class CourtStore {
     /// Removes an order and everything recorded under it.
     func deleteOrder(id: String) throws {
         try database.transaction {
-            for table in ["activity", "delegations", "reports", "inbox", "session_processes", "handoff_briefs", "tool_uses"] {
+            for table in [
+                "activity", "delegations", "reports", "inbox", "session_processes", "handoff_briefs", "tool_uses", "waiting_merges",
+            ] {
                 try database.execute("DELETE FROM \(table) WHERE order_id = ?", [.text(id)])
             }
             try database.execute("DELETE FROM orders WHERE id = ?", [.text(id)])
@@ -742,6 +779,88 @@ final class CourtStore {
     /// The orders given in one working folder, oldest first.
     func orders(inWorkspace path: String) throws -> [Order] {
         try loadOrders(where: "WHERE workspace_path = ?", [.text(path)])
+    }
+
+    // MARK: Waiting merges
+
+    /// Held work, with what is needed to merge or discard it.
+    struct WaitingMergeRecord: Equatable, Sendable {
+        var merge: WaitingMerge
+        /// The task's own folder, as the persona saw it, and the top of its copy.
+        var folder: String
+        var worktreeRoot: String
+        /// What was checked out in the King's folder when the task began, as recorded.
+        var startedFrom: String?
+    }
+
+    /// Holds a task's work for the King's word, or says again what is held.
+    /// The task must be on record, with its branch and copy.
+    func saveWaitingMerge(
+        delegationID: String, orderID: String, commit: String, files: [ChangedFile], checked: [String], notChecked: [String],
+        at date: Date
+    ) throws {
+        let encoder = JSONEncoder()
+        func json(_ value: some Encodable) throws -> SQLiteValue { .text(String(decoding: try encoder.encode(value), as: UTF8.self)) }
+        try database.execute(
+            """
+            INSERT INTO waiting_merges (delegation_id, order_id, commit_id, files, checked, not_checked, problem, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+            ON CONFLICT(delegation_id) DO UPDATE SET
+                commit_id = excluded.commit_id, files = excluded.files, checked = excluded.checked,
+                not_checked = excluded.not_checked, problem = NULL
+            """,
+            [
+                .text(delegationID), .text(orderID), .text(commit), try json(files), try json(checked), try json(notChecked),
+                .real(date.timeIntervalSinceReferenceDate),
+            ])
+    }
+
+    /// Why the last try to merge held work did not go through, or `nil` to forget it.
+    func setMergeProblem(_ problem: String?, forDelegation id: String) throws {
+        try database.execute("UPDATE waiting_merges SET problem = ? WHERE delegation_id = ?", [Self.value(problem), .text(id)])
+    }
+
+    /// The work is no longer held: it was merged or discarded.
+    func removeWaitingMerge(delegationID id: String) throws {
+        try database.execute("DELETE FROM waiting_merges WHERE delegation_id = ?", [.text(id)])
+    }
+
+    /// Every piece of held work, oldest first.
+    func waitingMerges() throws -> [WaitingMergeRecord] {
+        let decoder = JSONDecoder()
+        func decoded<T: Decodable>(_ value: SQLiteValue, as type: T.Type) -> T? {
+            value.string.flatMap { try? decoder.decode(T.self, from: Data($0.utf8)) }
+        }
+        return try database.query(
+            """
+            SELECT \(Self.delegationColumns), delegations.worktree_root, delegations.started_from, orders.workspace_path,
+                orders.text, waiting_merges.commit_id, waiting_merges.files, waiting_merges.checked,
+                waiting_merges.not_checked, waiting_merges.problem, waiting_merges.created_at
+            FROM waiting_merges
+                JOIN delegations ON delegations.id = waiting_merges.delegation_id
+                JOIN orders ON orders.id = delegations.order_id
+            ORDER BY waiting_merges.created_at, waiting_merges.rowid
+            """
+        ).compactMap { row in
+            guard let delegation = Self.delegation(from: row), let branch = delegation.branch, let folder = delegation.folder,
+                let root = row[12].string, let workspace = row[14].string, let orderText = row[15].string,
+                let commit = row[16].string, let created = row[21].double
+            else { return nil }
+            return WaitingMergeRecord(
+                merge: WaitingMerge(
+                    delegationID: delegation.id, orderID: delegation.orderID, persona: delegation.persona,
+                    summary: delegation.summary, orderText: orderText, why: delegation.result ?? "", workspacePath: workspace,
+                    branch: branch, commit: commit, files: decoded(row[17], as: [ChangedFile].self) ?? [],
+                    checked: decoded(row[18], as: [String].self) ?? [], notChecked: decoded(row[19], as: [String].self) ?? [],
+                    problem: row[20].string, createdAt: Date(timeIntervalSinceReferenceDate: created)),
+                folder: folder, worktreeRoot: root, startedFrom: row[13].string)
+        }
+    }
+
+    /// One task, as it is on record.
+    func delegation(id: String) throws -> Delegation? {
+        try database.query("SELECT \(Self.delegationColumns) FROM delegations WHERE id = ?", [.text(id)]).first
+            .flatMap(Self.delegation(from:))
     }
 
     // MARK: Accounts

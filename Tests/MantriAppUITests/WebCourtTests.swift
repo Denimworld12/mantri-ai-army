@@ -185,7 +185,7 @@ private func line(_ id: String, _ orderID: String, _ kind: ActivityKind, _ text:
 private func snapshot(
     readiness: BackendReadiness = ready, backends: [BackendStatus] = [tool()], choice: BackendChoice = BackendChoice(),
     folder: String? = "/work/almanac", orders: [OrderRecord] = [], waiting: [String] = [], stalls: [StallFlag] = [],
-    kept: [KeptWorktree] = [], personas: [PersonaState] = []
+    kept: [KeptWorktree] = [], personas: [PersonaState] = [], asksBeforeMerging: Bool = false, merges: [WaitingMerge] = []
 ) -> CourtEvent {
     let idle = members.map { PersonaState(persona: $0.id, status: .idle, detail: "", since: start) }
     return .snapshot(
@@ -193,7 +193,7 @@ private func snapshot(
             court: members, personas: idle.filter { state in !personas.contains { $0.persona == state.persona } } + personas,
             readiness: readiness, backends: backends, backendChoice: choice, workspacePath: folder, orders: orders,
             runningOrderIDs: orders.filter { $0.order.status == .running }.map(\.id), waitingOrderIDs: waiting, stalls: stalls,
-            keptWorktrees: kept))
+            keptWorktrees: kept, asksBeforeMerging: asksBeforeMerging, waitingMerges: merges))
 }
 
 private let kept = KeptWorktree(
@@ -1060,6 +1060,71 @@ private let kept = KeptWorktree(
         #expect(try await page.string("$('#bodies [data-value=t1]').ariaLabel").hasPrefix("SENAPATI, General. Finished"))
         try await page.runFor(seconds: 3)
         #expect(try await page.number("said().length") == 1)
+    }
+
+    @Test func heldWorkIsReviewedOnItsMergeCardAndAnsweredThere() async throws {
+        let page = try await OpenPage()
+        let outcome = "The work is recorded as commit abc1234 on branch mantri/task-t1 and waits on a Merge card."
+        let done = OrderRecord(
+            order: order("a", "Greet the King", .reported),
+            delegations: [task("t1", of: "a", "Write the greeting", .completed, result: "Wrote it.", outcome: outcome)])
+        let merge = WaitingMerge(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Write the greeting", orderText: "Greet the King",
+            why: "Added **hello**.", workspacePath: "/work/almanac", branch: "mantri/task-t1", commit: "abc1234",
+            files: [ChangedFile(path: "hello.txt", added: 3, removed: 1), ChangedFile(path: "logo.png", added: nil, removed: nil)],
+            checked: ["ran `swift test`"], createdAt: start)
+        try await page.say(snapshot(orders: [done], asksBeforeMerging: true, merges: [merge]))
+        #expect(try await page.text("#lines").contains("Ready to merge: Write the greeting"))
+
+        try await page.press("#lines [data-action=openMerge]")
+        #expect(try await page.text("#card-title") == "Ready to merge: Write the greeting")
+        let body = try await page.text("#card-body")
+        #expect(body.contains("You askedGreet the King"))
+        #expect(body.contains("WhyAdded hello."))
+        #expect(body.contains("What changed 2 files · +3 −1hello.txt+3 −1"))
+        #expect(body.contains("hello.txt"))
+        #expect(body.contains("logo.pngnot counted in lines"))
+        #expect(body.contains("Checkedran swift test"))
+        #expect(body.contains("Not checkedSENAPATI did not say what it left unchecked."))
+        #expect(body.contains("Commit abc1234 on branch mantri/task-t1. Nothing is merged into your folder before you choose."))
+
+        try await page.press("#card-foot [data-action=mergeWork]")
+        try await page.waitForCommand(.mergeWork(delegationID: "t1"))
+        #expect(try await page.text("#card-foot [data-action=mergeWork]") == "Merging…")
+        #expect(try await page.bool("$('#card-foot [data-action=discardWork]').disabled"))
+
+        // It could not be merged: the card says why, and it can be tried again or left aside.
+        var stuck = merge
+        stuck.problem = "CONFLICT (content): Merge conflict in hello.txt"
+        try await page.say(.waitingMergesChanged([stuck]))
+        #expect(try await page.text("#card-body").contains("It could not be merged, and your folder was left as it was: CONFLICT"))
+        #expect(try await page.text("#card-foot [data-action=mergeWork]") == "Try merging again")
+        #expect(try await page.text("#lines").contains("Could not be merged: Write the greeting"))
+        try await page.press("#card-foot [data-action=discardWork]")
+        try await page.waitForCommand(.discardWork(delegationID: "t1"))
+        try await page.say(.waitingMergesChanged([]))
+        #expect(try await page.number("$('#card-room').children.length") == 0)
+        #expect(try await page.text("#toast") == "Not merged; kept under Kept folders")
+        #expect(try await !page.text("#lines").contains("merge"))
+
+        // While it waits, the order's card leads to it as well.
+        try await page.say(.waitingMergesChanged([merge]))
+        try await page.run("ACTIONS.openCard('a'); ui.opened.t1 = true; draw()")
+        try await page.press("#card-tasks [data-action=openMerge]")
+        #expect(try await page.text("#card-title") == "Ready to merge: Write the greeting")
+        try await page.press("#card-foot [data-action=mergeWork]")
+        try await page.say(.waitingMergesChanged([]))
+        #expect(try await page.text("#toast") == "Merged into your folder")
+
+        // The setting is under the working folder.
+        try await page.run("runCommand('tools')")
+        try await page.press("#page nav [data-value=folder]")
+        #expect(try await page.string("$('#page select[data-merging]').value") == "on")
+        try await page.run("const s = $('#page select[data-merging]'); s.value = 'off'; s.dispatchEvent(new Event('change', {bubbles: true}))")
+        try await page.waitForCommand(.setAskBeforeMerging(asks: false))
+        try await page.say(.askBeforeMergingChanged(asks: false))
+        #expect(try await page.string("$('#page select[data-merging]').value") == "off")
+        #expect(try await page.text("#page").contains("Finished work is merged into this folder at once"))
     }
 
     @Test func theWindowComesBackAfterItsPageIsLost() async throws {
