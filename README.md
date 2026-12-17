@@ -123,7 +123,7 @@ The main actions are in the menu bar too. A command can be used whenever its but
 
 **View > New Window (Preview)** shows a new design in place of the window described here. It is off until you turn it on, the choice is remembered, and you can go back at any time; both show the same court and the same records, and the work goes on while you change. Text typed in an order box stays in that window's box.
 
-- MANTRI stands in the middle and the court moves around it: one figure for each task at work, and one for each member at rest. A spark passes between two figures when something really does. Point at a figure, or press Return on it, to see what it is doing and to open or stop its work.
+- MANTRI stands in the middle and the court moves around it: one figure for each task at work, and one for each member at rest. A spark passes between two figures when something really does. MANTRI glows orange while it thinks, and rings run out from it when an order's first work is handed out; a member at work glows orange too. When an order fails MANTRI flushes red for a moment, and when one is stopped it dims and the court slows. Point at a figure, or press Return on it, to see what it is doing and to open or stop its work.
 - A report opens as a card over the court, with each task's result under it. If you are busy with something else, such as typing, a line above the order box says that it is ready.
 - Activity and Orders are small panels in the bottom corners. Tools, accounts, kept folders, the working folder and every past order are pages under Settings.
 - The court stops moving when its window is hidden, when something is open in front of it, when you press **Hold the court still**, and when Reduce Motion is on in System Settings.

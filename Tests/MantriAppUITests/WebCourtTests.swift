@@ -77,6 +77,48 @@ private struct Late: Error, CustomStringConvertible {
     var description: String
 }
 
+/// The page's clock, turned by hand as if the window were on a screen: each
+/// step is a sixtieth of a second, the page's timers wait for it, and the
+/// pictures the court draws are counted.
+extension OpenPage {
+    func takeTheClock() async throws {
+        try await run(
+            """
+            Object.defineProperty(document, "hidden", { configurable: true, get: () => window.pretendsHidden === true });
+            // A Mac set to reduce motion would keep the court still whatever the test does.
+            Object.defineProperty(prefersStillness, "matches", { configurable: true, get: () => window.pretendsStill === true });
+            window.asked = [];
+            window.requestAnimationFrame = (f) => asked.push(f);
+            window.now = performance.now();
+            Object.defineProperty(performance, "now", { configurable: true, value: () => now });
+            const timers = [];
+            window.setTimeout = (f, wait = 0) => timers.push({ at: now + wait, f });
+            window.clearTimeout = (id) => { if (timers[id - 1]) timers[id - 1].f = () => {}; };
+            window.painted = 0;
+            const pen = $("#sky").getContext("2d");
+            const clear = pen.clearRect;
+            pen.clearRect = function (...rest) { painted++; return clear.apply(this, rest); };
+            window.runFor = (seconds) => {
+              for (let i = Math.round(seconds * 60); i > 0; i--) {
+                now += 1000 / 60;
+                for (const timer of timers) if (timer.at <= now && !timer.done) { timer.done = true; timer.f(); }
+                for (const f of asked.splice(0)) f(now);
+              }
+            };
+            setStillness();
+            """)
+    }
+    func runFor(seconds: Double) async throws { try await run("runFor(\(seconds))") }
+    /// How many pictures the court draws in one second of its clock.
+    /// Drawing the window for events already taken comes first, so only the court's own pictures are counted.
+    func picturesInASecond() async throws -> Double {
+        try await number("(asked.splice(0).forEach((f) => f(now)), painted = 0, runFor(1), painted)")
+    }
+    /// A part of `Scene.look`, such as `mood` or `orbitSpeed`.
+    func look(_ part: String) async throws -> String { try await string("Scene.look.\(part)") }
+    func lookOf(body id: String) async throws -> String { try await string("Scene.look.bodies.find((b) => b.id === '\(id)')?.state") }
+}
+
 @MainActor
 private func waitUntil(_ what: String, _ isSo: () async throws -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(30))
@@ -500,6 +542,190 @@ private let kept = KeptWorktree(
         #expect(try await frames(after: "ACTIONS.closePage(); ACTIONS.hold(); draw()") == 0)
         #expect(try await page.bool("$('#app').classList.contains('still')"))
         #expect(try await frames(after: "ACTIONS.hold(); draw()") > 0)
+    }
+
+    @Test func theCourtMovesFromRestToAnOrderToItsReportAndBack() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        try await page.takeTheClock()
+        try await page.runFor(seconds: 3)
+
+        // At rest: a slow turn, a calm centre, 30 pictures a second.
+        #expect(try await page.look("mood") == "calm")
+        #expect(try await page.look("centre") == "idle")
+        #expect(abs(try await page.number("Scene.look.orbitSpeed") - 0.06) < 0.003)
+        #expect(abs(try await page.picturesInASecond() - 30) <= 1)
+
+        // An order: a spark from the box, and the centre heats while MANTRI thinks.
+        try await page.say(
+            .orderChanged(order("a", "Add a flag")),
+            .personaChanged(PersonaState(persona: .mantri, status: .working, detail: "Considering the order", since: start)))
+        #expect(try await page.look("sparks") == "box>mid")
+        #expect(try await page.look("centre") == "work")
+        #expect(try await page.number("Scene.look.heat") < 0.5)
+        try await page.runFor(seconds: 1.2)
+        #expect(try await page.number("Scene.look.heat") > 0.85)
+        #expect(try await page.look("mood") == "busy")
+        #expect(abs(try await page.picturesInASecond() - 60) <= 1)
+        try await page.runFor(seconds: 3)
+        #expect(abs(try await page.number("Scene.look.orbitSpeed") - 0.12) < 0.003)
+
+        // Work handed out: a spark to the member, which works, and rings out from the centre the first time.
+        try await page.say(.delegationChanged(task("t1", of: "a", by: .acharya)))
+        #expect(try await page.look("sparks") == "mid>t1")
+        #expect(try await page.number("Scene.look.ripples") == 3)
+        #expect(try await page.lookOf(body: "t1") == "work")
+        try await page.say(.delegationChanged(task("t2", of: "a", by: .senapati)))
+        #expect(try await page.number("Scene.look.ripples") == 3)
+        try await page.runFor(seconds: 3.5)
+        #expect(try await page.look("sparks") == "")
+        #expect(try await page.number("Scene.look.ripples") == 0)
+
+        // Work handed back: a spark home, and the member is done.
+        try await page.say(
+            .delegationChanged(task("t1", of: "a", by: .acharya, "Add the flag", .completed, result: "Done.")),
+            .delegationChanged(task("t2", of: "a", by: .senapati, "Add the flag", .completed, result: "Done.")),
+            .personaChanged(PersonaState(persona: .mantri, status: .idle, detail: "", since: start)))
+        #expect(try await page.look("sparks") == "t1>mid,t2>mid")
+        #expect(try await page.lookOf(body: "t1") == "done")
+
+        // The report: carried to DOOT, then its card covers the court, which stops drawing.
+        try await page.say(
+            .reportArrived(Report(id: "r", orderID: "a", text: "Done.", createdAt: start)),
+            .orderChanged(order("a", "Add a flag", .reported)))
+        #expect(try await page.look("sparks").hasSuffix("mid>doot"))
+        #expect(try await page.bool("ui.card === null"))
+        try await page.runFor(seconds: 1.4)
+        #expect(try await page.bool("ui.card === 'a'"))
+        #expect(try await page.look("mood") == "covered")
+        #expect(try await page.look("sparks") == "")
+        #expect(try await page.picturesInASecond() == 0)
+        #expect(try await page.number("asked.length") == 0)
+
+        // Closed, the court is back at rest.
+        try await page.run("ACTIONS.closeCard(); draw()")
+        try await page.runFor(seconds: 4)
+        #expect(try await page.look("mood") == "calm")
+        #expect(try await page.look("centre") == "idle")
+        #expect(abs(try await page.number("Scene.look.orbitSpeed") - 0.06) < 0.003)
+        #expect(abs(try await page.picturesInASecond() - 30) <= 1)
+    }
+
+    @Test func aFailedOrStoppedOrderIsSeenToEnd() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("b", "First"), delegations: [task("t2", of: "b", by: .senapati)])]))
+        try await page.takeTheClock()
+        try await page.runFor(seconds: 4)
+        let working = try await page.number("Scene.look.orbitSpeed")
+        #expect(abs(working - 0.12) < 0.003)
+
+        // Stopped: the centre pulses grey, the path slows, and the member stands still behind a dashed ring.
+        try await page.say(
+            .delegationChanged(task("t2", of: "b", by: .senapati, "Add the flag", .stopped)), .orderChanged(order("b", "First", .stopped)))
+        #expect(try await page.look("pulse") == "stop")
+        #expect(try await page.lookOf(body: "t2") == "stop")
+        #expect(try await page.number("Scene.look.orbitSpeed") < working * 0.3)
+        try await page.runFor(seconds: 2)
+        #expect(try await page.look("pulse") == "null")
+        #expect(try await page.number("Scene.look.orbitSpeed") > 0.05)
+
+        // Failed: a red pulse and a broken ring, then its card, which ends the pulse unseen.
+        try await page.say(.orderChanged(order("a", "Second")), .delegationChanged(task("t1", of: "a", by: .acharya)))
+        try await page.runFor(seconds: 2)
+        try await page.say(
+            .delegationChanged(task("t1", of: "a", by: .acharya, "Add the flag", .failed)),
+            .orderChanged(order("a", "Second", .failed, failure: "It broke.")))
+        #expect(try await page.look("pulse") == "fail")
+        #expect(try await page.lookOf(body: "t1") == "fail")
+        try await page.runFor(seconds: 1.4)
+        #expect(try await page.bool("ui.card === 'a'"))
+        #expect(try await page.look("pulse") == "null")
+        #expect(try await page.picturesInASecond() == 0)
+    }
+
+    @Test func nothingMovesWhileTheCourtIsHeldStillOrUnseen() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a")])]))
+        try await page.takeTheClock()
+        #expect(try await page.picturesInASecond() == 60)
+
+        // Reduced motion: a change is drawn once, in its final place, and nothing moves.
+        try await page.run("pretendsStill = true; prefersStillness.dispatchEvent(new Event('change'))")
+        #expect(try await page.look("mood") == "still")
+        #expect(try await page.picturesInASecond() == 0)
+        #expect(try await page.number("asked.length") == 0)
+        try await page.run("painted = 0")
+        try await page.say(.delegationChanged(task("t2", of: "a", by: .acharya)), .orderChanged(order("b", "Second")))
+        #expect(try await page.lookOf(body: "t2") == "work")
+        #expect(try await page.number("Scene.look.bodies.find((b) => b.id === 't2').shown") == 1)
+        #expect(try await page.look("sparks") == "")
+        #expect(try await page.number("Scene.look.ripples") == 0)
+        #expect(try await page.number("painted") > 0)
+        #expect(try await page.picturesInASecond() == 0)
+        try await page.run("Scene.pulse('fail'); Scene.ripple(); Scene.spark('mid', 't2')")
+        #expect(try await page.look("pulse") == "null")
+        #expect(try await page.picturesInASecond() == 0)
+        try await page.run("pretendsStill = false; prefersStillness.dispatchEvent(new Event('change'))")
+        #expect(try await page.picturesInASecond() == 60)
+
+        // The pause button does the same.
+        try await page.run("ACTIONS.hold(); draw()")
+        #expect(try await page.look("mood") == "still")
+        #expect(try await page.picturesInASecond() == 0)
+        try await page.run("ACTIONS.hold(); draw()")
+        #expect(try await page.picturesInASecond() == 60)
+
+        // A member's details stop the path, so it can be read, but the court is still drawn.
+        try await page.run("ACTIONS.showDetails('t1'); draw()")
+        try await page.runFor(seconds: 2)
+        #expect(try await page.number("Scene.look.orbitSpeed") < 0.002)
+        #expect(try await page.picturesInASecond() > 0)
+        try await page.run("ACTIONS.showDetails('t1'); draw()")
+
+        // Hidden, or behind the settings, it draws nothing and starts nothing.
+        try await page.run("pretendsHidden = true; document.dispatchEvent(new Event('visibilitychange'))")
+        #expect(try await page.look("mood") == "hidden")
+        #expect(try await page.picturesInASecond() == 0)
+        try await page.run("Scene.ripple()")
+        #expect(try await page.number("Scene.look.ripples") == 0)
+        try await page.run("pretendsHidden = false; document.dispatchEvent(new Event('visibilitychange')); ACTIONS.openPage('tools'); draw()")
+        #expect(try await page.look("mood") == "covered")
+        #expect(try await page.picturesInASecond() == 0)
+        try await page.run("ACTIONS.closePage(); draw()")
+        #expect(try await page.picturesInASecond() == 60)
+    }
+
+    @Test func theCourtIsReadAloudWhenItChangesAndNotAsItMoves() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a")])]))
+        try await page.takeTheClock()
+        try await page.run(
+            """
+            window.spoken = [];
+            // What was said aloud, less the marks this test's events carry.
+            window.said = () => spoken.filter((s) => s && !s.startsWith("seen "));
+            new MutationObserver((changes) => {
+              for (const change of changes) for (const node of change.addedNodes) spoken.push(node.textContent);
+            }).observe($("#live"), { childList: true });
+            window.labels = () => [...$("#bodies").querySelectorAll(".body")].map((b) => b.ariaLabel).join("|");
+            window.before = labels();
+            window.rewritten = 0;
+            // The figures move by their style alone; the clock under a working member's name is ticked by tick(), not by the motion.
+            new MutationObserver((changes) => {
+              rewritten += changes.filter((c) => !(c.type === "attributes" && c.attributeName === "style") && !c.target.parentElement?.closest?.("[data-since]") && !c.target.closest?.("[data-since]")).length;
+            }).observe($("#bodies"), { subtree: true, childList: true, attributes: true, characterData: true });
+            """)
+        try await page.runFor(seconds: 5)
+        #expect(try await page.number("rewritten") == 0)
+        #expect(try await page.bool("labels() === before"))
+        #expect(try await page.number("said().length") == 0)
+
+        try await page.say(.delegationChanged(task("t1", of: "a", "Add the flag", .completed, result: "Done.")))
+        try await page.runFor(seconds: 0.1)
+        #expect(try await page.string("said()[0]") == "SENAPATI handed the work back: Add the flag")
+        #expect(try await page.string("$('#bodies [data-value=t1]').ariaLabel").hasPrefix("SENAPATI, General. Finished"))
+        try await page.runFor(seconds: 3)
+        #expect(try await page.number("said().length") == 1)
     }
 
     @Test func theWindowComesBackAfterItsPageIsLost() async throws {

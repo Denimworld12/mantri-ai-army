@@ -106,6 +106,8 @@ function orderGiven() {
 function taskChanged(task) {
   if (task.status === "running") fly("mid", task.id);
   else fly(task.id, "mid", true);
+  // The first work an order hands out sends rings through the court.
+  if (task.status === "running" && recordOf(task.orderID)?.delegations.length === 1) Scene.ripple();
   const words = { running: "is at work", completed: "handed the work back", failed: "did not finish", stopped: "was stopped" };
   tell(`${nameOf(task.persona)} ${words[task.status]}: ${task.summary}`);
 }
@@ -113,6 +115,7 @@ function taskChanged(task) {
 function orderEnded(record) {
   const { id, status, text } = record.order;
   ui.lastEnded = id;
+  Scene.pulse({ failed: "fail", stopped: "stop" }[status]);
   tell(`${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped" }[status]}: ${text}`);
   if (status === "failed") bringCard(id);
 }
