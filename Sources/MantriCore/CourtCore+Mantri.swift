@@ -452,10 +452,13 @@ extension CourtCore {
         }
 
         let id = newTaskID()
+        // Named now, while MANTRI's tasks are given out one after another, so the numbers follow that order.
+        var key: String?
+        persist { key = try store.takeTaskKey(in: order.workspacePath) }
         let delegation = Delegation(
             id: id, orderID: orderID, persona: personaID,
             summary: summary.isEmpty ? ClaudeStreamParser.shorten(brief, to: 80) : summary, brief: brief,
-            status: .running, folder: order.workspacePath, startedAt: now())
+            status: .running, folder: order.workspacePath, startedAt: now(), key: key)
 
         guard persona.worksInOwnCopy else {
             let (text, isError) = begin(delegation, in: nil, with: persona)
@@ -623,7 +626,7 @@ extension CourtCore {
         }
 
         var answer =
-            "Task \(id) is with \(persona.info.name), who works on it alone from here. "
+            "Task \(id)\(Self.kingsName(delegation)) is with \(persona.info.name), who works on it alone from here. "
             + "The result will be brought to you as a message when it is ready; there is no need to wait or to check."
         if worktree?.leftUncommittedChangesBehind == true {
             let warning =
@@ -644,6 +647,11 @@ extension CourtCore {
         return (answer, false)
     }
 
+    /// The name the King sees a task by, as MANTRI is told it beside the task's id, since the King may use it.
+    static func kingsName(_ delegation: Delegation) -> String {
+        delegation.key.map { " (known to the King as \($0))" } ?? ""
+    }
+
     private func courtStatus() -> String {
         let atWork = tasks.values
             .compactMap { delegations[$0.delegationID] }
@@ -658,20 +666,20 @@ extension CourtCore {
             supervisor.flags.compactMap { flag in flag.delegationID.map { ($0, flag) } }, uniquingKeysWith: { first, _ in first })
         var lines = ["Running now:"]
         for delegation in beingBroughtIn {
-            lines.append("- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", work being brought in")
+            lines.append("- task \(delegation.id)\(Self.kingsName(delegation)): \(name(delegation.persona)), \"\(delegation.summary)\", work being brought in")
         }
         for delegation in betweenTries {
             lines.append(
-                "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", about to be tried again after an error")
+                "- task \(delegation.id)\(Self.kingsName(delegation)): \(name(delegation.persona)), \"\(delegation.summary)\", about to be tried again after an error")
         }
         for delegation in parked {
             lines.append(
-                "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", waiting for the King's answer to "
+                "- task \(delegation.id)\(Self.kingsName(delegation)): \(name(delegation.persona)), \"\(delegation.summary)\", waiting for the King's answer to "
                     + "\"\(openQuestion(of: delegation.id)?.title ?? "")\"; it carries on once the King answers")
         }
         for delegation in atWork {
             var line =
-                "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", "
+                "- task \(delegation.id)\(Self.kingsName(delegation)): \(name(delegation.persona)), \"\(delegation.summary)\", "
                 + "at work for \(Int(now().timeIntervalSince(delegation.startedAt))) seconds"
             if let order = orders[delegation.orderID] {
                 line += ", for the order \"\(ClaudeStreamParser.shorten(order.text, to: 80))\""

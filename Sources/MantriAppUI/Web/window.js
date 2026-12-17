@@ -34,6 +34,7 @@ const ui = {
   opened: {}, // tasks, lines and forms whose details are open, by id
   cardTask: null, // the task whose own work the card shows, in place of the report
   cardTaskIsInner: false, // it was opened from inside the card, so Escape goes back to the order, not out
+  taskTab: null, // the tab a task's record shows, Info or Activity (record.js)
   replies: {}, // what is written in a card's reply box and not yet sent, by where it goes (see replyTarget)
   replyError: null, // {key, reason}: why the court refused the last reply
   echoes: [], // the King's last words on cards, newest last (see echoRow)
@@ -501,7 +502,8 @@ const ACTIONS = {
   confirm() {
     const { kind, id } = ui.dialog;
     ui.dialog = null;
-    send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
+    if (kind === "closeTask") send({ closeTaskAsDone: { delegationID: id } });
+    else send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
   },
   dismiss(index) {
     court.notices.splice(Number(index), 1);

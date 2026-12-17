@@ -393,7 +393,8 @@ struct FakeClaude {
         await core.send(.issueOrder(text: "How goes it?"))
         try await TestSupport.eventually { backend.sessions(of: .mantri).last?.answer(to: "d") != nil }
         let asked = try #require(backend.sessions(of: .mantri).last)
-        #expect(asked.answer(to: "s")?.text.contains("task \(task.id): ACHARYA, \"Plan it\", about to be tried again after an error") == true)
+        let key = try #require(task.key)
+        #expect(asked.answer(to: "s")?.text.contains("task \(task.id) (known to the King as \(key)): ACHARYA, \"Plan it\", about to be tried again after an error") == true)
         #expect(asked.answer(to: "t")?.isError == true)
         #expect(asked.answer(to: "t")?.text.contains("about to be tried again") == true)
         #expect(asked.answer(to: "d")?.text.contains("1 tasks are already at work") == true)

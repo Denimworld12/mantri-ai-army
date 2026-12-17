@@ -251,6 +251,9 @@ public actor CourtCore: CourtClient {
     /// Tasks whose session reached its account's limit and were moved to
     /// another account. A task is moved once.
     var movedForLimit: Set<String> = []
+    /// Tasks the King had started again after they failed or were stopped,
+    /// until MANTRI hears how the new try ended. See `retryTask`.
+    var retriedByKing: Set<String> = []
     /// Tasks and orders whose work went on on another tool because its own
     /// had nothing left, keyed as `switchKey` makes them. A task, or
     /// MANTRI's part in an order, moves to another tool once.
@@ -343,6 +346,9 @@ public actor CourtCore: CourtClient {
         var guardFailure: String?
         /// The King stopped this one task; the rest of its order goes on.
         var stoppedByKing = false
+        /// The King closed this task as done: what it wrote is brought in as
+        /// if it had handed the work back. See `closeTaskAsDone`.
+        var closedByKing = false
         /// What the court member handed back with the `report` tool.
         var reported: String?
         /// The session's account said it reached its usage limit.
@@ -561,6 +567,10 @@ public actor CourtCore: CourtClient {
             stopOrder(orderID: orderID)
         case .stopTask(let delegationID):
             stopTask(delegationID: delegationID)
+        case .closeTaskAsDone(let delegationID):
+            closeTaskAsDone(delegationID: delegationID)
+        case .retryTask(let delegationID):
+            retryTask(delegationID: delegationID)
         case .tellTask(let delegationID, let text):
             tellTask(delegationID: delegationID, text: text)
         case .followUp(let orderID, let text):

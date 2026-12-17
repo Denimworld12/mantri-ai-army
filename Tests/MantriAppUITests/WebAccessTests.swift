@@ -195,7 +195,11 @@ extension WebCourtTests {
         // Facts that were there: a busy folder says why it cannot change, a row its whole order and when it was given.
         #expect(try await page.string("$('#bar-left button').dataset.tip") == "The working folder cannot change while an order is running.")
         // (The Orders panel lists orders under way and those ended in the last week; these ended long ago, so take one under way.)
-        #expect(try await page.string("withKey('openCard:a', $('#orders')).dataset.tip").hasPrefix("Add a flag\nGiven "))
+        // A row says them in its summary (record.js), which is its description, and which its focus brings.
+        try await page.run("withKey('openCard:a', $('#orders')).focus()")
+        #expect(try await page.string("withKey('openCard:a', $('#orders')).getAttribute('aria-describedby')") == "row-facts")
+        #expect(try await page.text("#row-facts dd") == "Add a flag")
+        #expect(try await page.text("#row-facts dl").contains("Given\(try await page.string("exactTime(new Date(\(given.timeIntervalSince1970 * 1000)))"))"))
     }
 
     @Test func aFactComesWithTheKeyboardsFocusAndEscapePutsItAwayFirst() async throws {
@@ -267,11 +271,11 @@ extension WebCourtTests {
         try await keys.escape()
         #expect(try await open() == "a,orders")
         #expect(try await keys.focused() == "activity/toggleActivity:")
-        // The focus brings out the row's fact, which goes first.
+        // The focus brings out the row's summary (record.js), which goes first.
         try await page.run("$('#orders .row').focus()")
-        #expect(try await page.bool("!$('#tip').hidden"))
+        #expect(try await page.bool("!$('#row-facts').hidden"))
         try await keys.escape()
-        #expect(try await page.bool("$('#tip').hidden"))
+        #expect(try await page.bool("$('#row-facts').hidden"))
         #expect(try await open() == "a,orders")
         try await keys.escape()
         #expect(try await open() == "a")
