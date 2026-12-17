@@ -170,12 +170,24 @@ private enum ContextModeFixture {
         }
     }
 
+    @Test func everySessionAsksClaudeCodeToRefuseToStartWithoutItsSandbox() throws {
+        for persona in [PersonaID.mantri, .acharya, .senapati] {
+            for contextMode in [nil, ContextModeFixture.wired] {
+                let arguments = try ClaudeCLIBackend.arguments(for: request(persona), contextMode: contextMode)
+                let sandbox = try #require(try object("--settings", in: arguments)["sandbox"] as? [String: Bool])
+                #expect(sandbox["enabled"] == true)
+                #expect(sandbox["failIfUnavailable"] == true)
+                #expect(sandbox["allowUnsandboxedCommands"] == false)
+            }
+        }
+    }
+
     @Test func theSandboxIsUntouchedAndNoHookCanRefuseOrRedirectAToolCall() throws {
         let arguments = try ClaudeCLIBackend.arguments(for: request(.senapati), contextMode: ContextModeFixture.wired)
         let settings = try object("--settings", in: arguments)
         #expect(
             settings["sandbox"] as? [String: Bool]
-                == ["enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false])
+                == ["enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false, "failIfUnavailable": true])
         #expect(Set(settings.keys) == ["sandbox", "hooks"])
 
         let hooks = try #require(settings["hooks"] as? [String: [[String: Any]]])

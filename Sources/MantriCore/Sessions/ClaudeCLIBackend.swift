@@ -133,6 +133,9 @@ struct ClaudeCLIBackend: SessionBackend {
             continuation.yield(.launched(processID: process.processIdentifier, startTime: process.startTime))
 
             var parser = ClaudeStreamParser()
+            var started = false
+            /// Claude Code's line refusing to start without its sandbox, if it said one.
+            var refusal: String?
             for await item in process.output {
                 switch item {
                 case .line(let line):
@@ -151,6 +154,10 @@ struct ClaudeCLIBackend: SessionBackend {
                         continue
                     }
                     for event in parser.parse(event: event) {
+                        if case .started = event { started = true }
+                        if !started, case .turnResult(let text, true) = event, let line = Self.sandboxRefusal(in: text) {
+                            refusal = line
+                        }
                         if event == .inputAcknowledged { io.messageWasTakenIn() }
                         continuation.yield(event)
                         if case .turnResult = event { io.stretchOfWorkEnded() }
@@ -161,6 +168,9 @@ struct ClaudeCLIBackend: SessionBackend {
                     tidied.forEach(leftovers.sessionEnded(in:))
                     if request.resumeSessionID != nil, errorOutput.contains(Self.lostConversationMarker) {
                         continuation.yield(.conversationLost)
+                    }
+                    if !started, let said = refusal ?? Self.sandboxRefusal(in: errorOutput) {
+                        continuation.yield(.sandboxUnavailable(said: said))
                     }
                     continuation.yield(.ended(exitCode: code, errorOutput: errorOutput))
                 }
@@ -419,8 +429,25 @@ extension ClaudeCLIBackend {
         return arguments
     }
 
+    /// Every command runs in Claude Code's sandbox, with no way out of it.
+    /// `failIfUnavailable` makes Claude Code refuse to start where its
+    /// sandbox is not available, such as native Windows without its sandbox
+    /// installed, rather than start with commands unconfined; where the
+    /// sandbox works it changes nothing.
     static let sandboxSettings =
-        #"{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}}"#
+        #"{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true}}"#
+
+    /// Claude Code's line saying it would not start because the sandbox
+    /// could not be applied (see `failIfUnavailable`), or nil if it said no
+    /// such thing. Only read from a session that ended before it started.
+    static func sandboxRefusal(in text: String) -> String? {
+        let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        let line = lines.first { line in refusalMarkers.contains { line.lowercased().contains($0) } }
+        return line.map { ClaudeStreamParser.shorten($0, to: 300) }
+    }
+
+    /// Claude Code's own words when it refuses to start without its sandbox.
+    static let refusalMarkers = ["failifunavailable", "sandbox is required", "sandbox required"]
 
     /// The `--settings` value: the sandbox, and Context Mode's hooks when it is used.
     static func settings(with contextMode: ContextMode?) throws -> String {
