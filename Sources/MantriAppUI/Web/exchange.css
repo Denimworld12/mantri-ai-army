@@ -18,6 +18,22 @@
 #lines:is(:hover, :focus-within) .round {
   opacity: 1;
 }
+/* MANTRI's answer to talk, read in full where it was asked (exchange.js). */
+.round.talk {
+  opacity: 1;
+}
+.says.answer.talk {
+  align-items: flex-start;
+}
+.says.answer.talk > svg {
+  margin-top: 3px;
+}
+.says.answer.talk .prose {
+  min-width: 0;
+  max-height: min(38vh, 320px);
+  overflow: auto;
+  color: var(--text);
+}
 .says.answer.mute,
 .says.answer.mute > svg {
   color: var(--mute);
