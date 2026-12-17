@@ -112,6 +112,45 @@ import Testing
         let briefs = try store.handoffBriefs(orderID: record.id)
         #expect(briefs.filter { $0.delegationID != nil }.map(\.toBackend) == [.codex])
         #expect(briefs.allSatisfy { $0.fromBackend == .claude && $0.consumedAt != nil })
+
+        // Each step's tools are on record, with the switch and why.
+        let task = try #require(record.delegations.first?.id)
+        let senapati = record.toolUses.filter { $0.persona == .senapati }
+        #expect(senapati.map(\.delegationID) == [task, task])
+        #expect(senapati.map(\.backend) == [.claude, .codex])
+        #expect(senapati.map(\.switchedFrom) == [nil, .claude])
+        #expect(senapati.map(\.switchReason) == [nil, .limit])
+        let mantri = record.toolUses.filter { $0.persona == .mantri }
+        #expect(mantri.map(\.delegationID) == [nil, nil])
+        #expect(mantri.map(\.backend) == [.claude, .codex])
+        #expect(mantri.last?.switchReason == .limit)
+        let names: [BackendID: String] = [.claude: "Claude Code", .codex: "Codex"]
+        let lines = ToolsUsed.lines(record.toolUses) { names[$0] ?? $0.rawValue }
+        #expect(lines.map(\.persona) == [.mantri, .senapati])
+        #expect(lines.map(\.tools) == ["Claude Code, then Codex", "Claude Code, then Codex"])
+        #expect(lines.last?.switches == ["Claude Code reached its limit, so it went on on Codex."])
+        #expect(await log.events.contains { if case .toolUsed(let use) = $0 { use.switchedFrom == .claude } else { false } })
+    }
+
+    @Test func anOrderWithNoSwitchRecordsEachStepOnceWithItsModel() async throws {
+        codex.defaultModel = "gpt-5.5"
+        let (core, log) = try await core()
+        await core.send(.chooseBackend(persona: .senapati, backend: .codex))
+        claude.script(.mantri, mantriGivesOut())
+        codex.script(.senapati, fixture.work(.senapati, session: "thr-s", reporting: "Built."))
+        claude.script(.mantri, fixture.turn(saying: "My King, it is built."))
+        await core.send(.issueOrder(text: "Build the thing"))
+        _ = try await log.order(.reported)
+
+        let record = try await lastRecord(log, core)
+        // MANTRI took two turns on one tool: one record.
+        #expect(record.toolUses.map(\.persona) == [.mantri, .senapati])
+        #expect(record.toolUses.map(\.backend) == [.claude, .codex])
+        #expect(record.toolUses.map(\.model) == [nil, "gpt-5.5"])
+        #expect(record.toolUses.allSatisfy { $0.switchedFrom == nil })
+        let lines = ToolsUsed.lines(record.toolUses) { $0 == .codex ? "Codex" : "Claude Code" }
+        #expect(lines.map(\.tools) == ["Claude Code", "Codex (gpt-5.5)"])
+        #expect(lines.allSatisfy { $0.switches.isEmpty })
     }
 
     @Test func mantrisTurnThatReachesTheLimitGoesOnOnCodexAtOnce() async throws {

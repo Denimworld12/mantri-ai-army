@@ -30,6 +30,25 @@ import Testing
         #expect(state.name(.doot) == "DOOT")
     }
 
+    @Test func toolsUsedComeWithTheRecordAndAsTheyStartAndOldOrdersHaveNone() {
+        var state = CourtState()
+        let first = ToolUse(orderID: "b", persona: .senapati, delegationID: "t", backend: .claude, model: "claude-opus-5-5", at: at)
+        state.apply(
+            .snapshot(
+                snapshot(orders: [OrderRecord(order: order("a", .reported)), OrderRecord(order: order("b", .running), toolUses: [first])])))
+        #expect(state.toolsUsed(in: state.records[0]).isEmpty)
+        state.apply(
+            .toolUsed(
+                ToolUse(
+                    orderID: "b", persona: .senapati, delegationID: "t", backend: .copilot, model: "gpt-6-luna",
+                    switchedFrom: .codex, switchReason: .signedOut, at: at)))
+        state.apply(.toolUsed(ToolUse(orderID: "gone", persona: .mantri, backend: .claude, at: at)))
+        let lines = state.toolsUsed(in: state.records[1])
+        #expect(lines.map(\.persona) == [.senapati])
+        #expect(lines.first?.tools == "Claude Code (claude-opus-5-5), then GitHub Copilot (gpt-6-luna)")
+        #expect(lines.first?.switches == ["No Codex account was signed in, so it went on on GitHub Copilot."])
+    }
+
     @Test func aLaterSnapshotKeepsTheKingsSelection() {
         var state = CourtState()
         let orders = [OrderRecord(order: order("a", .reported)), OrderRecord(order: order("b", .reported))]

@@ -128,6 +128,46 @@ import Testing
         #expect(tasks.map(\.broughtIn) == [nil, nil, "The work is recorded as commit abc."])
     }
 
+    @Test func eachStepsToolIsKeptOnceUntilItChangesAndSurvivesReopening() throws {
+        let order = Order(id: "o", text: "a", workspacePath: "/work", status: .reported, createdAt: date(1))
+        let mantri = ToolUse(orderID: "o", persona: .mantri, backend: .claude, model: "claude-opus-5-5", at: date(2))
+        let onClaude = ToolUse(
+            orderID: "o", persona: .senapati, delegationID: "t", backend: .claude, model: "claude-opus-5-5", at: date(3))
+        let onCodex = ToolUse(
+            orderID: "o", persona: .senapati, delegationID: "t", backend: .codex, model: "gpt-5.5", switchedFrom: .claude,
+            switchReason: .limit, at: date(5))
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(order)
+            #expect(try store.save(mantri))
+            #expect(try store.save(onClaude))
+            // MANTRI's next turn on the same tool and model is not news.
+            #expect(try !store.save(ToolUse(orderID: "o", persona: .mantri, backend: .claude, model: "claude-opus-5-5", at: date(4))))
+            #expect(try store.save(onCodex))
+            #expect(try !store.save(onCodex))
+        }
+        let record = try #require(try CourtStore(url: databaseURL).loadRecord(orderID: "o"))
+        #expect(record.toolUses == [mantri, onClaude, onCodex])
+        // A snapshot without activity still carries them.
+        #expect(try CourtStore(url: databaseURL).loadRecords(activity: false).first?.toolUses == [mantri, onClaude, onCodex])
+    }
+
+    @Test func ordersFromVersionSixHaveNoToolsRecorded() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .reported, createdAt: date(1)))
+        }
+        do {
+            // As version 6 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in ["DROP TABLE tool_uses", "PRAGMA user_version = 6"] { try old.execute(sql) }
+        }
+        let store = try CourtStore(url: databaseURL)
+        #expect(try store.loadRecord(orderID: "o")?.toolUses == [])
+        #expect(try store.save(ToolUse(orderID: "o", persona: .mantri, backend: .codex, at: date(2))))
+        #expect(try store.loadRecord(orderID: "o")?.toolUses.map(\.backend) == [.codex])
+    }
+
     @Test func tasksFromVersionFiveAreBroughtForwardAsNotHandedBack() throws {
         do {
             let store = try CourtStore(url: databaseURL)
@@ -287,7 +327,12 @@ import Testing
             try store.save(activity)
             try store.save(report)
             try store.enqueue(.init(id: "i-\(id)", orderID: id, delegationID: nil, text: "t", createdAt: date(start + 1)))
-            records.append(OrderRecord(order: order, delegations: [delegation], activity: [activity], report: report))
+            let use = ToolUse(
+                orderID: id, persona: .senapati, delegationID: "d-\(id)", backend: .claude, model: "claude-opus-5-5",
+                at: date(start + 2))
+            _ = try store.save(use)
+            records.append(
+                OrderRecord(order: order, delegations: [delegation], activity: [activity], report: report, toolUses: [use]))
         }
         return records
     }
@@ -603,6 +648,10 @@ import Testing
                 OrderRecord(
                     order: Order(id: "o", text: "t", workspacePath: "/w", status: .reported, createdAt: at),
                     activity: [Activity(id: "a", orderID: "o", persona: .acharya, kind: .said, text: "x", at: at)])),
+            .toolUsed(
+                ToolUse(
+                    orderID: "o", persona: .senapati, delegationID: "t1", backend: .codex, model: "gpt-5.5", switchedFrom: .claude,
+                    switchReason: .signedOut, at: at)),
             .orderDeleted(orderID: "o"),
             .keptWorktreesChanged([
                 KeptWorktree(
@@ -612,5 +661,12 @@ import Testing
         ]
         let decodedEvents = try JSONDecoder().decode([CourtEvent].self, from: JSONEncoder().encode(events))
         #expect(decodedEvents == events)
+    }
+
+    @Test func aRecordSentBeforeToolsWereRecordedReadsWithNone() throws {
+        let json = #"{"order":{"id":"o","text":"t","workspacePath":"/w","status":"reported","createdAt":0},"delegations":[],"activity":[]}"#
+        let record = try JSONDecoder().decode(OrderRecord.self, from: Data(json.utf8))
+        #expect(record.toolUses == [])
+        #expect(record.report == nil)
     }
 }

@@ -132,6 +132,9 @@ protocol SessionBackend: Sendable {
     /// The model its sessions run on unless the King chooses another, or
     /// `nil` when the tool takes no choice of model.
     var defaultModel: String? { get }
+    /// The model a session started with `request` runs on, as far as the
+    /// court can tell. `nil` when the tool picks its own.
+    func modelInUse(for request: SessionRequest) -> String?
 }
 
 extension SessionBackend {
@@ -145,6 +148,7 @@ extension SessionBackend {
     func signInHint(folder: String) -> String { "In the Terminal, run: \(signInCommand(folder: folder))" }
     func ordinarySignInFolder() -> URL? { nil }
     var defaultModel: String? { nil }
+    func modelInUse(for request: SessionRequest) -> String? { request.model ?? defaultModel }
 }
 
 /// One sign-in on one tool, as a session is run under it.

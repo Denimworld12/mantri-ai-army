@@ -111,6 +111,7 @@ extension CourtCore {
             return
         }
         noteUse(of: place.account)
+        recordToolUse(on: place, request: request, away: resolution.away, orderID: order.id, delegationID: nil)
 
         let started = MantriTurn(
             orderID: order.id, items: items, run: run, backend: place.backend.id, accountID: place.account.id,

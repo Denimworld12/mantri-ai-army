@@ -972,6 +972,30 @@ button.panel-head:hover {
   border: 0;
   border-top: 1px solid var(--line);
 }
+.tools-used {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 22px 0 0;
+  padding: 4px 16px 10px;
+  min-width: 0;
+}
+.tools-used legend {
+  padding: 0 7px;
+  font-weight: 500;
+}
+.tools-used ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tools-used li {
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.tools-used li .note {
+  display: block;
+  margin: 2px 0 0;
+}
 .tasks {
   border: 1px solid var(--line);
   border-radius: 10px;

@@ -311,6 +311,8 @@ struct CopilotACPBackend: SessionBackend {
         modelOverride ?? request.model ?? request.persona.models[.copilot] ?? Self.defaultModel
     }
 
+    func modelInUse(for request: SessionRequest) -> String? { model(for: request) }
+
     func arguments(for request: SessionRequest) -> [String] {
         [
             "--acp", "--sandbox", "--agent", Self.agentName(for: request.persona), "--model", model(for: request),

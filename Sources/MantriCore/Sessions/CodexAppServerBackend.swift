@@ -228,6 +228,10 @@ struct CodexAppServerBackend: SessionBackend {
         modelOverride ?? persona.models[.codex]
     }
 
+    func modelInUse(for request: SessionRequest) -> String? {
+        Self.model(for: request.persona, modelOverride: modelOverride)
+    }
+
     /// The parameters of `thread/start`, or of `thread/resume` when the
     /// request continues a thread.
     static func threadParameters(for request: SessionRequest, modelOverride: String? = nil) -> [String: Any] {

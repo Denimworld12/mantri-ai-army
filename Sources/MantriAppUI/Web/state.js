@@ -2,7 +2,7 @@
 /* What the window knows of the court.
 
    Everything here comes from CourtEvents and nothing else, and keeps the shapes
-   of the Court Contract (version 6), so a field has the same name on both sides.
+   of the Court Contract (version 9), so a field has the same name on both sides.
    Dates arrive as Swift's JSONEncoder writes them: seconds since 2001. */
 
 const court = {
@@ -15,7 +15,7 @@ const court = {
   backends: [],
   backendChoice: { courtDefault: "claude", overrides: {}, switchesTools: true },
   workspacePath: null,
-  /** Oldest first, each {order, delegations, activity, report}. */
+  /** Oldest first, each {order, delegations, activity, report, toolUses}. */
   records: [],
   waitingOrderIDs: [],
   stalls: [],
@@ -84,6 +84,29 @@ function orderBlocker() {
   );
 }
 
+/** The "Tools used" part of an order's report: for each member, in the order it first worked,
+    the tools it ran on and any switch the court made. Empty for an order from before tools were
+    recorded. The same lines as ToolsUsed.lines in the Court Contract. */
+function toolsUsed(record) {
+  const lines = [];
+  for (const use of record.toolUses || []) {
+    let line = lines.find((l) => l.persona === use.persona);
+    if (!line) lines.push((line = { persona: use.persona, tools: [], switches: [] }));
+    const tool = toolName(use.backend) + (use.model ? ` (${use.model})` : "");
+    if (!line.tools.includes(tool)) line.tools.push(tool);
+    if (use.switchedFrom && use.switchReason) {
+      const from = toolName(use.switchedFrom);
+      const to = toolName(use.backend);
+      const said =
+        use.switchReason === "limit"
+          ? `${from} reached its limit, so it went on on ${to}.`
+          : `No ${from} account was signed in, so it went on on ${to}.`;
+      if (!line.switches.includes(said)) line.switches.push(said);
+    }
+  }
+  return lines.map((l) => ({ ...l, tools: l.tools.join(", then ") }));
+}
+
 /** An order's activity as it is listed: all but the lines shown above it already. Those are
     MANTRI's last words when they are the report, and the note that repeats why an order ended. */
 function shownActivity(record) {
@@ -120,7 +143,7 @@ function setBackends(backends, choice) {
   court.backendChoice = { courtDefault: choice.courtDefault, overrides, switchesTools: choice.switchesTools !== false };
 }
 
-const newRecord = (order) => ({ order, delegations: [], activity: [], report: null });
+const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [] });
 
 /** Lets go of one order's activity and takes on another's. */
 function holdActivity(record) {
@@ -137,7 +160,7 @@ const TAKE = {
       members: s.court,
       personas: Object.fromEntries(s.personas.map((p) => [p.persona, p])),
       workspacePath: s.workspacePath ?? null,
-      records: s.orders.map((r) => ({ ...r, report: r.report ?? null })),
+      records: s.orders.map((r) => ({ ...r, report: r.report ?? null, toolUses: r.toolUses ?? [] })),
       waitingOrderIDs: s.waitingOrderIDs,
       stalls: s.stalls,
       keptWorktrees: s.keptWorktrees,
@@ -208,8 +231,11 @@ const TAKE = {
     court.askedFor.delete(record.order.id);
     // Only the order on show holds its activity; the King may have moved on.
     if (i < 0 || orderOnShow() !== court.records[i]) return;
-    court.records[i] = { ...record, report: record.report ?? null };
+    court.records[i] = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [] };
     holdActivity(court.records[i]);
+  },
+  toolUsed({ _0: use }) {
+    recordOf(use.orderID)?.toolUses.push(use);
   },
   orderDeleted({ orderID }) {
     court.records = court.records.filter((r) => r.order.id !== orderID);
