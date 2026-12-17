@@ -297,7 +297,7 @@ function cardStackParts(record) {
   const pill = fresh ? button("showNew", "", `${fresh} NEW`, { look: "new-pill", name: `${fresh} new. Open the first` }) : "";
   let pager = "";
   if (front >= 0 && items.length > 1) {
-    pager = `<span class="pager">${iconButton("pageCards", "-1", "Previous card (⇧⌘[)", "back")}<span class="mono">${front + 1} / ${items.length}</span>${iconButton("pageCards", "1", "Next card (⇧⌘])", "next")}</span>`;
+    pager = `<span class="pager">${iconButton("pageCards", "-1", withKeys("Previous card", "previousCard"), "back")}<span class="mono">${front + 1} / ${items.length}</span>${iconButton("pageCards", "1", withKeys("Next card", "nextCard"), "next")}</span>`;
   } else if (front < 0 && items.length) {
     pager = button("openWaiting", items[0].key, `${items.length} waiting`, { look: "text-button", name: `${plural(items.length, "card")} waiting on you. Open the first` });
   }
@@ -378,7 +378,7 @@ function choiceCard(q, isOneOfMany) {
     name: `Send your answer to ${nameOf(q.persona)}`,
     more: isSent ? "disabled" : "",
   });
-  const aside = button("putAside", `task:${q.delegationID}`, `Put aside${isActive ? " <kbd>⇧⌘M</kbd>" : ""}`, { look: "button ghost", name: "Put aside: it comes back if it changes" });
+  const aside = button("putAside", `task:${q.delegationID}`, `Put aside${isActive ? keyCap("putAside") : ""}`, { look: "button ghost", name: "Put aside: it comes back if it changes" });
   return `<section class="decision${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="ask-items">${items}</ol>${askError(q)}
   <footer class="decision-foot"><span class="mono mute count">${pickedWords(q)}</span><span class="spacer"></span>${aside}${send}</footer></section>`;
 }
@@ -575,30 +575,38 @@ function numberKey(n) {
   return false;
 }
 
-/** The card keys: ⌘1–⌘4, ⌘Return to send, ⌘J for the next question, ⇧⌘[ ⇧⌘] to page, ⇧⌘M to put aside.
-    Returns whether the key was one of them. */
-function cardKey({ code, key, metaKey, shiftKey, altKey }) {
-  if (!metaKey || altKey || ui.dialog || ui.page || !showsCourt()) return false;
+/** The card keys that stay as they are: ⌘1–⌘4, and ⌘Return to send. Returns whether the key was one of them. */
+function cardKey({ code, key, metaKey, shiftKey, altKey, ctrlKey }) {
+  if (!metaKey || altKey || ctrlKey || shiftKey || ui.dialog || ui.page || !showsCourt()) return false;
   const record = recordOf(ui.card);
   const q = record && activeQuestion(record);
-  if (!shiftKey && /^Digit[1-4]$/.test(code)) return numberKey(Number(code.slice(5)));
-  if (shiftKey && (code === "BracketLeft" || code === "BracketRight")) {
-    if (!stack().length) return false;
-    CARD_ACTIONS.pageCards(code === "BracketRight" ? 1 : -1);
+  if (/^Digit[1-4]$/.test(code)) return numberKey(Number(code.slice(5)));
+  if (key === "Enter" && q?.kind === "choice") {
+    sendChoices(q);
     return true;
   }
-  if (shiftKey && code === "KeyM" && record) {
+  return false;
+}
+
+/** The card commands whose keys the King can change (keys.js): the previous and next card, put the card aside,
+    and the next question on it. Returns whether it did anything. */
+function cardCommand(command) {
+  if (ui.dialog || ui.page || !showsCourt()) return false;
+  const record = recordOf(ui.card);
+  const q = record && activeQuestion(record);
+  if (command === "previousCard" || command === "nextCard") {
+    if (!stack().length) return false;
+    CARD_ACTIONS.pageCards(command === "nextCard" ? 1 : -1);
+    return true;
+  }
+  if (command === "putAside" && record) {
     const items = stack();
     const front = frontIndex(items);
     if (front < 0) return false;
     CARD_ACTIONS.putAside(items[front].key);
     return true;
   }
-  if (!shiftKey && key === "Enter" && q?.kind === "choice") {
-    sendChoices(q);
-    return true;
-  }
-  if (!shiftKey && code === "KeyJ" && q?.kind === "choice" && q.items.length > 1) {
+  if (command === "nextQuestion" && q?.kind === "choice" && q.items.length > 1) {
     const d = draftOf(q);
     d.active = (d.active + 1) % q.items.length;
     return true;

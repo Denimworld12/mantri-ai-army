@@ -4,16 +4,25 @@ import WebKit
 /// What the window keeps between launches, and the page size.
 extension WebCourt {
     /// What the page is given before its own scripts run: the Mac's language
-    /// and clock, and the words it was left with. Put in again before the
-    /// page loads again, so it comes back with what was typed up to then.
+    /// and clock, the words it was left with, and the keys the King gave its
+    /// commands. Put in again before the page loads again, so it comes back
+    /// with what was typed and chosen up to then.
     func installStartScript(in view: WKWebView) {
-        let drafts = (try? JSONEncoder().encode(memory.drafts)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        let json = { (value: [String: String]) in (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}" }
         let controller = view.configuration.userContentController
         controller.removeAllUserScripts()
         controller.addUserScript(
             WKUserScript(
-                source: "window.hostLocale = '\(Self.locale)'; window.launchDrafts = \(drafts);", injectionTime: .atDocumentStart,
-                forMainFrameOnly: true))
+                source: "window.hostLocale = '\(Self.locale)'; window.launchDrafts = \(json(memory.drafts)); window.launchKeys = \(json(keys));",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    /// Keeps the keys the King changed, and puts the menu bar's commands on them.
+    func keepKeys(_ changed: [String: String]) {
+        guard changed != keys else { return }
+        keys = changed
+        memory.keys = changed
+        memory.write(to: memoryFile)
     }
 
     /// Keeps the words in a box, or forgets them once the box is empty.

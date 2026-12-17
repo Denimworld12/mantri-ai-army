@@ -28,6 +28,8 @@ public final class WebCourt: NSObject {
     @ObservationIgnored private var lostAt: Date?
     /// The size the page is shown at, as a share of its own: one of `PageSize.steps`. Set by `changePageSize`.
     var pageSize: Double
+    /// The keys the King gave the window's commands in Settings > Keyboard, as `WindowMemory.keys` has them. Set by `keepKeys`.
+    var keys: [String: String]
 
     @ObservationIgnored private let client: any CourtClient
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
@@ -73,6 +75,7 @@ public final class WebCourt: NSObject {
         let memory = WindowMemory.read(from: memoryFile)
         self.memory = memory
         pageSize = memory.pageSize
+        keys = memory.keys
         self.copyText = copyText
         self.openURL = openURL
         self.settings = settings
@@ -204,6 +207,7 @@ public final class WebCourt: NSObject {
         case .reloadWindow: tryAgain()
         case .keepDraft(let box, let text): keepDraft(text, in: box)
         case .changePageSize(let change): changePageSize(change)
+        case .setKeys(let keys): keepKeys(keys)
         case .loadGeneral:
             refusals["opensAtLogin"] = nil
             Task { await tellGeneral() }
@@ -351,6 +355,8 @@ enum PageMessage: Decodable {
     case keepDraft(box: String, text: String)
     /// A key for the page size that the menu bar does not hold.
     case changePageSize(PageSize.Change)
+    /// The King changed a command's keys: every change there is now, as `WindowMemory.keys` keeps them.
+    case setKeys(keys: [String: String])
     /// The General settings are on show, or have been looked at again: say what they are.
     case loadGeneral
     case setOpensAtLogin(isOn: Bool)

@@ -107,10 +107,10 @@ function drawBar() {
   );
   put(
     "#bar-right",
-    iconButton("findCommand", "", "Find a command (⌘K)", "search") +
-      iconButton("findPastWork", "", "Find past work (⇧⌘F)", "findPast") +
-      iconButton("hold", "", ui.isHeld ? "Let the court move" : "Hold the court still", ui.isHeld ? "play" : "pause") +
-      iconButton("toggleTerminal", "", `${pane.isOpen ? "Hide" : "Open"} Your Terminal (Control-\`)`, "terminal") +
+    iconButton("findCommand", "", withKeys("Find a command", "commandSearch"), "search") +
+      iconButton("findPastWork", "", withKeys("Find past work", "findPastWork"), "findPast") +
+      iconButton("hold", "", withKeys(ui.isHeld ? "Let the court move" : "Hold the court still", "hold"), ui.isHeld ? "play" : "pause") +
+      iconButton("toggleTerminal", "", withKeys(`${pane.isOpen ? "Hide" : "Open"} Your Terminal`, "terminal"), "terminal") +
       iconButton("openPage", "general", "Settings", "settings"),
   );
   $("#bar-left").hidden = $("#bar-right").hidden = !!ui.page;
@@ -522,7 +522,7 @@ function drawOrders() {
   const more = total > list.shown ? button("openPage", "orders", `All ${total} orders`, { look: "text-button" }) : "";
   put(
     "#orders",
-    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${ordersSummary(groups)}</span><span class="spacer"></span>${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("toggleOrders", "", ui.showsOrders ? "Close the orders panel" : "Open the orders panel", ui.showsOrders ? "down" : "up", `aria-expanded="${ui.showsOrders}"`)}</div>${ui.showsOrders ? `<div class="scroll" data-scroll="orders">${rows}${more}</div>` : ""}</div>`,
+    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${ordersSummary(groups)}</span><span class="spacer"></span>${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("toggleOrders", "", ui.showsOrders ? "Close the orders panel" : "Open the orders panel", ui.showsOrders ? "down" : "up", `aria-expanded="${ui.showsOrders}"`)}</div>${ui.showsOrders ? `<div class="scroll" data-scroll="orders" data-list>${rows}${more}</div>` : ""}</div>`,
   );
   $("#orders").classList.toggle("has-kept", kept > 0);
 }
@@ -639,12 +639,12 @@ function cardFoot(record) {
   const count = delegations.length ? ` <span class="mute">· ${plural(delegations.length, "task")}</span>` : "";
   const end =
     order.status === "running"
-      ? button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
+      ? button("stopOrder", order.id, `Stop order${keyCap("stopOrder")}`, { look: "button bad", name: "Stop order" })
       : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
   const activity = ui.showsActivity ? "" : button("toggleActivity", "", "Activity", { name: "Activity: show what happened, line by line", tip: "Show what happened, line by line" });
   // A report read from the stack is a Note: Got it is its one main button, at the right.
   const isNote = !!report && order.status !== "running" && ui.front === `order:${order.id}`;
-  const copy = report ? button("copyReport", order.id, "Copy report <kbd>⇧⌘C</kbd>", { look: isNote ? "button" : "button main", name: "Copy report" }) : "";
+  const copy = report ? button("copyReport", order.id, `Copy report${keyCap("copyReport")}`, { look: isNote ? "button" : "button main", name: "Copy report" }) : "";
   const gotIt = isNote ? button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" }) : "";
   return `<span class="outcome">${orderMark(record)}<span>${state.ending}${count}</span></span>${end}${activity}${copy}${gotIt}`;
 }

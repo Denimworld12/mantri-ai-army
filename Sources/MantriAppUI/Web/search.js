@@ -11,7 +11,8 @@
 const NOT_READY = "MANTRI's tool is not ready yet. The setup screen says what it needs.";
 
 /** Every command the search knows, in the order they are listed. `keys` is
-    what the King presses, as macOS writes it; `words` are other words it is
+    what the King presses, as macOS writes it, for a key that stays as it is; a
+    command whose key can change has it from keys.js. `words` are other words it is
     found by; `why` says why it cannot be used now, or null when it can; `isShown`
     keeps one that only makes sense now and then out of the list. A command of
     the menu bar runs through `runCommand`, so it is used exactly when its menu
@@ -20,7 +21,6 @@ const COMMANDS = [
   {
     id: "newOrder",
     name: () => "New order",
-    keys: "⌘N",
     words: "write give type box",
     why: () => (showsCourt() ? null : NOT_READY),
     run: () => runCommand("newOrder"),
@@ -28,7 +28,6 @@ const COMMANDS = [
   {
     id: "orderBox",
     name: () => "Go to the order box",
-    keys: "⌘L",
     words: "write give type focus",
     why: () => (showsCourt() ? null : NOT_READY),
     run: () => runCommand("orderBox"),
@@ -36,7 +35,6 @@ const COMMANDS = [
   {
     id: "findPastWork",
     name: () => "Find past work…",
-    keys: "⇧⌘F",
     words: "search history reports tasks old earlier",
     why: () => (showsCourt() ? null : NOT_READY),
     run: () => runCommand("findPastWork"),
@@ -44,7 +42,6 @@ const COMMANDS = [
   {
     id: "terminal",
     name: () => (pane.isOpen ? "Hide your terminal" : "Open your terminal"),
-    keys: "⌃`",
     words: "shell console command line zsh",
     why: () => null,
     run: () => runCommand("terminal"),
@@ -52,7 +49,6 @@ const COMMANDS = [
   {
     id: "stopOrder",
     name: () => "Stop order",
-    keys: "⌘.",
     words: "cancel halt end",
     why: stopOrderBlocker,
     run: () => runCommand("stopOrder"),
@@ -60,7 +56,6 @@ const COMMANDS = [
   {
     id: "copyReport",
     name: () => "Copy report",
-    keys: "⇧⌘C",
     words: "clipboard",
     why: () => {
       if (ui.page) return "Settings is open. Go back to the court first.";
@@ -90,7 +85,6 @@ const COMMANDS = [
   {
     id: "chooseFolder",
     name: () => "Choose folder…",
-    keys: "⌘O",
     words: "working folder open project change",
     why: () => (!showsCourt() ? NOT_READY : runningRecords().length ? "The working folder cannot change while an order is running." : null),
     run: () => runCommand("chooseFolder"),
@@ -98,7 +92,6 @@ const COMMANDS = [
   {
     id: "keptFolders",
     name: () => "Kept folders…",
-    keys: "⇧⌘K",
     words: "kept aside worktrees branches",
     why: () => (!showsCourt() ? NOT_READY : court.keptWorktrees.length ? null : "No task folder is kept aside."),
     run: () => runCommand("keptFolders"),
@@ -106,7 +99,6 @@ const COMMANDS = [
   {
     id: "toggleActivity",
     name: () => (ui.showsActivity ? "Hide the Activity panel" : "Show the Activity panel"),
-    keys: "⌥⌘1",
     words: "log lines what happened",
     why: () => (showsCourt() ? null : NOT_READY),
     run: () => ACTIONS.toggleActivity(),
@@ -114,7 +106,6 @@ const COMMANDS = [
   {
     id: "toggleOrders",
     name: () => (ui.showsOrders ? "Hide the Orders panel" : "Show the Orders panel"),
-    keys: "⌥⌘2",
     words: "list recent",
     why: () => (showsCourt() ? null : NOT_READY),
     run: () => ACTIONS.toggleOrders(),
@@ -142,9 +133,22 @@ const COMMANDS = [
     run: () => ACTIONS.checkAgain(),
   },
   {
+    id: "nextRegion",
+    name: () => "Go to the next part of the window",
+    words: "region panel move focus jump f6 keyboard",
+    why: () => null,
+    run: () => moveRegion(1),
+  },
+  {
+    id: "previousRegion",
+    name: () => "Go to the previous part of the window",
+    words: "region panel move focus jump f6 keyboard back",
+    why: () => null,
+    run: () => moveRegion(-1),
+  },
+  {
     id: "tools",
     name: () => "Settings…",
-    keys: "⌘,",
     words: "preferences tools accounts",
     why: () => null,
     run: () => runCommand("tools"),
@@ -206,7 +210,7 @@ function found(typed) {
     group: "Commands",
     name: c.name(),
     words: c.words,
-    keys: c.keys,
+    keys: KEY_COMMAND[c.id] ? keyOf(c.id) : c.keys,
     why: c.why(),
     run: c.run,
   }));
@@ -247,11 +251,12 @@ function found(typed) {
 
 /** The keys as a screen reader names them, for `aria-keyshortcuts`. */
 const KEY_NAMES = { "⌘": "Meta", "⇧": "Shift", "⌥": "Alt", "⌃": "Control" };
+const REST_NAMES = { ".": "Period", ",": "Comma", "↩": "Enter", "⌫": "Backspace", "↑": "ArrowUp", "↓": "ArrowDown", "←": "ArrowLeft", "→": "ArrowRight" };
 function spokenKeys(keys) {
   if (keys === "Esc") return "Escape";
   const mods = [...keys].filter((c) => KEY_NAMES[c]);
   const rest = [...keys].filter((c) => !KEY_NAMES[c]).join("");
-  return [...mods.map((c) => KEY_NAMES[c]), rest === "." ? "Period" : rest === "," ? "Comma" : rest].join("+");
+  return [...mods.map((c) => KEY_NAMES[c]), REST_NAMES[rest] || rest].join("+");
 }
 
 function foundRow(thing, index) {

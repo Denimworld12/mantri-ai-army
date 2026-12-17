@@ -20,7 +20,7 @@ const ui = {
   general: null, // the Mac's own settings, as the app last said: see MacSettings.swift
   refusals: {}, // what the court said of a setting just changed, by the key of its control
   saving: null, // {key, until}: the setting whose answer from the court is awaited
-  dialog: null, // {kind: "deleteOrder" or "removeKept", id}
+  dialog: null, // {kind: "deleteOrder", "removeKept" or "resetKeys", id}
   dialogOpener: null,
   search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
@@ -501,6 +501,7 @@ const ACTIONS = {
   confirm() {
     const { kind, id } = ui.dialog;
     ui.dialog = null;
+    if (kind === "resetKeys") return resetKeys();
     send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
   },
   dismiss(index) {
@@ -537,7 +538,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, CARD_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, CARD_ACTIONS, KEY_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -764,23 +765,48 @@ function turnInDialog(isBackwards) {
   buttons.at(next % buttons.length).focus();
 }
 
-/** The keys the menu bar does not have. Its own commands come through `runCommand`. */
+/** Runs the command whose keys were pressed (keys.js). False when it cannot run now, so the key goes on its way. */
+function runKeys(command) {
+  if (ui.dialog) return command === "nextRegion" || command === "previousRegion";
+  if (KEY_COMMAND[command].menu) {
+    if (!usableCommands().includes(command)) return false;
+    runCommand(command);
+    return true;
+  }
+  if (command === "nextRegion" || command === "previousRegion") moveRegion(command === "nextRegion" ? 1 : -1);
+  else if (command === "toggleActivity" || command === "toggleOrders") {
+    if (!showsCourt()) return false;
+    ACTIONS[command]();
+  } else if (command === "copyReport") {
+    if (ui.page || !recordOf(ui.card)?.report) return false;
+    ACTIONS.copyReport(ui.card);
+  } else if (command === "hold") ACTIONS.hold();
+  else return cardCommand(command);
+  return true;
+}
+
+const LIST_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"]);
+
+/** The window's keys. The menu bar's commands have keys there too, which come through `runCommand`
+    when the page leaves a key alone. */
 document.addEventListener("keydown", (event) => {
   usesKeys = true;
-  const { key, code, metaKey, altKey, shiftKey } = event;
+  const { key, code, metaKey, altKey, ctrlKey, shiftKey } = event;
+  const command = boundCommand(event);
+  const isPlain = !metaKey && !altKey && !ctrlKey && !shiftKey;
   let isHandled = true;
   if (key === "Escape") isHandled = escapeKey();
-  else if (metaKey && !altKey && !shiftKey && code === "KeyK") isHandled = toggleSearch();
+  else if (command === "commandSearch") isHandled = toggleSearch();
   else if (ui.search) isHandled = false;
   else if (key === "Tab" && ui.dialog) turnInDialog(shiftKey);
-  else if (ui.page && !ui.dialog && !metaKey && !altKey && !event.ctrlKey && !shiftKey && key.startsWith("Arrow")) isHandled = arrowInPage(key);
+  else if (command) isHandled = runKeys(command);
+  else if (ui.page && !ui.dialog && isPlain && key.startsWith("Arrow")) isHandled = arrowInPage(key) || moveInList(key);
   else if (ui.page && !ui.dialog && key === "Enter" && event.target.id === "find-setting") {
     const first = findSettings(ui.findQuery)[0];
     if (first) ACTIONS.goToSetting(`${first.page}/${first.id}`);
   } else if (ui.page && !ui.dialog && metaKey && code === "KeyF") $("#find-setting").focus();
-  else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
-  else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();
-  else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && recordOf(ui.card)?.report) ACTIONS.copyReport(ui.card);
+  else if (isPlain && LIST_KEYS.has(key)) isHandled = moveInList(key);
+  else if (isPlain && (key === "PageUp" || key === "PageDown")) isHandled = pageTheCard(key);
   else isHandled = cardKey(event);
   if (!isHandled) return;
   event.preventDefault();
