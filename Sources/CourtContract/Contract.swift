@@ -13,8 +13,9 @@ public enum CourtContract {
     /// card and held merges; 11 questions and plans; 12 GitHub actions and
     /// sign-ins from the window; 13 held work built on held work
     /// (`WaitingMerge.builtOn`); 14 the order MANTRI's turn is on
-    /// (`PersonaState.orderID`).
-    public static let version = 14
+    /// (`PersonaState.orderID`); 15 replies shown as they are written
+    /// (`CourtEvent.replyWriting`, `BackendAbilities.streamsReplies`).
+    public static let version = 15
 }
 
 // MARK: - The court
@@ -241,6 +242,28 @@ public struct Activity: Codable, Sendable, Hashable, Identifiable {
         self.kind = kind
         self.text = text
         self.at = at
+    }
+}
+
+/// What a member has written so far of a message it is still writing, so a
+/// client can show the words as they come. Never kept in the records: the
+/// finished message arrives as an `Activity` of kind `said`, and the draft
+/// is then over. A draft with empty `text` is over too: its message was
+/// finished, or its session ended before it was.
+public struct ReplyDraft: Codable, Sendable, Hashable {
+    public var orderID: String
+    public var persona: PersonaID
+    /// The task the words belong to. `nil` for MANTRI's own words on the order.
+    public var delegationID: String?
+    /// Everything written so far, whole each time rather than the newest
+    /// part, so a client that missed one draft loses nothing.
+    public var text: String
+
+    public init(orderID: String, persona: PersonaID, delegationID: String? = nil, text: String) {
+        self.orderID = orderID
+        self.persona = persona
+        self.delegationID = delegationID
+        self.text = text
     }
 }
 
@@ -605,10 +628,13 @@ public struct BackendAbilities: Sendable, Codable, Hashable {
     public var canRemoveBuiltInTools: Bool
     public var resumes: Bool
     public var listsModels: Bool
+    /// The tool hands over a reply part-way through, so it can be shown as
+    /// it is written. Without it a reply is shown once it is finished.
+    public var streamsReplies: Bool
 
     public init(
         steering: Steering, commandConfinement: Confinement, editConfinement: Confinement,
-        canRemoveBuiltInTools: Bool, resumes: Bool, listsModels: Bool
+        canRemoveBuiltInTools: Bool, resumes: Bool, listsModels: Bool, streamsReplies: Bool = false
     ) {
         self.steering = steering
         self.commandConfinement = commandConfinement
@@ -616,6 +642,24 @@ public struct BackendAbilities: Sendable, Codable, Hashable {
         self.canRemoveBuiltInTools = canRemoveBuiltInTools
         self.resumes = resumes
         self.listsModels = listsModels
+        self.streamsReplies = streamsReplies
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case steering, commandConfinement, editConfinement, canRemoveBuiltInTools, resumes, listsModels, streamsReplies
+    }
+
+    /// A tool described before `streamsReplies` was known is taken not to stream.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            steering: try values.decode(Steering.self, forKey: .steering),
+            commandConfinement: try values.decode(Confinement.self, forKey: .commandConfinement),
+            editConfinement: try values.decode(Confinement.self, forKey: .editConfinement),
+            canRemoveBuiltInTools: try values.decode(Bool.self, forKey: .canRemoveBuiltInTools),
+            resumes: try values.decode(Bool.self, forKey: .resumes),
+            listsModels: try values.decode(Bool.self, forKey: .listsModels),
+            streamsReplies: try values.decodeIfPresent(Bool.self, forKey: .streamsReplies) ?? false)
     }
 }
 
@@ -1268,6 +1312,10 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case delegationChanged(Delegation)
     case activity(Activity)
     case reportArrived(Report)
+    /// What a member has written so far of a message it is still writing, or
+    /// an empty draft once that message is finished or will not be. Comes
+    /// often while words arrive; the finished message is an `activity`.
+    case replyWriting(ReplyDraft)
     /// The full list of flagged sessions, whenever it changes. Empty when none are.
     case stallsChanged([StallFlag])
     /// The full list of running orders MANTRI has not taken up yet, whenever it changes.

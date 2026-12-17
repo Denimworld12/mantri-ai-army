@@ -393,9 +393,13 @@ final class CopilotSession: @unchecked Sendable {
     private func update(_ update: [String: Any]) -> [SessionEvent] {
         switch update["sessionUpdate"] as? String {
         case "agent_message_chunk":
+            // Copilot hands its words over only in pieces: each is shown as
+            // the message so far, and the whole is `said` at the next tool
+            // call or at the end of the stretch.
             let content = update["content"] as? [String: Any] ?? [:]
             words += content["text"] as? String ?? ""
-            return [.heartbeat]
+            let shown = words.trimmingCharacters(in: .whitespacesAndNewlines)
+            return shown.isEmpty ? [.heartbeat] : [.saying(.orchestrator, text: shown)]
         case "tool_call":
             let callID = update["toolCallId"] as? String ?? UUID().uuidString
             var events = flushWords()

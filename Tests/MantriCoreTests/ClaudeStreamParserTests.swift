@@ -135,4 +135,66 @@ import Testing
         let cut = ClaudeStreamParser.wholeCommand(atLimit + "bcd")
         #expect(cut == atLimit + "\n… (cut here: the first \(limit) of the command's \(limit + 3) characters are kept)")
     }
+
+    // MARK: Words as they are written
+
+    /// `partial-messages` is real output of CLI 2.1.351 with `--include-partial-messages`,
+    /// its `init` line cut down to what the parser reads.
+    @Test func wordsAreSeenAsTheyAreWrittenAndThenWhole() throws {
+        let events = try events("partial-messages").filter {
+            switch $0 {
+            case .saying, .said: true
+            default: false
+            }
+        }
+        #expect(
+            events == [
+                .saying(.orchestrator, text: "one two three four five six seven"),
+                .saying(.orchestrator, text: "one two three four five six seven eight nine ten"),
+                .said(.orchestrator, text: "one two three four five six seven eight nine ten"),
+            ])
+    }
+
+    @Test func wordsThatComeAfterTheWholeMessageAreNotShownAgain() {
+        var parser = ClaudeStreamParser()
+        func parse(_ line: String) -> [SessionEvent] { parser.parse(line: Data(line.utf8)) }
+        _ = parse(#"{"type":"stream_event","event":{"type":"message_start","message":{}}}"#)
+        _ = parse(#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}"#)
+        #expect(
+            parse(#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Done."}}}"#)
+                == [.saying(.orchestrator, text: "Done.")])
+        #expect(parse(#"{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}"#) == [.said(.orchestrator, text: "Done.")])
+        // A late piece of the block already said whole.
+        #expect(
+            parse(#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" Late"}}}"#)
+                == [.heartbeat])
+        // The next message starts afresh.
+        _ = parse(#"{"type":"stream_event","event":{"type":"message_start","message":{}}}"#)
+        _ = parse(#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}"#)
+        #expect(
+            parse(#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Next"}}}"#)
+                == [.saying(.orchestrator, text: "Next")])
+    }
+
+    @Test func aDelegatesWordsAndAToolCallsInputAreNotTheOrchestratorsWords() {
+        var parser = ClaudeStreamParser()
+        func parse(_ line: String) -> [SessionEvent] { parser.parse(line: Data(line.utf8)) }
+        _ = parse(#"{"type":"stream_event","parent_tool_use_id":"toolu_9","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}"#)
+        #expect(
+            parse(#"{"type":"stream_event","parent_tool_use_id":"toolu_9","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Mine"}}}"#)
+                == [.saying(.delegate(id: "toolu_9"), text: "Mine")])
+        _ = parse(#"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}}}"#)
+        #expect(
+            parse(#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"command\":"}}}"#)
+                == [.heartbeat])
+        // Blank words so far show nothing yet.
+        _ = parse(#"{"type":"stream_event","event":{"type":"content_block_start","index":2,"content_block":{"type":"text","text":""}}}"#)
+        #expect(
+            parse(#"{"type":"stream_event","event":{"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"\n "}}}"#)
+                == [.heartbeat])
+        // The orchestrator's words are its own, with none of the delegate's.
+        #expect(
+            parse(#"{"type":"stream_event","event":{"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"Lead"}}}"#)
+                == [.saying(.orchestrator, text: "Lead")])
+    }
 }

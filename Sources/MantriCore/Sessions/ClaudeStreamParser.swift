@@ -18,6 +18,14 @@ struct ClaudeStreamParser {
     private var delegationIDs: Set<String> = []
     /// The last message was the CLI's own, about an error with the sign-in.
     private var signInFailed = false
+    /// The words of the message being written, by content block, from the
+    /// partial messages `--include-partial-messages` adds to the stream.
+    /// Kept apart for each writer (see `writer(of:)`): a delegate's message
+    /// may be written while the orchestrator's is.
+    private var writing: [String: [Int: String]] = [:]
+    /// Blocks whose message has already come whole: what still trickles in
+    /// for them is not shown again.
+    private var spoken: [String: Set<Int>] = [:]
 
     mutating func parse(line: Data) -> [SessionEvent] {
         guard
@@ -34,6 +42,7 @@ struct ClaudeStreamParser {
         switch type {
         case "system": return parseSystem(event)
         case "assistant": return parseAssistant(event)
+        case "stream_event": return parsePartial(event)
         case "user": return parseUser(event)
         case "result":
             let text = event["result"] as? String ?? ""
@@ -134,8 +143,49 @@ struct ClaudeStreamParser {
         }
     }
 
+    /// One piece of a message still being written. Read off CLI 2.1.351:
+    /// `{"type":"stream_event","event":{...},"parent_tool_use_id":...}`,
+    /// where the inner event is the model service's own streaming event.
+    /// A text block opens with `content_block_start`, grows with
+    /// `content_block_delta` (`text_delta`), and the whole message follows
+    /// as an `assistant` line before the block is closed.
+    private mutating func parsePartial(_ line: [String: Any]) -> [SessionEvent] {
+        guard let event = line["event"] as? [String: Any] else { return [.heartbeat] }
+        let writer = writer(of: line)
+        switch event["type"] as? String {
+        case "message_start":
+            writing[writer] = nil
+            spoken[writer] = nil
+        case "content_block_start":
+            guard let index = event["index"] as? Int,
+                let block = event["content_block"] as? [String: Any], block["type"] as? String == "text"
+            else { break }
+            spoken[writer]?.remove(index)
+            writing[writer, default: [:]][index] = block["text"] as? String ?? ""
+        case "content_block_delta":
+            guard let index = event["index"] as? Int, spoken[writer]?.contains(index) != true,
+                let delta = event["delta"] as? [String: Any], delta["type"] as? String == "text_delta",
+                let piece = delta["text"] as? String
+            else { break }
+            writing[writer, default: [:]][index, default: ""] += piece
+            let blocks = writing[writer] ?? [:]
+            let text = blocks.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return [.saying(actor(of: line), text: text)] }
+        default:
+            break
+        }
+        return [.heartbeat]
+    }
+
     private mutating func parseAssistant(_ event: [String: Any]) -> [SessionEvent] {
         let actor = actor(of: event)
+        // The words written so far have come whole: they are no longer being written.
+        if contentBlocks(of: event).contains(where: { $0["type"] as? String == "text" }) {
+            let writer = writer(of: event)
+            spoken[writer, default: []].formUnion((writing[writer] ?? [:]).keys)
+            writing[writer] = nil
+        }
         // Not something the persona said: it is the CLI's own words, meant
         // for its own window, and the `result` line that follows has them too.
         signInFailed = event["error"] as? String == Self.signInError
@@ -203,6 +253,13 @@ struct ClaudeStreamParser {
             return .delegate(id: parent)
         }
         return .orchestrator
+    }
+
+    /// Whose message a line belongs to, as a key: the delegation's id, or
+    /// empty for the orchestrator.
+    private func writer(of event: [String: Any]) -> String {
+        if case .delegate(let id) = actor(of: event) { return id }
+        return ""
     }
 
     private func contentBlocks(of event: [String: Any]) -> [[String: Any]] {

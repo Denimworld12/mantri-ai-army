@@ -153,6 +153,10 @@ struct CopilotBackendTests {
         #expect(events.contains(.toolUsed(.orchestrator, tool: "apply_patch", detail: "/etc/mantri-outside")))
         #expect(events.contains(.toolRefused(.orchestrator, reason: "Outside the sandbox's writable paths.")))
         #expect(events.contains(.said(.orchestrator, text: "Heard: Then report.")))
+        // Copilot's words come in pieces: each is shown as the message so far, before the whole is said.
+        let heard = try #require(events.firstIndex(of: .said(.orchestrator, text: "Heard: Then report.")))
+        #expect(events[..<heard].contains(.saying(.orchestrator, text: "Heard:")))
+        #expect(events[..<heard].contains(.saying(.orchestrator, text: "Heard: Then report.")))
         #expect(events.filter { $0 == .inputAcknowledged }.count == 2)
         #expect(events.contains(.turnResult(text: "Reported.", isError: false)))
         #expect(events.last == .ended(exitCode: 0, errorOutput: ""))

@@ -166,9 +166,13 @@ extension CourtCore {
                 persist { try store.markHandoffConsumed(id: handoffID, at: now()) }
             }
 
+        case .saying(.orchestrator, let text):
+            showDraft(text, key: Supervisor.orchestratorKey, persona: .mantri, orderID: orderID)
+
         case .said(.orchestrator, let text):
             current.lastWords = text
             record(.mantri, .said, text, orderID: orderID)
+            endDraft(key: Supervisor.orchestratorKey)
 
         case .toolCalled(let callID, let tool, let arguments):
             let run = current.run
@@ -210,9 +214,12 @@ extension CourtCore {
 
         case .turnResult(let text, let isError):
             current.lastResult = (text, isError)
+            // A stretch that ended part-way through a message never finishes it.
+            endDraft(key: Supervisor.orchestratorKey)
 
         case .ended(let exitCode, let errorOutput):
             turn = current
+            endDraft(key: Supervisor.orchestratorKey)
             // A tool the turn called is carried out in full before the
             // turn's end is acted on: a task whose folder git is still
             // making belongs to this turn until it is started or given up.
@@ -222,8 +229,8 @@ extension CourtCore {
             await finishTurn(exitCode: exitCode, errorOutput: errorOutput)
             return
 
-        case .said(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat, .inputAcknowledged,
-            .toolStarted, .toolReturned, .launched:
+        case .said(.delegate, _), .saying(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat,
+            .inputAcknowledged, .toolStarted, .toolReturned, .launched:
             break
         }
         turn = current

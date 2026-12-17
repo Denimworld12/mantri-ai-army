@@ -49,7 +49,7 @@ struct CopilotACPBackend: SessionBackend {
     /// own check only.
     let abilities = BackendAbilities(
         steering: .whileWorking, commandConfinement: .proven, editConfinement: .declared,
-        canRemoveBuiltInTools: true, resumes: true, listsModels: true)
+        canRemoveBuiltInTools: true, resumes: true, listsModels: true, streamsReplies: true)
 
     /// The oldest Copilot that takes an instruction in the middle of a
     /// task: 1.0.125 did, 1.0.120 did not.

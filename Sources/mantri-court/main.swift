@@ -544,6 +544,9 @@ case "order":
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
             .githubActionChanged, .signInChanged:
             break
+        case .replyWriting:
+            // A line is printed once its words are finished, as an `activity`.
+            break
         }
         // DOOT's delivery note is the last thing that happens for an order.
         if case .activity(let activity) = event, activity.persona == .doot, activity.orderID == orderID {
