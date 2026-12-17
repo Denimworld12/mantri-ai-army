@@ -51,6 +51,14 @@ const nameOf = (id) => member(id).name;
 const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === delegationID) || null;
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
 const mergeOf = (delegationID) => court.waitingMerges.find((m) => m.delegationID === delegationID) || null;
+/** The held work `merge` was built on, and what that was built on, nearest first: merging it brings them in. */
+function mergesUnder(merge) {
+  const below = [];
+  for (let next = mergeOf(merge.builtOn); next && !below.includes(next); next = mergeOf(next.builtOn)) below.push(next);
+  return below;
+}
+/** The held work built on this task's, directly or on work built on it: discarding it discards them too. */
+const mergesOver = (delegationID) => court.waitingMerges.filter((m) => mergesUnder(m).some((u) => u.delegationID === delegationID));
 
 /** The court is on show, not the setup screen. A later check leaves it there unless it finds the tool unusable. */
 const showsCourt = () => court.isLoaded && !!court.lastKnownReadiness.ready;

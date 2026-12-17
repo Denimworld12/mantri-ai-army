@@ -161,9 +161,14 @@ extension CourtCore {
                 + "\"Not checked:\" and names what you did not or could not check. Separate several with semicolons."
             : "When you hand back, the court moves your changes into the King's folder and removes the copy, so in your "
                 + "answer name files by their path inside the folder, not by the copy's full path."
+        let builtOn =
+            builtOns[delegation.id] == nil
+            ? ""
+            : " Your copy starts from the work of an earlier task of this order, which waits for the King to merge it: that "
+                + "work is in your copy, but not yet in the King's folder."
         return """
             [Court note] You are working in \(folder). It is your own copy of the King's working folder, \(kingsFolder), \
-            made for this task. Where the brief names a file in the King's folder, use the same file in your copy. \
+            made for this task.\(builtOn) Where the brief names a file in the King's folder, use the same file in your copy. \
             \(handingBack)\
             \(repositoriesLeftEmpty[delegation.id].map { " " + Self.emptyRepositoriesNote($0) } ?? "")\
             \(dependencies[delegation.id].flatMap(Self.words(for:)).map { " " + $0 } ?? "")
@@ -495,19 +500,21 @@ extension CourtCore {
         let message = Self.commitMessage(
             summary: delegation.summary, taskID: delegation.id, by: name(delegation.persona), order: order.text)
         let resuming = again != nil
-        let holds = asksBeforeMerging(in: order.workspacePath)
-        let (leftOut, landed, files) = await offActor {
+        let asks = asksBeforeMerging(in: order.workspacePath)
+        let (leftOut, landed, files, baseWaits) = await offActor {
             // Asked first: bringing the work in removes the copy these are in.
             let leftOut = workspace.filesLeftOut(of: worktree, git: git)
+            // Work built on held work that is not in the folder holds it too: it is not merged without the King's word.
+            let baseWaits = worktree.builtOn.map { !workspace.holds($0, git: git) } ?? false
             let landed = Result {
-                if holds { return try workspace.hold(worktree, message: message, git: git, again: resuming) }
+                if asks || baseWaits { return try workspace.hold(worktree, message: message, git: git, again: resuming) }
                 return resuming
                     ? try workspace.landAgain(worktree, message: message, git: git)
                     : try workspace.land(worktree, message: message, git: git, removing: false)
             }
             // What held work changes, for the King to see before it is merged.
             let held = (try? landed.get())?.heldCommit != nil
-            return (leftOut, landed, held ? (try? workspace.changes(of: worktree, git: git)) ?? [] : [])
+            return (leftOut, landed, held ? (try? workspace.changes(of: worktree, git: git)) ?? [] : [], baseWaits)
         }
         let landing: Landing
         do {
@@ -517,9 +524,25 @@ extension CourtCore {
         } catch {
             return ("The work could not be recorded (\(error)). The files are kept in \(worktree.root.path).", false)
         }
-        let outcome = Self.describe(landing, of: worktree, leftOut: leftOut)
+        var outcome = Self.describe(landing, of: worktree, leftOut: leftOut)
         if let commit = landing.heldCommit {
             recordWaitingMerge(of: delegation, commit: commit, files: files, result: result)
+            if let below = builtOns[delegation.id], baseWaits {
+                if let earlier = waitingMergeRecords().first(where: { $0.merge.delegationID == below.delegationID }) {
+                    outcome +=
+                        " It was built on the work of task \(below.delegationID) (\(earlier.merge.summary)), which waits too: "
+                        + "merging this brings both in, and discarding that one discards this as well."
+                } else {
+                    outcome +=
+                        " It was built on the work of task \(below.delegationID), which was not merged into the King's folder, and "
+                        + "this branch holds that work too: merging this brings it in as well."
+                }
+                if !asks {
+                    outcome +=
+                        " The folder no longer asks before merging, but this is held all the same, so that work is not merged "
+                        + "without the King's word."
+                }
+            }
         }
         if landing.removesCopy {
             persist { try store.saveBroughtIn(outcome, forDelegation: delegation.id) }
@@ -549,7 +572,9 @@ extension CourtCore {
             return
                 "The work is recorded as commit \(commit) on branch \(worktree.branch) and has not been merged into the "
                 + "King's working folder: the folder asks before merging, so it waits on a Merge card for the King to merge "
-                + "or discard it. It is kept in \(worktree.root.path) until then."
+                + "or discard it. It is kept in \(worktree.root.path) until then. Until it is merged, and while the folder asks, "
+                + "the next task you give out for this order starts from the newest work of this order that waits like "
+                + "this, so it builds on it; tasks of other orders start from the King's folder and do not see it."
         case .leftInCopy(let folders, let rest):
             let apart =
                 "Changes were made in \(Workspace.examples(of: folders)), which is or holds a separate git repository, so they "
@@ -576,7 +601,7 @@ extension CourtCore {
         }
         return TaskWorktree(
             url: URL(fileURLWithPath: folder), root: URL(fileURLWithPath: root), branch: branch,
-            leftUncommittedChangesBehind: false, startedFrom: startPoints[delegation.id])
+            leftUncommittedChangesBehind: false, startedFrom: startPoints[delegation.id], builtOn: builtOns[delegation.id]?.commit)
     }
 
     /// Writes a task's end to the records. With `tellMantri`, what became of

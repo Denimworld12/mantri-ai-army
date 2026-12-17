@@ -15,7 +15,7 @@ const ui = {
   task: null, // the task to open in the card when it is next drawn
   page: null, // the settings page, one of PAGES
   pageOpener: null, // the same for the settings page
-  dialog: null, // {kind: "deleteOrder" or "removeKept", id}
+  dialog: null, // {kind: "deleteOrder", "removeKept" or "discardWork", id}
   dialogOpener: null,
   member: null, // {id, isPinned}: whose details are out
   showsActivity: false,
@@ -382,12 +382,16 @@ const ACTIONS = {
   askToRemove(delegationID) {
     ui.dialog = { kind: "removeKept", id: delegationID };
   },
+  askToDiscard(delegationID) {
+    ui.dialog = { kind: "discardWork", id: delegationID };
+  },
   cancel() {
     ui.dialog = null;
   },
   confirm() {
     const { kind, id } = ui.dialog;
     ui.dialog = null;
+    if (kind === "discardWork") return ACTIONS.discardWork(id);
     send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
   },
   dismiss(index) {

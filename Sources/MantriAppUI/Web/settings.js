@@ -200,6 +200,16 @@ function drawSetup() {
 /* ---------- Dialogs ---------- */
 
 function dialogWords({ kind, id }) {
+  if (kind === "discardWork") {
+    const over = mergesOver(id);
+    const named = over.map((m) => `"${m.summary}"`).join(", ");
+    const one = over.length === 1;
+    return {
+      title: one ? "Discard this and the work built on it?" : `Discard this and the ${over.length} pieces of work built on it?`,
+      text: `Later work of this order was built on this work, so ${one ? "its branch holds" : "their branches hold"} it too: ${named}. Merging ${one ? "it" : "any of them"} would bring this work in, so ${one ? "it is" : "they are"} discarded with it and not merged. All of it stays on its branches, under Kept folders.`,
+      yes: one ? "Discard both" : "Discard all",
+    };
+  }
   if (kind === "removeKept") {
     const branch = court.keptWorktrees.find((k) => k.delegationID === id)?.branch || "";
     return { title: "Remove this task folder?", text: `The folder and the branch ${branch} are deleted. Work on them that was never brought in is lost.`, yes: "Remove" };
