@@ -4,7 +4,7 @@ import Testing
 @testable import MantriCore
 
 /// The fixtures are real output from `claude` 2.1.346, with paths scrubbed.
-@Suite struct ClaudeStreamParserTests {
+@Suite(.removesItsFolders) struct ClaudeStreamParserTests {
     private func events(_ fixture: String) throws -> [SessionEvent] {
         var parser = ClaudeStreamParser()
         return try TestSupport.fixture(fixture).flatMap { parser.parse(line: $0) }.filter { $0 != .heartbeat }

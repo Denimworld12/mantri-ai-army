@@ -60,7 +60,9 @@ public actor CourtCore: CourtClient {
             self.modelOverride = modelOverride
         }
 
-        /// The configuration the app runs with. Developer overrides, all optional:
+        /// The configuration the app runs with. A debug build refuses the app's
+        /// own records (see `AppRecords`), so give it `MANTRI_DATA_DIR`.
+        /// Developer overrides, all optional:
         /// `MANTRI_DATA_DIR`, `MANTRI_STALL_SECONDS`, `MANTRI_TOOL_STALL_SECONDS`,
         /// `MANTRI_CLAUDE_PATH`, `MANTRI_MODEL`, `MANTRI_CONTEXT_MODE`, `MANTRI_CODEX_PATH`,
         /// `MANTRI_CODEX_MODEL`, `MANTRI_BACKEND`, `MANTRI_MAX_TASKS_PER_ORDER`, `MANTRI_MAX_TASKS_AT_ONCE`.
@@ -69,8 +71,7 @@ public actor CourtCore: CourtClient {
             if let override = environment["MANTRI_DATA_DIR"], !override.isEmpty {
                 folder = URL(fileURLWithPath: (override as NSString).expandingTildeInPath)
             } else {
-                folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                    .appendingPathComponent("MANTRI AI Army")
+                folder = AppRecords.folder
             }
             var configuration = Configuration(databaseURL: folder.appendingPathComponent("court.sqlite"))
             if let seconds = environment["MANTRI_STALL_SECONDS"].flatMap(TimeInterval.init), seconds > 0 {
@@ -323,6 +324,9 @@ public actor CourtCore: CourtClient {
     /// A court that takes up work refuses to open, with a plain message,
     /// while another process has a court at work on the same records.
     public init(configuration: Configuration, notifier: (any NotificationPosting)?) throws {
+        // Before anything is made there: no lock, no records, no Codex homes.
+        try AppRecords.guardAgainstOpening(configuration.databaseURL)
+        try AppRecords.guardAgainstOpening(configuration.worktreesURL)
         // Taken before the records are read, so that what this court finds
         // unfinished is not also being carried out by another.
         let lock = configuration.takesUpWork ? try CourtLock(beside: configuration.databaseURL) : nil

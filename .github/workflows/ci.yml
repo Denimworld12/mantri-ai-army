@@ -28,4 +28,4 @@ jobs:
 
       - name: Test
         run: |
-          swift build && swift test
+          swift build && Scripts/test-leaves-nothing.sh

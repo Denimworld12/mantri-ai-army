@@ -6,7 +6,7 @@ import Testing
 
 /// The first order in a folder that is not a git repository: what the
 /// court's first commit takes in, what the King is told of it, and stopping it.
-@Suite struct FirstCommitTests {
+@Suite(.removesItsFolders) struct FirstCommitTests {
     private let fixture: CourtFixture
     private let gate: GitGate
     private var backend: FakeBackend { fixture.backend }

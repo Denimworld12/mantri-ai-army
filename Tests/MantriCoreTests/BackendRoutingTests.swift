@@ -6,7 +6,7 @@ import Testing
 
 /// A court over two scripted tools, `claude` and `codex`, and the
 /// accounts, choices and handoffs that decide where each session runs.
-@Suite struct BackendRoutingTests {
+@Suite(.removesItsFolders) struct BackendRoutingTests {
     let records: URL
     let workspace: URL
     let claude = FakeBackend()
@@ -600,7 +600,7 @@ import Testing
 }
 
 /// How an account is picked.
-struct AccountPickerTests {
+@Suite(.removesItsFolders) struct AccountPickerTests {
     let now = Date(timeIntervalSince1970: 1_000_000)
 
     private func candidate(
@@ -672,7 +672,7 @@ struct AccountPickerTests {
 }
 
 /// Claude Code's own report of the account's allowance.
-struct ClaudeRoomTests {
+@Suite(.removesItsFolders) struct ClaudeRoomTests {
     @Test func aRateLimitEventBecomesTheAccountsRoom() throws {
         var parser = ClaudeStreamParser()
         let line = #"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1800000000,"unifiedWindows":{"five_hour":{"utilization":0.42,"resetsAt":1800000000},"seven_day":{"utilization":0.09}}}}"#

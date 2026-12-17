@@ -533,10 +533,10 @@ struct LiveAcceptanceTests {
 
 /// The window over the real core, for behaviour that needs no model: these
 /// always run.
-@Suite @MainActor
+@Suite(.removesItsFolders) @MainActor
 struct WindowOverCoreTests {
     private func court() async throws -> (CourtViewModel, CourtCore) {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mantri-window-\(UUID().uuidString)")
+        let folder = try Scratch.folder()
         let core = try CourtCore(
             configuration: .init(databaseURL: folder.appendingPathComponent("court.sqlite"), claudePath: "/no/such/claude"),
             notifier: nil)
@@ -569,7 +569,7 @@ struct WindowOverCoreTests {
 
     @Test func aFileChosenInsteadOfAFolderIsExplainedInTheWindow() async throws {
         let (model, _) = try await court()
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("mantri-file-\(UUID().uuidString).txt")
+        let file = try Scratch.folder().appendingPathComponent("chosen.txt")
         try "x".write(to: file, atomically: true, encoding: .utf8)
         model.folderChoiceEnded(.success(file))
         try await wait("the refusal to be shown") { !model.state.notices.isEmpty }
@@ -579,8 +579,7 @@ struct WindowOverCoreTests {
 
     @Test func aGoodFolderIsAcceptedWithoutANotice() async throws {
         let (model, _) = try await court()
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mantri-good-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = try Scratch.folder()
         model.folderChoiceEnded(.success(folder))
         try await wait("the folder to be accepted") { model.state.workspacePath != nil }
         #expect(model.state.notices.isEmpty)
@@ -592,7 +591,7 @@ struct WindowOverCoreTests {
         model.folderChoiceEnded(.failure(CocoaError(.fileReadNoPermission)))
         #expect(model.state.notices.count == 1)
         // The notice list is part of the window that is actually drawn.
-        let picture = FileManager.default.temporaryDirectory.appendingPathComponent("mantri-notice-\(UUID().uuidString).png")
+        let picture = try Scratch.folder().appendingPathComponent("notice.png")
         let window = OffscreenWindow(NoticeList(notices: model.state.notices) { _ in }, size: CGSize(width: 700, height: 120))
         try window.savePicture(to: picture)
         if let keep = ProcessInfo.processInfo.environment["MANTRI_ACCEPTANCE_DIR"] {

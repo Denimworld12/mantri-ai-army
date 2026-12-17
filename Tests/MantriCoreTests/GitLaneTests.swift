@@ -3,7 +3,7 @@ import Testing
 
 @testable import MantriCore
 
-@Suite struct GitLaneTests {
+@Suite(.removesItsFolders) struct GitLaneTests {
     /// What the jobs saw, written from the lane's thread and read from the test's.
     private final class Record: @unchecked Sendable {
         private let lock = NSLock()

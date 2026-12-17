@@ -19,6 +19,7 @@ final class CourtLock: Sendable {
     /// Takes the lock for the records at `databaseURL`, or throws
     /// `CourtLockError.held` at once if another court has it.
     init(beside databaseURL: URL) throws {
+        try AppRecords.guardAgainstOpening(databaseURL)
         try FileManager.default.createDirectory(
             at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let path = databaseURL.path + ".lock"

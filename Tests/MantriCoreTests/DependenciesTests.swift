@@ -4,7 +4,7 @@ import Testing
 @testable import MantriCore
 
 /// Installed dependencies, which git ignores, in a task's copy of the King's folder.
-@Suite struct DependenciesTests {
+@Suite(.removesItsFolders) struct DependenciesTests {
     private let folder: URL
     private let worktrees: URL
     private let workspace: Workspace

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Runs the test suites and fails if they leave any temporary folder behind.
+#
+#   Scripts/test-leaves-nothing.sh [swift test arguments]
+#
+# The tests make their folders in MANTRI_TEST_TEMP when it is set (see
+# Tests/MantriCoreTests/Scratch.swift). This gives them a new, empty one,
+# counts what is in it before and after the run, and fails if the run left
+# anything there, even when every test passed. It exits with the tests'
+# own status otherwise.
+set -eu
+
+root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+temporary="$(mktemp -d "${TMPDIR:-/tmp}/mantri-test-temp.XXXXXX")"
+trap 'rm -rf "$temporary"' EXIT
+
+count() {
+    find "$temporary" -mindepth 1 | wc -l | tr -d ' '
+}
+
+before="$(count)"
+status=0
+MANTRI_TEST_TEMP="$temporary" swift test --package-path "$root" "$@" || status=$?
+after="$(count)"
+
+echo "Temporary items before the run: $before, after it: $after."
+if [ "$after" != "$before" ]; then
+    echo "The tests left these behind:" >&2
+    find "$temporary" -mindepth 1 -maxdepth 3 >&2
+    exit 1
+fi
+exit "$status"

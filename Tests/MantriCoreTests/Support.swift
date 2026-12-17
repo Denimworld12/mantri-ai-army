@@ -240,14 +240,9 @@ enum TestSupport {
     /// parallel, can take many times longer than a local machine.
     static let timeout: TimeInterval = 30
 
+    /// A new empty folder, removed when the test ends. See `Scratch`.
     static func temporaryFolder() throws -> URL {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mantri-tests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        // The canonical path, as `pwd -P` and `Workspace` report it.
-        let canonical = try #require(realpath(url.path, nil))
-        defer { free(canonical) }
-        return URL(fileURLWithPath: String(cString: canonical))
+        try Scratch.folder()
     }
 
     static func court() throws -> CourtDefinition {
@@ -311,11 +306,35 @@ actor EventLog {
     private func append(_ event: CourtEvent) { events.append(event) }
 
     /// Waits until an event matches, and returns what `match` made of it.
-    func first<T: Sendable>(within seconds: TimeInterval = TestSupport.timeout, _ match: @Sendable (CourtEvent) -> T?) async throws -> T {
+    /// With `seen`, only events after the first `seen` count.
+    func first<T: Sendable>(
+        after seen: Int = 0, within seconds: TimeInterval = TestSupport.timeout, _ match: @Sendable (CourtEvent) -> T?
+    ) async throws -> T {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
-            for event in events {
+            for event in events.dropFirst(seen) {
                 if let found = match(event) { return found }
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw TimedOut()
+    }
+
+    /// Waits until every event the core has sent so far has come, and
+    /// returns how many there are, counting the snapshot this asks for.
+    ///
+    /// The core handles one command at a time and its events come in the
+    /// order it sends them, so the snapshot arrives after everything that
+    /// the commands already sent made the core say at once.
+    func settled(_ core: CourtCore) async throws -> Int {
+        let seen = events.count
+        await core.send(.refresh)
+        let deadline = Date().addingTimeInterval(TestSupport.timeout)
+        while Date() < deadline {
+            if let index = events.indices.dropFirst(seen).first(where: {
+                if case .snapshot = events[$0] { return true } else { return false }
+            }) {
+                return index + 1
             }
             try await Task.sleep(for: .milliseconds(10))
         }

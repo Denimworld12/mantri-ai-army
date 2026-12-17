@@ -6,7 +6,7 @@ import Testing
 
 /// The court's git work runs off its actor. These hold a git command up
 /// and check that everything else in the court carries on meanwhile.
-@Suite struct GitOffActorTests {
+@Suite(.removesItsFolders) struct GitOffActorTests {
     private let fixture: CourtFixture
     private let gate: GitGate
     private var backend: FakeBackend { fixture.backend }

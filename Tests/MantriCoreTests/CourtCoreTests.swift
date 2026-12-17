@@ -104,7 +104,7 @@ struct CourtFixture {
     }
 }
 
-@Suite struct CourtCoreTests {
+@Suite(.removesItsFolders) struct CourtCoreTests {
     private let fixture: CourtFixture
     private var backend: FakeBackend { fixture.backend }
     private var workspace: URL { fixture.workspace }
@@ -817,7 +817,7 @@ struct CourtFixture {
 }
 
 /// Stopping, failing, safety stops and SARATHI's flags.
-@Suite struct CourtCoreSupervisionTests {
+@Suite(.removesItsFolders) struct CourtCoreSupervisionTests {
     private let fixture: CourtFixture
     private var backend: FakeBackend { fixture.backend }
 
@@ -1193,7 +1193,7 @@ struct CourtFixture {
 }
 
 /// Quitting and reopening: nothing is left running, and nothing is lost.
-@Suite struct CourtCoreLifecycleTests {
+@Suite(.removesItsFolders) struct CourtCoreLifecycleTests {
     private let fixture: CourtFixture
     private var backend: FakeBackend { fixture.backend }
 

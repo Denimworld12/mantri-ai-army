@@ -38,7 +38,7 @@ private enum ContextModeFixture {
         folder: URL(fileURLWithPath: "/opt/context mode"), node: URL(fileURLWithPath: "/opt/it's/node"), version: "2.2.18")
 }
 
-@Suite struct ContextModeLocatorTests {
+@Suite(.removesItsFolders) struct ContextModeLocatorTests {
     /// Where it was found, what runs it, and its version.
     private static func summary(_ found: ContextMode) -> [String] {
         [found.folder.path, found.node.path, found.version]
@@ -130,7 +130,7 @@ private enum ContextModeFixture {
     }
 }
 
-@Suite struct ContextModeCommandLineTests {
+@Suite(.removesItsFolders) struct ContextModeCommandLineTests {
     private func request(_ persona: PersonaID) throws -> SessionRequest {
         SessionRequest(
             persona: try #require(TestSupport.court().persona(persona)), message: "Build it",
@@ -225,7 +225,7 @@ private enum ContextModeFixture {
     }
 }
 
-@Suite struct ContextModeCourtTests {
+@Suite(.removesItsFolders) struct ContextModeCourtTests {
     let fixture: CourtFixture
     var backend: FakeBackend { fixture.backend }
 
