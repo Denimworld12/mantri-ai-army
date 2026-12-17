@@ -1,0 +1,315 @@
+/* The thread beside an order's card, its reply box, a task's own work, and
+   the chips above the order box. thread.js draws them. */
+
+/* ---------- The card with its thread ---------- */
+.card.has-thread {
+  max-width: 1180px;
+  min-height: min(560px, 100%);
+}
+.card-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 36%);
+  min-height: 0;
+  border-top: 1px solid transparent;
+}
+.card-main > #card-scroll {
+  min-height: 0;
+}
+#card-thread {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: color-mix(in srgb, var(--well) 45%, transparent);
+}
+@media (max-width: 960px) {
+  .card-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(200px, 45%);
+  }
+  #card-thread {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+#thread-head {
+  padding: 10px 16px 6px;
+  color: var(--mute);
+}
+#thread-rows {
+  padding: 2px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* One row: the speaker in small monospace letters, the message, and its time. */
+.trow {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.trow .who {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trow time {
+  font-size: 10.5px;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.trow .msg {
+  min-width: 0;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.trow .msg p {
+  white-space: pre-line;
+}
+.trow .msg .prose {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.trow .msg .cut {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.trow .msg .text-button {
+  padding-left: 0;
+  margin-top: 2px;
+}
+.trow .to {
+  display: block;
+  font-size: 10.5px;
+  color: var(--mute);
+  letter-spacing: 0.03em;
+}
+.trow.is-you .who {
+  color: var(--cyan);
+}
+.trow.is-you .msg {
+  color: var(--text);
+}
+.trow.is-member .who {
+  color: var(--text);
+}
+.trow.is-app .msg {
+  color: var(--mute);
+}
+.trow.bad .msg {
+  color: var(--red);
+}
+.trow.is-working {
+  background: color-mix(in srgb, var(--warm) 8%, transparent);
+}
+.trow.is-working .who,
+.trow.is-working time {
+  color: var(--warm);
+}
+.trow.is-working b {
+  color: var(--text);
+  font-weight: 500;
+}
+.trow.is-working .who::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--warm);
+  vertical-align: 1px;
+  animation: thread-beat 1.4s ease-in-out infinite;
+}
+.still .trow.is-working .who::before {
+  animation: none;
+}
+@keyframes thread-beat {
+  50% {
+    opacity: 0.35;
+  }
+}
+.link-button {
+  color: var(--soft);
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+  text-align: left;
+}
+.link-button:hover {
+  color: var(--text);
+}
+
+/* ---------- The reply box ---------- */
+#card-reply {
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--line);
+}
+#reply-note {
+  padding: 4px 6px;
+}
+#reply-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--bg);
+}
+#reply-field:focus-within {
+  border-color: #7287b5;
+  box-shadow: 0 0 18px rgba(var(--glow), 0.16);
+}
+#reply-text {
+  resize: none;
+  border: 0;
+  background: none;
+  padding: 6px 0;
+  line-height: 1.45;
+  min-height: 36px;
+  max-height: 140px;
+}
+#reply-text::placeholder {
+  color: var(--mute);
+}
+#reply-text:focus-visible {
+  outline: none;
+}
+#reply-error {
+  font-size: 12.5px;
+  padding: 6px 6px 0;
+}
+
+/* ---------- A task's own work ---------- */
+.session {
+  display: grid;
+  gap: 12px;
+}
+.session-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--soft);
+}
+.session-top .back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 0;
+}
+.session-top .back svg {
+  width: 14px;
+  height: 14px;
+}
+.session-top .emblem svg {
+  width: 20px;
+  height: 20px;
+}
+.session-top b {
+  font-weight: 500;
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+.work-steps {
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.work-step {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.work-step .cmd {
+  font-size: 12px;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+.work-step .cmd::before {
+  content: "● ";
+  color: var(--cyan);
+}
+.work-step .branch {
+  font-size: 11.5px;
+  color: var(--mute);
+  padding-left: 2px;
+}
+.work-step.is-refused .mono:not(.branch) {
+  font-size: 11.5px;
+  color: var(--mute);
+  white-space: pre-wrap;
+}
+.work-step.is-said p,
+.work-step.is-told,
+.work-step.is-note {
+  font-size: 13px;
+  color: var(--soft);
+  white-space: pre-line;
+}
+.work-step.is-note {
+  color: var(--mute);
+}
+.report-block {
+  display: grid;
+  gap: 8px;
+  padding: 10px 13px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.report-block .chip {
+  justify-self: start;
+}
+.session details summary {
+  cursor: pointer;
+  list-style: none;
+}
+.session details summary::-webkit-details-marker {
+  display: none;
+}
+
+/* ---------- The chips above the order box ---------- */
+.echoes {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+.echo {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 48%;
+  min-width: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--soft);
+  font-size: 12.5px;
+}
+.echo .mono {
+  font-size: 10.5px;
+  color: var(--mute);
+  flex: none;
+}
+.echo:hover {
+  background: rgba(141, 148, 171, 0.12);
+}

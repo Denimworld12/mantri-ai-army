@@ -2,7 +2,7 @@
 /* What the window knows of the court.
 
    Everything here comes from CourtEvents and nothing else, and keeps the shapes
-   of the Court Contract (version 9), so a field has the same name on both sides.
+   of the Court Contract (version 10), so a field has the same name on both sides.
    Dates arrive as Swift's JSONEncoder writes them: seconds since 2001. */
 
 const court = {
@@ -187,6 +187,8 @@ const TAKE = {
     if (!record) {
       const added = newRecord(order);
       court.records.push(added);
+      // A follow-up written on the open card is seen in its thread, and the card stays.
+      if (order.followUpOf && ui.card && isInThreadOf(ui.card, order.id)) return;
       // A new order has no activity yet, so it is all here.
       holdActivity(added);
       orderGiven();
@@ -256,6 +258,9 @@ const TAKE = {
   folderRefused({ _0: text }) {
     addNotice(text, true);
     tell(text);
+  },
+  replyRefused(refusal) {
+    replyRefused(refusal);
   },
   orderRefused({ text, reason }) {
     addNotice(reason);

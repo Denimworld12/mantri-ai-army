@@ -168,6 +168,40 @@ import Testing
         #expect(try store.loadRecord(orderID: "o")?.toolUses.map(\.backend) == [.codex])
     }
 
+    @Test func anOrderKeepsTheOrderItFollowsUpAndOrdersFromVersionSevenFollowUpNone() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .reported, createdAt: date(1)))
+        }
+        do {
+            // As version 7 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in ["ALTER TABLE orders DROP COLUMN follow_up_of", "PRAGMA user_version = 7"] { try old.execute(sql) }
+        }
+        do {
+            let store = try CourtStore(url: databaseURL)
+            #expect(try store.order(id: "o")?.followUpOf == nil)
+            let next = Order(id: "p", text: "b", workspacePath: "/work", status: .running, createdAt: date(2), followUpOf: "o")
+            try store.save(next)
+            // Saving it again as it ends keeps the link.
+            var ended = next
+            ended.status = .reported
+            try store.save(ended)
+        }
+        let store = try CourtStore(url: databaseURL)
+        #expect(try store.loadRecords(activity: false).map(\.order.followUpOf) == [nil, "o"])
+    }
+
+    @Test func whatTheKingToldATaskIsReadBackForThatTaskAlone() throws {
+        let store = try CourtStore(url: databaseURL)
+        try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
+        for (id, task, kind, text) in [("1", "t1", ActivityKind.told, "First"), ("2", "t2", .told, "Other"), ("3", "t1", .steered, "MANTRI's"), ("4", "t1", .told, "Second")] {
+            try store.save(Activity(id: id, orderID: "o", persona: .senapati, delegationID: task, kind: kind, text: text, at: date(Double(id)!)))
+        }
+        #expect(try store.toldLines(delegationID: "t1") == ["First", "Second"])
+        #expect(try store.toldLines(delegationID: "t3") == [])
+    }
+
     @Test func tasksFromVersionFiveAreBroughtForwardAsNotHandedBack() throws {
         do {
             let store = try CourtStore(url: databaseURL)
@@ -620,7 +654,8 @@ import Testing
         let commands: [CourtCommand] = [
             .refresh, .checkBackends, .checkBackendsAgain, .chooseWorkspace(path: "/work"), .issueOrder(text: "Go"), .stopOrder(orderID: "o1"),
             .stopTask(delegationID: "t1"), .loadOrder(orderID: "o1"), .deleteOrder(orderID: "o1"),
-            .removeKeptWorktree(delegationID: "t1"),
+            .removeKeptWorktree(delegationID: "t1"), .tellTask(delegationID: "t1", text: "Use pnpm."),
+            .followUp(orderID: "o1", text: "And the README."),
         ]
         let decodedCommands = try JSONDecoder().decode([CourtCommand].self, from: JSONEncoder().encode(commands))
         #expect(decodedCommands == commands)
@@ -644,6 +679,10 @@ import Testing
             .notice("n"),
             .folderRefused("f"),
             .orderRefused(text: "t", reason: "r"),
+            .replyRefused(orderID: "o", delegationID: "t1", text: "t", reason: "r"),
+            .replyRefused(orderID: "o", delegationID: nil, text: "t", reason: "r"),
+            .orderChanged(Order(id: "o2", text: "t", workspacePath: "/w", status: .running, createdAt: at, followUpOf: "o")),
+            .activity(Activity(id: "c", orderID: "o", persona: .senapati, delegationID: "t1", kind: .told, text: "x", at: at)),
             .orderLoaded(
                 OrderRecord(
                     order: Order(id: "o", text: "t", workspacePath: "/w", status: .reported, createdAt: at),

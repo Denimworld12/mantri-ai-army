@@ -561,6 +561,7 @@ extension ActivityKind {
         case .assigned: "arrow.turn.down.right"
         case .finished: "checkmark"
         case .steered: "arrow.uturn.right"
+        case .told: "person.wave.2"
         case .refused: "xmark.octagon"
         case .note: "info.circle"
         }

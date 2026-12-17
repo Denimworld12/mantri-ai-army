@@ -502,6 +502,10 @@ public actor CourtCore: CourtClient {
             stopOrder(orderID: orderID)
         case .stopTask(let delegationID):
             stopTask(delegationID: delegationID)
+        case .tellTask(let delegationID, let text):
+            tellTask(delegationID: delegationID, text: text)
+        case .followUp(let orderID, let text):
+            followUp(orderID: orderID, text: text)
         case .loadOrder(let orderID):
             loadOrder(orderID: orderID)
         case .deleteOrder(let orderID):
@@ -644,24 +648,29 @@ public actor CourtCore: CourtClient {
     private func issueOrder(text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !shuttingDown else { return }
-        func refuse(_ reason: String) { emit(.orderRefused(text: text, reason: reason)) }
-        guard takesUpWork else {
-            refuse("This court is only looking at the records, so it cannot take an order.")
+        if let reason = newOrderRefusal() {
+            emit(.orderRefused(text: text, reason: reason))
             return
+        }
+        guard let workspace else { return }
+        startOrder(text: text, in: workspace.path, heardAs: text)
+    }
+
+    /// Why no new order can be given now, or `nil` if one can.
+    func newOrderRefusal() -> String? {
+        guard takesUpWork else {
+            return "This court is only looking at the records, so it cannot take an order."
         }
         guard readiness.isReady else {
             let tool = registry.backend(for: .mantri, choice: effectiveChoice).displayName
-            refuse("\(tool) is not ready yet, so \(name(.mantri)) cannot take an order.")
-            return
+            return "\(tool) is not ready yet, so \(name(.mantri)) cannot take an order."
         }
         guard let workspace else {
-            refuse("Choose a working folder before giving an order.")
-            return
+            return "Choose a working folder before giving an order."
         }
         if let gone = folderGone(workspace.path) {
             // The folder cannot be changed under an order that is running.
-            refuse(gone + (orders.isEmpty ? " Choose it again." : " Choose it again once the orders at work have ended."))
-            return
+            return gone + (orders.isEmpty ? " Choose it again." : " Choose it again once the orders at work have ended.")
         }
         // Every session of the order would be refused: say when that ends
         // instead. Unless the order can go on on another tool.
@@ -669,28 +678,37 @@ public actor CourtCore: CourtClient {
         if let freeAt = everyAccountResting(on: mantriTool.id),
             toolToSwitchTo(for: court.orchestrator, leaving: mantriTool.id) == nil
         {
-            refuse(
-                "Every \(mantriTool.displayName) account is at its usage limit, so \(name(.mantri)) cannot take an order "
-                    + "now. The first one frees up \(Self.describeTime(freeAt, from: now())). Give the order again then, "
-                    + "or check the tools again if the limit was lifted sooner.")
-            return
+            return "Every \(mantriTool.displayName) account is at its usage limit, so \(name(.mantri)) cannot take an order "
+                + "now. The first one frees up \(Self.describeTime(freeAt, from: now())). Give the order again then, "
+                + "or check the tools again if the limit was lifted sooner."
         }
+        return nil
+    }
 
+    /// The King's working folder, if one is chosen.
+    var chosenFolder: String? { workspace?.path }
+
+    /// Puts a new order on record, with what MANTRI is to hear of it, and
+    /// lets MANTRI take it up. Returns `false` if it could not be written.
+    @discardableResult
+    func startOrder(text: String, in folder: String, heardAs heard: String, followUpOf: String? = nil) -> Bool {
         let order = Order(
-            id: UUID().uuidString, text: text, workspacePath: workspace.path, status: .running, createdAt: now())
+            id: UUID().uuidString, text: text, workspacePath: folder, status: .running, createdAt: now(),
+            followUpOf: followUpOf)
         let saved = persist {
             try store.save(
                 order,
                 heardAs: CourtStore.InboxItem(
-                    id: UUID().uuidString, orderID: order.id, delegationID: nil, text: text, createdAt: now()))
+                    id: UUID().uuidString, orderID: order.id, delegationID: nil, text: heard, createdAt: now()))
         }
-        guard saved else { return }
+        guard saved else { return false }
         orders[order.id] = order
         emit(.orderChanged(order))
         // MANTRI takes the order up at once if it is free, so the order is
         // shown waiting only when it really waits.
         pump()
         refreshCourt()
+        return true
     }
 
     private func stopOrder(orderID: String) {

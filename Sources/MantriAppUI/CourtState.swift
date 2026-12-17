@@ -293,7 +293,7 @@ public struct CourtState: Equatable, Sendable {
         case .folderRefused(let text):
             addFolderRefusal(text)
 
-        case .orderRefused(_, let reason):
+        case .orderRefused(_, let reason), .replyRefused(_, _, _, let reason):
             addNotice(reason)
         }
     }

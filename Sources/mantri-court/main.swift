@@ -374,7 +374,7 @@ case "order":
         case .reportArrived(let report):
             line("REPORT", "")
             print(report.text)
-        case .notice(let text), .folderRefused(let text), .orderRefused(_, let text):
+        case .notice(let text), .folderRefused(let text), .orderRefused(_, let text), .replyRefused(_, _, _, let text):
             line("NOTICE", text)
             // A notice before the order is on record is the court refusing it
             // (every account at its limit, say): nothing will follow.
