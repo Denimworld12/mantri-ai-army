@@ -310,6 +310,20 @@ extension WebCourtTests {
         #expect(later.shortcut(for: .newOrder) == KeyboardShortcut("n", modifiers: .command))
     }
 
+    /// On a Dvorak keyboard the key labelled L sits where QWERTY has N (key code 45). The page and the
+    /// menu bar both name it by the character typed, so ⌘ with it is ⌘L, not ⌘N.
+    @Test func aLetterKeyIsNamedByTheCharacterTypedNotByItsPlaceOnTheKeyboard() async throws {
+        let page = try await OpenPage()
+        try await page.say(court())
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openPage('keyboard'); draw()")
+        let keys = try Keyboard(page)
+        defer { keys.close() }
+        try await page.run("$('[data-key=\"recordKey:toggleActivity\"]').focus()")
+        try await page.press("[data-key=\"recordKey:toggleActivity\"]")
+        try await keys.press("l", 45, [.control, .command])
+        #expect(try await page.keys("toggleActivity") == "⌃⌘L")
+    }
+
     @Test func keysAreWrittenTheWayTheMenuBarReadsThem() {
         #expect(WrittenKeys.shortcut("⇧⌘K") == KeyboardShortcut("k", modifiers: [.command, .shift]))
         #expect(WrittenKeys.shortcut("⌘,") == KeyboardShortcut(",", modifiers: .command))
