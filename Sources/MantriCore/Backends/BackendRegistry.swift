@@ -107,6 +107,9 @@ enum AccountPicker {
         updated.room = room.remaining
         updated.resetsAt = room.resetsAt
         updated.measuredAt = now
+        updated.session = AllowanceWindow.after(room.session, was: usage?.session, at: now)
+        updated.week = AllowanceWindow.after(room.week, was: usage?.week, at: now)
+        updated.onExtraUsage = room.onExtraUsage
         updated.coolingUntil =
             room.limitReached ? max(room.resetsAt ?? now.addingTimeInterval(defaultCooling), now.addingTimeInterval(60)) : nil
         return updated

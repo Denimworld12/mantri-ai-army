@@ -180,4 +180,10 @@ struct AccountRoom: Sendable, Equatable {
     var resetsAt: Date?
     /// The tool refuses work on this account until `resetsAt`.
     var limitReached: Bool
+    /// The short window and the week-long one, each when the tool said how
+    /// much of it is used. A report may carry only one of them.
+    var session: AllowanceWindow? = nil
+    var week: AllowanceWindow? = nil
+    /// Work goes on past the allowance on paid extra use.
+    var onExtraUsage = false
 }
