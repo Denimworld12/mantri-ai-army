@@ -238,7 +238,7 @@ enum TestSupport {
     /// for has happened, so this costs nothing when a test passes; it is
     /// generous because GitHub's shared runners, running the suites in
     /// parallel, can take many times longer than a local machine.
-    static let timeout: TimeInterval = 30
+    static let timeout: TimeInterval = 120
 
     /// A new empty folder, removed when the test ends. See `Scratch`.
     static func temporaryFolder() throws -> URL {
@@ -258,7 +258,7 @@ enum TestSupport {
     /// A core over a fake backend, with its records and its tasks' folders in `folder`.
     static func core(
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
-        shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git(),
+        shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws -> CourtCore {
@@ -271,7 +271,7 @@ enum TestSupport {
 
     /// A core over several backends, with its records and its tasks' folders in `folder`.
     static func core(
-        in folder: URL, registry: BackendRegistry, backendOverride: BackendID? = nil, shutdownTimeout: TimeInterval = 10,
+        in folder: URL, registry: BackendRegistry, backendOverride: BackendID? = nil, shutdownTimeout: TimeInterval = 120,
         turnRetryDelays: [TimeInterval] = [], now: @escaping @Sendable () -> Date = { Date() }
     ) throws -> CourtCore {
         try CourtCore(

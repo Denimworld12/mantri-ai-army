@@ -21,7 +21,7 @@ struct CourtFixture {
 
     /// A core over the fixture's records. A second call stands in for quitting and reopening the app.
     func core(
-        stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
+        stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) async throws -> (CourtCore, EventLog) {
@@ -33,7 +33,7 @@ struct CourtFixture {
 
     /// A core that has passed the first-run check and has a working folder.
     func readyCore(
-        stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 10, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
+        stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) async throws -> (CourtCore, EventLog) {
