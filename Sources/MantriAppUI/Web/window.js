@@ -141,6 +141,7 @@ function taskChanged(task) {
   if (task.status === "running" && recordOf(task.orderID)?.delegations.length === 1) Scene.ripple();
   const words = { running: "is at work", completed: "handed the work back", failed: "did not finish", stopped: "was stopped" };
   tell(`${nameOf(task.persona)} ${words[task.status]}: ${task.summary}`);
+  if (task.status === "failed") workFailed(recordOf(task.orderID), task);
 }
 
 function orderEnded(record) {
@@ -148,6 +149,7 @@ function orderEnded(record) {
   ui.lastEnded = id;
   Scene.pulse({ failed: "fail", stopped: "stop" }[status]);
   tell(`${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped" }[status]}: ${text}`);
+  if (status === "failed") workFailed(record, null);
   if (status === "failed") bringCard(id);
 }
 
@@ -222,6 +224,7 @@ function draw() {
   drawCourt();
   drawDetails();
   drawCard();
+  drawAllowance();
   drawPage();
   drawDialog();
   drawTerminal();
@@ -304,6 +307,7 @@ document.addEventListener("focusin", ({ target }) => {
 
 /** Every `data-action` in the window. The window is drawn again after each. */
 const ACTIONS = {
+  ...ALLOWANCE_ACTIONS,
   toggleActivity() {
     ui.showsActivity = !ui.showsActivity;
     if (isNarrow() && ui.showsActivity) ui.showsOrders = false;

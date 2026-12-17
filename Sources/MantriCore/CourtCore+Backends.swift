@@ -287,7 +287,10 @@ extension CourtCore {
         let after = AccountPicker.usage(after: room, was: before, at: now())
         accountUsage[accountID] = after
         persist { try store.save(after, forAccount: accountID) }
-        let moved = abs((before?.room ?? -1) - (after.room ?? -1)) >= 0.01 || before?.coolingUntil != after.coolingUntil
+        let moved =
+            abs((before?.room ?? -1) - (after.room ?? -1)) >= 0.01 || before?.coolingUntil != after.coolingUntil
+            || AllowanceWindow.moved(before?.session, after.session) || AllowanceWindow.moved(before?.week, after.week)
+            || before?.onExtraUsage != after.onExtraUsage
         if announce, moved { announceBackends() }
     }
 
@@ -428,7 +431,8 @@ extension CourtCore {
                     coolingUntil: AccountPicker.isCooling(usage, now: now()) ? usage?.coolingUntil : nil,
                     lastUsedAt: usage?.lastUsedAt,
                     signInCommand: backend.signInCommand(folder: account.configDirectory?.path),
-                    signsInFromApp: backend.signsInFromApp)
+                    signsInFromApp: backend.signsInFromApp, session: usage?.session, week: usage?.week,
+                    onExtraUsage: usage?.onExtraUsage == true ? true : nil)
             }
             let folder = (FileManager.default.homeDirectoryForCurrentUser.path as NSString)
                 .appendingPathComponent(".\(backend.id.rawValue)-second")

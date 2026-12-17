@@ -121,7 +121,8 @@ function accountRow(account, backend) {
         : `${room}% of its allowance left`;
   const gauge = isFull || room !== null ? `<div class="gauge ${isFull || room < 15 ? "low" : ""}"><i style="width:${isFull ? 100 : room}%"></i></div>` : "";
   const remove = account.configPath ? button("removeAccount", account.id, ICONS.remove, { look: "", name: `Remove the account ${account.label}` }) : "";
-  return `<div class="account"><div class="item-row"><span class="account-name"><b>${escape(account.label)}</b>${remove}</span><span class="spacer"></span><span class="note">${state}</span>${signInButton(account, backend)}</div>${gauge}<p class="path">${escape(account.configPath || "The tool's own sign-in")}</p>${signInNote(account.id)}</div>`;
+  const windows = allowanceRows(account);
+  return `<div class="account"><div class="item-row"><span class="account-name"><b>${escape(account.label)}</b>${remove}</span><span class="spacer"></span><span class="note">${state}</span>${signInButton(account, backend)}</div>${windows || gauge}<p class="path">${escape(account.configPath || "The tool's own sign-in")}</p>${signInNote(account.id)}</div>`;
 }
 
 function accountsPage() {

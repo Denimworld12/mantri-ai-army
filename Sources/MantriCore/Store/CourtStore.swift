@@ -26,6 +26,27 @@ final class CourtStore {
         self.url = url
         database = try SQLiteDatabase(url: url)
         try migrate()
+        try addAllowanceWindows()
+    }
+
+    /// Each account's allowance windows, beside `account_usage`. Made when
+    /// missing rather than by a numbered migration, so it does not take a
+    /// schema version that other work may want; a build without it leaves
+    /// it alone.
+    private func addAllowanceWindows() throws {
+        try database.execute(
+            """
+            CREATE TABLE IF NOT EXISTS account_windows (
+                account_id TEXT PRIMARY KEY,
+                session_used REAL,
+                session_resets_at REAL,
+                session_length REAL,
+                week_used REAL,
+                week_resets_at REAL,
+                week_length REAL,
+                on_extra_usage INTEGER NOT NULL DEFAULT 0
+            )
+            """)
     }
 
     private func migrate() throws {
@@ -960,6 +981,7 @@ final class CourtStore {
         try database.transaction {
             try database.execute("DELETE FROM accounts WHERE id = ?", [.text(id)])
             try database.execute("DELETE FROM account_usage WHERE account_id = ?", [.text(id)])
+            try database.execute("DELETE FROM account_windows WHERE account_id = ?", [.text(id)])
         }
     }
 
@@ -970,6 +992,9 @@ final class CourtStore {
         var measuredAt: Date?
         var coolingUntil: Date?
         var lastUsedAt: Date?
+        var session: AllowanceWindow?
+        var week: AllowanceWindow?
+        var onExtraUsage = false
     }
 
     func accountUsage() throws -> [String: AccountUsage] {
@@ -982,6 +1007,24 @@ final class CourtStore {
             usage[id] = AccountUsage(
                 room: row[1].double, resetsAt: date(row[2]), measuredAt: date(row[3]), coolingUntil: date(row[4]),
                 lastUsedAt: date(row[5]))
+        }
+        for row in try database.query(
+            """
+            SELECT account_id, session_used, session_resets_at, session_length, week_used, week_resets_at, week_length,
+                on_extra_usage FROM account_windows
+            """)
+        {
+            guard let id = row[0].string, usage[id] != nil else { continue }
+            func window(_ at: Int) -> AllowanceWindow? {
+                row[at].double.map {
+                    AllowanceWindow(
+                        used: $0, resetsAt: row[at + 1].double.map(Date.init(timeIntervalSinceReferenceDate:)),
+                        length: row[at + 2].double)
+                }
+            }
+            usage[id]?.session = window(1)
+            usage[id]?.week = window(4)
+            usage[id]?.onExtraUsage = row[7].double == 1
         }
         return usage
     }
@@ -999,6 +1042,16 @@ final class CourtStore {
                 .text(id), usage.room.map { .real($0) } ?? .null, Self.value(usage.resetsAt), Self.value(usage.measuredAt),
                 Self.value(usage.coolingUntil), Self.value(usage.lastUsedAt),
             ])
+        func values(_ window: AllowanceWindow?) -> [SQLiteValue] {
+            [window.map { .real($0.used) } ?? .null, Self.value(window?.resetsAt), window?.length.map { .real($0) } ?? .null]
+        }
+        try database.execute(
+            """
+            INSERT OR REPLACE INTO account_windows (account_id, session_used, session_resets_at, session_length, week_used,
+                week_resets_at, week_length, on_extra_usage)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [.text(id)] + values(usage.session) + values(usage.week) + [.integer(usage.onExtraUsage ? 1 : 0)])
     }
 
     // MARK: Tools used

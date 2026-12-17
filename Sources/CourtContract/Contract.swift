@@ -643,13 +643,22 @@ public struct AccountStatus: Codable, Sendable, Hashable, Identifiable {
     /// Whether the app can sign in to it without the Terminal: the tool's
     /// sign-in page opens in the browser instead. See `CourtCommand.signIn`.
     public var signsInFromApp: Bool
+    /// The short window of its allowance (five hours on Claude Code and
+    /// Codex), as its tool last reported it. `nil` when never reported.
+    public var session: AllowanceWindow?
+    /// The week-long window of its allowance, as its tool last reported it.
+    public var week: AllowanceWindow?
+    /// The tool said the account was going on past its allowance on paid
+    /// extra use when it last reported.
+    public var onExtraUsage: Bool?
 
     public var isOrdinary: Bool { configPath == nil }
 
     public init(
         id: String, backend: BackendID, label: String, configPath: String?, readiness: BackendReadiness,
         room: Double? = nil, roomMeasuredAt: Date? = nil, coolingUntil: Date? = nil, lastUsedAt: Date? = nil,
-        signInCommand: String = "", signsInFromApp: Bool = false
+        signInCommand: String = "", signsInFromApp: Bool = false,
+        session: AllowanceWindow? = nil, week: AllowanceWindow? = nil, onExtraUsage: Bool? = nil
     ) {
         self.id = id
         self.backend = backend
@@ -662,7 +671,30 @@ public struct AccountStatus: Codable, Sendable, Hashable, Identifiable {
         self.lastUsedAt = lastUsedAt
         self.signInCommand = signInCommand
         self.signsInFromApp = signsInFromApp
+        self.session = session
+        self.week = week
+        self.onExtraUsage = onExtraUsage
     }
+}
+
+/// One window of an account's allowance: a share that is used up by work
+/// and starts over at a set time.
+public struct AllowanceWindow: Codable, Sendable, Hashable {
+    /// How much of it is used, from 0 (none) to 1 (all).
+    public var used: Double
+    /// When it starts over, if the tool said.
+    public var resetsAt: Date?
+    /// How long it runs from one start to the next, in seconds, if known.
+    public var length: TimeInterval?
+
+    public init(used: Double, resetsAt: Date? = nil, length: TimeInterval? = nil) {
+        self.used = used
+        self.resetsAt = resetsAt
+        self.length = length
+    }
+
+    public static let sessionLength: TimeInterval = 5 * 3600
+    public static let weekLength: TimeInterval = 7 * 24 * 3600
 }
 
 /// One tool the app knows, as the settings screen shows it.
