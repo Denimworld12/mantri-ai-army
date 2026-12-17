@@ -346,10 +346,16 @@ struct GitHubRequest: Sendable, Equatable {
     /// written as `owner/name` or as its address on github.com. The owner and
     /// the name as two loose words do not count, since almost any two words of
     /// an order would then name some repository. Case is not minded.
+    /// Words are cut only at plain (ASCII) spaces and marks, so a letter from
+    /// another alphabet stays inside its word: a look-alike such as the
+    /// Cyrillic `е` in `rеalorg/tool` keeps the whole word from naming
+    /// anything, rather than leaving `alorg/tool` behind it. Curly quotes
+    /// around a name likewise stay part of it; a missed name only waits for a click.
     static func isNamed(_ repository: String, inKingsWords words: [String]) -> Bool {
         let wanted = repository.lowercased()
         guard wanted.split(separator: "/").count == 2 else { return false }
-        let token = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789._-/:@").inverted
+        let token = CharacterSet(charactersIn: Unicode.Scalar(0)...Unicode.Scalar(127))
+            .subtracting(CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789._-/:@"))
         for text in words.map({ $0.lowercased() }) {
             let tokens = text.components(separatedBy: token).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".:")) }
             if tokens.contains(where: { self.repository($0)?.lowercased() == wanted }) { return true }

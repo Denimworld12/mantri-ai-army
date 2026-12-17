@@ -251,6 +251,13 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         #expect(!named("callynixai/folder", "Copy callynixai/callynix-leads into my folder, and look at what Denimworld12 has"))
         #expect(!named("callynixai/callynix-leads", "copy callynixai/callynix-leads-old"))
         #expect(!named("callynixai/callynix-leads", "copy evil/callynix-leads"))
+        #expect(!named("callynixai/callynix-leads", "copy evil-callynixai/callynix-leads"))
+        // A letter from another alphabet is part of its word, never a break that leaves a shorter name.
+        #expect(!named("alorg/tool", "copy r\u{0435}alorg/tool"))
+        #expect(!named("i/callynix-leads", "copy callynix\u{0430}i/callynix-leads"))
+        #expect(!named("e/blog", "copy ren\u{00E9}e/blog"))
+        #expect(!named("e/blog", "copy rene\u{0301}e/blog"))
+        #expect(!named("callynixai/callynix-leads", "copy evil\u{2010}callynixai/callynix-leads"))
         #expect(!named("callynixai/callynix-leads", "copy the leads repository from the org"))
         #expect(!named("callynixai/callynix-leads"))
     }
