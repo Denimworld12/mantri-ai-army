@@ -180,10 +180,10 @@ function takeAttachments(text) {
   return items.map(({ name, kind, mimeType, data }) => ({ name, kind, mimeType, data }));
 }
 
-/** An order is on record: what went with it is the court's now. */
+/** An order is on record: what went with it is the court's now. Returns it, for the viewer to hold (viewer.js). */
 function attachmentsGiven(text) {
   const i = attached.sent.findIndex((s) => s.text === text);
-  if (i >= 0) attached.sent.splice(i, 1);
+  return i >= 0 ? attached.sent.splice(i, 1)[0].items : [];
 }
 
 /** An order was refused: what went with it comes back into the box, before anything added since. */

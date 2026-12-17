@@ -162,7 +162,7 @@ function setBackends(backends, choice) {
   court.backendChoice = { courtDefault: choice.courtDefault, overrides, switchesTools: choice.switchesTools !== false };
 }
 
-const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [], questions: [] });
+const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [], questions: [], attachments: [] });
 
 /** Lets go of one order's activity and takes on another's. */
 function holdActivity(record) {
@@ -179,7 +179,7 @@ const TAKE = {
       members: s.court,
       personas: Object.fromEntries(s.personas.map((p) => [p.persona, p])),
       workspacePath: s.workspacePath ?? null,
-      records: s.orders.map((r) => ({ ...r, report: r.report ?? null, toolUses: r.toolUses ?? [], questions: r.questions ?? [] })),
+      records: s.orders.map((r) => ({ ...r, report: r.report ?? null, toolUses: r.toolUses ?? [], questions: r.questions ?? [], attachments: r.attachments ?? [] })),
       waitingOrderIDs: s.waitingOrderIDs,
       stalls: s.stalls,
       keptWorktrees: s.keptWorktrees,
@@ -216,7 +216,7 @@ const TAKE = {
       if (order.followUpOf && ui.card && isInThreadOf(ui.card, order.id)) return;
       // A new order has no activity yet, so it is all here.
       holdActivity(added);
-      attachmentsGiven(order.text);
+      filesSent(order.id, attachmentsGiven(order.text));
       orderGiven();
       return;
     }
@@ -259,11 +259,18 @@ const TAKE = {
     court.askedFor.delete(record.order.id);
     // Only the order on show holds its activity; the King may have moved on.
     if (i < 0 || orderOnShow() !== court.records[i]) return;
-    court.records[i] = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [], questions: record.questions ?? [] };
+    court.records[i] = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [], questions: record.questions ?? [], attachments: record.attachments ?? [] };
     holdActivity(court.records[i]);
   },
   toolUsed({ _0: use }) {
     recordOf(use.orderID)?.toolUses.push(use);
+  },
+  attachmentsKept({ orderID, attachments }) {
+    const record = recordOf(orderID);
+    if (record) record.attachments = attachments;
+  },
+  attachmentLoaded(loaded) {
+    fileCame(loaded);
   },
   orderDeleted({ orderID }) {
     court.records = court.records.filter((r) => r.order.id !== orderID);
@@ -274,6 +281,7 @@ const TAKE = {
     court.githubActions = court.githubActions.filter((a) => a.orderID !== orderID || a.status === "running");
     court.askedFor.delete(orderID);
     if (court.loadedOrderID === orderID) court.loadedOrderID = null;
+    filesForgotten(orderID);
     orderForgotten(orderID);
   },
   keptWorktreesChanged({ _0: kept }) {

@@ -85,7 +85,8 @@ document.addEventListener("visibilitychange", () => {
 
 /** The menu bar's commands that can be used now: each exactly when its button can. */
 function usableCommands() {
-  if (!court.isLoaded || ui.dialog) return [];
+  // A dialog, or a file open in the viewer, stands in front of everything.
+  if (!court.isLoaded || ui.dialog || sent.view) return [];
   // The search stands in front of everything; its own key closes it.
   if (ui.search) return ["commandSearch"];
   if (!showsCourt()) return ["tools", "commandSearch", "terminal"];
@@ -359,6 +360,7 @@ document.addEventListener("focusin", ({ target }) => {
 /** Every `data-action` in the window. The window is drawn again after each. */
 const ACTIONS = {
   ...ALLOWANCE_ACTIONS,
+  ...VIEWER_ACTIONS,
   toggleActivity() {
     ui.showsActivity = !ui.showsActivity;
     if (isNarrow() && ui.showsActivity) ui.showsOrders = false;

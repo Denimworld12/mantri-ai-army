@@ -569,6 +569,8 @@ public actor CourtCore: CourtClient {
             answerQuestion(questionID: questionID, choices: choices, verdict: verdict, note: note)
         case .loadOrder(let orderID):
             loadOrder(orderID: orderID)
+        case .loadAttachment(let orderID, let index):
+            loadAttachment(orderID: orderID, index: index)
         case .deleteOrder(let orderID):
             await deleteOrder(orderID: orderID)
         case .removeKeptWorktree(let delegationID):
@@ -666,7 +668,7 @@ public actor CourtCore: CourtClient {
             backends: backendStatuses(),
             backendChoice: effectiveChoice,
             workspacePath: workspace?.path,
-            orders: records,
+            orders: withAttachments(records),
             runningOrderIDs: records.map(\.id).filter { orders[$0] != nil },
             waitingOrderIDs: waitingOrderIDs,
             stalls: supervisor.flags,
@@ -800,7 +802,10 @@ public actor CourtCore: CourtClient {
         orders[order.id] = order
         emit(.orderChanged(order))
         let kept = attachments.files(for: order.id)
-        if !kept.isEmpty { note(.mantri, Self.attachmentsLine(kept), orderID: order.id) }
+        if !kept.isEmpty {
+            emit(.attachmentsKept(orderID: order.id, attachments: attachmentInfos(for: order.id)))
+            note(.mantri, Self.attachmentsLine(kept), orderID: order.id)
+        }
         // MANTRI takes the order up at once if it is free, so the order is
         // shown waiting only when it really waits.
         pump()

@@ -69,7 +69,7 @@ function roundRow(record, { isOlder }) {
     escape(order.text),
     // When it was given, to the second, for the keyboard as for the pointer (access.js).
     { look: "bubble clip", name: `${order.text} (your order, given ${exactTime(created)}; open it)`, tip: `${order.text}\ngiven ${exactTime(created)}` },
-  )}</div><div class="says answer ${answer.colour}">${emblem("mantri")}<p class="clip" tabindex="0" role="note" data-key="answer:${escape(order.id)}" data-tip="${escape(answer.words)}">${escape(answer.words)}</p></div></div>`;
+  )}</div>${sentStrip(record, { limit: SENT.SHOWN_ABOVE_BOX, where: "round" })}<div class="says answer ${answer.colour}">${emblem("mantri")}<p class="clip" tabindex="0" role="note" data-key="answer:${escape(order.id)}" data-tip="${escape(answer.words)}">${escape(answer.words)}</p></div></div>`;
 }
 
 /** The rows of the last exchange, after a count of the orders at work not among them; and the orders it shows. */

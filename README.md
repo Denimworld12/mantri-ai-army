@@ -113,6 +113,13 @@ Pictures, text files and other files can go with an order: press the clip in the
 - **What MANTRI is given.** The first four pictures, shown to it; the first 2,000 characters of each text; and the name of every file. A note above the order says what came with it.
 - **What a task is given.** Every task MANTRI gives out for the order is handed all of them with its brief: every picture, each text whole up to 100,000 characters, and the rest named with the place it is kept. On Claude Code a PDF of up to 10 MB and 100 pages is shown whole too. A task taken up again in the same conversation is not handed them twice.
 - **How each tool is handed them.** Claude Code gets pictures and PDFs as content blocks of its first message. Codex reads each picture from its file (`localImage`). GitHub Copilot gets pictures as image blocks; it says it takes them (`promptCapabilities.image`). Codex and Copilot are shown no PDF; they are told where it is kept. What a tool cannot take in one message (on Claude Code a picture over 3.75 MB, which is 5 MB once encoded, or more than 18 MB of pictures and PDFs together) is named with the place it is kept instead.
+- **After the order goes.** Under your words, above the box and on the order's card, each picture shows small and each text or other file as a row with its name and size (a long paste reads "Pasted text"). Above the box the first four show, with **+N more** to open the card for the rest. Click one, or press Return on it, to open it in the viewer:
+  - a picture fits the window (never larger than it is), with **Actual size**, larger and smaller (**+** and **−**, or a pinch), **0** for its own size and **9** to fit;
+  - a PDF shows page by page, its pages drawn by the app, fitted to the width, with **Page Up** and **Page Down** and the page number;
+  - a text shows whole, with **Copy text**; a recording (MP4, MOV or WebM) plays;
+  - any file can be saved with **Save to Downloads**, under its own name or with a number added when that is taken, and a picture copied with **Copy picture**.
+
+  **←** and **→** go through the order's files, and Escape closes the viewer. The window asks the court for a file only when it shows it, and keeps the latest ones, up to 48 MB.
 - **If the order is refused**, its words and its files go back into the box.
 
 ### Known limits in M2

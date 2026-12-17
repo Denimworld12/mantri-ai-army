@@ -286,6 +286,67 @@ private func pdf(pages: Int) -> Data {
         #expect((try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty ?? true)
     }
 
+    @Test func theWindowIsToldWhatCameWithAnOrderAndGetsEachFileWholeWhenItAsks() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(saying: "My King, I see it."))
+        let shot = picture("shot.png", size: 300)
+        let notes = text("notes.md", "Line one\nLine two")
+        // A picture that is not one is kept, and told, as a plain file.
+        let fake = OrderAttachment(name: "fake.png", kind: .picture, mimeType: "image/png", data: Data("not a picture".utf8))
+        await core.send(.issueOrder(text: "Look at these", attachments: [shot, notes, fake]))
+
+        let (orderID, kept) = try await log.first { event -> (String, [AttachmentInfo])? in
+            if case .attachmentsKept(let orderID, let attachments) = event { return (orderID, attachments) }
+            return nil
+        }
+        let told = [
+            AttachmentInfo(name: "shot.png", kind: .picture, mimeType: "image/png", byteCount: 300),
+            AttachmentInfo(name: "notes.md", kind: .text, mimeType: "text/plain", byteCount: 17),
+            AttachmentInfo(name: "fake.png", kind: .file, mimeType: "image/png", byteCount: 13),
+        ]
+        #expect(kept == told)
+        // Right after the order itself, so a window has the record to put them on.
+        let events = await log.events
+        let keptAt = try #require(events.firstIndex { if case .attachmentsKept = $0 { true } else { false } })
+        #expect(events[..<keptAt].contains { if case .orderChanged(let order) = $0 { order.id == orderID } else { false } })
+        _ = try await log.order(.reported)
+
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.orders.map(\.attachments) == [told])
+        #expect(try await log.record(of: orderID, from: core).attachments == told)
+
+        func load(_ index: Int, of order: String = orderID) async throws -> OrderAttachment? {
+            let seen = await log.events.count
+            await core.send(.loadAttachment(orderID: order, index: index))
+            return try await log.first(after: seen) { event -> OrderAttachment?? in
+                if case .attachmentLoaded(let id, let at, let attachment) = event, id == order, at == index { return attachment }
+                return nil
+            }
+        }
+        #expect(try await load(0) == shot)
+        #expect(try await load(1) == notes)
+        #expect(try await load(2) == OrderAttachment(name: "fake.png", kind: .file, mimeType: "image/png", data: Data("not a picture".utf8)))
+        #expect(try await load(3) == nil)
+        #expect(try await load(0, of: "no-such-order") == nil)
+
+        await core.send(.deleteOrder(orderID: orderID))
+        _ = try await log.first { event -> Bool? in
+            if case .orderDeleted = event { return true }
+            return nil
+        }
+        #expect(try await load(0) == nil)
+    }
+
+    @Test func anOrderFromBeforeFilesWereToldHasNone() throws {
+        let record = OrderRecord(order: Order(id: "o1", text: "Go", workspacePath: "/w", status: .reported, createdAt: Date(timeIntervalSince1970: 0)))
+        var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+        #expect(json["attachments"] as? [Any] != nil)
+        json["attachments"] = nil
+        let old = try JSONDecoder().decode(OrderRecord.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(old.attachments.isEmpty)
+        #expect(old == record)
+    }
+
     @Test func anOrderWithNoFilesIsToldAsBefore() async throws {
         let (core, log) = try await fixture.readyCore()
         backend.script(.mantri, fixture.turn(saying: "My King, it is Tuesday."))
@@ -294,6 +355,8 @@ private func pdf(pages: Int) -> Data {
         let request = try #require(backend.sessions(of: .mantri).first).request
         #expect(request.message == "What day is it?")
         #expect(request.attachments.isEmpty)
+        #expect(!(await log.events.contains { if case .attachmentsKept = $0 { true } else { false } }))
+        #expect(try await log.snapshot(from: core).orders.allSatisfy(\.attachments.isEmpty))
         #expect(!FileManager.default.fileExists(atPath: fixture.records.appendingPathComponent("attachments").path))
     }
 }

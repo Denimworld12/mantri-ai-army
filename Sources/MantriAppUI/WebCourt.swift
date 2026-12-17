@@ -33,6 +33,10 @@ public final class WebCourt: NSObject {
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
     @ObservationIgnored private let settings: any MacSettings
+    /// Downloads and the clipboard, for the file viewer.
+    @ObservationIgnored let files: FileHands
+    /// The PDF whose pages the file viewer shows, while it shows one.
+    @ObservationIgnored var heldPDF: HeldPDF?
     /// Why the last change to a Mac setting did not take, by the setting's name.
     @ObservationIgnored private var refusals: [String: String] = [:]
     @ObservationIgnored private var listening: Task<Void, Never>?
@@ -62,11 +66,11 @@ public final class WebCourt: NSObject {
             settings: SystemMacSettings())
     }
 
-    /// Tests put copied text, opened links and the Mac's settings elsewhere, and may give the terminal pane shells of their own.
+    /// Tests put copied text, opened links, saved files and the Mac's settings elsewhere, and may give the terminal pane shells of their own.
     init(
         client: any CourtClient, memoryFile: URL? = nil, copyText: @escaping @MainActor (String) -> Void,
         openURL: @escaping @MainActor (URL) -> Void, settings: any MacSettings = SystemMacSettings(),
-        terminals: TerminalRoom = TerminalRoom()
+        terminals: TerminalRoom = TerminalRoom(), files: FileHands = .mac
     ) {
         self.client = client
         self.memoryFile = memoryFile
@@ -77,6 +81,7 @@ public final class WebCourt: NSObject {
         self.openURL = openURL
         self.settings = settings
         self.terminals = terminals
+        self.files = files
         commands = Self.commandLine(to: client)
         super.init()
         terminals.callPage = { [weak self] script, arguments in
@@ -213,6 +218,11 @@ public final class WebCourt: NSObject {
             settings.notifies = isOn
             Task { await tellGeneral() }
         case .openSystemSettings(let pane): settings.open(pane)
+        case .openPDF(let id, let data): openPDF(id: id, base64: data)
+        case .drawPDFPage(let id, let page, let width): drawPDFPage(id: id, page: page, width: width)
+        case .closePDF(let id): closePDF(id: id)
+        case .saveToDownloads(let name, let data): saveToDownloads(name: name, base64: data)
+        case .copyPicture(let data): copyPicture(base64: data)
         }
     }
 
@@ -356,6 +366,16 @@ enum PageMessage: Decodable {
     case setOpensAtLogin(isOn: Bool)
     case setNotifies(isOn: Bool)
     case openSystemSettings(pane: SystemPane)
+    /// Hold a PDF sent with an order, to draw its pages: `data` is its bytes as base64.
+    case openPDF(id: String, data: String)
+    /// Draw one page of it, counted from 0, `width` pixels wide.
+    case drawPDFPage(id: String, page: Int, width: Int)
+    /// The viewer has let it go.
+    case closePDF(id: String)
+    /// Save a file sent with an order into Downloads, under its own name.
+    case saveToDownloads(name: String, data: String)
+    /// Put a picture sent with an order on the clipboard.
+    case copyPicture(data: String)
 }
 
 extension WebCourt: WKScriptMessageHandler {
