@@ -61,14 +61,20 @@ final class OpenPage {
     let web: WebCourt
     private(set) var copied: [String] = []
     private(set) var opened: [URL] = []
+    /// The sounds the app played, oldest first.
+    private(set) var rung: [Chime] = []
 
     /// `machine` measures the Mac's disks and memory in place of the Mac itself.
-    init(machine: MachineWatch? = nil) async throws {
+    init(memoryFile: URL? = nil, machine: MachineWatch? = nil) async throws {
         var copy: (String) -> Void = { _ in }
         var open: (URL) -> Void = { _ in }
-        web = WebCourt(client: court, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, machine: machine)
+        var ring: (Chime) -> Void = { _ in }
+        web = WebCourt(
+            client: court, memoryFile: memoryFile, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, machine: machine,
+            ring: { ring($0) })
         copy = { [unowned self] in copied.append($0) }
         open = { [unowned self] in opened.append($0) }
+        ring = { [unowned self] in rung.append($0) }
         web.webView.frame = NSRect(x: 0, y: 0, width: 1180, height: 760)
         try await waitUntil("the page to ask for the court") { await self.court.commands.contains(.refresh) }
     }
@@ -787,19 +793,24 @@ private let kept = KeptWorktree(
         // Once round the window with Tab, from the order box. Past the last
         // control the focus leaves the page, and comes back in at the top.
         try await page.run("$('#order-text').focus()")
-        var round: [String] = []
-        for _ in 0..<24 {
-            try await press(tab.0, tab.1)
-            round.append(try await focused())
-        }
-        #expect(
-            round == [
-                "order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:",
+        // A Mac that asks for reduced motion, as some test machines do, shows a badge in the top bar
+        // that the keyboard reaches too.
+        let badge = try await page.bool("!!$('.still-badge')") ? ["bar-right/still-badge"] : []
+        let expected =
+            ["order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:"]
+            + badge
+            + [
                 "bar-right/showView:list", "bar-right/showView:card", "bar-right/showView:chronicle", "bar-right/findCommand:", "bar-right/findPastWork:", "bar-right/hold:", "bar-right/toggleTerminal:",
                 "bar-right/openPage:general", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
                 "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "lines/answer:a", "order-box/order-text",
                 "order-box/clip",
-            ])
+            ]
+        var round: [String] = []
+        for _ in expected.indices {
+            try await press(tab.0, tab.1)
+            round.append(try await focused())
+        }
+        #expect(round == expected)
         // Shift-Tab goes back the same way.
         try await press(tab.0, tab.1, .shift)
         #expect(try await focused() == "order-box/order-text")

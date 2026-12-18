@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="viewer.css">
 <link rel="stylesheet" href="search.css">
 <link rel="stylesheet" href="access.css">
+<link rel="stylesheet" href="motion.css">
 <link rel="stylesheet" href="standing.css">
 <link rel="stylesheet" href="notify.css">
 </head>
@@ -28,6 +29,7 @@
   <main id="court" aria-label="The court">
     <canvas id="sky" aria-hidden="true"></canvas>
     <div id="bodies" role="group" aria-label="MANTRI and the court"></div>
+    <div id="caption" aria-hidden="true" hidden></div>
     <div id="details" role="group" aria-labelledby="details-title" hidden></div>
     <div id="notices" role="region" aria-label="Notices"></div>
     <div id="talk">
@@ -96,6 +98,7 @@
 <script src="allowance.js"></script>
 <script src="search.js"></script>
 <script src="notify.js"></script>
+<script src="motion.js"></script>
 <script src="window.js"></script>
 <script src="xterm/xterm.js"></script>
 <script src="xterm/addon-fit.js"></script>

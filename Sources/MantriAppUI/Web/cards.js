@@ -155,6 +155,7 @@ function questionChanged(q, wasOpen) {
   if (wasOpen) return;
   fly(q.delegationID, "mid");
   tell(`${nameOf(q.persona)} ${q.kind === "plan" ? "proposes a plan" : "asks you"}: ${q.title}`);
+  caption(`${nameOf(q.persona)} ${q.kind === "plan" ? "has a plan for you" : "has a question for you"}`);
   // Opened in front, unless the King is in the middle of something; then it waits in the list.
   const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member;
   if (!isBusy) Object.assign(ui, { card: q.orderID, cardOpener: null, cardTask: null });

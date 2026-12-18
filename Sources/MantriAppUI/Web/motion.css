@@ -1,0 +1,97 @@
+/* Motion and sound around the court's own scene (motion.js). Held still, by
+   the King or by the Mac, `.still *` in window.css stops every animation here:
+   captions and cards then come and go without moving. */
+
+/* ---------- Under each figure ---------- */
+.body .state.under {
+  max-width: 176px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.body .state.under.mono {
+  font: 11.5px var(--mono);
+  letter-spacing: 0.02em;
+}
+
+/* ---------- The caption over MANTRI ---------- */
+#caption {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 2;
+  will-change: transform;
+}
+#caption span {
+  display: block;
+  max-width: 340px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--card) 82%, transparent);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 17px;
+  animation: caption 3.2s var(--ease) both;
+}
+#court.covered > #caption {
+  visibility: hidden;
+}
+@keyframes caption {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  9% {
+    opacity: 1;
+    transform: none;
+  }
+  80% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* ---------- A card dropping away as it closes ---------- */
+.card-leaving {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.card.drops {
+  animation: drop 260ms cubic-bezier(0.5, 0, 0.75, 0) both;
+}
+@keyframes drop {
+  to {
+    opacity: 0;
+    transform: translateY(26px) scale(0.975);
+  }
+}
+
+/* ---------- Reduced motion ---------- */
+.still-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  margin-right: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--mute);
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex: none;
+  cursor: default;
+}
+.still-badge:hover {
+  color: var(--soft);
+  border-color: var(--line-2);
+}
