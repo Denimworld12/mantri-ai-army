@@ -16,7 +16,7 @@ struct StandInGitHub {
         folder = try TestSupport.temporaryFolder()
         let status =
             signedIn
-            ? #"{"hosts":{"github.com":[{"state":"success","active":true,"host":"github.com","login":"Denimworld12","tokenSource":"keyring","scopes":"gist, read:org, repo, workflow","gitProtocol":"https","token":"gho_must_never_be_read"},{"state":"error","active":false,"host":"github.com","login":"nikhil-periscope","tokenSource":"keyring","scopes":"repo"}]}}"#
+            ? #"{"hosts":{"github.com":[{"state":"success","active":true,"host":"github.com","login":"Denimworld12","tokenSource":"keyring","scopes":"gist, read:org, repo, workflow","gitProtocol":"https","token":"gho_must_never_be_read"},{"state":"error","active":false,"host":"github.com","login":"other-account","tokenSource":"keyring","scopes":"repo"}]}}"#
             : #"{"hosts":{}}"#
         let script = """
             #!/bin/sh
@@ -24,8 +24,8 @@ struct StandInGitHub {
             case "$1 $2" in
               "--version "*) echo 'gh version 2.96.0 (2026-07-02)'; echo 'https://github.com/cli/cli/releases/tag/v2.96.0' ;;
               "auth status") echo '\(status)' ;;
-              "repo list") printf '%s\\tA lead finder\\tprivate\\t2026-12-01\\n' "$3/lead-finder" ;;
-              "repo view") echo "name: $3"; echo 'description: A lead finder' ;;
+              "repo list") printf '%s\\tA sample finder\\tprivate\\t2026-12-01\\n' "$3/finder" ;;
+              "repo view") echo "name: $3"; echo 'description: A sample finder' ;;
               "repo clone")
                 echo "Cloning into '$4'..." >&2
                 case "$3" in
@@ -80,7 +80,7 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
 
     @Test func onlyTheListedActionsCanBeAskedFor() throws {
         for action in ["push", "merge", "delete_repo", "api", "auth token", ""] {
-            guard case .failure(let refusal) = make(["action": action, "repository": "Denimworld12/lead-finder"]) else {
+            guard case .failure(let refusal) = make(["action": action, "repository": "Denimworld12/finder"]) else {
                 Issue.record("\(action) was not refused")
                 continue
             }
@@ -90,39 +90,39 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
     }
 
     @Test func eachActionBecomesOneExactCommand() throws {
-        let list = try make(["action": "list_repos", "owner": "callynixai"]).get()
-        #expect(list.arguments == ["repo", "list", "callynixai", "--limit", "200"])
-        #expect(list.command == "gh repo list callynixai --limit 200")
+        let list = try make(["action": "list_repos", "owner": "acme"]).get()
+        #expect(list.arguments == ["repo", "list", "acme", "--limit", "200"])
+        #expect(list.command == "gh repo list acme --limit 200")
         #expect(try make(["action": "list_repos"]).get().arguments == ["repo", "list", "--limit", "200"])
 
-        let view = try make(["action": "view-repo", "repository": "https://github.com/Denimworld12/lead-finder.git"]).get()
-        #expect(view.arguments == ["repo", "view", "Denimworld12/lead-finder"])
+        let view = try make(["action": "view-repo", "repository": "https://github.com/Denimworld12/finder.git"]).get()
+        #expect(view.arguments == ["repo", "view", "Denimworld12/finder"])
 
-        let clone = try make(["action": "clone", "repository": "callynixai/lead-finder", "folder": "lead-finder-callynixai"]).get()
-        #expect(clone.arguments == ["repo", "clone", "callynixai/lead-finder", "/work/almanac/lead-finder-callynixai"])
-        #expect(clone.folder == "/work/almanac/lead-finder-callynixai")
-        #expect(clone.summary == "Copy callynixai/lead-finder into your working folder, as lead-finder-callynixai")
-        #expect(try make(["action": "clone_repo", "repository": "Denimworld12/lead-finder"]).get().folder == "/work/almanac/lead-finder")
+        let clone = try make(["action": "clone", "repository": "acme/finder", "folder": "finder-acme"]).get()
+        #expect(clone.arguments == ["repo", "clone", "acme/finder", "/work/almanac/finder-acme"])
+        #expect(clone.folder == "/work/almanac/finder-acme")
+        #expect(clone.summary == "Copy acme/finder into your working folder, as finder-acme")
+        #expect(try make(["action": "clone_repo", "repository": "Denimworld12/finder"]).get().folder == "/work/almanac/finder")
 
-        let create = try make(["action": "create_repo", "name": "lead-finder", "description": "Finds leads; it's quick"]).get()
-        #expect(create.arguments == ["repo", "create", "lead-finder", "--private", "--description", "Finds leads; it's quick"])
-        #expect(create.command == "gh repo create lead-finder --private --description 'Finds leads; it'\\''s quick'")
-        let open = try make(["action": "create_repo", "repository": "callynixai/lead-finder", "visibility": "public"]).get()
-        #expect(open.arguments == ["repo", "create", "callynixai/lead-finder", "--public"])
+        let create = try make(["action": "create_repo", "name": "finder", "description": "Finds leads; it's quick"]).get()
+        #expect(create.arguments == ["repo", "create", "finder", "--private", "--description", "Finds leads; it's quick"])
+        #expect(create.command == "gh repo create finder --private --description 'Finds leads; it'\\''s quick'")
+        let open = try make(["action": "create_repo", "repository": "acme/finder", "visibility": "public"]).get()
+        #expect(open.arguments == ["repo", "create", "acme/finder", "--public"])
         #expect(open.summary.contains("PUBLIC"))
     }
 
     @Test func namesThatCouldBeReadAsFlagsOrPathsAreRefused() throws {
         let bad: [[String: String]] = [
             ["action": "list_repos", "owner": "--json"],
-            ["action": "view_repo", "repository": "lead-finder"],
-            ["action": "view_repo", "repository": "-x/lead-finder"],
+            ["action": "view_repo", "repository": "finder"],
+            ["action": "view_repo", "repository": "-x/finder"],
             ["action": "view_repo", "repository": "Denimworld12/../etc"],
-            ["action": "clone_repo", "repository": "Denimworld12/lead-finder", "folder": "../outside"],
-            ["action": "clone_repo", "repository": "Denimworld12/lead-finder", "folder": "/tmp/x"],
-            ["action": "clone_repo", "repository": "Denimworld12/lead-finder", "folder": ".hidden"],
+            ["action": "clone_repo", "repository": "Denimworld12/finder", "folder": "../outside"],
+            ["action": "clone_repo", "repository": "Denimworld12/finder", "folder": "/tmp/x"],
+            ["action": "clone_repo", "repository": "Denimworld12/finder", "folder": ".hidden"],
             ["action": "create_repo", "name": "a/b/c"],
-            ["action": "create_repo", "name": "lead-finder", "visibility": "internal"],
+            ["action": "create_repo", "name": "finder", "visibility": "internal"],
         ]
         for arguments in bad {
             guard case .failure = make(arguments) else {
@@ -131,13 +131,13 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
             }
         }
         // A clone needs a folder to go into, and never goes over one that is there.
-        guard case .failure = make(["action": "clone_repo", "repository": "Denimworld12/lead-finder"], workspace: nil) else {
+        guard case .failure = make(["action": "clone_repo", "repository": "Denimworld12/finder"], workspace: nil) else {
             Issue.record("a clone with no working folder was not refused")
             return
         }
         let workspace = try TestSupport.temporaryFolder()
-        try FileManager.default.createDirectory(at: workspace.appendingPathComponent("lead-finder"), withIntermediateDirectories: true)
-        guard case .failure(let refusal) = make(["action": "clone_repo", "repository": "Denimworld12/lead-finder"], workspace: workspace.path)
+        try FileManager.default.createDirectory(at: workspace.appendingPathComponent("finder"), withIntermediateDirectories: true)
+        guard case .failure(let refusal) = make(["action": "clone_repo", "repository": "Denimworld12/finder"], workspace: workspace.path)
         else {
             Issue.record("a clone over a folder that is there was not refused")
             return
@@ -150,7 +150,7 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         let status = await gh.cli.status(now: Date())
         #expect(status.state == .signedIn)
         #expect(status.version == "2.96.0")
-        #expect(status.logins.map(\.login) == ["Denimworld12", "nikhil-periscope"])
+        #expect(status.logins.map(\.login) == ["Denimworld12", "other-account"])
         #expect(status.activeLogin?.login == "Denimworld12")
         #expect(status.logins.last?.works == false)
         #expect(!String(describing: status).contains("gho_"))
@@ -218,7 +218,7 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         backend.script(
             .mantri,
             fixture.turn(
-                fixture.delegates("d1", to: "senapati", "Copy lead-finder here", brief: "Copy lead-finder from Denimworld12 and callynixai."),
+                fixture.delegates("d1", to: "senapati", "Copy finder here", brief: "Copy finder from Denimworld12 and acme."),
                 saying: "My King, SENAPATI will ask you to copy both."))
         backend.script(
             .senapati,
@@ -227,22 +227,22 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
                 .toolUsed(.orchestrator, tool: "mcp__court__github", detail: ""),
                 asks(
                     "c1",
-                    ["action": "clone_repo", "repository": "Denimworld12/lead-finder", "reason": "The King asked for a local copy."]),
+                    ["action": "clone_repo", "repository": "Denimworld12/finder", "reason": "The King asked for a local copy."]),
                 asks(
                     "c2",
                     [
-                        "action": "clone_repo", "repository": "callynixai/lead-finder", "folder": "lead-finder-callynixai",
+                        "action": "clone_repo", "repository": "acme/finder", "folder": "finder-acme",
                         "reason": "The King asked for the organisation's copy too.",
                     ]),
             ])
-        backend.script(.mantri, fixture.turn(saying: "My King, lead-finder is here."))
+        backend.script(.mantri, fixture.turn(saying: "My King, finder is here."))
 
-        await core.send(.issueOrder(text: "copy that from denimworld github and callynixai org and make it local"))
+        await core.send(.issueOrder(text: "copy that from denimworld github and acme org and make it local"))
         try await TestSupport.eventually { await actions(log).filter { $0.status == .waiting }.count == 2 }
         let waiting = await actions(log)
         #expect(waiting.map(\.command) == [
-            "gh repo clone Denimworld12/lead-finder \(fixture.workspace.path)/lead-finder",
-            "gh repo clone callynixai/lead-finder \(fixture.workspace.path)/lead-finder-callynixai",
+            "gh repo clone Denimworld12/finder \(fixture.workspace.path)/finder",
+            "gh repo clone acme/finder \(fixture.workspace.path)/finder-acme",
         ])
         #expect(waiting.allSatisfy { $0.persona == .senapati && $0.kind == .cloneRepo })
         #expect(waiting.first?.reason == "The King asked for a local copy.")
@@ -260,24 +260,24 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         try await TestSupport.eventually { senapati.answer(to: "c1") != nil }
         let answer = try #require(senapati.answer(to: "c1"))
         #expect(!answer.isError)
-        #expect(answer.text.hasPrefix("Done. The app ran `gh repo clone Denimworld12/lead-finder"))
+        #expect(answer.text.hasPrefix("Done. The app ran `gh repo clone Denimworld12/finder"))
         #expect(answer.text.contains("It is a git repository of its own, so it is not in your copy"))
-        #expect(fixture.read("lead-finder/README.md", in: fixture.workspace) == "# Denimworld12/lead-finder\n")
-        #expect(gh.calls == ["repo clone Denimworld12/lead-finder \(fixture.workspace.path)/lead-finder"])
+        #expect(fixture.read("finder/README.md", in: fixture.workspace) == "# Denimworld12/finder\n")
+        #expect(gh.calls == ["repo clone Denimworld12/finder \(fixture.workspace.path)/finder"])
         // The log hears the court's events a moment after they happen.
         try await TestSupport.eventually { await actions(log).first?.status == .done }
 
         // The King does not run the second: nothing runs, and the member is told so.
         await core.send(.declineGitHubAction(actionID: waiting[1].id))
         try await TestSupport.eventually { senapati.answer(to: "c2") != nil }
-        #expect(senapati.answer(to: "c2")?.text.hasPrefix("The King did not run `gh repo clone callynixai/lead-finder") == true)
+        #expect(senapati.answer(to: "c2")?.text.hasPrefix("The King did not run `gh repo clone acme/finder") == true)
         #expect(gh.calls.count == 1)
-        #expect(!FileManager.default.fileExists(atPath: fixture.workspace.appendingPathComponent("lead-finder-callynixai").path))
+        #expect(!FileManager.default.fileExists(atPath: fixture.workspace.appendingPathComponent("finder-acme").path))
         // A second click on either does nothing.
         await core.send(.runGitHubAction(actionID: waiting[1].id))
         #expect(gh.calls.count == 1)
 
-        senapati.push(fixture.reports("Denimworld12/lead-finder is in the King's folder; the callynixai copy was not run."))
+        senapati.push(fixture.reports("Denimworld12/finder is in the King's folder; the acme copy was not run."))
         _ = try await log.order(.reported)
         await core.shutdown()
     }
@@ -310,13 +310,13 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
             .senapati,
             [
                 .started(sessionID: "s-1", tools: Self.senapatiTools, sandboxed: true),
-                asks("c1", ["action": "create_repo", "name": "lead-finder", "reason": "For the new work."]),
+                asks("c1", ["action": "create_repo", "name": "finder", "reason": "For the new work."]),
             ])
         backend.script(.mantri, fixture.turn(saying: "My King, the task was stopped."))
         await core.send(.issueOrder(text: "Make a repository for it"))
         let waiting = try await action(log, .waiting)
         #expect(waiting.writesToGitHub)
-        #expect(waiting.command == "gh repo create lead-finder --private")
+        #expect(waiting.command == "gh repo create finder --private")
 
         await core.send(.stopTask(delegationID: waiting.delegationID))
         let withdrawn = try await action(log, .withdrawn)
@@ -336,22 +336,22 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
             .acharya,
             [
                 .started(sessionID: "a-1", tools: acharyaTools, sandboxed: true),
-                asks("c1", ["action": "clone_repo", "repository": "Denimworld12/lead-finder", "reason": "To read it."]),
+                asks("c1", ["action": "clone_repo", "repository": "Denimworld12/finder", "reason": "To read it."]),
                 asks("c2", ["action": "push", "reason": "To send it."]),
-                asks("c3", ["action": "list_repos", "owner": "callynixai", "reason": "To find lead-finder."]),
+                asks("c3", ["action": "list_repos", "owner": "acme", "reason": "To find finder."]),
             ])
-        await core.send(.issueOrder(text: "Which repositories does callynixai have?"))
+        await core.send(.issueOrder(text: "Which repositories does acme have?"))
         let acharya = try await waitForSession(.acharya)
         try await TestSupport.eventually { acharya.answer(to: "c2") != nil }
         #expect(acharya.answer(to: "c1")?.isError == true)
         #expect(acharya.answer(to: "c1")?.text.contains("ACHARYA may only read from GitHub") == true)
         #expect(acharya.answer(to: "c2")?.text.hasPrefix("Refused: the court can ask the King for only these GitHub actions") == true)
         let list = try await action(log, .waiting)
-        #expect(list.command == "gh repo list callynixai --limit 200")
+        #expect(list.command == "gh repo list acme --limit 200")
         await core.send(.runGitHubAction(actionID: list.id))
         try await TestSupport.eventually { acharya.answer(to: "c3") != nil }
-        #expect(acharya.answer(to: "c3")?.text.contains("callynixai/lead-finder\tA lead finder") == true)
-        #expect(gh.calls == ["repo list callynixai --limit 200"])
+        #expect(acharya.answer(to: "c3")?.text.contains("acme/finder\tA sample finder") == true)
+        #expect(gh.calls == ["repo list acme --limit 200"])
         await core.shutdown()
     }
 

@@ -914,8 +914,8 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
     public var kind: Kind
     /// The exact command that runs on the King's click, as one line.
     public var command: String
-    /// What it does, in a few plain words: "Copy Denimworld12/lead-finder
-    /// into your working folder, as lead-finder".
+    /// What it does, in a few plain words: "Copy Denimworld12/finder
+    /// into your working folder, as finder".
     public var summary: String
     /// Why the member asked, in its own words.
     public var reason: String
