@@ -47,8 +47,13 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
                 + "The court member receives it while they work."
         case .report:
             "Hand your finished work back to MANTRI. Call it once, when the work is done, with your complete answer."
+                + " Do not end it on a question for the King: the King cannot answer a report with a press. When you need "
+                + "the King's go-ahead or a choice, ask with the `ask` tool, with options, before you report."
         case .ask:
-            "Ask the King a decision you cannot make well yourself, and wait for the answer. The King sees it as a "
+            "When you need the King's go-ahead or a choice, ask it here, with options (for example Go ahead, Not this "
+                + "repo), never as a question at the end of your report: only the options you give here become buttons "
+                + "the King can press. "
+                + "Ask the King a decision you cannot make well yourself, and wait for the answer. The King sees it as a "
                 + "card with your options as tiles and answers there; this call returns with the King's answer, which may "
                 + "take a while. The rest of the court works on meanwhile. Give two to four options per question, mark the "
                 + "one you recommend and the one you would take by default, and add a trade-off table when the choice is "
