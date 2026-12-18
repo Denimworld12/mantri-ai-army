@@ -1979,7 +1979,7 @@ extension WebCourtTests {
         }
         do {
             let value = try await page.text("#card-ask .decision-top")
-            #expect(value.hasPrefix("Decision SENAPATI asks you"))
+            #expect(value.hasPrefix("Decision SENAPATI has a question"))
         }
         #expect(try await page.number("document.querySelectorAll('#card-ask .ask-item:first-child .tile').length") == 4)
         do {
@@ -2337,7 +2337,7 @@ extension WebCourtTests {
 
         // Above the order box, with the exact command, and nothing sent.
         let ask = try await page.text("#lines .ask")
-        #expect(ask.contains("SENAPATI asks you to run, on GitHub"))
+        #expect(ask.contains("SENAPATI needs your click, on GitHub"))
         #expect(ask.contains("Copy Denimworld12/finder into your working folder, as finder"))
         #expect(ask.contains("The King asked for a local copy."))
         #expect(ask.contains("gh repo clone Denimworld12/finder /work/almanac/finder"))

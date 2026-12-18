@@ -24,7 +24,7 @@ struct Dispatch: Sendable {
         guard let poster else { return false }
         if let asks = report.asks {
             return await poster.post(
-                title: Self.title("\(orchestrator.name) asks you", in: order.workspacePath), body: "“\(Self.body(for: asks))” Open it to answer.",
+                title: Self.title("\(orchestrator.name) has a question", in: order.workspacePath), body: "“\(Self.body(for: asks))” Open it to answer.",
                 identifier: report.id, orderID: order.id)
         }
         return await poster.post(
