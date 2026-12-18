@@ -99,6 +99,10 @@ extension CourtCore {
                 + "given out for it still stands, and its results will be brought to you. Do not give it out again.\n\n"
                 + message
         }
+        // The King's directions come with each order the King gives, not with what the court hands back.
+        if items.contains(where: { $0.delegationID == nil }), let directions = directionsForMantri(in: order.workspacePath) {
+            message = directions + "\n\n" + message
+        }
         let attached = attachmentsForMantri(of: order, items: items)
         if let attached { message = attached.words + "\n\n" + message }
         if let handoff { message = handoff.text + "\n\n" + message }

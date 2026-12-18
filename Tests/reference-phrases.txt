@@ -1,0 +1,39 @@
+# Labels MANTRI must not show: each appears word for word in the reference
+# app's public docs (parity checklist, section A2, and the feature-gap
+# report). MANTRI says these things in the court's own words instead.
+# OwnWordsTests scans the window's page (Web/*.js, index.html) and every
+# Swift source for them, so one cannot come back unnoticed.
+#
+# One phrase a line, matched in any case and never inside a longer word. A
+# single word in lower case is let pass only in its wire-name forms (directly
+# in quotes, after ".", "|", "{", "case " or "func ", or called with "("), in
+# comments, and in the model-facing Court/CourtTools.swift. A line starting
+# with "=" matches only as written: everyday words such as "new" and "chose".
+Waiting on you
+Put aside
+Save and defer
+Critique
+Abandon
+Something else
+Ask before merging
+Merge the branch
+Recheck
+# The next three are only in open PRs not yet in preview-4 (#112, #114);
+# they must be reworded there before those land.
+Nudge
+Keep waiting
+Close as done
+# The question counter ("0 of 3 picked · 1 default") and the key list's
+# "next question" (feature-gap report rows C2 and Y1, review of PR 109).
+picked ·
+next question
+# The unseen-cards pill and the answer echo, quoted in the feature-gap report.
+=NEW
+=Chose
+# The button that leaves MANTRI's question for later (feature-gap report
+# row C2, "Decline / Not now"), added by PR 122.
+Not now
+# A button label in the reference's docs (review of PR 123, F3), and a
+# setting's value there (F4). "asks you" in plain prose stays MANTRI's own.
+Keep for later
+=Asks you

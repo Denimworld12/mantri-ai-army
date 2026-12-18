@@ -595,6 +595,8 @@ public actor CourtCore: CourtClient {
             await mergeWork(delegationID: delegationID)
         case .discardWork(let delegationID):
             discardWork(delegationID: delegationID)
+        case .readHeldChanges(let delegationID):
+            await readHeldChanges(delegationID: delegationID)
         case .checkGitHub:
             await checkGitHub()
         case .signIn(let accountID):
@@ -605,6 +607,24 @@ public actor CourtCore: CourtClient {
             await runGitHubAction(actionID: actionID)
         case .declineGitHubAction(let actionID):
             declineGitHubAction(actionID: actionID)
+        case .addDirection(let text):
+            addDirection(text)
+        case .changeDirection(let id, let text):
+            changeDirection(id: id, to: text)
+        case .removeDirection(let id):
+            removeDirection(id: id)
+        case .checkFolderRules:
+            emitStanding()
+        case .giveFolderRules(let gives):
+            giveFolderRules(gives)
+        case .setStepMode(let mode):
+            setStepMode(mode)
+        case .saveTemplate(let name, let text):
+            saveTemplate(name: name, text: text)
+        case .changeTemplate(let id, let name, let text):
+            changeTemplate(id: id, name: name, text: text)
+        case .removeTemplate(let id):
+            removeTemplate(id: id)
         }
     }
 
@@ -691,7 +711,8 @@ public actor CourtCore: CourtClient {
             waitingMerges: waitingMerges(),
             github: github,
             githubActions: githubActionList(),
-            signIns: signIns.values.sorted { $0.id < $1.id })
+            signIns: signIns.values.sorted { $0.id < $1.id },
+            standing: standing())
     }
 
     // MARK: - Commands
@@ -717,6 +738,7 @@ public actor CourtCore: CourtClient {
             persist { try store.setWorkspacePath(chosen.path) }
             emit(.workspaceChanged(path: chosen.path))
             emit(.askBeforeMergingChanged(asks: asksBeforeMerging(in: chosen.path)))
+            emitStanding()
         } catch {
             emit(.folderRefused("\(error)"))
         }
@@ -1091,7 +1113,7 @@ public actor CourtCore: CourtClient {
                 if betweenTries.contains(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Retrying: the last session ended with an error")
                 } else if let waiting = parked.first(where: { $0.persona == persona }) {
-                    set(persona, .waiting, "Waiting on you: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
+                    set(persona, .waiting, "Awaits your word: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
                 } else {
                     set(persona, .idle, "")
                 }

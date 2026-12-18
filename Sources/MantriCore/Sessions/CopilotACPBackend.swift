@@ -193,7 +193,7 @@ struct CopilotACPBackend: SessionBackend {
             guard case .line(let line) = item, let message = CodexRPC.decode(line) else { continue }
             if message["method"] != nil {
                 // A request of Copilot's own: nothing is granted to a check.
-                if let id = message["id"] { process.write(CodexRPC.error(id: id, code: -32601, message: "Not now.")) }
+                if let id = message["id"] { process.write(CodexRPC.error(id: id, code: -32601, message: "Not granted to a check.")) }
                 continue
             }
             switch CodexRPC.id(of: message) {
