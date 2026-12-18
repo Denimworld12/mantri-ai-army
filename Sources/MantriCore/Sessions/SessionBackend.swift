@@ -22,6 +22,20 @@ struct SessionRequest: Sendable {
     /// task. The runtime treats the two as one project and may leave its
     /// housekeeping in either, so both are tidied when the session ends.
     var kingsFolder: URL? = nil
+    /// The model the King chose for this tool, if any. A tool that takes no
+    /// choice of model ignores it.
+    var model: String? = nil
+    /// Files the King sent, handed over with the first message only: a
+    /// session that continues a conversation has had them already.
+    var attachments: [SessionAttachment] = []
+    /// How much of `attachments` the session is given.
+    var attachmentPolicy: AttachmentPolicy = .task
+
+    /// The first message with its attachments, in parts, as far as a tool
+    /// that can be shown what `reading` says.
+    func opening(_ reading: AttachmentReading) -> [AttachmentPart] {
+        AttachmentInput.parts(message: message, attachments: attachments, policy: attachmentPolicy, reading: reading)
+    }
 }
 
 /// Who an event in the stream belongs to.
@@ -79,6 +93,12 @@ enum SessionEvent: Sendable, Equatable {
     /// any more. Only reported for the tool's own words on that, so that no
     /// other error is taken for it. Comes before the `turnResult` it explains.
     case signedOut
+    /// The tool refused to start because it could not confine commands to
+    /// the working folder on this machine. `said` is the tool's own line on
+    /// it, which may say how to set the sandbox up. Comes in place of
+    /// `started`: after any `turnResult` that carried the refusal, and
+    /// before `ended`.
+    case sandboxUnavailable(said: String)
     /// The session process is gone. Always the last event.
     case ended(exitCode: Int32, errorOutput: String)
 }
@@ -124,8 +144,19 @@ protocol SessionBackend: Sendable {
     /// The configuration folder the ordinary account signs in from, or
     /// `nil` if the tool keeps no such folder.
     func ordinarySignInFolder() -> URL?
+    /// Starts signing in to `account` from the app, where the tool can
+    /// (see `AppSignIn`). `nil` for a tool that signs in only from the Terminal.
+    func startAppSignIn(account: BackendAccount) async -> AppSignInStart?
+    /// Whether `startAppSignIn` can sign in without the Terminal.
+    var signsInFromApp: Bool { get }
     /// The Context Mode its sessions run with, in a few words, or `nil` if none.
     func contextModeInUse() async -> String?
+    /// The model its sessions run on unless the King chooses another, or
+    /// `nil` when the tool takes no choice of model.
+    var defaultModel: String? { get }
+    /// The model a session started with `request` runs on, as far as the
+    /// court can tell. `nil` when the tool picks its own.
+    func modelInUse(for request: SessionRequest) -> String?
 }
 
 extension SessionBackend {
@@ -138,6 +169,8 @@ extension SessionBackend {
     /// configuration kept in `folder`.
     func signInHint(folder: String) -> String { "In the Terminal, run: \(signInCommand(folder: folder))" }
     func ordinarySignInFolder() -> URL? { nil }
+    var defaultModel: String? { nil }
+    func modelInUse(for request: SessionRequest) -> String? { request.model ?? defaultModel }
 }
 
 /// One sign-in on one tool, as a session is run under it.
@@ -165,4 +198,10 @@ struct AccountRoom: Sendable, Equatable {
     var resetsAt: Date?
     /// The tool refuses work on this account until `resetsAt`.
     var limitReached: Bool
+    /// The short window and the week-long one, each when the tool said how
+    /// much of it is used. A report may carry only one of them.
+    var session: AllowanceWindow? = nil
+    var week: AllowanceWindow? = nil
+    /// Work goes on past the allowance on paid extra use.
+    var onExtraUsage = false
 }

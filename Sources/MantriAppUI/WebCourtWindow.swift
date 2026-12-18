@@ -1,14 +1,12 @@
 import SwiftUI
 import WebKit
 
-/// The new window: the court as a moving scene, on one web page that fills
-/// the window to its edges. Off unless the King turns it on; `CourtWindow`
-/// stays the one shown otherwise.
+/// The app's window: the court as a moving scene, on one web page that fills
+/// the window to its edges. `CourtWindow` takes its place only when its hidden
+/// setting is turned on.
 public struct WebCourtWindow: View {
-    /// The setting that shows this window in place of `CourtWindow`.
-    public static let settingKey = "showsNewWindow"
-
     @Bindable private var court: WebCourt
+    @AppStorage(CourtWindow.settingKey) private var usesFallbackWindow = CourtWindow.isOnByDefault
 
     public init(court: WebCourt) {
         self.court = court
@@ -18,11 +16,17 @@ public struct WebCourtWindow: View {
         Group {
             if let failure = court.failure {
                 VStack(spacing: 8) {
-                    Text("The new window could not be opened")
+                    Text("The window could not be opened")
                         .font(.title2.weight(.semibold))
                     Text(failure)
                         .textSelection(.enabled)
-                    Text("Turn off New Window in the View menu to go on with the other one.")
+                    HStack {
+                        Button("Try Again") { court.tryAgain() }
+                            .keyboardShortcut(.defaultAction)
+                        Button("Use the Fallback Window") { usesFallbackWindow = true }
+                    }
+                    .padding(.top, 8)
+                    Text("It shows the same court. Turn it off in the View menu to come back.")
                         .foregroundStyle(.secondary)
                 }
                 .padding(32)

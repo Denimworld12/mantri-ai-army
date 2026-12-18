@@ -1,0 +1,75 @@
+/* The terminal pane under the court. While it is open the window's other parts
+   share what is left above it. xterm.css, beside it, draws the screen itself. */
+
+body.has-terminal #app {
+  bottom: var(--terminal-height, 260px);
+}
+#terminal {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--terminal-height, 260px);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--well);
+  border-top: 1px solid var(--line-2);
+  animation: fade 200ms both;
+}
+#terminal[hidden] {
+  display: none;
+}
+/* Dragged to make the pane taller or shorter. */
+#terminal-edge {
+  position: absolute;
+  inset: -4px 0 auto;
+  height: 8px;
+  cursor: ns-resize;
+  z-index: 1;
+}
+#terminal > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--line);
+  font: 11px var(--mono);
+  color: var(--mute);
+  min-width: 0;
+}
+#terminal .label {
+  color: var(--soft);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+#terminal .whose {
+  color: var(--warm);
+  white-space: nowrap;
+}
+#terminal .where {
+  color: var(--soft);
+}
+#terminal .tools {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+#terminal .icon-button {
+  width: 28px;
+  height: 24px;
+}
+#terminal .icon-button svg {
+  width: 15px;
+  height: 15px;
+}
+#terminal-screen {
+  min-height: 0;
+  padding: 6px 4px 4px 12px;
+  overflow: hidden;
+}
+#terminal-screen .xterm {
+  height: 100%;
+}
+#terminal-screen .xterm:focus-visible,
+#terminal-screen .xterm-helper-textarea:focus-visible {
+  outline: none;
+}

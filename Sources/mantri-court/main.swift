@@ -4,28 +4,38 @@ import MantriCore
 
 // A second, windowless client of the court seam. It sends the same commands
 // the Mac app sends and prints the events that come back, which makes it the
-// quickest way to check the core against a real `claude` or `codex` install.
+// quickest way to check the core against a real `claude`, `codex` or `copilot` install.
 //
 //   mantri-court check
 //   mantri-court backends
-//   mantri-court use <court|mantri|acharya|senapati> <claude|codex|default>
+//   mantri-court use <court|mantri|acharya|senapati> <claude|codex|copilot|default>
 //   mantri-court switching <on|off>
-//   mantri-court account add <claude|codex> <label> <folder>
+//   mantri-court model <copilot> <model id|default>
+//   mantri-court account add <claude|codex|copilot> <label> <folder>
 //   mantri-court account remove <account id>
 //   mantri-court show
 //   mantri-court folder <folder>
-//   mantri-court order --workspace <folder> "<order>"
+//   mantri-court order --workspace <folder> [--attach <file>]... "<order>"
+//   mantri-court merge <task id>
+//   mantri-court discard <task id>
 //   mantri-court serve --stdio
 //
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set. A
 // debug build refuses the app's own records unless MANTRI_USE_APP_RECORDS=1.
 //
-// `use`, `switching` and `account` change the court's settings; the app reads
-// them when it opens, so make them while it is closed. They exit 1 when the
+// `use`, `switching`, `model` and `account` change the court's settings; the app
+// reads them when it opens, so make them while it is closed. They exit 1 when the
 // court refuses the change, and `use` and `switching` show the saved choice
 // even while MANTRI_BACKEND is set. `switching` lets a persona whose tool has
 // no account left to use (every one at its limit, or none signed in) go on on
-// another tool, or keeps every persona on its own tool.
+// another tool, or keeps every persona on its own tool. `model` sets the model
+// every session on a tool that takes a choice of model (GitHub Copilot) runs
+// on; `default` goes back to the tool's own default.
+//
+// `merge` and `discard` answer a task's work that waits to be merged, as its
+// Merge card in the app does: `show` lists it. `merge` exits 1 when the work
+// could not be merged and is still waiting, and says why. Like `order`, they
+// refuse to start while the app is at work on the records.
 //
 // Only `order` carries work out. `check`, `show` and `folder` look and never
 // take up what the app left unfinished: that would start sessions this
@@ -46,17 +56,37 @@ func fail(_ message: String) -> Never {
     exit(2)
 }
 
+/// A file to send with an order, read whole. Its kind goes by its name and
+/// its bytes; the court checks it again.
+func attachment(at path: String) -> OrderAttachment {
+    let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+    guard let data = try? Data(contentsOf: url) else { fail("\(path) could not be read.") }
+    let ext = url.pathExtension.lowercased()
+    let pictures = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"]
+    if let type = pictures[ext] {
+        return OrderAttachment(name: url.lastPathComponent, kind: .picture, mimeType: type, data: data)
+    }
+    if ext == "pdf" {
+        return OrderAttachment(name: url.lastPathComponent, kind: .file, mimeType: "application/pdf", data: data)
+    }
+    let isText = data.count <= AttachmentLimits.textFile && !data.contains(0) && String(data: data, encoding: .utf8) != nil
+    return OrderAttachment(name: url.lastPathComponent, kind: isText ? .text : .file, mimeType: isText ? "text/plain" : "", data: data)
+}
+
 let usage = """
     usage:
       mantri-court check
       mantri-court backends
-      mantri-court use <court|mantri|acharya|senapati> <claude|codex|default>
+      mantri-court use <court|mantri|acharya|senapati> <claude|codex|copilot|default>
       mantri-court switching <on|off>
-      mantri-court account add <claude|codex> <label> <folder>
+      mantri-court model <copilot> <model id|default>
+      mantri-court account add <claude|codex|copilot> <label> <folder>
       mantri-court account remove <account id>
       mantri-court show
       mantri-court folder <folder>
-      mantri-court order --workspace <folder> "<order>"
+      mantri-court order --workspace <folder> [--attach <file>]... "<order>"
+      mantri-court merge <task id>
+      mantri-court discard <task id>
       mantri-court serve --stdio
     """
 
@@ -77,16 +107,20 @@ case "use":
     guard arguments.count == 2 else { fail(usage) }
 case "switching":
     guard arguments.count == 1, ["on", "off"].contains(arguments[0]) else { fail(usage) }
+case "model":
+    guard arguments.count == 2 else { fail(usage) }
 case "account":
     guard (arguments.first == "add" && arguments.count == 4) || (arguments.first == "remove" && arguments.count == 2) else {
         fail(usage)
     }
-case "folder":
+case "folder", "merge", "discard":
     guard arguments.count == 1 else { fail(usage) }
 case "order":
-    guard arguments.count == 3, arguments[0] == "--workspace" else { fail(usage) }
+    guard arguments.count >= 3, arguments.count % 2 == 1, arguments[0] == "--workspace",
+        stride(from: 2, to: arguments.count - 1, by: 2).allSatisfy({ arguments[$0] == "--attach" })
+    else { fail(usage) }
     // The court takes no blank order and says nothing of it, so there would be nothing to wait for.
-    guard !arguments[2].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+    guard !arguments[arguments.count - 1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         fail("The order is empty. Say what MANTRI is to do.")
     }
 case "serve":
@@ -99,7 +133,10 @@ default:
 let core: CourtCore
 do {
     var configuration = CourtCore.Configuration.standard()
-    configuration.takesUpWork = verb == "order"
+    // `merge` and `discard` change the records and the folder, so they hold
+    // the records as `order` does. They check no tool, so nothing left
+    // unfinished is taken up.
+    configuration.takesUpWork = ["order", "merge", "discard"].contains(verb)
     // `use` and `switching` change the saved choice, so it is the saved choice
     // that must show whether the change was made; MANTRI_BACKEND would hide it.
     if verb == "use" || verb == "switching" { configuration.backendOverride = nil }
@@ -110,6 +147,64 @@ do {
 
 func line(_ label: String, _ text: String) {
     print("[\(label)] \(text)")
+}
+
+/// What a court member put to the King, printed. In a terminal the King
+/// answers it here; with no terminal to ask in, the member is told so and
+/// takes its own default, or for a plan does only what is safe.
+func answer(_ question: CourtQuestion, from names: [PersonaID: String]) -> CourtCommand {
+    let who = names[question.persona] ?? "?"
+    line(question.kind == .plan ? "PLAN" : "QUESTION", "\(who) asks: \(question.title)")
+    if let context = question.context { print(context) }
+    for (number, item) in question.items.enumerated() {
+        print("\(number + 1). \(item.prompt)")
+        for (index, option) in item.options.enumerated() {
+            let tags = [option.isRecommended ? "recommended" : nil, option.isDefault ? "default" : nil].compactMap { $0 }
+            print("   \(index + 1)) \(option.label)\(tags.isEmpty ? "" : " [\(tags.joined(separator: ", "))]")"
+                + (option.detail.map { " - \($0)" } ?? ""))
+        }
+    }
+    for (number, step) in question.steps.enumerated() {
+        print("\(number + 1). \(step.title)" + (step.detail.map { " - \($0)" } ?? ""))
+    }
+    let away = "The King cannot answer from here: the court runs in a terminal with nobody to ask."
+    guard isatty(fileno(stdin)) != 0 else {
+        line("ANSWER", "no terminal to answer in; \(who) is told so")
+        if question.kind == .plan {
+            return .answerQuestion(
+                questionID: question.id, choices: [], verdict: .critique,
+                note: away + " Do only what is safe and easy to undo, and say in your report what was left for the King.")
+        }
+        return .answerQuestion(
+            questionID: question.id, choices: question.items.map { _ in QuestionChoice(other: away + " Take your default, or your recommendation, and say so.") },
+            verdict: nil, note: nil)
+    }
+    func ask(_ prompt: String) -> String {
+        print(prompt, terminator: " ")
+        return (readLine() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if question.kind == .plan {
+        while true {
+            switch ask("Approve (a), send back with changes (c) or let it go (x)?").lowercased() {
+            case "a": return .answerQuestion(questionID: question.id, choices: [], verdict: .approve, note: nil)
+            case "x": return .answerQuestion(questionID: question.id, choices: [], verdict: .abandon, note: nil)
+            case "c":
+                let words = ask("What should change?")
+                if !words.isEmpty { return .answerQuestion(questionID: question.id, choices: [], verdict: .critique, note: words) }
+            default: continue
+            }
+        }
+    }
+    let choices = question.items.enumerated().map { number, item -> QuestionChoice in
+        let fallback = item.defaultIndex.map { " (Return for \($0 + 1))" } ?? ""
+        while true {
+            let words = ask("Answer \(number + 1): an option's number, or your own words\(fallback):")
+            if words.isEmpty, let index = item.defaultIndex { return QuestionChoice(option: index) }
+            if let index = Int(words), item.options.indices.contains(index - 1) { return QuestionChoice(option: index - 1) }
+            if !words.isEmpty, Int(words) == nil { return QuestionChoice(other: words) }
+        }
+    }
+    return .answerQuestion(questionID: question.id, choices: choices, verdict: nil, note: nil)
 }
 
 func describe(_ readiness: BackendReadiness) -> String {
@@ -124,6 +219,16 @@ func describe(_ readiness: BackendReadiness) -> String {
     }
 }
 
+func printWaitingMerge(_ merge: WaitingMerge, names: [PersonaID: String]) {
+    let added = merge.files.compactMap(\.added).reduce(0, +)
+    let removed = merge.files.compactMap(\.removed).reduce(0, +)
+    line(
+        "WAITING \(merge.delegationID)",
+        "\(names[merge.persona] ?? "?"): \(merge.summary). \(merge.files.count) file(s), +\(added) -\(removed), commit "
+            + "\(merge.commit) on \(merge.branch). mantri-court merge \(merge.delegationID), or discard \(merge.delegationID)")
+    if let problem = merge.problem { line("WAITING \(merge.delegationID)", "Could not be merged: \(problem)") }
+}
+
 func printRecord(_ record: OrderRecord, names: [PersonaID: String]) {
     line("ORDER", "\(record.order.status.rawValue): \(record.order.text)")
     for delegation in record.delegations {
@@ -134,6 +239,10 @@ func printRecord(_ record: OrderRecord, names: [PersonaID: String]) {
     if let report = record.report {
         line("REPORT", "")
         print(report.text)
+    }
+    let toolNames: [BackendID: String] = [.claude: "Claude Code", .codex: "Codex", .copilot: "GitHub Copilot"]
+    for used in ToolsUsed.lines(record.toolUses, toolName: { toolNames[$0] ?? $0.rawValue }) {
+        line("TOOLS", "\(names[used.persona] ?? "?"): \(used.tools)" + used.switches.map { " " + $0 }.joined())
     }
     if let failure = record.order.failure { line("ENDED", failure) }
 }
@@ -149,6 +258,9 @@ func printBackends(_ backends: [BackendStatus], _ choice: BackendChoice, court: 
             line("ACCOUNT", detail)
         }
         if !backend.models.isEmpty { line("MODELS", backend.models.map(\.id).joined(separator: ", ")) }
+        if let defaultModel = backend.defaultModel {
+            line("MODEL", backend.chosenModel.map { "\($0) (chosen)" } ?? "\(defaultModel) (default)")
+        }
     }
     line("DEFAULT", choice.courtDefault.rawValue)
     for persona in court where persona.kind != .service {
@@ -198,7 +310,7 @@ case "use":
     await core.send(.refresh)
     var refused = false
     for await event in events {
-        if case .notice(let text) = event {
+        if let text = noticeText(event) {
             line("NOTICE", text)
             refused = true
         }
@@ -223,13 +335,26 @@ case "switching":
     await core.send(.allowToolSwitching(allowed: allowed))
     await core.send(.refresh)
     for await event in events {
-        if case .notice(let text) = event { line("NOTICE", text) }
+        if let text = noticeText(event) { line("NOTICE", text) }
         guard case .snapshot(let snapshot) = event else { continue }
         printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
         if let set = ProcessInfo.processInfo.environment["MANTRI_BACKEND"], !set.isEmpty {
             line("NOTICE", "MANTRI_BACKEND is set, so every persona runs on \(set), and switches to no other tool, until it is removed.")
         }
         exit(snapshot.backendChoice.switchesTools == allowed ? 0 : 1)
+    }
+
+case "model":
+    let backendID = BackendID(arguments[0].lowercased())
+    let chosen = arguments[1] == "default" ? nil : arguments[1]
+    await core.send(.chooseModel(backend: backendID, model: chosen))
+    await core.send(.refresh)
+    for await event in events {
+        if let text = noticeText(event) { line("NOTICE", text) }
+        guard case .snapshot(let snapshot) = event else { continue }
+        printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
+        let backend = snapshot.backends.first { $0.id == backendID }
+        exit(backend?.defaultModel != nil && backend?.chosenModel == chosen ? 0 : 1)
     }
 
 case "account":
@@ -253,7 +378,7 @@ case "account":
     }
     await core.send(.refresh)
     while let event = await stream.next() {
-        if case .notice(let text) = event { line("NOTICE", text) }
+        if let text = noticeText(event) { line("NOTICE", text) }
         guard case .snapshot(let snapshot) = event else { continue }
         printBackends(snapshot.backends, snapshot.backendChoice, court: snapshot.court)
         let after = accountIDs(snapshot)
@@ -271,7 +396,51 @@ case "show":
         for kept in snapshot.keptWorktrees {
             line("KEPT", "\(names[kept.persona] ?? "?") \(kept.status.rawValue): \(kept.summary) at \(kept.path) on \(kept.branch)")
         }
+        if snapshot.workspacePath != nil {
+            line("MERGING", snapshot.asksBeforeMerging ? "asks before merging" : "merges by itself")
+        }
+        for (index, direction) in (snapshot.standing?.directions ?? []).enumerated() {
+            line("DIRECTION", "\(index + 1). \(direction.text)")
+        }
+        if let rules = snapshot.standing?.folderRules {
+            let found = rules.files.map(\.path) + rules.skills.map { "skill \($0.name)" }
+            line(
+                "RULES",
+                found.isEmpty
+                    ? "none found in the folder"
+                    : found.joined(separator: ", ")
+                        + (rules.given
+                            ? ", given to each task"
+                            : rules.isDecided ? ", not given to tasks" : ", not given to tasks until you trust the folder in the app"))
+        }
+        for merge in snapshot.waitingMerges { printWaitingMerge(merge, names: names) }
         exit(0)
+    }
+
+case "merge", "discard":
+    let id = arguments[0]
+    var asked = false
+    await core.send(.refresh)
+    for await event in events {
+        switch event {
+        case .snapshot(let snapshot):
+            let waiting = snapshot.waitingMerges.contains { $0.delegationID == id }
+            guard asked else {
+                guard waiting else { fail("No work of task \(id) is waiting to be merged.") }
+                asked = true
+                // Done by the time the refresh after it is answered.
+                await core.send(verb == "merge" ? .mergeWork(delegationID: id) : .discardWork(delegationID: id))
+                await core.send(.refresh)
+                break
+            }
+            exit(waiting ? 1 : 0)
+        case .activity(let activity) where activity.delegationID == id:
+            line("TASK \(id)", activity.text)
+        case .notice(let text):
+            fail(text)
+        default:
+            break
+        }
     }
 
 case "folder":
@@ -281,7 +450,7 @@ case "folder":
         case .workspaceChanged(let path):
             print(path ?? "none chosen")
             exit(0)
-        case .notice(let text), .folderRefused(let text):
+        case .notice(let text), .settingRefused(let text), .folderRefused(let text):
             fail(text)
         default:
             break
@@ -289,7 +458,8 @@ case "folder":
     }
 
 case "order":
-    let (folder, text) = (arguments[1], arguments[2])
+    let (folder, text) = (arguments[1], arguments[arguments.count - 1])
+    let attached = stride(from: 3, to: arguments.count - 1, by: 2).map { attachment(at: arguments[$0]) }
 
     await core.send(.checkBackends)
     await core.send(.chooseWorkspace(path: folder))
@@ -322,7 +492,7 @@ case "order":
                 fail("The working folder was not accepted.")
             }
             sent = true
-            await core.send(.issueOrder(text: text))
+            await core.send(.issueOrder(text: text, attachments: attached))
         case .orderChanged(let order):
             // Work left by an earlier launch is taken up again alongside this
             // order; only this order decides when the command is done.
@@ -357,7 +527,15 @@ case "order":
         case .reportArrived(let report):
             line("REPORT", "")
             print(report.text)
-        case .notice(let text), .folderRefused(let text), .orderRefused(_, let text):
+        case .questionChanged(let question):
+            switch question.status {
+            case .open: await core.send(answer(question, from: names))
+            case .answered: line("ANSWER", "\(names[question.persona] ?? "?") has the King's answer to \(question.title)")
+            case .withdrawn: line("ANSWER", "\(question.title): withdrawn. \(question.withdrawnBecause ?? "")")
+            }
+        case .answerRefused(_, let text):
+            line("NOTICE", text)
+        case .notice(let text), .settingRefused(let text), .folderRefused(let text), .orderRefused(_, let text), .replyRefused(_, _, _, let text):
             line("NOTICE", text)
             // A notice before the order is on record is the court refusing it
             // (every account at its limit, say): nothing will follow.
@@ -369,11 +547,27 @@ case "order":
             accepted = path
         case .keptWorktreesChanged(let kept):
             if !kept.isEmpty { line("KEPT", "\(kept.count) task folder(s) kept aside") }
+        case .waitingMergesChanged(let merges):
+            for merge in merges where merge.orderID == orderID { printWaitingMerge(merge, names: names) }
         case .waitingOrdersChanged(let orderIDs):
             if let orderID, orderIDs.contains(orderID) { line("ORDER", "waiting for \(names[.mantri] ?? "MANTRI")") }
+        case .toolUsed(let use):
+            line(
+                "TOOL",
+                "\(names[use.persona] ?? "?") on \(use.backend.rawValue)" + (use.model.map { " (\($0))" } ?? "")
+                    + (use.switchedFrom.map { ", switched from \($0.rawValue)" } ?? ""))
         case .readinessChanged(.notSignedIn) where orderID != nil:
             await core.send(.refresh)
-        case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted:
+        case .githubActionChanged(let action) where action.status == .waiting:
+            // Nobody here can click: the action is not run, and the member is told.
+            line(
+                "GITHUB", "\(names[action.persona] ?? "?") asks to run: \(action.command). The terminal court runs no "
+                    + "GitHub action, so it is not run. Give the order in the app to run it.")
+            await core.send(.declineGitHubAction(actionID: action.id))
+        case .githubActionChanged(let action) where action.ranByItself && action.status == .running:
+            line("GITHUB", "Runs by itself, without a click, as the folder's Auto for safe steps lets it: \(action.command)")
+        case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
+            .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead:
             break
         }
         // DOOT's delivery note is the last thing that happens for an order.
@@ -385,4 +579,11 @@ case "order":
 
 default:
     fail(usage)
+}
+
+func noticeText(_ event: CourtEvent) -> String? {
+    switch event {
+    case .notice(let text), .settingRefused(let text): return text
+    default: return nil
+    }
 }

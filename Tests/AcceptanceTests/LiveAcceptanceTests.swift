@@ -43,7 +43,9 @@ struct LiveAcceptanceTests {
         try #require(!FileManager.default.fileExists(atPath: database.path), "the records must start empty")
 
         let transcript = Transcript(url: root.appendingPathComponent("transcript.txt"))
-        let configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
+        var configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
+        // These check work merged by itself, as the earlier window shows it.
+        configuration.newFoldersAskBeforeMerging = false
 
         // MARK: First launch
 
@@ -200,8 +202,10 @@ struct LiveAcceptanceTests {
         let transcript = Transcript(url: root.appendingPathComponent("transcript.txt"))
         // A number unlikely to belong to any other process on this Mac.
         let seconds = 173
-        let configuration = CourtCore.Configuration(
+        var configuration = CourtCore.Configuration(
             databaseURL: database, stallAfter: 20, modelOverride: environment["MANTRI_MODEL"])
+        // These check work merged by itself, as the earlier window shows it.
+        configuration.newFoldersAskBeforeMerging = false
         let core = try CourtCore(configuration: configuration, notifier: nil)
         let model = CourtViewModel(client: core)
         let window = OffscreenWindow(CourtWindow(model: model))
@@ -266,7 +270,9 @@ struct LiveAcceptanceTests {
         let transcript = Transcript(url: root.appendingPathComponent("transcript.txt"))
         let seconds = 61
         let marker = Self.quietMarker(seconds)
-        let configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
+        var configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
+        // These check work merged by itself, as the earlier window shows it.
+        configuration.newFoldersAskBeforeMerging = false
         let notifier = RecordingNotifier()
         var core = try CourtCore(configuration: configuration, notifier: notifier)
         var model = CourtViewModel(client: core)
@@ -346,7 +352,9 @@ struct LiveAcceptanceTests {
         try #require(!FileManager.default.fileExists(atPath: database.path), "the records must start empty")
 
         let transcript = Transcript(url: root.appendingPathComponent("transcript.txt"))
-        let configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
+        var configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
+        // These check work merged by itself, as the earlier window shows it.
+        configuration.newFoldersAskBeforeMerging = false
         let core = try CourtCore(configuration: configuration, notifier: nil)
         let model = CourtViewModel(client: core)
         let window = OffscreenWindow(CourtWindow(model: model))
@@ -416,7 +424,9 @@ struct LiveAcceptanceTests {
         let transcript = Transcript(url: root.appendingPathComponent("transcript.txt"))
         let seconds = 47
         let marker = Self.quietMarker(seconds)
-        let configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
+        var configuration = CourtCore.Configuration(databaseURL: database, modelOverride: environment["MANTRI_MODEL"])
+        // These check work merged by itself, as the earlier window shows it.
+        configuration.newFoldersAskBeforeMerging = false
         let core = try CourtCore(configuration: configuration, notifier: nil)
         let model = CourtViewModel(client: core)
         model.start()
@@ -628,7 +638,7 @@ final class RecordingNotifier: NotificationPosting, @unchecked Sendable {
     private var _posted: [String] = []
     var posted: [String] { lock.withLock { _posted } }
 
-    func post(title: String, body: String, identifier: String) async -> Bool {
+    func post(title: String, body: String, identifier: String, orderID: String) async -> Bool {
         lock.withLock { _posted.append("\(title): \(body)") }
         return true
     }

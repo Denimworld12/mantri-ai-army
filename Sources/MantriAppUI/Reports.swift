@@ -123,6 +123,13 @@ struct OrderDetail: View {
                                     .accessibilityIdentifier("reportText")
                             }
                         }
+                        let toolsUsed = state.toolsUsed(in: record)
+                        if !toolsUsed.isEmpty {
+                            section("Tools used") {
+                                ToolsUsedList(lines: toolsUsed, name: state.name)
+                            }
+                            .accessibilityIdentifier("toolsUsed")
+                        }
                         if !record.delegations.isEmpty {
                             section("The court's work") {
                                 VStack(alignment: .leading, spacing: 12) {
@@ -226,6 +233,28 @@ struct OrderDetail: View {
             Text(title)
                 .font(.headline)
             content()
+        }
+    }
+}
+
+/// Each member of an order, the tools it ran on, and any switch the court made.
+struct ToolsUsedList: View {
+    var lines: [ToolsUsed.Line]
+    var name: (PersonaID) -> String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(lines, id: \.persona) { used in
+                VStack(alignment: .leading, spacing: 2) {
+                    (Text(name(used.persona)).bold() + Text("  " + used.tools))
+                        .textSelection(.enabled)
+                    ForEach(used.switches, id: \.self) { said in
+                        Text(said)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
     }
 }
@@ -532,6 +561,9 @@ extension ActivityKind {
         case .assigned: "arrow.turn.down.right"
         case .finished: "checkmark"
         case .steered: "arrow.uturn.right"
+        case .told: "person.wave.2"
+        case .asked: "questionmark.bubble"
+        case .answered: "checkmark.bubble"
         case .refused: "xmark.octagon"
         case .note: "info.circle"
         }

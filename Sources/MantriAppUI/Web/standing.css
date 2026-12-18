@@ -1,0 +1,139 @@
+/* What the King sets once: Directions, the folder's own rules and saved orders (standing.js). */
+
+ol.directions,
+.history ul,
+.found-rules {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.direction .num {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-2);
+  border-radius: 99px;
+  color: var(--cyan);
+  font-size: 12px;
+}
+.said {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.standing-form {
+  display: grid;
+  gap: 10px;
+  max-width: 640px;
+}
+.standing-form .actions {
+  align-items: center;
+}
+.field textarea {
+  min-height: 58px;
+  resize: none;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--well);
+  padding: 8px 12px;
+  color: var(--text);
+  font: inherit;
+  line-height: 1.45;
+}
+.field textarea::placeholder {
+  color: var(--mute);
+}
+.history summary {
+  cursor: pointer;
+  width: max-content;
+  max-width: 100%;
+  color: var(--soft);
+  font-size: 13px;
+  padding: 3px 0;
+}
+.history ul {
+  margin-top: 10px;
+}
+.change {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.change .words {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.change .chip {
+  flex: none;
+  min-width: 76px;
+  justify-content: center;
+}
+/* Each kind of change has a shape of its own in its word, not only a colour. */
+.change.added .chip {
+  color: var(--cyan);
+}
+.change.removed .said {
+  color: var(--mute);
+  text-decoration: line-through;
+}
+.found-rules li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  min-width: 0;
+}
+.found-rules .mono {
+  flex: none;
+  color: var(--soft);
+}
+.found-rules .note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.saved {
+  display: grid;
+  gap: 8px;
+}
+.saved-order .item-row > svg,
+.saved-starter svg {
+  color: var(--warm);
+}
+.saved-starter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+}
+.saved-starter span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.saved-starter svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+/* The folder's rules, as a task would be given them. */
+.rules-text {
+  max-height: 220px;
+  overflow: auto;
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rules-ask .rules-file {
+  display: grid;
+  gap: 2px;
+}
+.found-rules details summary {
+  display: flex;
+  gap: 8px;
+  cursor: pointer;
+}

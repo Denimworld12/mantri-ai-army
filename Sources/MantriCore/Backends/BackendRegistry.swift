@@ -107,6 +107,17 @@ enum AccountPicker {
         updated.room = room.remaining
         updated.resetsAt = room.resetsAt
         updated.measuredAt = now
+        updated.session = AllowanceWindow.after(room.session, was: usage?.session, at: now)
+        updated.week = AllowanceWindow.after(room.week, was: usage?.week, at: now)
+        updated.onExtraUsage = room.onExtraUsage
+        // A report may carry one window; the room is the tighter of the two known,
+        // and it lasts until that window starts over.
+        let fullest = [updated.session, updated.week].compactMap { $0 }.max { $0.used < $1.used }
+        if !room.limitReached, let fullest {
+            let left = min(room.remaining, max(0, 1 - fullest.used))
+            if left < room.remaining { updated.resetsAt = fullest.resetsAt ?? room.resetsAt }
+            updated.room = room.onExtraUsage ? max(lowRoom, left) : left
+        }
         updated.coolingUntil =
             room.limitReached ? max(room.resetsAt ?? now.addingTimeInterval(defaultCooling), now.addingTimeInterval(60)) : nil
         return updated

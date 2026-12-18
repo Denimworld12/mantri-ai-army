@@ -1,0 +1,162 @@
+/* The allowance: its panel on the court, its bars in the settings, and the
+   card shown when work stops because an allowance is spent. Colours are the
+   window's own: cyan steady, warm going too fast to last, red spent. */
+
+/* ---------- A bar for one window ---------- */
+.meter {
+  display: block;
+  height: 5px;
+  border-radius: 4px;
+  background: #1b2238;
+  overflow: hidden;
+}
+.meter i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: currentColor;
+  transition: width var(--move) var(--ease);
+}
+
+/* ---------- The panel at the top right of the court ---------- */
+#allowance {
+  position: absolute;
+  top: 40px;
+  right: 20px;
+  width: 320px;
+  z-index: 3;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(14, 18, 36, 0.88);
+  transition: opacity var(--move) var(--ease);
+}
+#court.covered > #allowance {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--move) var(--ease),
+    visibility 0s var(--move);
+}
+#allowance .panel-head {
+  height: 32px;
+}
+#allowance .panel-head > svg {
+  width: 14px;
+  height: 14px;
+}
+#allowance table {
+  width: calc(100% - 20px);
+  margin: 0 10px 8px;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  color: var(--soft);
+}
+#allowance :is(th, td) {
+  padding: 3px 0 3px 8px;
+  font-weight: 400;
+  text-align: left;
+  vertical-align: middle;
+}
+#allowance :is(th, td):first-child {
+  padding-left: 0;
+}
+#allowance thead th,
+#allowance .tool th {
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+#allowance .tool th {
+  padding-top: 7px;
+}
+/* The name takes what the bars and the fact leave, and is cut short with an ellipsis. */
+#allowance .name {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#allowance td:has(.meter),
+#allowance thead th {
+  width: 46px;
+  min-width: 46px;
+}
+#allowance td.mono {
+  font-size: 11.5px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* ---------- Both windows of an account, in the settings ---------- */
+.windows {
+  display: grid;
+  gap: 6px;
+}
+.window-row {
+  display: grid;
+  grid-template-columns: 62px 150px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.window-row .label {
+  margin: 0;
+}
+
+/* ---------- The card when work stops because an allowance is spent ---------- */
+#allowance-out {
+  position: absolute;
+  top: 44px;
+  left: calc(var(--left) + 24px);
+  right: calc(var(--right) + 24px);
+  max-width: 580px;
+  margin: 0 auto;
+  z-index: 7;
+}
+.out-card {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px 16px;
+  background: var(--card);
+  border: 1px solid #7b4248;
+  border-radius: 12px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  animation: fade var(--quick) both;
+}
+.out-card header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.out-card header > svg {
+  color: var(--red);
+}
+.out-card h2 {
+  font-size: 15px;
+  font-weight: 500;
+}
+.out-card p {
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.out-card .actions {
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+/* What it covers moves down to make room for it. */
+#app.has-out #card-room {
+  top: calc(44px + var(--out, 0px));
+}
+#app.has-out #notices {
+  top: calc(48px + var(--out, 0px));
+}
+
+@container app (max-width:1179px) {
+  #allowance {
+    width: 230px;
+  }
+  #allowance td.mono {
+    display: none;
+  }
+}

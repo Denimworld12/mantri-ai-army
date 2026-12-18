@@ -1,3 +1,4 @@
+import CourtContract
 import Foundation
 
 /// Turns the notifications of Codex's `app-server` into backend-neutral
@@ -163,19 +164,33 @@ struct CodexEventParser {
 
     /// The account's allowance from one rate-limit snapshot: the tighter of
     /// its two windows, and whether Codex says the limit is reached.
+    ///
+    /// A window that says how long it runs is the session one when that is a
+    /// day or less, and the week otherwise; one that does not say is taken
+    /// as Codex lays them out: the primary is the session, the secondary the week.
     static func room(from snapshot: [String: Any]) -> AccountRoom? {
         var used: Double?
         var resetsAt: Date?
+        var session: AllowanceWindow?
+        var week: AllowanceWindow?
         for key in ["primary", "secondary"] {
             guard let window = snapshot[key] as? [String: Any], let percent = (window["usedPercent"] as? NSNumber)?.doubleValue else { continue }
+            let resets = (window["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
             if used == nil || percent > used! {
                 used = percent
-                resetsAt = (window["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+                resetsAt = resets
             }
+            let minutes = (window["windowDurationMins"] as? NSNumber)?.doubleValue
+            let isSession = minutes.map { $0 <= 24 * 60 } ?? (key == "primary")
+            let measured = AllowanceWindow(
+                used: max(0, min(1, percent / 100)), resetsAt: resets,
+                length: minutes.map { $0 * 60 } ?? (isSession ? AllowanceWindow.sessionLength : AllowanceWindow.weekLength))
+            if isSession { session = AllowanceWindow.fuller(session, measured, length: measured.length) }
+            else { week = AllowanceWindow.fuller(week, measured, length: measured.length) }
         }
         let reached = !(snapshot["rateLimitReachedType"] is NSNull) && snapshot["rateLimitReachedType"] != nil
         guard used != nil || reached else { return nil }
         let remaining = reached ? 0 : max(0, min(1, 1 - (used ?? 0) / 100))
-        return AccountRoom(remaining: remaining, resetsAt: resetsAt, limitReached: reached)
+        return AccountRoom(remaining: remaining, resetsAt: resetsAt, limitReached: reached, session: session, week: week)
     }
 }

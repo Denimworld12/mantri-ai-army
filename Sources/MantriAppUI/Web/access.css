@@ -1,0 +1,57 @@
+/* access.js's parts: the tip, the state marks, and focus rings drawn where
+   nothing can cut them off. Loaded after window.css, so these win. */
+
+/* ---------- The tip ---------- */
+#tip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 12;
+  max-width: 340px;
+  padding: 6px 10px;
+  background: var(--raise);
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.4;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  animation: fade var(--quick) both;
+}
+
+/* ---------- State marks ---------- */
+.mark {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  display: inline-block;
+}
+.chip .mark {
+  width: 9px;
+  height: 9px;
+}
+
+/* ---------- Focus rings ---------- */
+/* The strips along the top touch the window's edge, and rows fill the width
+   of their scrolling list: their rings are drawn just inside them. */
+:is(#bar, #page > header) :focus-visible,
+.row:focus-visible,
+.group-head:focus-visible {
+  outline-offset: -2px;
+}
+/* The order box shows the focus on its own edge, which the text inside it fills. */
+#order-box:has(textarea:focus-visible),
+#reply-field:has(textarea:focus-visible) {
+  border-color: var(--cyan);
+}
+/* A button at the end of a list has room around it for its ring. */
+.scroll > .text-button {
+  margin: 5px;
+}
+/* The window itself never scrolls, not even to bring the focus into sight:
+   that is for the lists inside it, and the strip along the top would go. */
+#app {
+  overflow: clip;
+}

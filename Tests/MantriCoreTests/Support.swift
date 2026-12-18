@@ -92,6 +92,7 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     private var _refuses: Set<PersonaID> = []
     private var _onRun: (@Sendable (SessionRequest) -> Void)?
     private var _ordinaryFolder: URL?
+    private var _defaultModel: String?
 
     var readiness: BackendReadiness {
         get { lock.withLock { _readiness } }
@@ -124,6 +125,12 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     }
 
     func ordinarySignInFolder() -> URL? { ordinaryFolder }
+
+    /// The model its sessions run on unless the King chooses one; `nil` takes no choice.
+    var defaultModel: String? {
+        get { lock.withLock { _defaultModel } }
+        set { lock.withLock { _defaultModel = newValue } }
+    }
 
     func signInCommand(folder: String?) -> String {
         (folder.map { "CONFIG='\($0)' " } ?? "") + "\(id.rawValue) login"
@@ -206,10 +213,16 @@ final class FakeNotifier: NotificationPosting, @unchecked Sendable {
     }
     private let lock = NSLock()
     private var _posted: [Posted] = []
+    private var _orderIDs: [String] = []
     var posted: [Posted] { lock.withLock { _posted } }
+    /// The order each notification is about, in the same order as `posted`.
+    var orderIDs: [String] { lock.withLock { _orderIDs } }
 
-    func post(title: String, body: String, identifier: String) async -> Bool {
-        lock.withLock { _posted.append(Posted(title: title, body: body)) }
+    func post(title: String, body: String, identifier: String, orderID: String) async -> Bool {
+        lock.withLock {
+            _posted.append(Posted(title: title, body: body))
+            _orderIDs.append(orderID)
+        }
         return true
     }
 }
@@ -260,12 +273,14 @@ enum TestSupport {
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
         shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
+        newFoldersAskBeforeMerging: Bool = false,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
             backend: backend, notifier: notifier, stallAfter: stallAfter,
-            worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, taskLimits: taskLimits, git: git,
+            worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, taskLimits: taskLimits,
+            newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, git: git,
             shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays, awake: awake)
     }
 
@@ -358,7 +373,7 @@ actor EventLog {
     var notices: [String] {
         events.compactMap {
             switch $0 {
-            case .notice(let text), .orderRefused(_, let text): return text
+            case .notice(let text), .settingRefused(let text), .orderRefused(_, let text): return text
             default: return nil
             }
         }

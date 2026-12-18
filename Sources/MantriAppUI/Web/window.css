@@ -818,7 +818,7 @@ button.panel-head:hover {
 /* ---------- The report card ---------- */
 #card-room {
   position: absolute;
-  inset: 44px calc(var(--right) + 20px) 54px calc(var(--left) + 20px);
+  inset: 44px calc(var(--right) + 20px) calc(54px + var(--news, 0px)) calc(var(--left) + 20px);
   display: grid;
   grid-template-rows: minmax(0, 1fr);
   place-items: center;
@@ -972,6 +972,174 @@ button.panel-head:hover {
   border: 0;
   border-top: 1px solid var(--line);
 }
+/* The Merge card: work held on its branch until the King merges or discards it. */
+.you-asked {
+  border-radius: 10px;
+  background: var(--raise);
+  padding: 9px 13px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.merge-part {
+  margin-top: 18px;
+}
+.merge-part > .label {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.merge-part > .label .mono {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.merge-files,
+.merge-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.merge-files li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+}
+.merge-files li:first-child {
+  border-top: 0;
+}
+.merge-list li {
+  position: relative;
+  padding: 3px 0 3px 16px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.merge-list li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.85em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--line-2);
+}
+.plus {
+  color: var(--cyan);
+}
+.minus {
+  color: var(--red);
+}
+/* Held work's changes, line by line: read here, never run. */
+.changes-toggle {
+  margin-top: 6px;
+}
+.held-changes {
+  margin-top: 8px;
+}
+.diff-file + .diff-file {
+  margin-top: 12px;
+}
+.diff-file h4 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--soft);
+}
+.diff {
+  margin: 0;
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--well);
+  padding: 6px 0;
+  font: 12px/1.5 var(--mono);
+  tab-size: 4;
+}
+.diff span {
+  display: block;
+  padding: 0 12px;
+  white-space: pre;
+  color: var(--soft);
+}
+.diff .added {
+  color: var(--cyan);
+  background: rgba(var(--glow), 0.08);
+}
+.diff .removed {
+  color: var(--red);
+  background: rgba(255, 127, 110, 0.08);
+}
+.diff .at {
+  color: var(--mute);
+  border-top: 1px dashed var(--line);
+  margin-top: 4px;
+}
+.diff .at:first-child {
+  border-top: 0;
+  margin-top: 0;
+}
+.diff .aside {
+  color: var(--mute);
+}
+/* Beside the Merge button: whether merging ends the order or it carries on. */
+.card > footer .outcome .said {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.after-merge {
+  font-size: 12px;
+  color: var(--mute);
+}
+.after-merge.ends {
+  color: var(--warm);
+}
+/* A task's delivered row: merged or kept, and what its checks rest on. */
+.delivered {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  color: var(--soft);
+  border: 1px dashed var(--line-2);
+  border-radius: 10px;
+  padding: 8px 13px;
+  overflow-wrap: anywhere;
+}
+.delivered > svg {
+  color: var(--cyan);
+}
+.delivered span {
+  flex: 1;
+  min-width: 0;
+}
+.tools-used {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 22px 0 0;
+  padding: 4px 16px 10px;
+  min-width: 0;
+}
+.tools-used legend {
+  padding: 0 7px;
+  font-weight: 500;
+}
+.tools-used ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tools-used li {
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.tools-used li .note {
+  display: block;
+  margin: 2px 0 0;
+}
 .tasks {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -1087,6 +1255,7 @@ button.panel-head:hover {
 }
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .card > footer {
@@ -1167,6 +1336,36 @@ button.panel-head:hover {
   cursor: default;
 }
 
+/* ---------- Reports that are ready, in front of a card or the settings ---------- */
+#news {
+  position: absolute;
+  left: calc(var(--left) + 24px);
+  right: calc(var(--right) + 24px);
+  bottom: 54px;
+  max-width: 640px;
+  /* Many reports at once scroll here rather than push the card out of the window. About four
+     rows show, the last one cut, so it is plain there are more. The height is fixed, not tied to
+     the window, so the room the card keeps for it stays right when the window is resized. */
+  max-height: 160px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 auto;
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  padding: 8px 14px;
+  background: var(--raise);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  z-index: 9;
+  animation: fade var(--move) var(--ease) both;
+}
+#page:not([hidden]) ~ #news {
+  left: 24px;
+  right: 24px;
+}
+
 /* ---------- Settings ---------- */
 #page {
   position: absolute;
@@ -1192,26 +1391,88 @@ button.panel-head:hover {
 }
 #page nav {
   padding: 8px 12px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+/* Find a setting, at the top of the list. */
+.find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--well);
+  color: var(--mute);
+  flex: none;
+}
+.find:focus-within {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+.find svg {
+  width: 15px;
+  height: 15px;
+}
+.find input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  color: var(--text);
+}
+.find input::placeholder {
+  color: var(--mute);
+}
+.find input::-webkit-search-cancel-button {
+  filter: grayscale(1) brightness(1.6);
+}
+#page-list {
   display: grid;
   align-content: start;
   gap: 2px;
 }
 #page nav button {
   position: relative;
-  height: 32px;
+  min-height: 32px;
   padding: 0 12px;
   border-radius: 6px;
   color: var(--mute);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
-#page nav button:hover {
+#page nav button svg {
+  width: 16px;
+  height: 16px;
+}
+#page nav button:hover,
+#page nav button:focus-visible {
   color: var(--text);
 }
 #page nav button[aria-current="true"] {
   background: #0f1529;
   color: var(--text);
+}
+#page nav button[aria-current="true"] svg {
+  color: var(--cyan);
+}
+#page nav button.found {
+  display: grid;
+  gap: 0;
+  padding: 6px 12px;
+  color: var(--text);
+}
+#page nav button.found:hover {
+  background: #0f1529;
+}
+#page-list .none {
+  padding: 4px 2px;
 }
 #page nav button[aria-current="true"]::before {
   content: "";
@@ -1225,6 +1486,10 @@ button.panel-head:hover {
 }
 #page > .scroll {
   padding: 0 20px 26px 12px;
+}
+/* The end of a page can be scrolled clear of the reports that are ready. */
+#app.has-news #page > .scroll {
+  padding-bottom: calc(54px + var(--news));
 }
 #page > .scroll > div {
   max-width: 1010px;
@@ -1379,6 +1644,68 @@ select {
   gap: 10px;
   padding-top: 10px;
   max-width: 520px;
+}
+/* An on-and-off switch. */
+.switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 99px;
+  border: 1px solid var(--line-2);
+  background: var(--well);
+  flex: none;
+  transition:
+    background var(--quick),
+    border-color var(--quick);
+}
+.switch i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--soft);
+  transition: transform var(--quick) var(--ease);
+}
+.switch[aria-checked="true"] {
+  background: var(--cyan);
+  border-color: var(--cyan);
+}
+.switch[aria-checked="true"] i {
+  transform: translateX(16px);
+  background: var(--cyan-ink);
+}
+.switch[disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+/* What the court or the Mac said of a setting just changed, beside it. */
+.refusal {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  color: var(--warm);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.refusal svg {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+}
+/* A setting the King found, marked for a moment. */
+.sought {
+  animation: sought 1.6s var(--ease);
+}
+@keyframes sought {
+  0%,
+  40% {
+    box-shadow: 0 0 0 2px var(--cyan);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
 }
 
 /* ---------- Setup, dialogs, and the word that something was done ---------- */
@@ -1536,4 +1863,74 @@ select {
 .still * {
   animation: none !important;
   transition: none !important;
+}
+
+/* ---------- GitHub actions and sign-ins (github.js) ---------- */
+.ask {
+  display: grid;
+  gap: 7px;
+  background: var(--card);
+  border: 1px solid var(--cyan-dim);
+  border-radius: 12px;
+  padding: 12px 14px;
+  color: var(--soft);
+  text-align: left;
+}
+.ask.writes {
+  border-color: color-mix(in srgb, var(--warm) 45%, transparent);
+}
+#card-asks:not(:empty) {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.ask-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ask-top b {
+  color: var(--text);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+.ask-what {
+  color: var(--text);
+  font-size: 15px;
+}
+.ask-why {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.ask .label {
+  margin: 2px 0 -4px;
+}
+.ask.writes .label {
+  color: var(--warm);
+}
+.ask .command,
+.fact .command {
+  font: 12.5px var(--mono);
+}
+.ask .actions {
+  align-items: center;
+}
+pre.said {
+  margin: 6px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  font: 12px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--soft);
+}
+.logins {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+  display: grid;
+  gap: 2px;
+}
+.note.sign-in {
+  margin-top: 6px;
 }
