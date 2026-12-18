@@ -290,6 +290,8 @@ public actor CourtCore: CourtClient {
     var githubActions: [String: GitHubAction] = [:]
     /// The members' calls that wait on the King's click, by action id.
     var githubWaits: [String: GitHubWait] = [:]
+    /// The kinds of step the King let run without a click for the rest of a task, by task id (`ApprovalScope.thisTask`).
+    var taskApprovals: [String: Set<GitHubAction.Kind>] = [:]
     /// The sign-ins the King started from the window, by account id.
     var signIns: [String: SignInProgress] = [:]
     /// In-app sign-ins whose tool has not yet said they are done, by account id.
@@ -605,6 +607,8 @@ public actor CourtCore: CourtClient {
             answerQuestion(questionID: questionID, choices: choices, verdict: verdict, note: note)
         case .loadOrder(let orderID):
             loadOrder(orderID: orderID)
+        case .loadAttachment(let orderID, let index):
+            loadAttachment(orderID: orderID, index: index)
         case .deleteOrder(let orderID):
             await deleteOrder(orderID: orderID)
         case .removeKeptWorktree(let delegationID):
@@ -631,8 +635,8 @@ public actor CourtCore: CourtClient {
             await signIn(accountID: accountID)
         case .signInToGitHub:
             await signInToGitHub()
-        case .runGitHubAction(let actionID):
-            await runGitHubAction(actionID: actionID)
+        case .runGitHubAction(let actionID, let scope):
+            await runGitHubAction(actionID: actionID, scope: scope ?? .once)
         case .declineGitHubAction(let actionID):
             declineGitHubAction(actionID: actionID)
         case .addDirection(let text):
@@ -647,6 +651,10 @@ public actor CourtCore: CourtClient {
             giveFolderRules(gives)
         case .setStepMode(let mode):
             setStepMode(mode)
+        case .setStepRule(let kind, let rule):
+            setStepRule(rule, for: kind)
+        case .setDecisionMode(let mode):
+            setDecisionMode(mode)
         case .saveTemplate(let name, let text):
             saveTemplate(name: name, text: text)
         case .changeTemplate(let id, let name, let text):
@@ -731,7 +739,7 @@ public actor CourtCore: CourtClient {
             backends: backendStatuses(),
             backendChoice: effectiveChoice,
             workspacePath: workspace?.path,
-            orders: records,
+            orders: withAttachments(records),
             runningOrderIDs: records.map(\.id).filter { orders[$0] != nil },
             waitingOrderIDs: waitingOrderIDs,
             stalls: supervisor.flags,
@@ -869,7 +877,10 @@ public actor CourtCore: CourtClient {
         orders[order.id] = order
         emit(.orderChanged(order))
         let kept = attachments.files(for: order.id)
-        if !kept.isEmpty { note(.mantri, Self.attachmentsLine(kept), orderID: order.id) }
+        if !kept.isEmpty {
+            emit(.attachmentsKept(orderID: order.id, attachments: attachmentInfos(for: order.id)))
+            note(.mantri, Self.attachmentsLine(kept), orderID: order.id)
+        }
         // MANTRI takes the order up at once if it is free, so the order is
         // shown waiting only when it really waits.
         pump()

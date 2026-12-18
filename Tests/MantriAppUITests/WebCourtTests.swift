@@ -62,10 +62,11 @@ final class OpenPage {
     private(set) var copied: [String] = []
     private(set) var opened: [URL] = []
 
-    init() async throws {
+    /// `machine` measures the Mac's disks and memory in place of the Mac itself.
+    init(machine: MachineWatch? = nil) async throws {
         var copy: (String) -> Void = { _ in }
         var open: (URL) -> Void = { _ in }
-        web = WebCourt(client: court, copyText: { copy($0) }, openURL: { open($0) }, settings: mac)
+        web = WebCourt(client: court, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, machine: machine)
         copy = { [unowned self] in copied.append($0) }
         open = { [unowned self] in opened.append($0) }
         web.webView.frame = NSRect(x: 0, y: 0, width: 1180, height: 760)
@@ -2469,6 +2470,43 @@ extension WebCourtTests {
         #expect(facts.contains("not run"))
     }
 
+    /// A reading step's card offers a click that reaches further: for the rest of the task, and, only in a
+    /// trusted folder, as a standing word for the folder. A copy or a make offers only the one click.
+    @Test func aReadingStepsCardOffersForThisTaskAndAStandingWord() async throws {
+        let page = try await OpenPage()
+        let running = OrderRecord(order: order("a", "Look at acme/leads"), delegations: [task("t1", of: "a")])
+        let view = GitHubAction(
+            id: "v1", orderID: "a", delegationID: "t1", persona: .senapati, kind: .viewRepo, command: "gh repo view acme/leads",
+            summary: "Show acme/leads and its README", reason: "To read it.", createdAt: start)
+        try await page.say(snapshot(orders: [running]), .githubChanged(signedIn), .githubActionChanged(view))
+        #expect(try await page.text("#lines .ask [data-action=runGitHubActionForTask]") == "Run for this task")
+        // Not trusted: no standing word is offered.
+        #expect(try await !page.bool("$('#lines .ask [data-action=runGitHubActionStanding]')"))
+        try await page.say(.standingChanged(Standing(folderRules: FolderRules(given: true, isDecided: true, checkedAt: start))))
+        #expect(try await page.text("#lines .ask [data-action=runGitHubActionStanding]") == "Make it standing")
+        try await page.press("#lines .ask [data-action=runGitHubActionForTask]")
+        try await page.waitForCommand(.runGitHubAction(actionID: "v1", scope: .thisTask))
+        try await page.press("#lines .ask [data-action=runGitHubActionStanding]")
+        try await page.waitForCommand(.runGitHubAction(actionID: "v1", scope: .thisFolder))
+
+        // A copy has only the one click.
+        try await page.say(.githubActionChanged(githubAction("g1")))
+        #expect(try await !page.bool("$('[data-key=\"ask:g1\"] [data-action=runGitHubActionForTask]')"))
+        #expect(try await !page.bool("$('[data-key=\"ask:g1\"] [data-action=runGitHubActionStanding]')"))
+        #expect(try await page.bool("$('[data-key=\"ask:g1\"] [data-action=runGitHubAction]')"))
+
+        // What let a step run by itself is said as it runs.
+        var ran = view
+        ran.id = "v2"
+        ran.ranByItself = true
+        ran.ranBecause = "your standing word for this folder"
+        ran.status = .running
+        try await page.run("window.toldWords = []; tell = (words) => toldWords.push(words)")
+        try await page.say(.githubActionChanged(ran))
+        #expect(
+            try await page.string("toldWords.join('|')").contains("Running by itself (your standing word for this folder): Show acme/leads and its README"))
+    }
+
     /// A step that ran by itself (Auto for safe steps) is never a card to click: it shows under its task,
     /// marked as having run by itself. One that still waits in such a folder says why.
     @Test func aStepThatRanByItselfIsShownUnderItsTaskNotAsAClick() async throws {
@@ -2974,6 +3012,36 @@ extension WebCourtTests {
         // Leaving the settings forgets it all.
         try await page.run("ACTIONS.closePage(); draw(); ACTIONS.openPage('accounts'); draw()")
         #expect(try await page.number("document.querySelectorAll('#page .refusal').length") == 0)
+    }
+
+    @Test func aRefusalOfTheCourtDefaultIsSaidOnceUnderItsOwnRow() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(backends: [tool(), tool(.codex, name: "Codex")]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openPage('tools'); draw()")
+        func choose(_ selector: String, _ value: String) async throws {
+            try await page.run("const s = $(`\(selector)`); s.value = '\(value)'; s.dispatchEvent(new Event('change', {bubbles: true}))")
+        }
+
+        // The court default's menu is not MANTRI's: its refusal is said under it, and only there.
+        try await choose("select[data-persona='']", "codex")
+        try await page.waitForCommand(.chooseBackend(persona: nil, backend: .codex))
+        try await page.say(.settingRefused("MANTRI_BACKEND is set, so every persona runs on claude until it is removed."))
+        #expect(
+            try await page.text(".item:has([data-key='tool:']) .refusal")
+                == "MANTRI_BACKEND is set, so every persona runs on claude until it is removed.")
+        #expect(try await page.number("document.querySelectorAll('#page .refusal').length") == 1)
+        #expect(try await page.number("document.querySelectorAll('.item:has([data-key=\"tool:mantri\"]) .refusal').length") == 0)
+
+        // MANTRI's own tool is refused under MANTRI's row alone.
+        try await page.say(.backendsChanged([tool(), tool(.codex, name: "Codex")], BackendChoice()))
+        try await choose("select[data-persona=mantri]", "codex")
+        try await page.waitForCommand(.chooseBackend(persona: .mantri, backend: .codex))
+        try await page.say(.settingRefused("Codex cannot run MANTRI."))
+        // The court default's refusal stays until its own menu changes again, so the page now says two things, one under each row.
+        #expect(try await page.text(".item:has([data-key='tool:mantri']) .refusal") == "Codex cannot run MANTRI.")
+        #expect(try await page.number("document.querySelectorAll('.item:has([data-key=\"tool:mantri\"]) .refusal').length") == 1)
+        #expect(try await page.number("document.querySelectorAll('.item:has([data-key=\"tool:\"]) .refusal').length") == 1)
+        #expect(try await page.number("document.querySelectorAll('#page .refusal').length") == 2)
     }
 
     @Test func arrowKeysMoveBetweenSettingsPages() async throws {

@@ -27,6 +27,7 @@ const SETTINGS = [
   { page: "folder", id: "merging", name: "Hold for my seal", words: "merge merging card branch hold seal before ask review discard approve" },
   { page: "folder", id: "reviewing", name: "A second reading by ACHARYA", words: "review reviewer acharya careful second read verdict findings rigour" },
   { page: "folder", id: "rules", name: "The folder's own rules", words: "agents.md claude.md copilot instructions skills rules file check" },
+  { page: "folder", id: "decisions", name: "Questions from the court", words: "decision decide answer recommended question member choose" },
   { page: "directions", id: "directions", name: "Directions", words: "standing preferences always never rules instructions every order brief" },
   { page: "directions", id: "directionHistory", name: "History of directions", words: "changes past removed changed added when" },
   { page: "saved", id: "saved", name: "Saved orders", words: "templates reuse again repeat give use" },
@@ -178,7 +179,7 @@ function folderPage() {
     `<p>The court works in one folder at a time and keeps to it.</p>${item(
       `<div class="item-row">${ICONS.folder}<div class="words"><span>${path ? escape(lastFolder(path)) : "None chosen"}</span><span class="path">${escape(path || "")}</span></div>${choose}</div>${isBusy ? '<p class="note">It cannot change while an order is running.</p>' : ""}`,
       "folder",
-    )}${path ? mergingSetting() + folderRulesSetting() + stepModeSetting() : ""}`,
+    )}${path ? mergingSetting() + folderRulesSetting() + stepModeSetting() + stepRulesSetting() + decisionModeSetting() : ""}`,
   );
 }
 
@@ -218,6 +219,61 @@ function stepModeSetting() {
   <p class="note">Auto for safe steps works only in a folder you trust. Then a step runs without a click when it only reads from GitHub, or copies a repository you named in your order into a new or empty folder inside this one. Making anything on GitHub, a repository you did not name, and anything outside this folder still wait for your click. Pushing, merging and deleting cannot be asked for at all. The court's own commands stay in their sandbox, with no network, either way.</p>`;
 }
 
+/** Each kind of step the app runs for the court, in the King's words, and whether it only reads. */
+const STEP_KINDS = [
+  { kind: "list_repos", title: "List repositories", reads: true },
+  { kind: "view_repo", title: "Show a repository", reads: true },
+  { kind: "clone_repo", title: "Copy a repository here", reads: false },
+  { kind: "create_repo", title: "Make a repository on GitHub", reads: false },
+];
+
+/**
+ * A switch for each kind of step in the working folder: off, asks, or (for a step that only reads, in a trusted
+ * folder) runs without asking. A standing word given from a card shows here, and is taken back here.
+ */
+function stepRulesSetting() {
+  const { stepRules, folderRules } = court.standing;
+  const trusted = !!folderRules?.given;
+  const rows = STEP_KINDS.map(({ kind, title, reads }) => {
+    const rule = stepRules[kind] || "asks";
+    const options = [
+      `<option value="asks" ${rule === "asks" ? "selected" : ""}>Asks</option>`,
+      reads ? `<option value="runs" ${rule === "runs" ? "selected" : ""} ${trusted || rule === "runs" ? "" : "disabled"}>Runs without asking</option>` : "",
+      `<option value="off" ${rule === "off" ? "selected" : ""}>Off</option>`,
+    ].join("");
+    const note =
+      rule === "off"
+        ? "Switched off: a member that asks is refused"
+        : rule === "runs"
+          ? trusted
+            ? "Runs without your click; each one is written in the task's activity"
+            : "Set to run, but it asks until you trust this folder"
+          : reads
+            ? "Waits for your click, unless Auto for safe steps lets it"
+            : "Always waits for your click";
+    const key = `step:${kind}`;
+    return item(
+      `<div class="item-row"><div class="words"><span>${title}</span><span class="note">${escape(note)}</span></div><select data-step-rule="${kind}" data-key="${key}" aria-label="${escape(title)}">${options}</select></div>${refusalOf(key)}`,
+      key,
+    );
+  }).join("");
+  return `${rows}<p class="note">A switch for each step. Off refuses it in this folder, whatever the mode above. Only a step that reads can run without asking, and only in a folder you trust; Make it standing on a card sets the same switch.</p>`;
+}
+
+/** How the working folder's court members' questions are answered: ask the King, take the recommended answer, or let the member decide. */
+function decisionModeSetting() {
+  const mode = court.standing.decisionMode || "bringToKing";
+  const choices = [
+    ["bringToKing", "Bring them to me", "Every question waits for your answer"],
+    ["takeRecommended", "Take what the member recommends", "Answered at once with the option the member recommends; you see it on the card"],
+    ["leaveToMember", "Leave it to the member", "The member chooses and says in its report what it chose"],
+  ];
+  const options = choices.map(([value, label]) => `<option value="${value}" ${mode === value ? "selected" : ""}>${label}</option>`).join("");
+  const summary = (choices.find(([value]) => value === mode) || choices[0])[2];
+  return `${item(`<div class="item-row"><div class="words"><span>Questions from the court</span><span class="note">${escape(summary)}</span></div><select data-decisions data-key="decisions" aria-label="Questions from the court">${options}</select></div>${refusalOf("decisions")}`, "decisions")}
+  <p class="note">A plan to approve always waits for you, in every mode. A question with a part that has no recommended or default option waits for you too.</p>`;
+}
+
 /** A menu of tools for one member, or for the court's default when `persona` is empty. */
 function toolMenu(persona, chosen, name) {
   const options = court.backends.map((b) => `<option value="${escape(b.id)}" ${b.id === chosen ? "selected" : ""}>${escape(b.displayName)}: ${readinessWords(b.readiness).toLowerCase()}</option>`);
@@ -246,9 +302,10 @@ function switchingMenu() {
 function toolsPage() {
   const { courtDefault, overrides } = court.backendChoice;
   const members = court.members.filter((m) => m.kind !== "service");
-  const row = (persona, title, note, menu, setting) =>
+  // `key` is the menu's own data-key: the court default's menu is "tool:", though its row wears MANTRI's emblem.
+  const row = (persona, title, note, menu, setting, key = `tool:${persona}`) =>
     item(
-      `<div class="item-row">${emblem(persona, 0.07)}<div class="words"><span class="caps">${title}</span><span class="note">${note}</span></div>${menu}</div>${refusalOf(`tool:${persona}`)}`,
+      `<div class="item-row">${emblem(persona, 0.07)}<div class="words"><span class="caps">${title}</span><span class="note">${note}</span></div>${menu}</div>${refusalOf(key)}`,
       setting,
     );
   const tools = court.backends.map((b) => {
@@ -266,7 +323,7 @@ function toolsPage() {
       "Who runs on which tool",
       `<span class="spacer"></span><span data-setting="checkTools">${checkButton()}</span>`,
       `<p>Every member runs on the court's default tool unless you choose another here.</p>
-      ${row("mantri", "Court default", "Used by everyone without a tool of their own", toolMenu("", courtDefault, "Court default tool"), "courtDefault")}
+      ${row("mantri", "Court default", "Used by everyone without a tool of their own", toolMenu("", courtDefault, "Court default tool"), "courtDefault", "tool:")}
       ${members.map((m, i) => row(m.id, escape(m.name), escape(m.title), toolMenu(m.id, overrides[m.id], `${m.name}'s tool`), i ? "" : "memberTools")).join("")}
       ${item(`<div class="item-row"><div class="words"><span>When a tool runs out</span><span class="note">Every account at its limit, or none signed in</span></div>${switchingMenu()}</div>${refusalOf("switching")}`, "switching")}
       <p class="note">When switching is on, a member whose tool runs out goes on on another tool that is signed in and has room, once for each task, and the order's report says so. This spends that tool's allowance.</p>

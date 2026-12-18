@@ -81,7 +81,8 @@ function answerLine(q) {
     const c = (answer.choices || [])[i] || {};
     return c.option != null && item.options[c.option] ? `“${item.options[c.option].label}”` : `“${c.other || ""}” (your own words)`;
   });
-  return `Picked ${picks.join(", ")}${answer.note ? `. ${answer.note}` : ""}`;
+  const who = answer.byItself ? "Took the recommended answer by itself: " : "Picked ";
+  return `${who}${picks.join(", ")}${answer.note ? `. ${answer.note}` : ""}`;
 }
 
 function deliverAnswer(q, answer) {
@@ -236,10 +237,15 @@ function frontIndex(items) {
   return front >= 0 ? front : items.findIndex(view);
 }
 
-/** What the open card shows is seen. */
+/** What the open card shows is seen, unless the King is away (notify.js). A card that shows something
+    new is marked New while it stays in front. */
 function markSeen() {
-  if (!ui.card) return;
-  for (const item of waitingItems()) if (item.orderID === ui.card || isInThreadOf(ui.card, item.orderID)) ui.seen[item.key] = item.stamp;
+  if (!ui.card || ui.isAway) return;
+  for (const item of waitingItems()) {
+    if (item.orderID !== ui.card && !isInThreadOf(ui.card, item.orderID)) continue;
+    if (!isSeen(item)) ui.freshCard = ui.card;
+    ui.seen[item.key] = item.stamp;
+  }
 }
 
 /** Whether other work of the item's order goes on meanwhile. */
@@ -250,7 +256,9 @@ function othersWork(item) {
 
 /** One row of the list: unread or working mark, kind, who, what, its key and its time. */
 function waitingRow(item, index) {
-  const mark = !isSeen(item) ? dot("cyan unread") : othersWork(item) ? dot("warm working") : dot("mute");
+  // A decision's dot breathes as the figure that waits on it does (scene.js); the others keep still.
+  const breathes = item.kind === "decision" ? " breathes" : "";
+  const mark = !isSeen(item) ? dot(`cyan unread${breathes}`) : breathes ? dot("cyan breathes") : othersWork(item) ? dot("warm working") : dot("mute");
   const key = index < 4 && !ui.card && !ui.page ? `<kbd>⌘${index + 1}</kbd>` : "";
   const state = !isSeen(item) ? "new" : othersWork(item) ? "the rest of its order is at work" : "seen";
   return button(
@@ -532,7 +540,9 @@ function questionRows(record, taskID = null) {
       }`,
     });
     if (q.status === "answered" && q.answer) {
-      rows.push({ id: `answered:${q.id}`, kind: "you", who: "King", at: toDate(q.answer.answeredAt), to: nameOf(q.persona), text: answerLine(q) });
+      // In a folder that takes the recommended answer, the court answered, not the King.
+      const byCourt = !!q.answer.byItself;
+      rows.push({ id: `answered:${q.id}`, kind: byCourt ? "app" : "you", who: byCourt ? "court" : "King", at: toDate(q.answer.answeredAt), to: nameOf(q.persona), text: answerLine(q) });
     } else if (q.status === "withdrawn") {
       rows.push({ id: `withdrawn:${q.id}`, kind: "app", who: "court", at: toDate(q.endedAt), text: `Not answered: ${q.withdrawnBecause || "withdrawn."}` });
     }

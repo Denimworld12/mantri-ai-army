@@ -21,17 +21,28 @@ public struct Standing: Codable, Sendable, Hashable {
     /// the King chooses otherwise for the folder; Auto runs nothing in a
     /// folder the King has not trusted (`FolderRules.given`).
     public var stepMode: StepMode
+    /// The working folder's switch for each kind of step, by
+    /// `GitHubAction.Kind` raw value. A kind not here is `.asks`.
+    public var stepRules: [String: StepRule]
+    /// How the working folder's court members' questions are answered.
+    public var decisionMode: DecisionMode
 
     public init(
         directions: [Direction] = [], history: [DirectionChange] = [], folderRules: FolderRules? = nil,
-        templates: [OrderTemplate] = [], stepMode: StepMode = .askEveryTime
+        templates: [OrderTemplate] = [], stepMode: StepMode = .askEveryTime, stepRules: [String: StepRule] = [:],
+        decisionMode: DecisionMode = .bringToKing
     ) {
         self.directions = directions
         self.history = history
         self.folderRules = folderRules
         self.templates = templates
         self.stepMode = stepMode
+        self.stepRules = stepRules
+        self.decisionMode = decisionMode
     }
+
+    /// The working folder's switch for one kind of step.
+    public func rule(for kind: GitHubAction.Kind) -> StepRule { stepRules[kind.rawValue] ?? .asks }
 }
 
 // MARK: - Steps that run by themselves
@@ -51,6 +62,53 @@ public struct Standing: Codable, Sendable, Hashable {
 public enum StepMode: String, Codable, Sendable, Hashable, CaseIterable {
     case askEveryTime
     case autoForSafeSteps
+}
+
+/// The King's switch for one kind of step in a working folder.
+///
+/// - `asks`: the step waits on the King's click, unless the folder's
+///   `StepMode` lets it run by itself. The default.
+/// - `off`: the step is refused outright in this folder, whatever the mode;
+///   the member is told the King switched it off.
+/// - `runs`: the step runs without a click, in a folder the King trusts. Only
+///   a step that reads (`GitHubAction.Kind.onlyReads`) can be set to run;
+///   one that copies or makes something keeps asking.
+public enum StepRule: String, Codable, Sendable, Hashable, CaseIterable {
+    case asks
+    case off
+    case runs
+}
+
+/// How far the King's click on a waiting step reaches.
+///
+/// - `once`: it runs this one step. The default.
+/// - `thisTask`: it runs this step, and every later step of the same kind
+///   the same task asks for runs without a click, until the task ends.
+/// - `thisFolder`: it runs this step, and sets the kind's `StepRule` to
+///   `runs` in the order's folder, which must be trusted: a standing word,
+///   taken back in Settings, Working folder.
+///
+/// Only a step that reads can be given more than `once`.
+public enum ApprovalScope: String, Codable, Sendable, Hashable, CaseIterable {
+    case once
+    case thisTask
+    case thisFolder
+}
+
+/// How a working folder's court members' questions (`ask`) are answered.
+///
+/// - `bringToKing`: every question waits on the King's answer. The default.
+/// - `takeRecommended`: a question is answered at once with the option the
+///   member marked recommended (or else its default) for each part; one with
+///   a part that has neither waits on the King. The answer is on the card.
+/// - `leaveToMember`: the member is told at once to choose as it judges
+///   best and to say in its report what it chose.
+///
+/// A plan (`propose`) waits on the King in every mode.
+public enum DecisionMode: String, Codable, Sendable, Hashable, CaseIterable {
+    case bringToKing
+    case takeRecommended
+    case leaveToMember
 }
 
 // MARK: - Directions
