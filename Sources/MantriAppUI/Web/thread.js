@@ -47,8 +47,6 @@ function isInThreadOf(cardID, id) {
 /* ---------- Where a reply goes ---------- */
 
 const isTellable = (record, task) => task.status === "running" && record.order.status === "running";
-/** The task with this id, in whichever order it is. */
-const taskOf = (id) => court.records.flatMap((r) => r.delegations).find((t) => t.id === id);
 
 /** What the reply box on the open card says and where what is written in it goes:
     {kind: "task", task, key, hint}, {kind: "followUp", orderID, key, hint}, or
