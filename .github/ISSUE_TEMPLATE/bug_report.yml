@@ -1,0 +1,74 @@
+name: Bug report
+description: Something in MANTRI AI Army does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug.
+
+        **Do not paste tokens, API keys, sign-in files, `.env` contents or private file paths.** Replace them with a placeholder such as `<token>` or `<my-project>`.
+        A security problem goes to [SECURITY.md](https://github.com/Denimworld12/mantri-ai-army/blob/main/SECURITY.md), not here.
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Apple menu > About This Mac.
+      placeholder: "macOS 15.5"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version or commit
+      description: The commit you built from (`git rev-parse --short HEAD`), and the branch if it is not `main`.
+      placeholder: "1387eb6 on main"
+    validations:
+      required: true
+  - type: dropdown
+    id: tools
+    attributes:
+      label: Tools in use
+      description: Which tools the court was running on when it happened.
+      multiple: true
+      options:
+        - Claude Code
+        - Codex
+        - GitHub Copilot
+        - Not sure
+  - type: textarea
+    id: tool-versions
+    attributes:
+      label: Tool versions
+      description: "Optional: the output of `claude --version`, `codex --version` or `copilot --version`, if they matter."
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: As few steps as you can, starting from opening the app.
+      placeholder: |
+        1. Choose a working folder that is a git repository
+        2. Give the order "..."
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Include the order's activity or any error text, with secrets and private paths removed.
+    validations:
+      required: true
+  - type: checkboxes
+    id: no-secrets
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed tokens, keys, sign-in details and private paths from everything above.
+          required: true
