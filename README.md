@@ -370,7 +370,7 @@ Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build,
 
 ## Where it comes from
 
-MANTRI AI Army was inspired by ideas from multi-agent desktop apps. It is its own build, with its own code, words and art; it is not a fork or a port of another product.
+MANTRI AI Army is an independent Mac multi-agent orchestration app, inspired by ideas from multi-agent desktop apps.
 
 ## License
 

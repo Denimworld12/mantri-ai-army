@@ -9,7 +9,7 @@ MANTRI AI Army runs AI agents on your Mac with your own tool sign-ins, inside sa
 Report it privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**, or go straight to
 <https://github.com/Denimworld12/mantri-ai-army/security/advisories/new>.
 
-If that button is not offered, open an ordinary issue that says only that you have a security problem to report and asks for a private way to send it. Put no details of the problem in that issue.
+A public issue is only for a security matter that is not sensitive, such as a hardening suggestion that reveals no way to attack the app. If you are not sure, report it privately.
 
 Please include:
 
