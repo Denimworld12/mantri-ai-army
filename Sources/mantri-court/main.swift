@@ -523,7 +523,7 @@ case "order":
         case .githubActionChanged(let action) where action.ranByItself && action.status == .running:
             line("GITHUB", "Runs by itself, without a click (\(action.ranBecause ?? "Auto for safe steps")): \(action.command)")
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
-            .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead,
+            .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .reviewBeforeMergingChanged,
             .attachmentsKept, .attachmentLoaded:
             break
         case .replyWriting:

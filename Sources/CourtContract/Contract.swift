@@ -25,8 +25,11 @@ public enum CourtContract {
     /// `GitHubAction.ranBecause`, `QuestionAnswer.byItself`); 21 the files sent with an order
     /// (`OrderRecord.attachments`, `AttachmentInfo`, `loadAttachment`, `attachmentsKept`, `attachmentLoaded`);
     /// 22 an order set aside and taken up again (`OrderStatus.setAside`, `setOrderAside`, `takeUpOrder`);
-    /// 23 task keys and the task's record actions (`Delegation.key`, `closeTaskAsDone`, `retryTask`).
-    public static let version = 23
+    /// 23 task keys and the task's record actions (`Delegation.key`, `closeTaskAsDone`, `retryTask`);
+    /// 24 ACHARYA's review of held work before a merge, and the folder's rule that waits for it
+    /// (`WaitingMerge.review`, `WaitingMerge.awaitsReview`, `MergeReview`, `CourtSnapshot.reviewsBeforeMerging`,
+    /// `reviewWork`, `stopReview`, `setReviewBeforeMerging`, `mergeWithoutReview`, `reviewBeforeMergingChanged`).
+    public static let version = 24
 }
 
 // MARK: - The court
@@ -1225,6 +1228,9 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var asksBeforeMerging: Bool
     /// Finished work held on its branch for the King to merge or discard, oldest first.
     public var waitingMerges: [WaitingMerge]
+    /// Whether the working folder has ACHARYA review each piece of held
+    /// work as soon as it is held. `false` when no folder is chosen.
+    public var reviewsBeforeMerging: Bool
     /// Who is signed in to GitHub's own program, `gh`, as last checked.
     public var github: GitHubStatus
     /// The GitHub actions court members asked the King to run in this
@@ -1242,8 +1248,8 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         workspacePath: String?, orders: [OrderRecord],
         runningOrderIDs: [String], waitingOrderIDs: [String] = [], stalls: [StallFlag],
         keptWorktrees: [KeptWorktree] = [], asksBeforeMerging: Bool = false, waitingMerges: [WaitingMerge] = [],
-        github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [], signIns: [SignInProgress] = [],
-        standing: Standing? = nil
+        reviewsBeforeMerging: Bool = false, github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [],
+        signIns: [SignInProgress] = [], standing: Standing? = nil
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -1262,6 +1268,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.signIns = signIns
         self.asksBeforeMerging = asksBeforeMerging
         self.waitingMerges = waitingMerges
+        self.reviewsBeforeMerging = reviewsBeforeMerging
         self.standing = standing
     }
 }
@@ -1313,13 +1320,22 @@ public struct WaitingMerge: Codable, Sendable, Hashable, Identifiable {
     /// merging it brings that work in as well, and `files` counts both.
     /// Work held one on another this way is a stack, merged as one from its top.
     public var builtOn: String?
+    /// ACHARYA's careful read of the work, asked for by the King or by the
+    /// folder, under way or given. `nil` when none was asked for.
+    public var review: MergeReview?
+    /// Whether the work waits on ACHARYA before it may be merged: its folder
+    /// has each piece reviewed before merging, and no review has passed it
+    /// (none given, one under way or unfinished, or a verdict other than
+    /// sound). It is then merged only with `mergeWithoutReview`.
+    public var awaitsReview: Bool
 
     public var id: String { delegationID }
 
     public init(
         delegationID: String, orderID: String, persona: PersonaID, summary: String, orderText: String, why: String,
         workspacePath: String, branch: String, commit: String, files: [ChangedFile], checked: [String] = [],
-        notChecked: [String] = [], problem: String? = nil, createdAt: Date, builtOn: String? = nil
+        notChecked: [String] = [], problem: String? = nil, createdAt: Date, builtOn: String? = nil, review: MergeReview? = nil,
+        awaitsReview: Bool = false
     ) {
         self.delegationID = delegationID
         self.orderID = orderID
@@ -1336,6 +1352,67 @@ public struct WaitingMerge: Codable, Sendable, Hashable, Identifiable {
         self.problem = problem
         self.createdAt = createdAt
         self.builtOn = builtOn
+        self.review = review
+        self.awaitsReview = awaitsReview
+    }
+}
+
+/// A careful second read of held work by the court's member who changes
+/// nothing (ACHARYA), before the King merges it. It reads the task's own
+/// copy and its changes, and says in plain words whether the work is fit
+/// to merge and what it found. It only advises: the work still waits for
+/// the King's click, whatever it says.
+public struct MergeReview: Codable, Sendable, Hashable {
+    public enum State: String, Codable, Sendable {
+        /// The reviewer is reading the work now.
+        case underway
+        /// The reviewer handed back its word.
+        case given
+        /// It ended without a word: stopped, failed, or cut off by a relaunch.
+        case unfinished
+    }
+
+    /// What the reviewer advises, in its own one word.
+    public enum Verdict: String, Codable, Sendable {
+        /// Fit to merge as it is.
+        case sound
+        /// Fit to merge once what it found is put right.
+        case needsChanges
+        /// Should not be merged.
+        case doNotMerge
+    }
+
+    public var state: State
+    public var reviewer: PersonaID
+    /// The tip of the branch it read, shortened.
+    public var commit: String
+    /// `nil` until it is given, and when the reviewer named none of the three.
+    public var verdict: Verdict?
+    /// Each thing it found wrong or missing, most serious first, as it said it.
+    public var findings: [String]
+    /// The rest of what it said, in its own words.
+    public var note: String
+    /// Why it did not finish, when it is `unfinished`.
+    public var problem: String?
+    /// The folder asked for it (`setReviewBeforeMerging`), not the King's click.
+    public var byFolder: Bool
+    public var startedAt: Date
+    public var endedAt: Date?
+
+    public init(
+        state: State, reviewer: PersonaID = .acharya, commit: String, verdict: Verdict? = nil, findings: [String] = [],
+        note: String = "", problem: String? = nil, byFolder: Bool = false, startedAt: Date, endedAt: Date? = nil
+    ) {
+        self.state = state
+        self.reviewer = reviewer
+        self.commit = commit
+        self.verdict = verdict
+        self.findings = findings
+        self.note = note
+        self.problem = problem
+        self.byFolder = byFolder
+        self.startedAt = startedAt
+        self.endedAt = endedAt
     }
 }
 
@@ -1525,8 +1602,13 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case setAskBeforeMerging(asks: Bool)
     /// Merge held work into its folder, the way work that does not wait is.
     /// If it cannot go through it stays held, and says why. Held work it was
-    /// built on (`WaitingMerge.builtOn`) comes in with it.
+    /// built on (`WaitingMerge.builtOn`) comes in with it. Work that
+    /// `awaitsReview` is not merged by it, and stays held, saying why.
     case mergeWork(delegationID: String)
+    /// Merge held work as `mergeWork` does, though its folder asks for
+    /// ACHARYA's word first and no review has passed it: the King's own
+    /// choice to go ahead without it.
+    case mergeWithoutReview(delegationID: String)
     /// Do not merge held work. Its folder and branch stay, under the kept
     /// folders. Held work built on it is not merged either, since its branch
     /// holds this work too.
@@ -1535,6 +1617,15 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// `heldChangesRead`. Only git's own diff of the branch is read: no
     /// outside diff program or conversion runs, and nothing is changed.
     case readHeldChanges(delegationID: String)
+    /// Have ACHARYA review held work carefully, reading only, and give its
+    /// word on the work's Merge card (`WaitingMerge.review`). A review
+    /// already given is replaced by the new one. Nothing is merged by it.
+    case reviewWork(delegationID: String)
+    /// Stop a review of held work that is under way. The work stays held.
+    case stopReview(delegationID: String)
+    /// Whether the working folder has ACHARYA review each piece of held work
+    /// as soon as it is held. Work already held is not reviewed by it.
+    case setReviewBeforeMerging(reviews: Bool)
     /// Ask `gh` again who is signed in to GitHub, and report `githubChanged`.
     case checkGitHub
     /// Start signing in to one account of a tool, by `AccountStatus.id`.
@@ -1624,6 +1715,9 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case waitingMergesChanged([WaitingMerge])
     /// What held work changes, line by line, as `readHeldChanges` asked.
     case heldChangesRead(HeldChanges)
+    /// Whether the working folder has held work reviewed as soon as it is
+    /// held, whenever it changes or another folder is chosen.
+    case reviewBeforeMergingChanged(reviews: Bool)
     /// Who is signed in to `gh`, whenever it is checked.
     case githubChanged(GitHubStatus)
     /// A GitHub action a court member asked for, or a change to one.

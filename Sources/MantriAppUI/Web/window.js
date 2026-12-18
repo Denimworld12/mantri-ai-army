@@ -47,6 +47,7 @@ const ui = {
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
   showsChanges: {}, // held work whose changes are open, line by line, on its Merge card, by task id
   askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
+  askedReview: new Set(), // held work the King asked ACHARYA to review, until the court says it has begun or why not
   deliveryNotes: [], // tasks whose work the court merged on its own in this launch, not yet read, oldest first
   kingsSteps: [], // tasks merged in this launch whose approved plan left steps only the King can do, not yet marked done, oldest first
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
@@ -284,11 +285,26 @@ function mergesChanged(before) {
     tell(`Work is ready to merge: ${merge.summary}`);
     caption(`${nameOf(merge.persona)}'s work is ready to merge`);
   }
+  reviewsChanged(before);
   // Changes on show that were of work told again are read again.
   for (const id of Object.keys(ui.showsChanges)) {
     if (!mergeOf(id)) delete ui.showsChanges[id];
     else if (ui.showsChanges[id]) readChanges(id);
   }
+}
+
+/** A review asked for has begun, or could not; one that was under way has ended, and its card is told afresh. */
+function reviewsChanged(before) {
+  for (const merge of court.waitingMerges) {
+    const was = before.find((m) => m.delegationID === merge.delegationID)?.review;
+    const now = merge.review;
+    if (now && JSON.stringify(now) !== JSON.stringify(was)) ui.askedReview.delete(merge.delegationID);
+    if (was?.state === "underway" && now && now.state !== "underway") {
+      const who = nameOf(now.reviewer);
+      tell(now.state === "given" ? `${who} has reviewed: ${merge.summary}` : `${who}'s review did not finish: ${merge.summary}`);
+    }
+  }
+  for (const id of ui.askedReview) if (!mergeOf(id)) ui.askedReview.delete(id);
 }
 
 /** Asks the court for what held work changes, line by line, unless it is here or on its way. */
@@ -558,6 +574,13 @@ const ACTIONS = {
     ui.showsChanges[delegationID] = !ui.showsChanges[delegationID];
     if (ui.showsChanges[delegationID]) readChanges(delegationID);
   },
+  reviewWork(delegationID) {
+    ui.askedReview.add(delegationID);
+    send({ reviewWork: { delegationID } });
+  },
+  stopReview(delegationID) {
+    send({ stopReview: { delegationID } });
+  },
   mergeWork(delegationID) {
     ui.answered.set(delegationID, "merge");
     send({ mergeWork: { delegationID } });
@@ -623,6 +646,9 @@ const ACTIONS = {
   askToRemove(delegationID) {
     ui.dialog = { kind: "removeKept", id: delegationID };
   },
+  askToMergeWithoutReview(delegationID) {
+    ui.dialog = { kind: "mergeWithoutReview", id: delegationID };
+  },
   askToDiscard(delegationID) {
     ui.dialog = { kind: "discardWork", id: delegationID };
   },
@@ -634,6 +660,10 @@ const ACTIONS = {
     ui.dialog = null;
     if (kind === "resetKeys") return resetKeys();
     if (kind === "discardWork") return ACTIONS.discardWork(id);
+    if (kind === "mergeWithoutReview") {
+      ui.answered.set(id, "merge");
+      return send({ mergeWithoutReview: { delegationID: id } });
+    }
     if (kind === "closeTask") send({ closeTaskAsDone: { delegationID: id } });
     else send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
   },
@@ -727,6 +757,10 @@ document.addEventListener("change", (event) => {
   }
   if (event.target.dataset.merging !== undefined) {
     send({ setAskBeforeMerging: { asks: event.target.value === "on" } });
+    return;
+  }
+  if (event.target.dataset.reviewing !== undefined) {
+    send({ setReviewBeforeMerging: { reviews: event.target.value === "on" } });
     return;
   }
   // A menu's choice is sent at once; what is typed in a field is not, until its form is.
