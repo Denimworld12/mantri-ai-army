@@ -25,16 +25,17 @@ extension CourtCore {
         guard !landing.contains(id) else {
             return refuse("\(who) has already handed this work back. Its result is on its way to \(name(.mantri)).")
         }
+        // Interrupted: the King's words take it up again.
+        if delegation.interruptedAt != nil {
+            return tellInterrupted(delegation, text: text)
+        }
         if isParked(id), let question = openQuestion(of: id) {
             return refuse("\(who) is waiting for your answer to \"\(question.title)\". Answer it on the card; you can tell it more once it carries on.")
         }
         // Waiting for a sign-in, or to start again after an error: the words
         // are kept, and told to it first when it carries on.
         guard let session = tasks[id] else { return holdWords(text, for: delegation) }
-        let message =
-            "A message from the King, written on this task's card while you work. It comes straight from the King, "
-            + "not through \(name(.mantri)), and where it differs from your brief the King's word stands:\n\n\(text)"
-        guard session.run.send(message) else {
+        guard session.run.send(Self.kingsWords(text, mantri: name(.mantri))) else {
             return refuse("\(who) has already finished this work. Its result is on its way to \(name(.mantri)).")
         }
         record(delegation.persona, .told, text, orderID: delegation.orderID, delegationID: id)

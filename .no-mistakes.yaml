@@ -12,7 +12,11 @@
 # MANTRI_LIVE_ACCEPTANCE=1, so they stay a local-only check.
 #
 # The generator assumes a Linux runner with a Go toolchain. This is a macOS-only
-# Swift package, so ci.yml is corrected by hand after generation: a macOS runner
-# and no setup-go step. After `no-mistakes ci-workflow --force`, reapply both.
+# Swift package, so ci.yml is corrected by hand after generation: a macOS runner,
+# no setup-go step, and a first job, `changes`, that runs
+# Scripts/ci-needs-macos.sh so the macOS job runs on a pull request only when
+# the change needs it or carries the `full-macos-tests` label (and always on
+# main), with superseded pull request runs cancelled. After
+# `no-mistakes ci-workflow --force`, reapply all three.
 commands:
   test: 'swift build && Scripts/test-leaves-nothing.sh'

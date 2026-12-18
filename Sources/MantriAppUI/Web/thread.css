@@ -230,6 +230,75 @@
     opacity: 0.35;
   }
 }
+
+/* A task at work: its heads-up, its newest steps as a short tree, and a way to interrupt it. */
+.trow .heads-up {
+  margin-top: 3px;
+  padding-left: 8px;
+  border-left: 2px solid color-mix(in srgb, var(--warm) 45%, transparent);
+  color: var(--text);
+  font-style: italic;
+}
+.live-steps {
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  margin-top: 4px;
+  min-width: 0;
+}
+.live-steps li {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+.live-steps .cmd {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.live-steps .cmd::before {
+  content: "● ";
+  color: var(--cyan);
+}
+.live-steps .branch,
+.live-steps .is-refused .mono {
+  font-size: 11px;
+  color: var(--mute);
+}
+.live-steps .is-refused .branch {
+  color: var(--red);
+}
+.live-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 2px;
+}
+.trow .msg .live-actions .text-button {
+  margin-top: 0;
+}
+.text-button.interrupt {
+  color: var(--warm);
+}
+/* Interrupted: still the King's to take up again, so it waits in the King's colour, and still. */
+.trow.is-held {
+  background: color-mix(in srgb, var(--cyan) 8%, transparent);
+}
+.trow.is-held .who,
+.trow.is-held time {
+  color: var(--cyan);
+}
+.trow.is-held b {
+  color: var(--text);
+  font-weight: 500;
+}
+.session-top .text-button {
+  flex: none;
+}
 .link-button {
   color: var(--soft);
   text-decoration: underline;

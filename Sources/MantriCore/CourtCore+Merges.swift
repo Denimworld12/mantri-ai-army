@@ -58,11 +58,23 @@ extension CourtCore {
     /// was built on, while that is held too.
     func waitingMergeRecords() -> [CourtStore.WaitingMergeRecord] {
         var records: [CourtStore.WaitingMergeRecord] = []
-        persist { records = try store.waitingMerges() }
+        var reviews: [String: MergeReview] = [:]
+        persist {
+            records = try store.waitingMerges()
+            reviews = try store.mergeReviews()
+        }
         let held = Set(records.map(\.merge.delegationID))
         for index in records.indices {
+            let id = records[index].merge.delegationID
             records[index].merge.builtOn = records[index].builtOn.flatMap(BuiltOn.init(recorded:))
                 .map(\.delegationID).flatMap { held.contains($0) ? $0 : nil }
+            records[index].merge.review = standing(reviews[id], of: id)
+            records[index].merge.awaitsReview = awaitsReview(records[index].merge)
+        }
+        // Held work below comes in with a piece, so the piece waits while any of it does.
+        let own = records
+        for index in records.indices where !records[index].merge.awaitsReview {
+            records[index].merge.awaitsReview = Self.held(under: own[index], in: own).contains { $0.merge.awaitsReview }
         }
         return records
     }
@@ -138,7 +150,7 @@ extension CourtCore {
     ///
     /// Work that is already in the folder (merged by hand, or by a merge the
     /// app was killed in the middle of) is taken as merged.
-    func mergeWork(delegationID id: String) async {
+    func mergeWork(delegationID id: String, withoutReview: Bool = false) async {
         guard takesUpWork else {
             emit(.notice("This court is only looking at the records, so it cannot merge anything."))
             return
@@ -151,6 +163,12 @@ extension CourtCore {
         let below = Self.held(under: record, in: records)
         let ids = [id] + below.map(\.merge.delegationID)
         guard merging.isDisjoint(with: ids) else { return }
+        // A folder that asks for ACHARYA's word holds the work until a review
+        // passes it, or the King chooses to merge without it.
+        if !withoutReview, let unpassed = ([record] + below).first(where: { awaitsReview($0.merge) }) {
+            keepWaiting(record.merge, problem: unpassedWords(unpassed.merge, carried: unpassed.merge.delegationID != id))
+            return
+        }
         merging.formUnion(ids)
         defer { merging.subtract(ids) }
         guard await merge(record, carriedBy: nil) else { return }
@@ -191,6 +209,7 @@ extension CourtCore {
         }
         let outcome = Self.describe(landing, of: worktree, leftOut: [])
         persist { try store.removeWaitingMerge(delegationID: id) }
+        dropReview(of: id)
         if landing.removesCopy {
             await offActor { workspace.remove(worktree, git: git) }
         }
@@ -224,7 +243,7 @@ extension CourtCore {
     }
 
     /// The task's copy, as its records say it was made.
-    private static func worktree(of record: CourtStore.WaitingMergeRecord) -> TaskWorktree {
+    static func worktree(of record: CourtStore.WaitingMergeRecord) -> TaskWorktree {
         TaskWorktree(
             url: URL(fileURLWithPath: record.folder), root: URL(fileURLWithPath: record.worktreeRoot), branch: record.merge.branch,
             leftUncommittedChangesBehind: false, startedFrom: record.startedFrom.map(CheckedOut.init(recorded:)),
@@ -270,6 +289,7 @@ extension CourtCore {
     private func discard(_ record: CourtStore.WaitingMergeRecord, because below: WaitingMerge?) {
         let merge = record.merge
         persist { try store.removeWaitingMerge(delegationID: merge.delegationID) }
+        dropReview(of: merge.delegationID)
         let why =
             below.map {
                 "The King chose not to merge the work of task \($0.delegationID) (\($0.summary)), and this work was built on it, "

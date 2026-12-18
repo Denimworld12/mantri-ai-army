@@ -278,11 +278,19 @@ public actor CourtCore: CourtClient {
     /// The King's answers that could not reach a task's session and are told
     /// to its next one, by task id.
     var pendingAnswers: [String: String] = [:]
+    /// The King's words to an interrupted task that wait for its next
+    /// session, by task id, oldest first. They are on record as told only
+    /// once a session starts with them. See `CourtCore+Interrupt`.
+    var wordsForInterrupted: [String: [String]] = [:]
     /// Orders being deleted, and tasks whose kept folder is being removed.
     var deleting: Set<String> = []
     var discarding: Set<String> = []
     /// Tasks whose held work is being merged at the King's word.
     var merging: Set<String> = []
+    /// Held work whose review is being set up or is under way, by task id.
+    var reviewing: Set<String> = []
+    /// The review sessions running now, by the id of the task whose work they read.
+    var reviewSessions: [String: ReviewSession] = [:]
     /// Who is signed in to `gh`, as last checked.
     var github = GitHubStatus()
     /// The GitHub actions court members asked for in this launch, by id.
@@ -363,6 +371,13 @@ public actor CourtCore: CourtClient {
         var guardFailure: String?
         /// The King stopped this one task; the rest of its order goes on.
         var stoppedByKing = false
+        /// The King interrupted this session's turn: once it ends, the task
+        /// waits for the King's word. See `CourtCore+Interrupt`.
+        var interruptedByKing = false
+        /// What the task is to be told when it is taken up again as soon as
+        /// this interrupted session ends, because the King has already said
+        /// to go on. `nil` while it is to wait.
+        var carryOnWhenEnded: String?
         /// The King closed this task as done: what it wrote is brought in as
         /// if it had handed the work back. See `closeTaskAsDone`.
         var closedByKing = false
@@ -373,6 +388,22 @@ public actor CourtCore: CourtClient {
         /// The session's account said it reached its usage limit.
         var reachedLimit = false
         /// Nobody is signed in to the account it ran on any more.
+        var signedOut = false
+        var lastResult: (text: String, isError: Bool)?
+    }
+
+    /// ACHARYA's session reading held work for the King (see `CourtCore+Review`).
+    struct ReviewSession {
+        var token = UUID()
+        var run: SessionRun
+        var backend: BackendID
+        var accountID: String
+        var orderID: String
+        /// As it was when it began; the finished review is made from it.
+        var review: MergeReview
+        var guardFailure: String?
+        var stoppedByKing = false
+        var reported: String?
         var signedOut = false
         var lastResult: (text: String, isError: Bool)?
     }
@@ -636,6 +667,10 @@ public actor CourtCore: CourtClient {
             retryTask(delegationID: delegationID)
         case .tellTask(let delegationID, let text):
             tellTask(delegationID: delegationID, text: text)
+        case .interruptTask(let delegationID):
+            interruptTask(delegationID: delegationID)
+        case .carryOnTask(let delegationID):
+            carryOnTask(delegationID: delegationID)
         case .followUp(let orderID, let text):
             followUp(orderID: orderID, text: text)
         case .answerQuestion(let questionID, let choices, let verdict, let note):
@@ -652,10 +687,18 @@ public actor CourtCore: CourtClient {
             setAskBeforeMerging(asks)
         case .mergeWork(let delegationID):
             await mergeWork(delegationID: delegationID)
+        case .mergeWithoutReview(let delegationID):
+            await mergeWork(delegationID: delegationID, withoutReview: true)
         case .discardWork(let delegationID):
             discardWork(delegationID: delegationID)
         case .readHeldChanges(let delegationID):
             await readHeldChanges(delegationID: delegationID)
+        case .reviewWork(let delegationID):
+            await reviewWork(delegationID: delegationID)
+        case .stopReview(let delegationID):
+            stopReview(delegationID: delegationID)
+        case .setReviewBeforeMerging(let reviews):
+            setReviewBeforeMerging(reviews)
         case .checkGitHub:
             await checkGitHub()
         case .signIn(let accountID):
@@ -720,10 +763,11 @@ public actor CourtCore: CourtClient {
         taskRetryWaits = [:]
         turn?.run.stop()
         for session in tasks.values { session.run.stop() }
+        for review in reviewSessions.values { review.run.stop() }
         let started = Date()
         let sessionsDeadline = started.addingTimeInterval(shutdownTimeout)
         let gitDeadline = started.addingTimeInterval(gitShutdownTimeout)
-        while turn != nil || !tasks.isEmpty, Date() < sessionsDeadline {
+        while turn != nil || !tasks.isEmpty || !reviewSessions.isEmpty, Date() < sessionsDeadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
         while gitJobs > 0, Date() < gitDeadline {
@@ -731,7 +775,7 @@ public actor CourtCore: CourtClient {
         }
         ticker?.cancel()
         ticker = nil
-        return turn == nil && tasks.isEmpty && gitJobs == 0
+        return turn == nil && tasks.isEmpty && reviewSessions.isEmpty && gitJobs == 0
     }
 
     /// Runs a piece of git work off this actor and waits for what it made.
@@ -772,6 +816,7 @@ public actor CourtCore: CourtClient {
             keptWorktrees: keptWorktrees(),
             asksBeforeMerging: workspaceAsksBeforeMerging(),
             waitingMerges: waitingMerges(),
+            reviewsBeforeMerging: workspaceReviewsBeforeMerging(),
             github: github,
             githubActions: githubActionList(),
             signIns: signIns.values.sorted { $0.id < $1.id },
@@ -804,6 +849,7 @@ public actor CourtCore: CourtClient {
             emit(.workspaceChanged(path: chosen.path))
             emit(.askBeforeMergingChanged(asks: asksBeforeMerging(in: chosen.path)))
             emitStanding()
+            emit(.reviewBeforeMergingChanged(reviews: reviewsBeforeMerging(in: chosen.path)))
         } catch {
             emit(.folderRefused("\(error)"))
         }
@@ -1193,12 +1239,15 @@ public actor CourtCore: CourtClient {
         let betweenTries = tasksBetweenTries()
         let parked = delegations.values.filter { isParked($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         let signingIn = tasksWaitingForSignIn()
+        let interrupted = delegations.values.filter { isInterrupted($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
 
         for persona in court.agents.map(\.info.id) {
             let mine = atWork.filter { $0.persona == persona }
             guard let newest = mine.last else {
                 if betweenTries.contains(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Retrying: the last session ended with an error")
+                } else if interrupted.contains(where: { $0.persona == persona }) {
+                    set(persona, .waiting, "Interrupted: waits for your word")
                 } else if let waiting = parked.first(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Awaits your word: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
                 } else if let waiting = signingIn.first(where: { $0.persona == persona }), let hold = signInHolds[waiting.id] {
@@ -1222,11 +1271,13 @@ public actor CourtCore: CourtClient {
                 set(.mantri, .waiting, "Retrying: the last turn ended with an error")
             } else {
                 var waitingOn: [String] = []
-                for delegation in atWork + betweenTries + parked + signingIn {
+                for delegation in atWork + betweenTries + parked + interrupted + signingIn {
                     let who =
                         openQuestion(of: delegation.id) != nil
                         ? "your answer to \(name(delegation.persona))"
-                        : signInHolds[delegation.id] != nil ? "a sign-in for \(name(delegation.persona))" : name(delegation.persona)
+                        : isInterrupted(delegation.id)
+                            ? "your word to \(name(delegation.persona))"
+                            : signInHolds[delegation.id] != nil ? "a sign-in for \(name(delegation.persona))" : name(delegation.persona)
                     if !waitingOn.contains(who) { waitingOn.append(who) }
                 }
                 if !beingBroughtIn.isEmpty { waitingOn.append("work being brought in") }
