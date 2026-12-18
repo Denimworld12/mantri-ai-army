@@ -236,9 +236,10 @@ function switchingMenu() {
 function toolsPage() {
   const { courtDefault, overrides } = court.backendChoice;
   const members = court.members.filter((m) => m.kind !== "service");
-  const row = (persona, title, note, menu, setting) =>
+  // `key` is the menu's own data-key: the court default's menu is "tool:", though its row wears MANTRI's emblem.
+  const row = (persona, title, note, menu, setting, key = `tool:${persona}`) =>
     item(
-      `<div class="item-row">${emblem(persona, 0.07)}<div class="words"><span class="caps">${title}</span><span class="note">${note}</span></div>${menu}</div>${refusalOf(`tool:${persona}`)}`,
+      `<div class="item-row">${emblem(persona, 0.07)}<div class="words"><span class="caps">${title}</span><span class="note">${note}</span></div>${menu}</div>${refusalOf(key)}`,
       setting,
     );
   const tools = court.backends.map((b) => {
@@ -256,7 +257,7 @@ function toolsPage() {
       "Who runs on which tool",
       `<span class="spacer"></span><span data-setting="checkTools">${checkButton()}</span>`,
       `<p>Every member runs on the court's default tool unless you choose another here.</p>
-      ${row("mantri", "Court default", "Used by everyone without a tool of their own", toolMenu("", courtDefault, "Court default tool"), "courtDefault")}
+      ${row("mantri", "Court default", "Used by everyone without a tool of their own", toolMenu("", courtDefault, "Court default tool"), "courtDefault", "tool:")}
       ${members.map((m, i) => row(m.id, escape(m.name), escape(m.title), toolMenu(m.id, overrides[m.id], `${m.name}'s tool`), i ? "" : "memberTools")).join("")}
       ${item(`<div class="item-row"><div class="words"><span>When a tool runs out</span><span class="note">Every account at its limit, or none signed in</span></div>${switchingMenu()}</div>${refusalOf("switching")}`, "switching")}
       <p class="note">When switching is on, a member whose tool runs out goes on on another tool that is signed in and has room, once for each task, and the order's report says so. This spends that tool's allowance.</p>
