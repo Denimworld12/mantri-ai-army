@@ -65,8 +65,8 @@ function makeTerminal() {
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open($("#terminal-screen"));
-  // Control-` is the menu's: it hides the pane, and is never typed into the shell.
-  term.attachCustomKeyEventHandler((event) => !(event.ctrlKey && event.code === "Backquote"));
+  // The window's own keys (keys.js), such as the one that hides the pane, are never typed into the shell.
+  term.attachCustomKeyEventHandler((event) => !boundCommand(event));
   term.onData((data) => typeIn(new TextEncoder().encode(data)));
   term.onBinary((data) => typeIn(Uint8Array.from(data, (c) => c.charCodeAt(0) & 255)));
   term.onResize(({ cols, rows }) => pane.id && post("resizeTerminal", { id: pane.id, columns: cols, rows }));
@@ -115,7 +115,7 @@ function drawTerminal() {
   put(
     "#terminal > header",
     `<span class="label">Terminal</span><span class="whose">your own, not the court's</span>${where}` +
-      `<span class="tools">${iconButton("newShell", "", "New Shell", "restart")}${iconButton("toggleTerminal", "", "Hide Terminal (Control-`)", "down")}</span>`,
+      `<span class="tools">${iconButton("newShell", "", "New Shell", "restart")}${iconButton("toggleTerminal", "", withKeys("Hide Terminal", "terminal"), "down")}</span>`,
   );
 }
 

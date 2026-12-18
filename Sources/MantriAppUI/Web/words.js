@@ -52,6 +52,7 @@ const ORDER_STATES = {
   reported: { word: "Report", colour: "cyan", ending: "Reported" },
   stopped: { word: "Stopped", colour: "mute", ending: "Stopped by you" },
   failed: { word: "Failed", colour: "red", ending: "Ended with an error" },
+  setAside: { word: "Set aside", colour: "mute", ending: "Set aside for later" },
 };
 const orderState = (record) => ORDER_STATES[isWaiting(record) ? "waiting" : record.order.status];
 

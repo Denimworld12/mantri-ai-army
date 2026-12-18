@@ -20,7 +20,7 @@ const ui = {
   general: null, // the Mac's own settings, as the app last said: see MacSettings.swift
   refusals: {}, // what the court said of a setting just changed, by the key of its control
   saving: null, // {key, until}: the setting whose answer from the court is awaited
-  dialog: null, // {kind: "deleteOrder", "removeKept" or "discardWork", id}
+  dialog: null, // {kind: "deleteOrder", "removeKept", "discardWork", "closeTask" or "resetKeys", id}
   dialogOpener: null,
   search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
@@ -34,11 +34,12 @@ const ui = {
   opened: {}, // tasks, lines and forms whose details are open, by id
   cardTask: null, // the task whose own work the card shows, in place of the report
   cardTaskIsInner: false, // it was opened from inside the card, so Escape goes back to the order, not out
+  taskTab: null, // the tab a task's record shows, Info or Activity (record.js)
   replies: {}, // what is written in a card's reply box and not yet sent, by where it goes (see replyTarget)
   replyError: null, // {key, reason}: why the court refused the last reply
   replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
   echoes: [], // the King's last words on cards, newest last (see echoRow)
-  foldsThread: false, // the King has folded the proceedings beside a card into its head (⌥⌘3)
+  foldsThread: false, // the King has folded the proceedings beside a card into its head (⌥⌘3, or the key the King gave it: keys.js)
   reads: false, // the open card is read as its chronicle: the whole exchange, in full, by day (⌃⌘3; thread.js); drawCard ends it once no card is open
   decisionsOnly: false, // the chronicle shows only what the King was asked to decide
   givenAgain: new Set(), // orders that came to nothing and were given to MANTRI again, until the follow-up comes
@@ -46,6 +47,7 @@ const ui = {
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
   showsChanges: {}, // held work whose changes are open, line by line, on its Merge card, by task id
   askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
+  askedReview: new Set(), // held work the King asked ACHARYA to review, until the court says it has begun or why not
   deliveryNotes: [], // tasks whose work the court merged on its own in this launch, not yet read, oldest first
   kingsSteps: [], // tasks merged in this launch whose approved plan left steps only the King can do, not yet marked done, oldest first
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
@@ -215,11 +217,13 @@ function taskChanged(task) {
 function orderEnded(record) {
   const { id, status, text } = record.order;
   ui.lastEnded = id;
-  Scene.pulse({ failed: "fail", stopped: "stop" }[status]);
-  tell(`${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped" }[status]}: ${text}`);
-  caption({ reported: "Report ready", failed: "The order failed", stopped: "Order stopped" }[status]);
-  // A report or a failure waits on the King; an order the King stopped does not.
-  if (status !== "stopped") chime("waiting");
+  Scene.pulse({ failed: "fail", stopped: "stop", setAside: "stop" }[status]);
+  tell(
+    `${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped", setAside: "The order was set aside" }[status]}: ${text}`,
+  );
+  caption({ reported: "Report ready", failed: "The order failed", stopped: "Order stopped", setAside: "Order set aside" }[status]);
+  // A report or a failure waits on the King; an order the King stopped or set aside does not.
+  if (status !== "stopped" && status !== "setAside") chime("waiting");
   if (status === "failed") workFailed(record, null);
   if (status === "failed") bringCard(id);
 }
@@ -281,11 +285,26 @@ function mergesChanged(before) {
     tell(`Work is ready to merge: ${merge.summary}`);
     caption(`${nameOf(merge.persona)}'s work is ready to merge`);
   }
+  reviewsChanged(before);
   // Changes on show that were of work told again are read again.
   for (const id of Object.keys(ui.showsChanges)) {
     if (!mergeOf(id)) delete ui.showsChanges[id];
     else if (ui.showsChanges[id]) readChanges(id);
   }
+}
+
+/** A review asked for has begun, or could not; one that was under way has ended, and its card is told afresh. */
+function reviewsChanged(before) {
+  for (const merge of court.waitingMerges) {
+    const was = before.find((m) => m.delegationID === merge.delegationID)?.review;
+    const now = merge.review;
+    if (now && JSON.stringify(now) !== JSON.stringify(was)) ui.askedReview.delete(merge.delegationID);
+    if (was?.state === "underway" && now && now.state !== "underway") {
+      const who = nameOf(now.reviewer);
+      tell(now.state === "given" ? `${who} has reviewed: ${merge.summary}` : `${who}'s review did not finish: ${merge.summary}`);
+    }
+  }
+  for (const id of ui.askedReview) if (!mergeOf(id)) ui.askedReview.delete(id);
 }
 
 /** Asks the court for what held work changes, line by line, unless it is here or on its way. */
@@ -555,6 +574,13 @@ const ACTIONS = {
     ui.showsChanges[delegationID] = !ui.showsChanges[delegationID];
     if (ui.showsChanges[delegationID]) readChanges(delegationID);
   },
+  reviewWork(delegationID) {
+    ui.askedReview.add(delegationID);
+    send({ reviewWork: { delegationID } });
+  },
+  stopReview(delegationID) {
+    send({ stopReview: { delegationID } });
+  },
   mergeWork(delegationID) {
     ui.answered.set(delegationID, "merge");
     send({ mergeWork: { delegationID } });
@@ -589,6 +615,12 @@ const ACTIONS = {
   stopOrder(orderID) {
     send({ stopOrder: { orderID } });
   },
+  setOrderAside(orderID) {
+    send({ setOrderAside: { orderID } });
+  },
+  takeUpOrder(orderID) {
+    send({ takeUpOrder: { orderID } });
+  },
   toggleLine(id) {
     ui.opened[id] = !ui.opened[id];
     const line = orderOnShow()?.activity.find((a) => a.id === id);
@@ -614,6 +646,9 @@ const ACTIONS = {
   askToRemove(delegationID) {
     ui.dialog = { kind: "removeKept", id: delegationID };
   },
+  askToMergeWithoutReview(delegationID) {
+    ui.dialog = { kind: "mergeWithoutReview", id: delegationID };
+  },
   askToDiscard(delegationID) {
     ui.dialog = { kind: "discardWork", id: delegationID };
   },
@@ -623,8 +658,14 @@ const ACTIONS = {
   confirm() {
     const { kind, id } = ui.dialog;
     ui.dialog = null;
+    if (kind === "resetKeys") return resetKeys();
     if (kind === "discardWork") return ACTIONS.discardWork(id);
-    send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
+    if (kind === "mergeWithoutReview") {
+      ui.answered.set(id, "merge");
+      return send({ mergeWithoutReview: { delegationID: id } });
+    }
+    if (kind === "closeTask") send({ closeTaskAsDone: { delegationID: id } });
+    else send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
   },
   dismiss(index) {
     court.notices.splice(Number(index), 1);
@@ -666,7 +707,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS, KEY_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -716,6 +757,10 @@ document.addEventListener("change", (event) => {
   }
   if (event.target.dataset.merging !== undefined) {
     send({ setAskBeforeMerging: { asks: event.target.value === "on" } });
+    return;
+  }
+  if (event.target.dataset.reviewing !== undefined) {
+    send({ setReviewBeforeMerging: { reviews: event.target.value === "on" } });
     return;
   }
   // A menu's choice is sent at once; what is typed in a field is not, until its form is.
@@ -912,25 +957,52 @@ function turnInDialog(isBackwards) {
   buttons.at(next % buttons.length).focus();
 }
 
-/** The keys the menu bar does not have. Its own commands come through `runCommand`. */
+/** Runs the command whose keys were pressed (keys.js). False when it cannot run now, so the key goes on its way. */
+function runKeys(command) {
+  if (ui.dialog) return command === "nextRegion" || command === "previousRegion";
+  if (KEY_COMMAND[command].menu) {
+    if (!usableCommands().includes(command)) return false;
+    runCommand(command);
+    return true;
+  }
+  if (command === "nextRegion" || command === "previousRegion") moveRegion(command === "nextRegion" ? 1 : -1);
+  else if (command === "toggleActivity" || command === "toggleOrders") {
+    if (!showsCourt()) return false;
+    ACTIONS[command]();
+  } else if (command === "copyReport") {
+    if (ui.page || !recordOf(ui.card)?.report) return false;
+    ACTIONS.copyReport(ui.card);
+  } else if (command === "toggleThread") {
+    if (!canFoldThread()) return false;
+    ACTIONS.toggleThread();
+  } else if (command === "hold") ACTIONS.hold();
+  else return cardCommand(command);
+  return true;
+}
+
+const LIST_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"]);
+
+/** The window's keys. The menu bar's commands have keys there too, which come through `runCommand`
+    when the page leaves a key alone. */
 document.addEventListener("keydown", (event) => {
   usesKeys = true;
-  const { key, code, metaKey, altKey, shiftKey } = event;
+  const { key, code, metaKey, altKey, ctrlKey, shiftKey } = event;
+  const command = boundCommand(event);
+  const isPlain = !metaKey && !altKey && !ctrlKey && !shiftKey;
   let isHandled = true;
   if (key === "Escape") isHandled = escapeKey();
-  else if (metaKey && !altKey && !shiftKey && code === "KeyK") isHandled = toggleSearch();
+  else if (command === "commandSearch") isHandled = toggleSearch();
   else if (ui.search) isHandled = false;
   else if (key === "Tab" && ui.dialog) turnInDialog(shiftKey);
-  else if (ui.page && !ui.dialog && !metaKey && !altKey && !event.ctrlKey && !shiftKey && key.startsWith("Arrow")) isHandled = arrowInPage(key);
+  else if (command) isHandled = runKeys(command);
+  else if (ui.page && !ui.dialog && isPlain && key.startsWith("Arrow")) isHandled = arrowInPage(key) || moveInList(key);
   else if (ui.page && !ui.dialog && key === "Enter" && event.target.id === "find-setting") {
     const first = findSettings(ui.findQuery)[0];
     if (first) ACTIONS.goToSetting(`${first.page}/${first.id}`);
   } else if (ui.page && !ui.dialog && metaKey && code === "KeyF") $("#find-setting").focus();
-  else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
-  else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();
-  else if (metaKey && altKey && code === "Digit3" && canFoldThread()) ACTIONS.toggleThread();
-  else if (metaKey && event.ctrlKey && !altKey && !shiftKey && /^Digit[1-3]$/.test(code)) ACTIONS.showView(VIEWS[Number(code.slice(5)) - 1].id);
-  else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && recordOf(ui.card)?.report) ACTIONS.copyReport(ui.card);
+  else if (metaKey && ctrlKey && !altKey && !shiftKey && /^Digit[1-3]$/.test(code)) ACTIONS.showView(VIEWS[Number(code.slice(5)) - 1].id);
+  else if (isPlain && LIST_KEYS.has(key)) isHandled = moveInList(key);
+  else if (isPlain && (key === "PageUp" || key === "PageDown")) isHandled = pageTheCard(key);
   else isHandled = cardKey(event);
   if (!isHandled) return;
   event.preventDefault();
@@ -958,6 +1030,7 @@ new ResizeObserver(() => {
 }).observe($("#app"));
 // The म at the centre is drawn with a font that may come after the first picture.
 document.fonts.ready.then(() => court.isLoaded && draw());
+if (keysLetGo) post("setKeys", { keys: { ...keyChanges } });
 // Only once the files after this one have run too: the Mac starts sending the court's news on "ready",
 // and until typing.js has run the order box has neither its words nor the keyboard.
 document.addEventListener("DOMContentLoaded", () => post("ready"), { once: true });

@@ -53,7 +53,8 @@ extension CourtCore {
                     + "Answer it on the card, or stop the task.")
         }
         if var session = tasks[id] {
-            guard !session.stoppedByKing else { return }
+            // Already being stopped, or closed as done: that ends it anyway.
+            guard !session.stoppedByKing, !session.closedByKing else { return }
             // Handed back already: the work is finished, and is brought in as it is.
             guard session.reported == nil else {
                 return refuse("\(who) has just handed this work back. Its result is on its way to \(name(.mantri)).")

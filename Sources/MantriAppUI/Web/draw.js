@@ -140,10 +140,10 @@ function drawBar() {
     "#bar-right",
     stillBadge() +
       (showsCourt() ? viewSwitch() : "") +
-      iconButton("findCommand", "", "Find a command (⌘K)", "search") +
-      iconButton("findPastWork", "", "Find past work (⇧⌘F)", "findPast") +
-      iconButton("hold", "", ui.isHeld ? "Let the court move" : "Hold the court still", ui.isHeld ? "play" : "pause") +
-      iconButton("toggleTerminal", "", `${pane.isOpen ? "Hide" : "Open"} Your Terminal (Control-\`)`, "terminal") +
+      iconButton("findCommand", "", withKeys("Find a command", "commandSearch"), "search") +
+      iconButton("findPastWork", "", withKeys("Find past work", "findPastWork"), "findPast") +
+      iconButton("hold", "", withKeys(ui.isHeld ? "Let the court move" : "Hold the court still", "hold"), ui.isHeld ? "play" : "pause") +
+      iconButton("toggleTerminal", "", withKeys(`${pane.isOpen ? "Hide" : "Open"} Your Terminal`, "terminal"), "terminal") +
       iconButton("openPage", "general", "Settings", "settings"),
   );
   $("#bar-left").hidden = $("#bar-right").hidden = !!ui.page;
@@ -294,11 +294,11 @@ function drawDetails() {
   const actions = !record
     ? ""
     : button("openWork", `${record.order.id}|${task?.id || ""}`, task ? "Open its work" : "Open the order", { look: "button small" }) +
-      (task?.status === "running" ? stopTaskButton(task) : "");
+      (task?.status === "running" && record.order.status === "running" ? stopTaskButton(task) : "");
   put(
     el,
     `<div class="stem"></div>
-    <h3 id="details-title">${task ? `<span class="mono">${escape(task.id)}</span>` : `<b>${escape(nameOf(persona))}</b>`}${mark}<span>${word} ${running(x.since)}</span></h3>
+    <h3 id="details-title">${task ? `<span class="mono">${escape(taskKey(task))}</span>` : `<b>${escape(nameOf(persona))}</b>`}${mark}<span>${word} ${running(x.since)}</span></h3>
     <dl>${task ? row("Task", escape(task.summary), true) : row("Role", escape(member(persona).title), true)}${record ? row("Order", escape(record.order.text)) : ""}${row("Now", now)}</dl>
     ${tool ? `<hr><dl>${row("Tool", tool)}</dl>` : ""}
     ${actions ? `<div class="actions">${actions}</div>` : ""}`,
@@ -411,7 +411,7 @@ function unreadRow({ order }) {
 
 /** Work held on its branch, waiting for the King to merge or discard it. */
 function mergeRow(merge) {
-  const words = merge.problem ? "Could not be merged" : "Ready to merge";
+  const words = merge.problem ? "Could not be merged" : merge.review?.state === "underway" ? `${escape(nameOf(merge.review.reviewer))} is reviewing` : "Ready to merge";
   return `<div class="says ${merge.problem ? "red" : ""}">${emblem(merge.persona)}<p class="clip">${words}: ${escape(merge.summary)}</p><span class="spacer"></span>${button(
     "openMerge",
     merge.delegationID,
@@ -621,7 +621,7 @@ function drawOrders() {
   const more = total > list.shown ? button("openPage", "orders", `All ${total} orders`, { look: "text-button" }) : "";
   put(
     "#orders",
-    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${ordersSummary(groups)}</span><span class="spacer"></span>${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("toggleOrders", "", ui.showsOrders ? "Close the orders panel" : "Open the orders panel", ui.showsOrders ? "down" : "up", `aria-expanded="${ui.showsOrders}"`)}</div>${ui.showsOrders ? `<div class="scroll" data-scroll="orders">${rows}${more}</div>` : ""}</div>`,
+    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${ordersSummary(groups)}</span><span class="spacer"></span>${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("toggleOrders", "", ui.showsOrders ? "Close the orders panel" : "Open the orders panel", ui.showsOrders ? "down" : "up", `aria-expanded="${ui.showsOrders}"`)}</div>${ui.showsOrders ? `<div class="scroll" data-scroll="orders" data-list>${rows}${more}</div>` : ""}</div>`,
   );
   $("#orders").classList.toggle("has-kept", kept > 0);
 }
@@ -752,21 +752,25 @@ function cardFoot(record) {
   const { order, delegations, report } = record;
   const state = orderState(record);
   const count = delegations.length ? ` <span class="mute">· ${plural(delegations.length, "task")}</span>` : "";
+  // An order at work can be set aside to come back to later; one set aside is taken up again, not deleted.
   const end =
     order.status === "running"
-      ? button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
-      : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
+      ? button("setOrderAside", order.id, "Set aside", { look: "button", name: "Set aside: stop for now, keep each task's copy and conversation" }) +
+        button("stopOrder", order.id, `Stop order${keyCap("stopOrder")}`, { look: "button bad", name: "Stop order" })
+      : order.status === "setAside"
+        ? button("takeUpOrder", order.id, "Take up again", { look: "button main", name: "Take up again: each task goes on from where it stopped" })
+        : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
   const activity = ui.showsActivity ? "" : button("toggleActivity", "", "Activity", { name: "Activity: show what happened, line by line", tip: "Show what happened, line by line" });
   // Every ended order's card can be put down: Got it, at the right. It is the one main button, unless
   // MANTRI's report asks something, when the answers are, and it only leaves the question for later.
   const isEnded = order.status !== "running";
   const asks = isEnded && !!closingAsk(record);
-  const copy = report ? button("copyReport", order.id, "Copy report <kbd>⇧⌘C</kbd>", { look: isEnded ? "button" : "button main", name: "Copy report" }) : "";
+  const copy = report ? button("copyReport", order.id, `Copy report${keyCap("copyReport")}`, { look: isEnded ? "button" : "button main", name: "Copy report" }) : "";
   const gotIt = !isEnded
     ? ""
     : asks
       ? button("gotIt", order.id, "Answer later <kbd>⌘1</kbd>", { look: "button", name: "Answer later, above the order box or on this card" })
-      : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" });
+      : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: order.status === "setAside" ? "button" : "button main", name: "Got it: on to what is next" });
   return `<span class="outcome">${orderMark(record)}<span>${state.ending}${count}</span></span>${end}${reuseButtons(record)}${activity}${copy}${gotIt}`;
 }
 
@@ -816,12 +820,51 @@ function mergeBody(merge) {
     : "";
   const problem = merge.problem ? `<div class="fact bad">${ICONS.warning}<span>It could not be merged, and your folder was left as it was: ${escape(merge.problem)}</span></div>` : "";
   return `${problem}${builtOver}
-  <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${builtOn}
+  <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${reviewPart(merge)}${builtOn}
   <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${markdown(merge.why) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
   ${kingsStepsPart(taskOf(merge.delegationID) || { id: merge.delegationID, orderID: merge.orderID, persona: merge.persona }, "Yours to do once it is merged")}
   ${changedFiles(merge.files, `What changed${under.length ? ", with the work it was built on" : ""}`, "No file is changed against what the task started from.", heldChangesPart(merge))}
   ${checks(merge, who)}
   <p class="path">Commit ${escape(merge.commit)} on branch ${escape(merge.branch)}. Nothing is merged into your folder before you choose.</p>`;
+}
+
+/* ---------- ACHARYA's review: a second, careful reading that only advises ---------- */
+
+/** What each word of the reviewer's is shown as, and how it is marked. */
+const VERDICTS = {
+  sound: { words: "Fit to merge as it is", look: "sound" },
+  needsChanges: { words: "Fit to merge once the findings are put right", look: "changes" },
+  doNotMerge: { words: "Not fit to merge", look: "against" },
+};
+
+/** The review part of a Merge card: a way to ask for one, the one under way, or its word and findings. */
+function reviewPart(merge) {
+  const id = merge.delegationID;
+  const review = merge.review;
+  const who = escape(nameOf(review?.reviewer ?? "acharya"));
+  const again = (label) => button("reviewWork", id, label, { look: "button small", more: ui.askedReview.has(id) || ui.answered.has(id) ? "disabled" : "" });
+  const head = `<h3 class="label">${who}'s review</h3>`;
+  if (ui.askedReview.has(id) && review?.state !== "underway") {
+    return `<section class="merge-part review" aria-live="polite">${head}<p class="note">Asking ${who} to review the work…</p></section>`;
+  }
+  if (!review) {
+    return `<section class="merge-part review">${head}<div class="fact">${ICONS.find}<span>A second, careful reading before you decide. ${who} only reads: it changes nothing and merges nothing.</span>${again(`Ask ${who} to review`)}</div></section>`;
+  }
+  if (review.state === "underway") {
+    const why = review.byFolder ? ", as this folder asks" : "";
+    return `<section class="merge-part review" aria-live="polite">${head}<div class="fact">${ICONS.clock}<span>${who} is reading the work${why}. Its word will be here; you need not wait for it.</span>${button("stopReview", id, "Stop the review", { look: "text-button" })}</div></section>`;
+  }
+  if (review.state === "unfinished") {
+    return `<section class="merge-part review">${head}<div class="fact bad">${ICONS.warning}<span>The review did not finish: ${escape(review.problem || "it ended early.")}</span>${again("Review again")}</div></section>`;
+  }
+  const verdict = VERDICTS[review.verdict] ?? { words: `${who} gave no clear word on merging`, look: "unclear" };
+  const findings = review.findings.length
+    ? `<ol class="merge-list findings">${review.findings.map((f) => `<li>${inline(f)}</li>`).join("")}</ol>`
+    : `<p class="note">${who} found nothing to put right.</p>`;
+  const note = review.note ? `<div class="prose">${markdown(review.note)}</div>` : "";
+  const stale = review.commit !== merge.commit ? ` The work has moved on since, to ${escape(merge.commit)}.` : "";
+  return `<section class="merge-part review">${head}<p class="verdict ${verdict.look}" role="status">${verdict.words}</p>${findings}${note}
+  <p class="path">Read at commit ${escape(review.commit)}${review.byFolder ? ", as this folder asks" : ""}.${stale} ${merge.awaitsReview ? "" : "It only advises: the choice is yours."} ${again("Review again")}</p></section>`;
 }
 
 /** The "What changed" part of a Merge card or of a delivery's note: each file with its lines added and removed. */
@@ -902,13 +945,19 @@ function mergeFoot(merge) {
   const what = under ? `it and the ${plural(under, "earlier task")} it was built on` : "it";
   const over = mergesOver(id).length;
   const after = afterMerge(merge);
-  const note = after ? `<span class="after-merge ${after.ends ? "ends" : "goes-on"}">${after.words}</span>` : "";
+  const reading = merge.review?.state === "underway" ? `<span class="after-merge">${escape(nameOf(merge.review.reviewer))} is still reading: merging now stops the review.</span>` : "";
+  const waits = merge.awaitsReview ? `<span class="after-merge">This folder waits for ${escape(nameOf(merge.review?.reviewer || "acharya"))}'s word before merging.</span>` : "";
+  const note = (after ? `<span class="after-merge ${after.ends ? "ends" : "goes-on"}">${after.words}</span>` : "") + reading + waits;
   return `<span class="outcome">${dot(merge.problem ? "red" : "cyan")}<span class="said"><span>Merging brings ${what} into ${escape(lastFolder(merge.workspacePath))}</span>${note}</span></span>${button(over ? "askToDiscard" : "discardWork", id, "Discard", {
     look: "button ghost",
     name: "Discard: do not merge; keep the work under Kept folders",
     tip: over ? "Do not merge this, nor the later work built on it. It all stays on its branches, under Kept folders." : "Do not merge. The work stays on its branch, under Kept folders.",
     more: busy,
-  })}${button("mergeWork", id, mergeWords, { look: "button main", more: busy })}`;
+  })}${
+    merge.awaitsReview && !isAnswered
+      ? button("askToMergeWithoutReview", id, `Merge without ${escape(nameOf(merge.review?.reviewer || "acharya"))}'s word`, { look: "button", more: busy })
+      : button("mergeWork", id, mergeWords, { look: "button main", more: busy })
+  }`;
 }
 
 /** Whether merging this ends its order or the order carries on, told beside the Merge button.
@@ -1031,10 +1080,11 @@ function taskRow(record, task) {
     look: "button small",
     name: `Open its work: ${who}, ${task.summary}`,
   });
-  const actions = open + copy + (isRunning ? stopTaskButton(task) : "");
-  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "awaits your word" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
+  // Stop it, finish it now, or try it again (record.js).
+  const actions = open + copy + taskActionButtons(record, task);
+  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="key mono">${escape(taskKey(task))}</span><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "awaits your word" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
     ${flag}${result}${task.status === "running" ? "" : deliveredRow(task)}${outcome}${taskActions(task)}
     <div><p class="label">The brief</p><p class="note brief">${escape(task.brief)}</p></div>
-    <p class="path">Task ${escape(task.id)}${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p>
+    <p class="path">Task ${escape(taskKey(task))} (${escape(task.id)})${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p>
     ${actions ? `<div class="actions">${actions}</div>` : ""}</div></details>`;
 }

@@ -11,6 +11,7 @@ const PAGES = {
   tools: { title: "Tools", icon: "tools", draw: toolsPage },
   accounts: { title: "Accounts", icon: "person", draw: accountsPage },
   integrations: { title: "Integrations", icon: "plug", draw: integrationsPage },
+  keyboard: { title: "Keyboard", icon: "keyboard", draw: keyboardPage },
   kept: { title: "Kept folders", icon: "tray", draw: keptPage },
   saved: { title: "Saved orders", icon: "bookmark", draw: savedOrdersPage },
   orders: { title: "Orders", icon: "list", draw: ordersPage },
@@ -27,6 +28,7 @@ const SETTINGS = [
   { page: "general", id: "version", name: "Version", words: "about build release number" },
   { page: "folder", id: "folder", name: "Working folder", words: "workspace project directory repository change choose" },
   { page: "folder", id: "merging", name: "Hold for my seal", words: "merge merging card branch hold seal before ask review discard approve" },
+  { page: "folder", id: "reviewing", name: "A second reading by ACHARYA", words: "review reviewer acharya careful second read verdict findings rigour" },
   { page: "folder", id: "rules", name: "The folder's own rules", words: "agents.md claude.md copilot instructions skills rules file check" },
   { page: "folder", id: "decisions", name: "Questions from the court", words: "decision decide answer recommended question member choose" },
   { page: "directions", id: "directions", name: "Directions", words: "standing preferences always never rules instructions every order brief" },
@@ -41,6 +43,8 @@ const SETTINGS = [
   { page: "integrations", id: "github", name: "GitHub sign-in", words: "gh github cli repository clone login integrations" },
   { page: "integrations", id: "signIns", name: "Sign in to the tools", words: "sign in login claude code codex copilot integrations" },
   { page: "accounts", id: "addAccount", name: "Add another account", words: "new account configuration config folder sign in" },
+  { page: "keyboard", id: "keys", name: "Keyboard shortcuts", words: "keys shortcut hotkey command record change remove restore conflict f6" },
+  { page: "keyboard", id: "resetKeys", name: "Reset all keys", words: "keyboard shortcuts restore defaults back as they came" },
   { page: "kept", id: "kept", name: "Kept folders", words: "worktrees branches task folders remove show in finder" },
   { page: "orders", id: "orders", name: "Orders", words: "history past orders by day delete" },
 ];
@@ -190,7 +194,16 @@ function mergingSetting() {
   const menu = `<select data-merging data-key="merging" aria-label="Hold for my seal"><option value="on" ${asks ? "selected" : ""}>Ask me first</option><option value="off" ${asks ? "" : "selected"}>Merge by itself</option></select>`;
   const waiting = court.waitingMerges.length ? ` ${plural(court.waitingMerges.length, "piece of work is", "pieces of work are")} waiting now.` : "";
   return `${item(`<div class="item-row"><div class="words"><span>Hold for my seal</span><span class="note">${asks ? "Finished work waits on its branch for you" : "Finished work is merged into this folder at once"}</span></div>${menu}</div>`, "merging")}
-  <p class="note">When this folder asks, a task's finished work is committed on its own branch and shown on a Merge card: why, what changed, and what was checked and what was not. Seal and merge brings it in; Discard keeps it under Kept folders. Changing this leaves work already waiting as it is.${waiting}</p>`;
+  <p class="note">When this folder asks, a task's finished work is committed on its own branch and shown on a Merge card: why, what changed, and what was checked and what was not. Seal and merge brings it in; Discard keeps it under Kept folders. Changing this leaves work already waiting as it is.${waiting}</p>${reviewSetting(asks)}`;
+}
+
+/** Whether this folder has ACHARYA review each piece of held work as soon as it is held. Each folder keeps its own choice. */
+function reviewSetting(asks) {
+  const reviews = court.reviewsBeforeMerging;
+  const reviewer = nameOf("acharya");
+  const menu = `<select data-reviewing data-key="reviewing" aria-label="A second reading by ${escape(reviewer)}"><option value="on" ${reviews ? "selected" : ""}>Every piece of work</option><option value="off" ${reviews ? "" : "selected"}>Only when I ask</option></select>`;
+  return `${item(`<div class="item-row"><div class="words"><span>A second reading by ${escape(reviewer)}</span><span class="note">${reviews ? `${escape(reviewer)} reviews each piece of work as soon as it waits, and it is merged only once it has passed` : "Ask for it from a Merge card"}</span></div>${menu}</div>`, "reviewing")}
+  <p class="note">${escape(reviewer)} reads the work and what it changes, changes nothing, and gives its word on the Merge card: whether it is fit to merge, and what it found. The work still waits for your seal. With every piece of work reviewed, merging waits until ${escape(reviewer)} finds the work sound; you can still merge without its word, after saying so. Each reading uses ${escape(reviewer)}'s tool and its allowance.${asks ? "" : " It applies only while this folder holds work for your seal."}</p>`;
 }
 
 /**
@@ -389,7 +402,7 @@ function ordersPage() {
   return group(
     "Orders",
     `<span class="mono">${waiting} waiting · ${runningRecords().length - waiting} working · ${rows.length} in all</span>`,
-    rows.join("") || '<p class="note">No orders yet.</p>',
+    rows.length ? `<div data-list>${rows.join("")}</div>` : '<p class="note">No orders yet.</p>',
     "orders",
   );
 }
@@ -420,6 +433,7 @@ function drawSetup() {
 /* ---------- Dialogs ---------- */
 
 function dialogWords({ kind, id }) {
+  if (kind === "closeTask") return closeTaskWords(id);
   if (kind === "discardWork") {
     const over = mergesOver(id);
     const named = over.map((m) => `"${m.summary}"`).join(", ");
@@ -429,6 +443,34 @@ function dialogWords({ kind, id }) {
       text: `Later work of this order was built on this work, so ${one ? "its branch holds" : "their branches hold"} it too: ${named}. Merging ${one ? "it" : "any of them"} would bring this work in, so ${one ? "it is" : "they are"} discarded with it and not merged. All of it stays on its branches, under Kept folders.`,
       yes: one ? "Discard both" : "Discard all",
     };
+  }
+  if (kind === "mergeWithoutReview") {
+    const top = mergeOf(id);
+    // The piece itself, or the earlier work under it that would come in with it.
+    const passes = (m) => m.review?.state === "given" && m.review.verdict === "sound" && m.review.commit === m.commit;
+    const merge = [top, ...mergesUnder(top)].find((m) => m && !passes(m)) || top;
+    const reviewer = nameOf(merge?.review?.reviewer || "acharya");
+    const review = merge?.review;
+    const what = merge === top ? "this work" : `the earlier work it was built on, "${merge.summary}", which comes in with it`;
+    const state = !review
+      ? `${reviewer} has not reviewed ${what}`
+      : review.state === "underway"
+        ? `${reviewer} is still reading ${what}, and merging now stops its review`
+        : review.state === "unfinished"
+          ? `${reviewer}'s review of ${what} did not finish`
+          : review.verdict === "sound"
+            ? `${reviewer}'s word on ${what} was on an earlier commit`
+            : review.verdict
+              ? `${reviewer} did not find ${what} fit to merge as it is`
+              : `${reviewer} gave no clear word on ${what}`;
+    return {
+      title: `Merge without ${reviewer}'s word?`,
+      text: `This folder asks for ${reviewer}'s word before merging, and ${state}. Merging now goes ahead on your word alone.`,
+      yes: "Merge anyway",
+    };
+  }
+  if (kind === "resetKeys") {
+    return { title: "Reset every key?", text: "Every command goes back to the key it came with, and the keys you changed are forgotten.", yes: "Reset all" };
   }
   if (kind === "removeKept") {
     const branch = court.keptWorktrees.find((k) => k.delegationID === id)?.branch || "";
@@ -457,7 +499,7 @@ function drawDialog() {
   const { title, text, yes } = dialogWords(ui.dialog);
   put(
     el,
-    `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-text"><h2 id="dialog-title">${title}</h2><p class="note" id="dialog-text">${escape(text)}</p><footer>${button("cancel", "", "Cancel")}${button("confirm", "", yes, { look: "button bad" })}</footer></div>`,
+    `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-text"><h2 id="dialog-title">${title}</h2><p class="note" id="dialog-text">${escape(text)}</p><footer>${button("cancel", "", "Cancel")}${button("confirm", "", yes, { look: ui.dialog.kind === "closeTask" ? "button main" : "button bad" })}</footer></div>`,
   );
   if (wasHidden) el.querySelector("button").focus();
 }

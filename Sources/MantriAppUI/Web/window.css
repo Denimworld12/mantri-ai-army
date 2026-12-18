@@ -1934,3 +1934,25 @@ pre.said {
 .note.sign-in {
   margin-top: 6px;
 }
+/* A reviewer's word on held work: marked by its words as well as its colour. */
+.verdict {
+  font-weight: 600;
+  padding-left: 10px;
+  border-left: 3px solid var(--line);
+}
+.verdict.sound {
+  border-color: var(--cyan);
+}
+.verdict.changes {
+  border-color: var(--warm);
+}
+.verdict.against {
+  border-color: var(--red);
+  color: var(--red);
+}
+.review .findings {
+  margin-top: 8px;
+}
+.review .path .button {
+  margin-left: 8px;
+}

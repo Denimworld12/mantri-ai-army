@@ -190,7 +190,7 @@ extension WebCourtTests {
         let steps = [
             "ACTIONS.toggleActivity(); ACTIONS.toggleOrders()", "ACTIONS.openCard('b')", "ACTIONS.openCard('c')", "ACTIONS.openCard('a')",
             "ACTIONS.openPage('folder')", "ACTIONS.openPage('tools')", "ACTIONS.openPage('accounts')", "ACTIONS.openPage('kept')",
-            "ACTIONS.openPage('orders')", "ACTIONS.closePage(); ACTIONS.closeCard(); ui.draft = 'Rename it'",
+            "ACTIONS.openPage('orders')", "ACTIONS.openPage('keyboard')", "ACTIONS.closePage(); ACTIONS.closeCard(); ui.draft = 'Rename it'",
         ]
         for step in steps {
             try await page.run("\(step); draw()")
@@ -200,7 +200,11 @@ extension WebCourtTests {
         // Facts that were there: a busy folder says why it cannot change, a row its whole order and when it was given.
         #expect(try await page.string("$('#bar-left button').dataset.tip") == "The working folder cannot change while an order is running.")
         // (The Orders panel lists orders under way and those ended in the last week; these ended long ago, so take one under way.)
-        #expect(try await page.string("withKey('openCard:a', $('#orders')).dataset.tip").hasPrefix("Add a flag\nGiven "))
+        // A row says them in its summary (record.js), which is its description, and which its focus brings.
+        try await page.run("withKey('openCard:a', $('#orders')).focus()")
+        #expect(try await page.string("withKey('openCard:a', $('#orders')).getAttribute('aria-describedby')") == "row-facts")
+        #expect(try await page.text("#row-facts dd") == "Add a flag")
+        #expect(try await page.text("#row-facts dl").contains("Given\(try await page.string("exactTime(new Date(\(given.timeIntervalSince1970 * 1000)))"))"))
     }
 
     @Test func aFactComesWithTheKeyboardsFocusAndEscapePutsItAwayFirst() async throws {
@@ -272,11 +276,11 @@ extension WebCourtTests {
         try await keys.escape()
         #expect(try await open() == "a,orders")
         #expect(try await keys.focused() == "activity/toggleActivity:")
-        // The focus brings out the row's fact, which goes first.
+        // The focus brings out the row's summary (record.js), which goes first.
         try await page.run("$('#orders .row').focus()")
-        #expect(try await page.bool("!$('#tip').hidden"))
+        #expect(try await page.bool("!$('#row-facts').hidden"))
         try await keys.escape()
-        #expect(try await page.bool("$('#tip').hidden"))
+        #expect(try await page.bool("$('#row-facts').hidden"))
         #expect(try await open() == "a,orders")
         try await keys.escape()
         #expect(try await open() == "a")
@@ -325,7 +329,7 @@ extension WebCourtTests {
         var problems = try await goRound(from: "$('#order-text')", in: "the court")
         try await page.run("ACTIONS.openCard('b'); ui.opened.t2 = true; draw()")
         problems += try await goRound(from: "$('#card-scroll')", in: "a report")
-        for name in ["folder", "tools", "accounts", "kept", "orders"] {
+        for name in ["folder", "tools", "accounts", "keyboard", "kept", "orders"] {
             try await page.run("ACTIONS.openPage('\(name)'); draw()")
             problems += try await goRound(from: "$('#page nav [aria-current=true]')", in: "settings, \(name)")
         }
