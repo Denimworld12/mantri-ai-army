@@ -1377,7 +1377,7 @@ private let kept = KeptWorktree(
         #expect(body.contains("Not checkedSENAPATI did not say what it left unchecked."))
         #expect(body.contains("These are as SENAPATI stated them: the court ran no check of its own."))
         #expect(body.contains("Commit abc1234, from branch mantri/task-t1."))
-        #expect(try await page.text("#card-foot .outcome") == "It went into almanac on its own: this folder does not ask before merging")
+        #expect(try await page.text("#card-foot .outcome") == "It went into almanac on its own: this folder does not hold work for your seal")
         // Read, it is gone from above the order box.
         try await page.press("#card-foot [data-action=closeCard]")
         #expect(try await page.number("document.querySelectorAll('#lines [data-action=openDelivery]').length") == 0)

@@ -198,7 +198,7 @@ public struct Delivery: Codable, Sendable, Hashable {
 
     public var way: Way
     /// The King's click on its Merge card decided it. `false` when the court
-    /// did it on its own, in a folder that does not ask before merging.
+    /// did it on its own, in a folder that does not hold work for the King's seal.
     public var byKing: Bool
     /// The King's folder it was merged into, or was to be.
     public var workspacePath: String

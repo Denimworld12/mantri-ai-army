@@ -932,7 +932,7 @@ function drawDeliveryCard(room, task) {
   const how = isMerged
     ? d.byKing
       ? `You merged it into ${escape(lastFolder(d.workspacePath))}`
-      : `It went into ${escape(lastFolder(d.workspacePath))} on its own: this folder does not ask before merging`
+      : `It went into ${escape(lastFolder(d.workspacePath))} on its own: this folder does not hold work for your seal`
     : d.byKing
       ? "You chose not to merge it. It is kept under Kept folders"
       : "It could not be merged on its own. It is kept under Kept folders";
