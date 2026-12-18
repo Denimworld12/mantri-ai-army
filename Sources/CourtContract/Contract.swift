@@ -23,8 +23,9 @@ public enum CourtContract {
     /// `BackendAbilities.streamsReplies`); 20 a switch per step, how far a click reaches, and how
     /// questions are answered (`Standing.stepRules`, `Standing.decisionMode`, `ApprovalScope`,
     /// `GitHubAction.ranBecause`, `QuestionAnswer.byItself`); 21 the files sent with an order
-    /// (`OrderRecord.attachments`, `AttachmentInfo`, `loadAttachment`, `attachmentsKept`, `attachmentLoaded`).
-    public static let version = 21
+    /// (`OrderRecord.attachments`, `AttachmentInfo`, `loadAttachment`, `attachmentsKept`, `attachmentLoaded`);
+    /// 22 an order set aside and taken up again (`OrderStatus.setAside`, `setOrderAside`, `takeUpOrder`).
+    public static let version = 22
 }
 
 // MARK: - The court
