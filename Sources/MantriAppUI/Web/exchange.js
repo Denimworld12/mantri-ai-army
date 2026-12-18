@@ -5,7 +5,9 @@
    the right in a soft bubble, and MANTRI's word on it on the left, beside its
    mark. An order stays there after it ends, with the first line of MANTRI's
    report or why it ended. Those that have ended rest dim until the pointer or
-   the focus comes to them, and the older one dimmer still.
+   the focus comes to them, and the older one dimmer still. MANTRI's line on an
+   order that has ended opens, when pressed, to the whole of it: the report or
+   why the order ended, under the line, in front of the court.
 
    Under a card's title, a grey bubble says when the King gave the order, or, for
    a follow-up written on another card, which card that was. */
@@ -67,6 +69,36 @@ function answerOf(record) {
   return { words: order.failure || "Stopped by you.", colour: "mute" };
 }
 
+/** The whole of MANTRI's word on an ended order, as HTML, when there is more of it than its line; or "". */
+function wholeAnswer(record) {
+  const { order, report } = record;
+  if (order.status === "running") return "";
+  if (report) return `<div class="prose">${markdown(report.text)}</div>`;
+  return order.failure ? `<p>${escape(order.failure)}</p>` : "";
+}
+
+/** MANTRI's line on an order, and the whole of it under the line when the King has opened it.
+    On an ended order with more to say, the line is a button that opens and folds the whole. */
+function answerParts(record, answer) {
+  const { order } = record;
+  const whole = wholeAnswer(record);
+  if (!whole) {
+    const line = `<p class="clip" tabindex="0" role="note" data-key="answer:${escape(order.id)}" data-tip="${escape(answer.words)}">${escape(answer.words)}</p>`;
+    return { line, whole: "" };
+  }
+  const isOpen = ui.readsWhole === order.id;
+  const line = button("readWhole", order.id, escape(answer.words), {
+    look: "clip answer-line",
+    name: `MANTRI: ${answer.words}. ${isOpen ? "Fold it away" : "Read the whole of it"}`,
+    tip: answer.words,
+    more: `aria-expanded="${isOpen}" aria-controls="whole-${escape(order.id)}"`,
+  });
+  const shown = isOpen
+    ? `<div class="whole" id="whole-${escape(order.id)}" role="region" aria-label="MANTRI's whole word on: ${escape(order.text)}" tabindex="0" data-key="whole:${escape(order.id)}" data-scroll="whole">${whole}</div>`
+    : "";
+  return { line, whole: shown };
+}
+
 /** One order and MANTRI's word on it. `asking` is the order shown whose question waits on the King. */
 function roundRow(record, { isOlder, asking }) {
   const { order } = record;
@@ -75,13 +107,19 @@ function roundRow(record, { isOlder, asking }) {
   const when = isRunning ? (isWaiting(record) ? "waiting" : running(created)) : isToday(created) ? clock(created) : dayAndClock(created);
   const stop = isRunning ? button("stopOrder", order.id, "Stop order", { look: "text-button", name: `Stop order: ${order.text}` }) : "";
   const answer = answerOf(record);
-  // MANTRI's answer to talk is read here, in full, not on a card; the newest one is not dimmed.
+  // MANTRI's answer to talk is read here, in full, not on a card; the newest one is not dimmed, and it has
+  // nothing more to open. Any other ended order's line opens to the whole of its word (answerParts).
   const isTalkAnswer = !isOlder && order.status === "reported" && !!record.report && isTalk(record);
-  const looks = ["round", isRunning ? "" : "ended", isOlder ? "older" : "", isTalkAnswer ? "talk" : ""].filter(Boolean).join(" ");
+  const { line, whole } = isTalkAnswer ? { line: "", whole: "" } : answerParts(record, answer);
+  const readsWhole = !!whole;
+  const looks = ["round", isRunning ? "" : "ended", isOlder ? "older" : "", isTalkAnswer ? "talk" : "", readsWhole ? "reads-whole" : ""]
+    .filter(Boolean)
+    .join(" ");
   const said = isTalkAnswer
     ? `<div class="says answer talk">${emblem("mantri")}<div class="prose" tabindex="0" role="note" data-key="answer:${escape(order.id)}">${markdown(record.report.text)}</div></div>`
-    : `<div class="says answer ${answer.colour}">${emblem("mantri")}<p class="clip" tabindex="0" role="note" data-key="answer:${escape(order.id)}" data-tip="${escape(answer.words)}">${escape(answer.words)}</p></div>`;
-  // The question MANTRI's newest asking word ends on, with its quick answers, bound to this order's report.
+    : `<div class="says answer ${answer.colour}">${emblem("mantri")}${line}</div>${whole}`;
+  // The question MANTRI's newest asking word ends on, with its quick answers, bound to this order's report:
+  // after the whole of the word, when the King has opened it.
   const ask = asking === record && closingAsk(record);
   const asks = ask && ask.orderID === order.id ? askingPart(() => closingAskBlock(ask, { inCard: false })) : "";
   return `<div class="${looks}" data-round="${escape(order.id)}"><div class="asked">${stop}<span class="mono mute">${when}</span>${button(
@@ -92,6 +130,12 @@ function roundRow(record, { isOlder, asking }) {
     { look: "bubble clip", name: `${order.text} (your order, given ${exactTime(created)}; open it)`, tip: `${order.text}\ngiven ${exactTime(created)}` },
   )}</div>${said}${asks}</div>`;
 }
+
+const EXCHANGE_ACTIONS = {
+  readWhole(orderID) {
+    ui.readsWhole = ui.readsWhole === orderID ? null : orderID;
+  },
+};
 
 /** The rows of the last exchange, after a count of the orders at work not among them; and the orders it shows. */
 function exchangeRows() {
