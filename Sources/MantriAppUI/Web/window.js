@@ -199,6 +199,7 @@ function orderGiven() {
   ui.card = null;
   ui.lastEnded = null;
   fly("box", "mid");
+  caption("Order received");
 }
 
 function taskChanged(task) {
@@ -208,6 +209,7 @@ function taskChanged(task) {
   if (task.status === "running" && recordOf(task.orderID)?.delegations.length === 1) Scene.ripple();
   const words = { running: "is at work", completed: "handed the work back", failed: "did not finish", stopped: "was stopped" };
   tell(`${nameOf(task.persona)} ${words[task.status]}: ${task.summary}`);
+  taskCaption(task);
   if (task.status === "failed") workFailed(recordOf(task.orderID), task);
 }
 
@@ -216,6 +218,9 @@ function orderEnded(record) {
   ui.lastEnded = id;
   Scene.pulse({ failed: "fail", stopped: "stop" }[status]);
   tell(`${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped" }[status]}: ${text}`);
+  caption({ reported: "Report ready", failed: "The order failed", stopped: "Order stopped" }[status]);
+  // A report or a failure waits on the King; an order the King stopped does not.
+  if (status !== "stopped") chime("waiting");
   if (status === "failed") workFailed(record, null);
   if (status === "failed") bringCard(id);
 }
@@ -254,6 +259,8 @@ function keepInTalk(record) {
 function stallFlagged() {
   fly("sarathi", "mid");
   tell(stallWords(court.stalls));
+  const quiet = court.stalls.at(-1);
+  if (quiet) caption(`${nameOf(quiet.persona)} has gone quiet`);
 }
 
 /** Held work the King answered is gone from the list once the court has done what was asked; work still
@@ -265,9 +272,16 @@ function mergesChanged(before) {
       continue;
     }
     ui.answered.delete(id);
-    if (before.some((m) => m.delegationID === id)) toast(answer === "merge" ? "Merged into your folder" : "Not merged; kept under Kept folders");
+    if (!before.some((m) => m.delegationID === id)) continue;
+    toast(answer === "merge" ? "Merged into your folder" : "Not merged; kept under Kept folders");
+    caption(answer === "merge" ? "Merged" : "Kept aside, not merged");
+    if (answer === "merge") chime("merged");
   }
-  if (court.waitingMerges.length > before.length) tell(`Work is ready to merge: ${court.waitingMerges.at(-1).summary}`);
+  if (court.waitingMerges.length > before.length) {
+    const merge = court.waitingMerges.at(-1);
+    tell(`Work is ready to merge: ${merge.summary}`);
+    caption(`${nameOf(merge.persona)}'s work is ready to merge`);
+  }
   reviewsChanged(before);
   // Changes on show that were of work told again are read again.
   for (const id of Object.keys(ui.showsChanges)) {
@@ -384,6 +398,7 @@ function draw() {
   drawSearch();
   for (const flight of flights) Scene.spark(...flight);
   flights = [];
+  ringIfDue();
   keepFocus();
   tellMenu();
 }
@@ -681,7 +696,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -723,6 +738,12 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("change", (event) => {
+  // The window's own choice, kept by the app: the court has no say in it.
+  if (event.target.dataset.figureLabel !== undefined) {
+    chooseFigureLabel(event.target.value);
+    draw();
+    return;
+  }
   if (event.target.dataset.merging !== undefined) {
     send({ setAskBeforeMerging: { asks: event.target.value === "on" } });
     return;
@@ -957,6 +978,8 @@ function setStillness() {
   const isStill = ui.isHeld || prefersStillness.matches;
   $("#app").classList.toggle("still", isStill);
   Scene.still(isStill);
+  // The top bar says when it is the Mac that asks for it (motion.js).
+  if (court.isLoaded) drawBar();
 }
 prefersStillness.addEventListener("change", setStillness);
 
