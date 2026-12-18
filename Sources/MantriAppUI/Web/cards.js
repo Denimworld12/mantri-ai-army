@@ -206,6 +206,7 @@ function waitingItems() {
     .filter(Boolean)
     .map((r) => {
       const hasFailed = r.order.status === "failed";
+      const asks = !hasFailed && !!closingAsk(r);
       return {
         key: `order:${r.order.id}`,
         stamp: `${r.order.status}:${r.report?.id || ""}`,
@@ -214,7 +215,7 @@ function waitingItems() {
         taskID: null,
         persona: "mantri",
         title: r.order.text,
-        pill: hasFailed ? "Attention" : "Note",
+        pill: hasFailed ? "Attention" : asks ? "Asks you" : "Note",
         at: toDate(r.order.endedAt) || toDate(r.order.createdAt),
       };
     });
@@ -290,9 +291,11 @@ function cardStackParts(record) {
     ? `<span class="kind for-decision">${kindWord(threadQuestions(record)[0])}</span>`
     : court.stalls.some((s) => s.orderID === record.order.id) || record.order.status === "failed"
       ? '<span class="kind for-attention">Attention</span>'
-      : record.report
-        ? '<span class="kind for-note">Note</span>'
-        : "";
+      : closingAsk(record)
+        ? '<span class="kind for-decision">Asks you</span>'
+        : record.report
+          ? '<span class="kind for-note">Note</span>'
+          : "";
   const fresh = items.filter((i, n) => n !== front && !isSeen(i)).length;
   const pill = fresh ? button("showNew", "", `${fresh} NEW`, { look: "new-pill", name: `${fresh} new. Open the first` }) : "";
   let pager = "";
@@ -420,6 +423,50 @@ function fillAskInputs() {
   }
 }
 
+/* ---------- What MANTRI's report asks ---------- */
+
+/** The question a thread waits on: the one its newest report ends on (Report.asks), while that
+    order has ended with nothing said after it. Bound to that report, and to no other. */
+function closingAsk(record) {
+  const latest = [record, ...followUpsOf(record.order.id)].at(-1);
+  const { order, report } = latest;
+  if (!report?.asks || order.status !== "reported" || report.orderID !== order.id) return null;
+  return { orderID: order.id, reportID: report.id, words: report.asks };
+}
+
+/** MANTRI's question, bound to the very order that asked, with Type a reply. It is read from MANTRI's own
+    words, so nothing guesses an answer for it: no Go ahead, no No. Quick answers come only from a court
+    member's ask, whose options are its buttons. `inCard` says whether the card's own box takes the reply. */
+function closingAskBlock(ask, { inCard }) {
+  const type = button("answerAsk", `${ask.orderID}|${ask.reportID}|type`, "Type a reply", {
+    look: "button small main",
+    name: inCard ? "Type a reply to MANTRI in the box below" : "Type a reply to MANTRI in the order box",
+  });
+  return `<section class="ask closing" aria-label="MANTRI asks you" data-key="closing:${escape(ask.reportID)}" data-report="${escape(ask.reportID)}">
+    <div class="ask-top">${emblem("mantri", 0.08)}<b>MANTRI</b> <span class="note">asks you</span></div>
+    <p class="ask-what">${escape(ask.words)}</p>
+    <div class="actions"><span class="spacer"></span>${type}</div></section>`;
+}
+
+/** Type a reply: the box that answers MANTRI's question takes the focus. It acts only while that question
+    is still the one waiting: the King is never sent to answer a newer or older question than the one pressed on. */
+function answerAsk(value) {
+  const [orderID, reportID, choice] = value.split("|");
+  const record = recordOf(orderID);
+  const ask = record && closingAsk(record);
+  if (!ask || ask.orderID !== orderID || ask.reportID !== reportID) {
+    const why = "That question is no longer the one waiting. Answer the newest one.";
+    addNotice(why);
+    tell(why);
+    return;
+  }
+  // A question read from a report never takes a quick answer: quick answers come only from an ask's options.
+  if (choice !== "type") return;
+  const box = ui.card && recordOf(ui.card) && closingAsk(recordOf(ui.card))?.reportID === reportID ? $("#reply-text") : $("#order-text");
+  setTimeout(() => box?.focus(), 0);
+  tell("Type your answer to MANTRI, then give it.");
+}
+
 /* ---------- Thread rows ---------- */
 
 /** What was asked of the King on an order, and answered, as rows of its thread. */
@@ -462,6 +509,7 @@ function openWaiting(key) {
 
 const CARD_ACTIONS = {
   openWaiting,
+  answerAsk,
   pickOption(value) {
     const [id, i, o] = value.split("|");
     const q = openQuestions().find((x) => x.id === id);

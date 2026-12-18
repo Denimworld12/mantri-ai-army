@@ -63,7 +63,9 @@ function replyTarget(record) {
   // The thread goes on from its newest order.
   const latest = [record, ...followUpsOf(record.order.id)].at(-1);
   if (latest.order.status !== "running") {
-    return { kind: "followUp", orderID: latest.order.id, key: `order:${latest.order.id}`, hint: "Add to this order" };
+    // When MANTRI's report ends on a question, the box answers that question.
+    const hint = latest.report?.asks ? "Answer MANTRI in your own words" : "Add to this order";
+    return { kind: "followUp", orderID: latest.order.id, key: `order:${latest.order.id}`, hint };
   }
   const atWork = latest.delegations.filter((t) => isTellable(latest, t));
   if (atWork.length === 1) return tellTask(atWork[0]);
@@ -415,7 +417,7 @@ function drawReply(record) {
         ? `${target.hint}. It goes straight to ${nameOf(target.task.persona)}, without waiting for MANTRI.`
         : target.kind === "answer"
           ? `${target.hint}. It goes straight to ${nameOf(target.question.persona)} as your answer.`
-          : "Add to this order. MANTRI takes it up as a follow-up.";
+          : `${target.hint}. MANTRI takes it up as a follow-up.`;
   }
   text.style.height = "auto";
   text.style.height = `${Math.min(140, Math.max(36, text.scrollHeight))}px`;
