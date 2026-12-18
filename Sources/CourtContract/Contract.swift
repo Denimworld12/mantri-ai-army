@@ -16,8 +16,9 @@ public enum CourtContract {
     /// (`PersonaState.orderID`); 15 the question a report ends on
     /// (`Report.asks`); 16 how a task's work was delivered
     /// (`Delegation.delivery`) and held work's changes read line by line
-    /// (`readHeldChanges`).
-    public static let version = 16
+    /// (`readHeldChanges`); 17 a folder's directions, rules and trust, and safe steps that run by
+    /// themselves (`CourtState.standing`, `GitHubAction.ranByItself`).
+    public static let version = 17
 }
 
 // MARK: - The court
@@ -947,7 +948,7 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
     public enum Status: String, Codable, Sendable {
         /// Shown to the King; nothing has been run.
         case waiting
-        /// The King clicked; `gh` is running.
+        /// The King clicked, or it runs by itself; `gh` is running.
         case running
         case done
         /// `gh` ran and did not succeed.
@@ -965,13 +966,19 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
     public var kind: Kind
     /// The exact command that runs on the King's click, as one line.
     public var command: String
-    /// What it does, in a few plain words: "Copy Denimworld12/lead-finder
-    /// into your working folder, as lead-finder".
+    /// What it does, in a few plain words: "Copy Denimworld12/finder
+    /// into your working folder, as finder".
     public var summary: String
     /// Why the member asked, in its own words.
     public var reason: String
     /// The folder a clone goes into, when it is a clone.
     public var folder: String?
+    /// It ran without the King's click, because the folder runs safe steps
+    /// by themselves (`StepMode.autoForSafeSteps`).
+    public var ranByItself: Bool
+    /// In a folder set to run safe steps by themselves, why this one still
+    /// waits for the King's click. `nil` in a folder that asks every time.
+    public var whyItWaits: String?
     public var status: Status
     /// What `gh` said, when it ran, or why it did not.
     public var result: String?
@@ -980,8 +987,9 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
 
     public init(
         id: String, orderID: String, delegationID: String, persona: PersonaID, kind: Kind, command: String,
-        summary: String, reason: String, folder: String? = nil, status: Status = .waiting, result: String? = nil,
-        createdAt: Date, endedAt: Date? = nil
+        summary: String, reason: String, folder: String? = nil, ranByItself: Bool = false, whyItWaits: String? = nil,
+        status: Status = .waiting,
+        result: String? = nil, createdAt: Date, endedAt: Date? = nil
     ) {
         self.id = id
         self.orderID = orderID
@@ -992,6 +1000,8 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
         self.summary = summary
         self.reason = reason
         self.folder = folder
+        self.ranByItself = ranByItself
+        self.whyItWaits = whyItWaits
         self.status = status
         self.result = result
         self.createdAt = createdAt
@@ -1079,6 +1089,9 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var githubActions: [GitHubAction]
     /// The sign-ins the King started from the window, by account id.
     public var signIns: [SignInProgress]
+    /// The working folder's directions and rules, and the King's saved
+    /// orders. `nil` from a court that does not keep them.
+    public var standing: Standing?
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
@@ -1086,7 +1099,8 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         workspacePath: String?, orders: [OrderRecord],
         runningOrderIDs: [String], waitingOrderIDs: [String] = [], stalls: [StallFlag],
         keptWorktrees: [KeptWorktree] = [], asksBeforeMerging: Bool = false, waitingMerges: [WaitingMerge] = [],
-        github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [], signIns: [SignInProgress] = []
+        github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [], signIns: [SignInProgress] = [],
+        standing: Standing? = nil
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -1105,6 +1119,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.signIns = signIns
         self.asksBeforeMerging = asksBeforeMerging
         self.waitingMerges = waitingMerges
+        self.standing = standing
     }
 }
 
@@ -1372,6 +1387,30 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case runGitHubAction(actionID: String)
     /// Do not run a GitHub action a court member asked for. The member is told.
     case declineGitHubAction(actionID: String)
+    /// Add a standing direction to the working folder's, within
+    /// `DirectionLimits`. MANTRI is given it with every later order there,
+    /// and every task with its brief. Answered with `standingChanged`, or
+    /// `settingRefused` with the reason.
+    case addDirection(text: String)
+    /// Change the words of one of the working folder's directions.
+    case changeDirection(id: String, text: String)
+    /// Take one of the working folder's directions out of force. It stays in the history.
+    case removeDirection(id: String)
+    /// Look at the working folder's own rules again, and report `standingChanged`.
+    case checkFolderRules
+    /// Whether each task in the working folder is given the folder's own rules with its brief.
+    case giveFolderRules(gives: Bool)
+    /// Whether the working folder asks before every step the app runs for a
+    /// member, or runs the safe ones by itself (see `StepMode`). Auto is
+    /// refused in a folder the King has not trusted. Answered with
+    /// `standingChanged`, or `settingRefused` with the reason.
+    case setStepMode(mode: StepMode)
+    /// Save an order to give again, within `TemplateLimits`.
+    case saveTemplate(name: String, text: String)
+    /// Change a saved order's name and words.
+    case changeTemplate(id: String, name: String, text: String)
+    /// Forget a saved order.
+    case removeTemplate(id: String)
 }
 
 /// Everything the core tells its clients.
@@ -1430,6 +1469,9 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case questionChanged(CourtQuestion)
     /// An answer the King gave on a card was refused, and why. The card keeps the King's picks.
     case answerRefused(questionID: String, reason: String)
+    /// The working folder's directions or rules, or the King's saved orders,
+    /// changed, or another folder was chosen. Always the whole of them.
+    case standingChanged(Standing)
 }
 
 /// The one seam between a client and the core: commands in, events out.

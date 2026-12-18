@@ -2211,30 +2211,30 @@ private func githubAction(
 ) -> GitHubAction {
     GitHubAction(
         id: id, orderID: "a", delegationID: "t1", persona: .senapati, kind: kind,
-        command: kind == .createRepo ? "gh repo create lead-finder --private" : "gh repo clone Denimworld12/lead-finder /work/almanac/lead-finder",
-        summary: kind == .createRepo ? "Make a new, empty private repository lead-finder on GitHub" : "Copy Denimworld12/lead-finder into your working folder, as lead-finder",
-        reason: "The King asked for a local copy.", folder: "/work/almanac/lead-finder", status: status, result: result, createdAt: start)
+        command: kind == .createRepo ? "gh repo create finder --private" : "gh repo clone Denimworld12/finder /work/almanac/finder",
+        summary: kind == .createRepo ? "Make a new, empty private repository finder on GitHub" : "Copy Denimworld12/finder into your working folder, as finder",
+        reason: "The King asked for a local copy.", folder: "/work/almanac/finder", status: status, result: result, createdAt: start)
 }
 
 private let signedIn = GitHubStatus(
     state: .signedIn, version: "2.96.0", path: "/opt/homebrew/bin/gh",
     logins: [
         GitHubStatus.Login(host: "github.com", login: "Denimworld12", isActive: true, works: true, scopes: "repo"),
-        GitHubStatus.Login(host: "github.com", login: "nikhil-periscope", isActive: false, works: false),
+        GitHubStatus.Login(host: "github.com", login: "other-account", isActive: false, works: false),
     ])
 
 extension WebCourtTests {
     @Test func aGitHubActionWaitsForTheKingsClickWhereverTheKingIs() async throws {
         let page = try await OpenPage()
-        let running = OrderRecord(order: order("a", "Copy lead-finder here"), delegations: [task("t1", of: "a")])
+        let running = OrderRecord(order: order("a", "Copy finder here"), delegations: [task("t1", of: "a")])
         try await page.say(snapshot(orders: [running]), .githubChanged(signedIn), .githubActionChanged(githubAction("g1")))
 
         // Above the order box, with the exact command, and nothing sent.
         let ask = try await page.text("#lines .ask")
         #expect(ask.contains("SENAPATI asks you to run, on GitHub"))
-        #expect(ask.contains("Copy Denimworld12/lead-finder into your working folder, as lead-finder"))
+        #expect(ask.contains("Copy Denimworld12/finder into your working folder, as finder"))
         #expect(ask.contains("The King asked for a local copy."))
-        #expect(ask.contains("gh repo clone Denimworld12/lead-finder /work/almanac/lead-finder"))
+        #expect(ask.contains("gh repo clone Denimworld12/finder /work/almanac/finder"))
         #expect(ask.contains("Nothing is run before your click. The app runs it once, as you, with your own GitHub sign-in, Denimworld12"))
         #expect(ask.contains("No token is given to any model."))
         #expect(await !page.court.commands.contains { if case .runGitHubAction = $0 { true } else { false } })
@@ -2245,26 +2245,51 @@ extension WebCourtTests {
         try await page.say(.githubActionChanged(githubAction("g2", kind: .createRepo)))
         #expect(try await page.text("#lines .ask.writes").contains("Your click changes GitHub, once"))
         try await page.press("#lines .ask.writes [data-action=openCard]")
-        #expect(try await page.text("#card-asks").contains("gh repo create lead-finder --private"))
+        #expect(try await page.text("#card-asks").contains("gh repo create finder --private"))
         #expect(try await page.text("#card-asks [data-action=runGitHubAction][data-value=g2]") == "Make it on GitHub")
         try await page.press("#card-asks [data-action=declineGitHubAction][data-value=g2]")
         try await page.waitForCommand(.declineGitHubAction(actionID: "g2"))
 
         // Once ended, it leaves the box and stays under its task with what gh said.
         try await page.say(
-            .githubActionChanged(githubAction("g1", .done, result: "Cloning into '/work/almanac/lead-finder'...")),
+            .githubActionChanged(githubAction("g1", .done, result: "Cloning into '/work/almanac/finder'...")),
             .githubActionChanged(githubAction("g2", .declined, kind: .createRepo, result: "You chose not to run it. Nothing was run.")))
         #expect(try await !page.bool("$('#lines .ask')"))
         #expect(try await page.text("#card-asks") == "")
         try await page.press("#card-tasks summary")
         let facts = try await page.text("#card-tasks .task-body")
-        #expect(facts.contains("GitHub · Copy Denimworld12/lead-finder into your working folder, as lead-finder done"))
+        #expect(facts.contains("GitHub · Copy Denimworld12/finder into your working folder, as finder done"))
         #expect(facts.contains("not run"))
+    }
+
+    /// A step that ran by itself (Auto for safe steps) is never a card to click: it shows under its task,
+    /// marked as having run by itself. One that still waits in such a folder says why.
+    @Test func aStepThatRanByItselfIsShownUnderItsTaskNotAsAClick() async throws {
+        let page = try await OpenPage()
+        let running = OrderRecord(order: order("a", "Copy Denimworld12/finder here"), delegations: [task("t1", of: "a")])
+        var auto = githubAction("g1", .running)
+        auto.ranByItself = true
+        try await page.say(snapshot(orders: [running]), .githubChanged(signedIn), .githubActionChanged(auto))
+        #expect(try await !page.bool("$('#lines .ask')"))
+        auto.status = .done
+        auto.result = "Cloning into '/work/almanac/finder'..."
+        var waits = githubAction("g2", kind: .createRepo)
+        waits.whyItWaits = "It makes something on GitHub, and that always waits for your click."
+        try await page.say(.githubActionChanged(auto), .githubActionChanged(waits))
+        #expect(
+            try await page.text("#lines .ask.writes").contains(
+                "Auto for safe steps is on here. It makes something on GitHub, and that always waits for your click."))
+        try await page.press("#lines .ask.writes [data-action=openCard]")
+        #expect(try await !page.text("#card-asks").contains("finder /work"))
+        try await page.press("#card-tasks summary")
+        #expect(
+            try await page.text("#card-tasks .task-body").contains(
+                "GitHub · Copy Denimworld12/finder into your working folder, as finder done, by itself"))
     }
 
     @Test func aWarningShowsWhenGitHubCannotRunTheAction() async throws {
         let page = try await OpenPage()
-        let running = OrderRecord(order: order("a", "Copy lead-finder here"), delegations: [task("t1", of: "a")])
+        let running = OrderRecord(order: order("a", "Copy finder here"), delegations: [task("t1", of: "a")])
         try await page.say(
             snapshot(orders: [running]), .githubChanged(GitHubStatus(state: .signedOut, version: "2.96.0")),
             .githubActionChanged(githubAction("g1")))
@@ -2289,7 +2314,7 @@ extension WebCourtTests {
         #expect(github.contains("GitHub CLI (gh) 2.96.0"))
         #expect(github.contains("Signed in"))
         #expect(github.contains("Denimworld12 on github.com · in use"))
-        #expect(github.contains("nikhil-periscope on github.com · failed its check"))
+        #expect(github.contains("other-account on github.com · failed its check"))
         #expect(github.contains("No token is given to any model."))
         try await page.press("#page [data-action=signInToGitHub]")
         try await page.waitForCommand(.signInToGitHub)
@@ -2538,11 +2563,11 @@ extension WebCourtTests {
         try await page.say(snapshot())
         try await page.run("ui.isHeld = true; setStillness()")
         try await page.press("#bar-right [data-action=openPage]")
-        #expect(try await page.string(Self.pageList) == "General|Working folder|Tools|Accounts|Integrations|Kept folders|Orders")
+        #expect(try await page.string(Self.pageList) == "General|Working folder|Directions|Tools|Accounts|Integrations|Kept folders|Saved orders|Orders")
         #expect(try await page.string("ui.page") == "general")
         #expect(try await page.string("document.activeElement.dataset.key") == "openPage:general")
         // Each entry has its own picture, and the list sits to the left of the page it opens.
-        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 7)
+        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 9)
         #expect(try await page.bool("$('#page-list').getBoundingClientRect().right <= $('#page-body').getBoundingClientRect().left"))
         #expect(try await page.string("$('#page-list [aria-current=true]').textContent") == "General")
         try await page.press("#page-list [data-value=accounts]")
@@ -2582,7 +2607,7 @@ extension WebCourtTests {
         #expect(try await page.string("ui.page") == "tools")
         #expect(try await page.string("document.activeElement.dataset.key") == "switching")
         #expect(try await page.bool("document.activeElement.closest('[data-setting=switching]').classList.contains('sought')"))
-        #expect(try await page.string(Self.pageList) == "General|Working folder|Tools|Accounts|Integrations|Kept folders|Orders")
+        #expect(try await page.string(Self.pageList) == "General|Working folder|Directions|Tools|Accounts|Integrations|Kept folders|Saved orders|Orders")
         #expect(try await page.string("$('#find-setting').value") == "")
 
         // A click on one found does the same; one with no control of its own takes the focus itself.
@@ -2751,7 +2776,7 @@ extension WebCourtTests {
         try await page.press(key: "ArrowDown")
         #expect(try await focusedPage() == "folder/openPage:folder")
         try await page.press(key: "ArrowDown")
-        #expect(try await focusedPage() == "tools/openPage:tools")
+        #expect(try await focusedPage() == "directions/openPage:directions")
         try await page.press(key: "ArrowUp")
         #expect(try await focusedPage() == "folder/openPage:folder")
         // Right and left too, and the ends of the list are ends.
@@ -2760,7 +2785,7 @@ extension WebCourtTests {
         #expect(try await focusedPage() == "general/openPage:general")
         try await page.press(key: "ArrowRight")
         #expect(try await focusedPage() == "folder/openPage:folder")
-        try await page.run("for (let i = 0; i < 9; i++) arrowInPage('ArrowRight'); draw()")
+        try await page.run("for (let i = 0; i < 11; i++) arrowInPage('ArrowRight'); draw()")
         #expect(try await page.string("ui.page") == "orders")
 
         // From a button on the page, right and left still turn it, and the focus stays in the settings.
@@ -3192,9 +3217,9 @@ extension WebCourtTests {
 
 // MARK: - What asks the King always has a way to answer, bound to what it asks
 
-/// MANTRI's report on the King's order to copy callynix-leads, as it ended (the owner's records, 2026-12-17).
+/// MANTRI's report on the King's order to copy leads, as it ended (the owner's records, 2026-12-17).
 private let goAheadReport = """
-    My King, `callynix-leads` is now on your machine, but it's in the folder **`callynix-leads-repo/`**.
+    My King, `leads` is now on your machine, but it's in the folder **`leads-repo/`**.
 
     **Please confirm this is the right repo.** GitHub describes it as team tasks and outreach.
 
@@ -3222,7 +3247,7 @@ extension WebCourtTests {
     /// Type a reply, and what the King writes goes to MANTRI on that very order. No Go ahead is guessed for it.
     @Test func aReportThatEndsOnAQuestionRisesWithThatQuestionAndItsAnswers() async throws {
         let page = try await OpenPage()
-        let given = order("a", "Now lets then put that callynix-leads project put in local")
+        let given = order("a", "Now lets then put that leads project put in local")
         try await page.say(snapshot(orders: [OrderRecord(order: given, delegations: [task("t1", of: "a")])]))
         try await page.run("ui.isHeld = true; setStillness()")
         var ended = given
@@ -3381,7 +3406,7 @@ extension WebCourtTests {
     /// A question read from MANTRI's report never gets a guessed Go ahead or No, whatever its form, on the card
     /// and in the talk: only Type a reply. A pressed "yes" sends nothing.
     @Test(arguments: [
-        "Two repos match.\n\nWhich one should ACHARYA review, callynix-leads or callynix-web?",
+        "Two repos match.\n\nWhich one should ACHARYA review, leads or web?",
         "It is cloned.\n\nShall I start the review?",
         "It is cloned.\n\nMay I ask which branch you would like me to use?",
         "It is cloned.\n\nPlease confirm the branch you want me to use.",
@@ -3409,10 +3434,10 @@ extension WebCourtTests {
     /// Not this repo, is a button the King can press, and pressing one and sending answers that very question.
     @Test func anAsksOptionsAreAlwaysButtonsToPress() async throws {
         let page = try await OpenPage()
-        let asking = OrderRecord(order: order("a", "Put callynix-leads in local"), delegations: [task("t1", of: "a", by: .acharya, "Review it")])
+        let asking = OrderRecord(order: order("a", "Put leads in local"), delegations: [task("t1", of: "a", by: .acharya, "Review it")])
         let items = [
             QuestionItem(
-                prompt: "Is callynixai/callynix-leads the repo you meant? GitHub calls it a team-tasks tool.",
+                prompt: "Is acme/leads the repo you meant? GitHub calls it a team-tasks tool.",
                 options: [QuestionOption(label: "Go ahead", isRecommended: true), QuestionOption(label: "Not this repo")])
         ]
         try await page.say(snapshot(orders: [asking]), .questionChanged(choice("q1", of: "a", task: "t1", by: .acharya, "The right repo?", items: items)))

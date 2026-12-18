@@ -58,16 +58,20 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
                 + "take a while. The rest of the court works on meanwhile. Give two to four options per question, mark the "
                 + "one you recommend and the one you would take by default, and add a trade-off table when the choice is "
                 + "close. The King may also answer in words of their own. Ask only what matters to the result; decide "
-                + "small things yourself and say what you assumed in your report."
+                + "small things yourself and say what you assumed in your report. Never ask only for a go-ahead on work you "
+                + "were already given; ask to confirm it only on concrete evidence the target may be wrong, and say that evidence."
         case .propose:
             "Propose a plan of steps to the King before carrying it out, and wait for the verdict: approve (carry it "
                 + "out), critique (the King's words say what to change; propose again or follow them) or abandon (do not "
                 + "carry it out; hand back saying so). This call returns with the verdict, which may take a while. The rest "
-                + "of the court works on meanwhile. Use it before work that is large, risky or hard to undo."
+                + "of the court works on meanwhile. Use it before work that is large, risky or hard to undo, not for a go-ahead "
+                + "on work the brief already asks for."
         case .github:
             "Ask the King to have the app run one GitHub action for you. Your own commands cannot reach GitHub. "
                 + "The King sees the exact command, and the app runs it with the King's own GitHub sign-in only after "
-                + "the King clicks; this call waits until then and answers with what GitHub said, or that it was not run. "
+                + "the King clicks, or at once where the King lets safe steps run by themselves (a read, or a copy of a "
+                + "repository the King named); this call waits until then and answers with what GitHub said, or that it "
+                + "was not run. "
                 + "Actions: list_repos (owner), view_repo (repository), clone_repo (repository, and folder: a name inside "
                 + "the King's working folder; defaults to the repository's name), create_repo (repository or name, "
                 + "visibility private or public, description). Nothing else can be asked for: no push, merge or delete."
@@ -109,7 +113,7 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
             [
                 ("action", "One of: list_repos, view_repo, clone_repo, create_repo.", true),
                 ("reason", "One sentence for the King: why the work needs this.", true),
-                ("repository", "owner/name, such as Denimworld12/lead-finder. For create_repo, name or owner/name.", false),
+                ("repository", "owner/name, such as Denimworld12/finder. For create_repo, name or owner/name.", false),
                 ("owner", "For list_repos: the account or organisation. Leave it out for the King's own.", false),
                 ("folder", "For clone_repo: the folder's name inside the King's working folder.", false),
                 ("visibility", "For create_repo: private (the default) or public.", false),

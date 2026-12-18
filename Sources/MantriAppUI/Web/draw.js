@@ -355,6 +355,7 @@ function drawTalk() {
     rows.push(`<div class="asked">${button("openDelivery", first.id, `${notes.length - SHOWN_MERGES} more merged on their own`, { look: "text-button" })}</div>`);
   }
   rows.push(...askRows());
+  rows.push(...rulesAskRows());
   if (!isCovered) rows.push(...ready);
   // The last exchange, chat-style: see exchange.js.
   const exchange = exchangeRows();
@@ -706,7 +707,7 @@ function cardFoot(record) {
     : asks
       ? button("gotIt", order.id, "Answer later <kbd>⌘1</kbd>", { look: "button", name: "Answer later, above the order box or on this card" })
       : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" });
-  return `<span class="outcome">${orderMark(record)}<span>${state.ending}${count}</span></span>${end}${activity}${copy}${gotIt}`;
+  return `<span class="outcome">${orderMark(record)}<span>${state.ending}${count}</span></span>${end}${reuseButtons(record)}${activity}${copy}${gotIt}`;
 }
 
 /* ---------- The Merge card: a task's work held on its branch until the King merges or discards it ---------- */

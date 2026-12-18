@@ -4,16 +4,16 @@ import Testing
 
 @testable import MantriCore
 
-/// MANTRI's report on the King's order to copy callynix-leads, as it ended (the owner's records, 2026-12-17).
+/// MANTRI's report on the King's order to copy leads, as it ended (the owner's records, 2026-12-17).
 let reportEndingOnAGoAhead = """
-    My King, `callynix-leads` is now on your machine, but it's in the folder **`callynix-leads-repo/`**, not `callynix-leads/`. The clone tool refused to overwrite the old empty folder of that name.
+    My King, `leads` is now on your machine, but it's in the folder **`leads-repo/`**, not `leads/`. The clone tool refused to overwrite the old empty folder of that name.
 
-    - **Repo:** github.com/callynixai/callynix-leads (private), `main` branch, with full history
+    - **Repo:** github.com/acme/leads (private), `main` branch, with full history
     - Nothing was changed, installed or run.
 
     **To use the proper name**, run this in your terminal. It deletes the old empty folder, which holds only `.DS_Store` files:
     ```
-    cd /Users/nikhil/Developer/Closet/Projects && rm -rf callynix-leads && mv callynix-leads-repo callynix-leads
+    cd /Users/me/Projects && rm -rf leads && mv leads-repo leads
     ```
 
     **Please confirm this is the right repo.** GitHub describes it as an "internal org/lead-gen tool: team tasks, schedules, and opt-in lead outreach". The Denimworld12 account was not checked.
@@ -28,7 +28,7 @@ let answerEndingOnSayGo = """
     **Not done yet:**
     1. **The rename.** You'd need to run this yourself:
        ```
-       mv callynix-leads-repo callynix-leads
+       mv leads-repo leads
        ```
     2. **The code review.** I'm waiting for your go-ahead. GitHub describes this repo as "team tasks", so please confirm it's the lead finder you meant.
 
@@ -139,7 +139,7 @@ let answerEndingOnSayGo = """
     @Test func theNotificationOfAReportThatAsksSaysTheQuestion() async throws {
         let notifier = FakeNotifier()
         let mantri = PersonaInfo(id: .mantri, name: "MANTRI", title: "Chief minister", kind: .orchestrator)
-        let order = Order(id: "o", text: "Put callynix-leads in local", workspacePath: "/work", status: .reported, createdAt: Date())
+        let order = Order(id: "o", text: "Put leads in local", workspacePath: "/work", status: .reported, createdAt: Date())
         let asking = Report(id: "r1", orderID: "o", text: reportEndingOnAGoAhead, createdAt: Date())
         let telling = Report(id: "r2", orderID: "o", text: "My King, it is **done**.", createdAt: Date())
         #expect(await Dispatch(poster: notifier).deliver(asking, for: order, from: mantri))

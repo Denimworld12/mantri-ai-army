@@ -626,7 +626,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -674,6 +674,10 @@ document.addEventListener("change", (event) => {
   }
   // A menu's choice is sent at once; what is typed in a field is not, until its form is.
   if (event.target.matches("#page select[data-key]")) awaitAnswer(event.target.dataset.key);
+  if (event.target.dataset.steps !== undefined) {
+    send({ setStepMode: { mode: event.target.value } });
+    return;
+  }
   if (event.target.dataset.switching !== undefined) {
     send({ allowToolSwitching: { allowed: event.target.value === "on" } });
     return;
@@ -695,6 +699,7 @@ document.addEventListener("change", (event) => {
 document.addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.target;
+  if (form.dataset.form) return submitStanding(form);
   const { backend } = form.dataset;
   const configPath = form.folder.value.trim();
   if (!configPath) return form.folder.focus();
