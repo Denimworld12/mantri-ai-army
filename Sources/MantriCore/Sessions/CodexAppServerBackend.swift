@@ -42,7 +42,7 @@ struct CodexAppServerBackend: SessionBackend {
     /// a thread was given; the core learns them from what is used.
     let abilities = BackendAbilities(
         steering: .whileWorking, commandConfinement: .proven, editConfinement: .proven,
-        canRemoveBuiltInTools: true, resumes: true, listsModels: true)
+        canRemoveBuiltInTools: true, resumes: true, listsModels: true, streamsReplies: true)
 
     var locator: ProgramLocator
     /// Where the app-owned `CODEX_HOME` of each account is made.

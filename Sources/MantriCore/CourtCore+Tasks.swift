@@ -235,8 +235,12 @@ extension CourtCore {
                 persist { try store.markHandoffConsumed(id: handoffID, at: now()) }
             }
 
+        case .saying(.orchestrator, let text):
+            showDraft(text, key: id, persona: delegation.persona, orderID: orderID, delegationID: id)
+
         case .said(.orchestrator, let text):
             record(delegation.persona, .said, text, orderID: orderID, delegationID: id)
+            endDraft(key: id)
 
         case .toolCalled(let callID, .github, let arguments):
             tasks[id] = session
@@ -301,14 +305,17 @@ extension CourtCore {
 
         case .turnResult(let text, let isError):
             session.lastResult = (text, isError)
+            // A stretch that ended part-way through a message never finishes it.
+            endDraft(key: id)
 
         case .ended(let exitCode, let errorOutput):
             tasks[id] = session
+            endDraft(key: id)
             await finishTask(id, exitCode: exitCode, errorOutput: errorOutput)
             return
 
-        case .said(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat, .inputAcknowledged,
-            .toolStarted, .toolReturned, .launched:
+        case .said(.delegate, _), .saying(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat,
+            .inputAcknowledged, .toolStarted, .toolReturned, .launched:
             break
         }
         tasks[id] = session

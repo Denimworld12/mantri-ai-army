@@ -277,6 +277,9 @@ import Testing
         #expect(arguments.contains("--verbose"))
         // How the app learns a steered task has taken its new instruction in.
         #expect(arguments.contains("--replay-user-messages"))
+        // How the window shows a reply as it is written.
+        #expect(arguments.contains("--include-partial-messages"))
+        #expect(try ClaudeCLIBackend.arguments(for: request(.mantri)).contains("--include-partial-messages"))
 
         let agents = try agents(in: arguments)
         #expect(Array(agents.keys) == ["senapati"])
