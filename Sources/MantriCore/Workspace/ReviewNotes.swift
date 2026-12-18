@@ -6,7 +6,8 @@ import Foundation
 /// and the rest of its words as they are.
 ///
 /// Labels are read as `MergeNotes` reads its own: at the start of a line,
-/// in any case, after a list mark or bold marks. A finding is one item to a
+/// in any case, after a list mark or bold marks, and also after a heading's
+/// or a quote's marks. A finding is one item to a
 /// line, so it may hold semicolons. When several `Verdict:` lines are given,
 /// they stand only if every one of them names the same verdict: lines that
 /// differ, or one that is no clear word, leave no clear word, never sound.
@@ -50,7 +51,8 @@ struct ReviewNotes: Equatable, Sendable {
         if !digits.isEmpty, text.dropFirst(digits.count).hasPrefix(". ") || text.dropFirst(digits.count).hasPrefix(") ") {
             text = text.dropFirst(digits.count + 2)
         }
-        text = text.drop { $0 == "*" || $0 == "_" || $0 == " " }
+        // Bold marks, and a heading's or a quote's marks: a verdict in either is still a verdict.
+        text = text.drop { $0 == "*" || $0 == "_" || $0 == " " || $0 == "#" || $0 == ">" }
         guard text.lowercased().hasPrefix(label) else { return nil }
         var rest = text.dropFirst(label.count).drop { $0 == "*" || $0 == "_" || $0 == " " }
         guard rest.first == ":" else { return nil }

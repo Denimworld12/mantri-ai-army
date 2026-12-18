@@ -304,6 +304,10 @@ import Testing
         #expect(ReviewNotes(reading: "Verdict: sound\nVerdict: do not merge").verdict == nil)
         #expect(ReviewNotes(reading: "Verdict: sound\nVerdict: needs changes").verdict == nil)
         #expect(ReviewNotes(reading: "Verdict: maybe\nVerdict: sound").verdict == nil)
+        // A verdict written as a heading or a quote is a verdict line too.
+        #expect(ReviewNotes(reading: "Verdict: sound\n## Verdict: do not merge").verdict == nil)
+        #expect(ReviewNotes(reading: "Verdict: sound\n> Verdict: do not merge").verdict == nil)
+        #expect(ReviewNotes(reading: "### Verdict: needs changes").verdict == .needsChanges)
         #expect(ReviewNotes(reading: "Verdict: sound\n- **Verdict:** sound.").verdict == .sound)
         #expect(ReviewNotes(reading: "Verdict: needs changes\nVerdict: needs changes").verdict == .needsChanges)
         #expect(ReviewNotes(reading: "1. Finding: a; b").findings == ["a; b"])
