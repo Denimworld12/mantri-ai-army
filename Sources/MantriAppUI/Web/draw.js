@@ -293,7 +293,7 @@ function drawDetails() {
   const actions = !record
     ? ""
     : button("openWork", `${record.order.id}|${task?.id || ""}`, task ? "Open its work" : "Open the order", { look: "button small" }) +
-      (task?.status === "running" ? stopTaskButton(task) : "");
+      (task?.status === "running" && record.order.status === "running" ? stopTaskButton(task) : "");
   put(
     el,
     `<div class="stem"></div>

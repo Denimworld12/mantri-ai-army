@@ -74,6 +74,27 @@ import Testing
         try await takeUpAndFinish(order, core, log, folder: folder)
     }
 
+    @Test func anOrderIsNotSetAsideInTheMiddleOfMantrisTurn() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "Build it"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 1 }
+        let order = try await log.order(.running)
+        _ = try await log.settled(core)
+
+        await core.send(.setOrderAside(orderID: order.id))
+        try await TestSupport.eventually { await log.notices.contains { $0.contains("in the middle of a turn on this order") } }
+        #expect(backend.sessions(of: .mantri)[0].stopCount == 0)
+        #expect(try await log.snapshot(from: core).runningOrderIDs == [order.id])
+
+        // Once the turn is over the order ends as usual; it was never set aside.
+        backend.sessions(of: .mantri)[0].push([
+            .said(.orchestrator, text: "My King, done."), .turnResult(text: "My King, done.", isError: false), fixture.ends,
+        ])
+        #expect(try await log.order(.reported).id == order.id)
+        #expect(await !log.events.contains { if case .orderChanged(let o) = $0 { o.status == .setAside } else { false } })
+    }
+
     @Test func aSetAsideOrderStaysSetAsideAcrossARelaunchUntilTheKingTakesItUp() async throws {
         var order: Order
         var folder: URL

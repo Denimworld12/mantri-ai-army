@@ -18,6 +18,15 @@ extension CourtCore {
     func setOrderAside(orderID: String) {
         // A court that only looks is not the one running the order.
         guard takesUpWork, orders[orderID] != nil, endings[orderID] == nil else { return }
+        // What MANTRI's turn was told would be told again on taking up, and
+        // work it gave out in this turn could be given out twice.
+        guard turn?.orderID != orderID else {
+            emit(
+                .notice(
+                    "\(name(.mantri)) is in the middle of a turn on this order. Set it aside once that turn is over, so "
+                        + "no work is given out twice."))
+            return
+        }
         note(
             .sarathi, "Setting the order aside. Each task keeps its copy of the folder and its conversation.",
             orderID: orderID)

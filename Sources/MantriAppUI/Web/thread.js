@@ -633,7 +633,8 @@ const canFoldThread = () => showsCourt() && !ui.page && !ui.dialog && !!recordOf
 /** A button that gives an order that came to nothing to MANTRI again, as a follow-up in the same
     thread; once given, it waits for the new order. Nothing while the order is at work. */
 function giveAgainButton(order) {
-  if (order.status === "running") return "";
+  // A set-aside order is taken up again from its card, not given again.
+  if (order.status === "running" || order.status === "setAside") return "";
   if (ui.givenAgain.has(order.id)) return '<p class="note">Given again. MANTRI takes it up as a follow-up.</p>';
   return button("giveAgain", order.id, "Give it again", { look: "text-button", name: `Give the order again: ${order.text}` });
 }

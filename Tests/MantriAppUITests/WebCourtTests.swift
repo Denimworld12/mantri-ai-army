@@ -367,6 +367,12 @@ private let kept = KeptWorktree(
         #expect(try await page.text("#card-foot .outcome").contains("Set aside for later"))
         #expect(try await !page.bool("!!$('#card-foot [data-action=askToDelete]')"))
         #expect(try await !page.bool("!!$('#card-foot [data-action=stopOrder]')"))
+        // Nor is its task stopped alone, or the order given again: the court would not do either.
+        try await page.run("ui.card = null; ACTIONS.showDetails('t1'); draw()")
+        #expect(try await page.bool("!!$('#details [data-action=openWork]')"))
+        #expect(try await !page.bool("!!$('#details [data-action=stopTask]')"))
+        #expect(try await page.string("giveAgainButton(recordOf('a').order)") == "")
+        try await page.run("ui.member = null; ACTIONS.openCard('a'); draw()")
         try await page.press("#card-foot [data-action=takeUpOrder]")
         try await page.waitForCommand(.takeUpOrder(orderID: "a"))
     }
