@@ -78,7 +78,7 @@ struct OwnWordsTests {
 
     @Test func noLabelOfTheReferenceAppIsShownInTheWindow() throws {
         let phrases = try Self.phrases()
-        #expect(phrases.count == 17)
+        #expect(phrases.count == 19)
         let files = try Self.shownFiles()
         // The scan reaches the page and the court, or it proves nothing.
         for name in ["cards.js", "draw.js", "settings.js", "allowance.js", "index.html", "CourtCore+Questions.swift", "main.swift"] {

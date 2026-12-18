@@ -216,7 +216,7 @@ function waitingItems() {
         taskID: null,
         persona: "mantri",
         title: r.order.text,
-        pill: hasFailed ? "Attention" : asks ? "Asks you" : "Note",
+        pill: hasFailed ? "Attention" : asks ? "MANTRI asks" : "Note",
         at: toDate(r.order.endedAt) || toDate(r.order.createdAt),
       };
     });
@@ -273,7 +273,7 @@ function waitingList({ isCovered }) {
   const fresh = items.filter((i, n) => n !== front && !isSeen(i)).length;
   const head = `<div class="wait-head"><span class="caps">Awaits your word</span> <span class="mono mute">${items.length}</span> ${
     fresh ? button("showNew", "", `${fresh} unseen`, { look: "new-pill", name: `${fresh} unseen. Open the first` }) : ""
-  }<span class="spacer"></span>${aside.length ? button("toggleAside", "", `${aside.length} kept for later`, { look: "text-button", more: `aria-expanded="${!!ui.showsAside}"` }) : ""}</div>`;
+  }<span class="spacer"></span>${aside.length ? button("toggleAside", "", `${aside.length} set aside for later`, { look: "text-button", more: `aria-expanded="${!!ui.showsAside}"` }) : ""}</div>`;
   const asideRows = ui.showsAside
     ? aside.map(
         (i) =>
@@ -293,7 +293,7 @@ function cardStackParts(record) {
     : court.stalls.some((s) => s.orderID === record.order.id) || record.order.status === "failed"
       ? '<span class="kind for-attention">Attention</span>'
       : closingAsk(record)
-        ? '<span class="kind for-decision">Asks you</span>'
+        ? '<span class="kind for-decision">MANTRI asks</span>'
         : record.report
           ? '<span class="kind for-note">Note</span>'
           : "";
@@ -382,7 +382,7 @@ function choiceCard(q, isOneOfMany) {
     name: `Send your answer to ${nameOf(q.persona)}`,
     more: isSent ? "disabled" : "",
   });
-  const aside = button("putAside", `task:${q.delegationID}`, `Keep for later${isActive ? " <kbd>⇧⌘M</kbd>" : ""}`, { look: "button ghost", name: "Keep for later: it returns when it changes" });
+  const aside = button("putAside", `task:${q.delegationID}`, `Set aside for later${isActive ? " <kbd>⇧⌘M</kbd>" : ""}`, { look: "button ghost", name: "Set aside for later: it returns when it changes" });
   return `<section class="decision${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="ask-items">${items}</ol>${askError(q)}
   <footer class="decision-foot"><span class="mono mute count">${pickedWords(q)}</span><span class="spacer"></span>${aside}${send}</footer></section>`;
 }
@@ -402,7 +402,7 @@ function planCard(q, isOneOfMany) {
   const off = isSent ? "disabled" : "";
   const buttons =
     button("judgePlan", `${q.id}|abandon`, `Let it go${k(3)}`, { look: "button bad", name: "Let the plan go", more: off }) +
-    button("putAside", `task:${q.delegationID}`, `Keep for later${k(4)}`, { look: "button ghost", name: "Keep for later: the plan returns when it changes" }) +
+    button("putAside", `task:${q.delegationID}`, `Set aside for later${k(4)}`, { look: "button ghost", name: "Set aside for later: the plan returns when it changes" }) +
     button("judgePlan", `${q.id}|critique`, `Send back${k(2)}`, { name: "Send back, with what is written in the box below", more: off }) +
     button("judgePlan", `${q.id}|approve`, isSent ? "Sending…" : `Approve and carry out${k(1)}`, { look: "button main", name: "Approve the plan and carry it out", more: off });
   return `<section class="decision plan${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="plan-steps">${steps}</ol>
@@ -550,7 +550,7 @@ const CARD_ACTIONS = {
     if (!item) return;
     if (item.kind === "note" || key.startsWith("order:")) ui.unread = ui.unread.filter((id) => `order:${id}` !== key);
     else ui.aside[key] = item.stamp;
-    toast("Kept for later. It returns when it changes.");
+    toast("Set aside for later. It returns when it changes.");
     // The next card comes to the front, if there is one.
     if (ui.card === item.orderID || isInThreadOf(ui.card, item.orderID)) {
       const next = stack()[0];
@@ -592,7 +592,7 @@ function pageTo(item, direction) {
   openWaiting(item.key);
 }
 
-/** ⌘1 to ⌘4: on a decision card, its options (for a plan: Approve, Send back, Let it go, Keep for later);
+/** ⌘1 to ⌘4: on a decision card, its options (for a plan: Approve, Send back, Let it go, Set aside for later);
     on a report, Got it; with no card open, the first four things waiting. */
 function numberKey(n) {
   if (ui.page || ui.dialog) return false;
@@ -624,7 +624,7 @@ function numberKey(n) {
   return false;
 }
 
-/** The card keys: ⌘1–⌘4, ⌘Return to send, ⌘J to move the › on a question, ⇧⌘[ ⇧⌘] to go back and forth through the stack, ⇧⌘M to keep for later.
+/** The card keys: ⌘1–⌘4, ⌘Return to send, ⌘J to move the › on a question, ⇧⌘[ ⇧⌘] to go back and forth through the stack, ⇧⌘M to set aside for later.
     Returns whether the key was one of them. */
 function cardKey({ code, key, metaKey, shiftKey, altKey }) {
   if (!metaKey || altKey || ui.dialog || ui.page || !showsCourt()) return false;

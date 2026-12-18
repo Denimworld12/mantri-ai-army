@@ -33,3 +33,7 @@ next question
 # The button that leaves MANTRI's question for later (feature-gap report
 # row C2, "Decline / Not now"), added by PR 122.
 Not now
+# A button label in the reference's docs (review of PR 123, F3), and a
+# setting's value there (F4). "asks you" in plain prose stays MANTRI's own.
+Keep for later
+=Asks you

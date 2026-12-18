@@ -1889,7 +1889,7 @@ extension WebCourtTests {
         }
         #expect(
             try await page.string("[...document.querySelectorAll('#card-ask .decision-foot button')].map((b) => b.textContent).join(' | ')")
-                == "Let it go ⌘3 | Keep for later ⌘4 | Send back ⌘2 | Approve and carry out ⌘1")
+                == "Let it go ⌘3 | Set aside for later ⌘4 | Send back ⌘2 | Approve and carry out ⌘1")
         do {
             let value = try await page.string("$('#reply-text').placeholder")
             #expect(value == "What should change in SENAPATI's plan?")
@@ -1987,7 +1987,7 @@ extension WebCourtTests {
         #expect(try await page.bool("!$('.card-top .pager')"))
         do {
             let value = try await page.text("#news .wait-head")
-            #expect(value == "Awaits your word 1 1 kept for later")
+            #expect(value == "Awaits your word 1 1 set aside for later")
         }
         // When it changes, it comes back by itself.
         try await page.say(
@@ -2803,7 +2803,7 @@ extension WebCourtTests {
             .reportArrived(Report(id: "r1", orderID: "a", text: goAheadReport, createdAt: start)), .orderChanged(ended))
 
         #expect(try await page.string("ui.card") == "a")
-        #expect(try await page.text(".card-top .kind") == "Asks you")
+        #expect(try await page.text(".card-top .kind") == "MANTRI asks")
         let asks = try await page.text("#card-ask .ask.closing .ask-what")
         #expect(asks.hasPrefix("Please confirm this is the right repo."))
         #expect(asks.hasSuffix("tell me to go ahead and ACHARYA will review this code as planned."))
@@ -3041,7 +3041,7 @@ extension WebCourtTests {
         let later = OrderRecord(order: laterOrder, delegations: [task("t2", of: "b", "Write it")])
         try await page.say(snapshot(orders: [asking, later]))
         try await page.run("ui.isHeld = true; setStillness(); ui.unread = ['a']; draw()")
-        #expect(try await page.string("waitingItems().find((i) => i.orderID === 'a').pill") == "Asks you")
+        #expect(try await page.string("waitingItems().find((i) => i.orderID === 'a').pill") == "MANTRI asks")
 
         try await page.run("ACTIONS.openCard('a'); draw()")
         try await page.press("#card-foot [data-action=gotIt]")
