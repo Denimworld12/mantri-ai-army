@@ -47,22 +47,35 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
                 + "The court member receives it while they work."
         case .report:
             "Hand your finished work back to MANTRI. Call it once, when the work is done, with your complete answer."
+                + " Do not end it on a question for the King: the King cannot answer a report with a press. When you need "
+                + "the King's go-ahead or a choice, ask with the `ask` tool, with options, before you report."
         case .ask:
-            "Ask the King a decision you cannot make well yourself, and wait for the answer. The King sees it as a "
+            "When you need the King's go-ahead or a choice, ask it here, with options (for example Go ahead, Not this "
+                + "repo), never as a question at the end of your report: only the options you give here become buttons "
+                + "the King can press. "
+                + "Ask the King a decision you cannot make well yourself, and wait for the answer. The King sees it as a "
                 + "card with your options as tiles and answers there; this call returns with the King's answer, which may "
                 + "take a while. The rest of the court works on meanwhile. Give two to four options per question, mark the "
                 + "one you recommend and the one you would take by default, and add a trade-off table when the choice is "
                 + "close. The King may also answer in words of their own. Ask only what matters to the result; decide "
-                + "small things yourself and say what you assumed in your report."
+                + "small things yourself and say what you assumed in your report. Never ask only for a go-ahead on work you "
+                + "were already given; ask to confirm it only on concrete evidence the target may be wrong, and say that evidence."
         case .propose:
             "Propose a plan of steps to the King before carrying it out, and wait for the verdict: approve (carry it "
                 + "out), critique (the King's words say what to change; propose again or follow them) or abandon (do not "
                 + "carry it out; hand back saying so). This call returns with the verdict, which may take a while. The rest "
-                + "of the court works on meanwhile. Use it before work that is large, risky or hard to undo."
+                + "of the court works on meanwhile. Use it before work that is large, risky or hard to undo, not for a go-ahead "
+                + "on work the brief already asks for. Mark a step `king` when only the King can do it (a sign-in, a secret, a "
+                + "payment, a word with someone): you leave it for the King, who is asked to do it once your work is merged. "
+                + "Give a step `after` (the numbers of the earlier steps it waits for; empty when it can start at once) to "
+                + "show which steps start together, and mark `careful` a step whose work should be looked at closely before "
+                + "it is merged."
         case .github:
             "Ask the King to have the app run one GitHub action for you. Your own commands cannot reach GitHub. "
                 + "The King sees the exact command, and the app runs it with the King's own GitHub sign-in only after "
-                + "the King clicks; this call waits until then and answers with what GitHub said, or that it was not run. "
+                + "the King clicks, or at once where the King lets safe steps run by themselves (a read, or a copy of a "
+                + "repository the King named); this call waits until then and answers with what GitHub said, or that it "
+                + "was not run. "
                 + "Actions: list_repos (owner), view_repo (repository), clone_repo (repository, and folder: a name inside "
                 + "the King's working folder; defaults to the repository's name), create_repo (repository or name, "
                 + "visibility private or public, description). Nothing else can be asked for: no push, merge or delete."
@@ -104,7 +117,7 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
             [
                 ("action", "One of: list_repos, view_repo, clone_repo, create_repo.", true),
                 ("reason", "One sentence for the King: why the work needs this.", true),
-                ("repository", "owner/name, such as Denimworld12/lead-finder. For create_repo, name or owner/name.", false),
+                ("repository", "owner/name, such as Denimworld12/finder. For create_repo, name or owner/name.", false),
                 ("owner", "For list_repos: the account or organisation. Leave it out for the King's own.", false),
                 ("folder", "For clone_repo: the folder's name inside the King's working folder.", false),
                 ("visibility", "For create_repo: private (the default) or public.", false),
@@ -164,6 +177,13 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
                     "properties": [
                         "title": ["type": "string", "description": "The step, in a few words."],
                         "detail": ["type": "string", "description": "What the step does, in a line or two."],
+                        "king": ["type": "boolean", "description": "Only the King can do this step; you leave it for the King."],
+                        "after": [
+                            "type": "array", "items": ["type": "integer", "minimum": 1],
+                            "description": "The numbers of the earlier steps it waits for, from 1. Empty: it starts at once. "
+                                + "Left out: it follows the step before it.",
+                        ] as [String: Any],
+                        "careful": ["type": "boolean", "description": "Its work should be looked at closely before it is merged."],
                     ],
                     "required": ["title"],
                 ] as [String: Any],
@@ -260,7 +280,21 @@ enum KingsQuestion {
                 guard let object = entry as? [String: Any], let title = text(object["title"]), !title.isEmpty else {
                     return .failure(Refusal("Step \(number + 1) has no title."))
                 }
-                steps.append(PlanStep(title: title, detail: text(object["detail"])))
+                var after: [Int]?
+                if let waits = object["after"], !(waits is NSNull) {
+                    guard let numbers = stepNumbers(waits) else {
+                        return .failure(Refusal("Step \(number + 1): \"after\" is a list of step numbers, such as [1, 2]."))
+                    }
+                    guard numbers.allSatisfy({ $0 >= 1 && $0 <= number }) else {
+                        return .failure(
+                            Refusal("Step \(number + 1) can wait only for steps before it\(number == 0 ? "; it is the first" : ", 1 to \(number)")."))
+                    }
+                    after = Array(Set(numbers)).sorted()
+                }
+                steps.append(
+                    PlanStep(
+                        title: title, detail: text(object["detail"]), byKing: flag(object["king"] ?? object["byKing"]), after: after,
+                        careful: flag(object["careful"])))
             }
             return .success(Asked(title: title, context: text(arguments["summary"]), items: [], steps: steps))
         default:
@@ -285,6 +319,22 @@ enum KingsQuestion {
         if let list = value as? [Any] { return list }
         guard let text = value as? String, let data = text.data(using: .utf8) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [Any]
+    }
+
+    /// Whole step numbers, given as a list or as the JSON text of one. `nil` when it is not that.
+    private static func stepNumbers(_ value: Any) -> [Int]? {
+        guard let list = array(value) else { return nil }
+        var numbers: [Int] = []
+        for entry in list {
+            if let number = entry as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == number.doubleValue.rounded() {
+                numbers.append(number.intValue)
+            } else if let words = entry as? String, let number = Int(words.trimmingCharacters(in: .whitespaces)) {
+                numbers.append(number)
+            } else {
+                return nil
+            }
+        }
+        return numbers
     }
 
     private static func flag(_ value: Any?) -> Bool {

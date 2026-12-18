@@ -6,7 +6,7 @@ import WebKit
 /// setting is turned on.
 public struct WebCourtWindow: View {
     @Bindable private var court: WebCourt
-    @AppStorage(CourtWindow.settingKey) private var usesFallbackWindow = false
+    @AppStorage(CourtWindow.settingKey) private var usesFallbackWindow = CourtWindow.isOnByDefault
 
     public init(court: WebCourt) {
         self.court = court

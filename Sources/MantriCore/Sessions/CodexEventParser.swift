@@ -25,6 +25,9 @@ struct CodexEventParser {
     private var lastError: String?
     /// That error was the service refusing the account's sign-in.
     private var lastErrorWasSignIn = false
+    /// The message being written, from `item/agentMessage/delta`: its item
+    /// and its words so far.
+    private var writing: (item: String, text: String)?
 
     mutating func parse(method: String, params: [String: Any]) -> [SessionEvent] {
         switch method {
@@ -32,6 +35,15 @@ struct CodexEventParser {
             return started(params["item"] as? [String: Any] ?? [:])
         case "item/completed":
             return completed(params["item"] as? [String: Any] ?? [:])
+        case "item/agentMessage/delta":
+            // {"itemId", "delta", "threadId", "turnId"}, per Codex 0.166.0's
+            // `app-server generate-json-schema`. The whole message still
+            // comes as the item's `item/completed`.
+            guard let item = params["itemId"] as? String, let piece = params["delta"] as? String else { return [.heartbeat] }
+            let text = (writing?.item == item ? writing!.text : "") + piece
+            writing = (item, text)
+            let shown = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return shown.isEmpty ? [.heartbeat] : [.saying(.orchestrator, text: shown)]
         case "turn/completed":
             let turn = params["turn"] as? [String: Any] ?? [:]
             let status = turn["status"] as? String ?? "completed"
@@ -41,6 +53,7 @@ struct CodexEventParser {
                 lastWords = ""
                 lastError = nil
                 lastErrorWasSignIn = false
+                writing = nil
             }
             switch status {
             case "failed":
@@ -138,6 +151,7 @@ struct CodexEventParser {
             }
             return events
         case "agentMessage":
+            if writing?.item == id { writing = nil }
             let text = (item["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return [.heartbeat] }
             lastWords = text

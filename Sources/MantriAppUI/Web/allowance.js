@@ -115,7 +115,7 @@ function accountFact(account, windows, now = new Date()) {
     .map((w) => emptiesAt(w, now))
     .filter(Boolean)
     .sort((a, b) => a - b)[0];
-  if (soonest) return { words: `empty in ${span(soonest - now)}`, colour: "warm" };
+  if (soonest) return { words: `lasts ${span(soonest - now)}`, colour: "warm" };
   if (!hasWindows(account)) {
     return account.room == null ? { words: "not reported yet", colour: "mute" } : { words: `${percent(account.room)} left`, colour: "mute" };
   }
@@ -245,16 +245,16 @@ function drawAllowanceOut(now = new Date()) {
   const moves = toolsToMoveTo(out)
     .map((b) => button("moveToTool", b.id, `Run ${escape(who)} on ${escape(b.displayName)}`, { look: "button small main" }))
     .join("");
-  const recheck = button("recheckAllowance", "", isChecking() ? "Checking…" : "Recheck", {
+  const lookAgain = button("recheckAllowance", "", isChecking() ? "Checking…" : "Look again", {
     look: "button small",
-    name: isChecking() ? "Checking the accounts" : `Recheck the ${toolName(out.backend)} accounts`,
+    name: isChecking() ? "Checking the accounts" : `Look again at the ${toolName(out.backend)} accounts`,
     more: isChecking() ? "disabled" : "",
   });
   const open = ui.card === out.orderID ? "" : button("openCard", out.orderID, "Open the order", { look: "button small ghost" });
   put(
     el,
     `<article class="out-card" role="region" aria-labelledby="out-title"><header>${ICONS.warning}<h2 id="out-title">${escape(title)}</h2><span class="spacer"></span>${iconButton("closeAllowanceOut", "", "Close this", "remove")}</header>
-    <p>${escape(what)}</p><p class="note">${escape(when)}</p><div class="actions">${moves}${recheck}${open}</div></article>`,
+    <p>${escape(what)}</p><p class="note">${escape(when)}</p><div class="actions">${moves}${lookAgain}${open}</div></article>`,
   );
   $("#app").style.setProperty("--out", `${el.offsetHeight + 8}px`);
 }

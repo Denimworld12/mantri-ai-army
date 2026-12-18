@@ -188,6 +188,8 @@ function cardLeaves(room) {
   try {
     shadow.adoptedStyleSheets = [ghostStyles()];
   } catch {
+    // A sheet half built when it threw is not kept, so the next card does not drop away unstyled.
+    ghostSheet = null;
     // Without the window's styles the likeness would look wrong: the card just goes, as it did before.
     return;
   }

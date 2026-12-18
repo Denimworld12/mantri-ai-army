@@ -5,15 +5,15 @@
    the middle of its task, and its session waits for the answer while every
    other task goes on. The question is shown as a Decision card at the top of
    its order's card: option tiles with the member's Recommended and Default
-   marked, "Something else" for an answer in the King's own words, a counter
-   of what is picked, and for a plan Approve, Critique and Abandon. The answer
+   marked, a "Your own answer" tile for an answer in the King's own words, a
+   counter of what is picked, and for a plan Approve, Send back and Let it go. The answer
    goes straight back into that task's session (answerQuestion).
 
-   Everything waiting on the King makes one stack, the "Waiting on you" list:
+   Everything waiting on the King makes one stack, the "Awaits your word" list:
    Decisions, Attention (a task gone quiet, an order that failed) and Notes
    (a report not yet read). The card in front shows where it is in the stack
-   ("‹ 1 / 3 ›") and how many came since the King last looked ("2 NEW").
-   Something put aside leaves the stack until it changes. */
+   and how many the King has not yet seen ("2 unseen").
+   Something kept for later leaves the stack until it changes. */
 
 /* ---------- Questions ---------- */
 
@@ -30,7 +30,7 @@ const shownOrder = (item) => {
 const defaultOf = (item) => item.options.findIndex((o) => o.isDefault);
 const kindWord = (q) => (q.kind === "plan" ? "Plan" : "Decision");
 
-/** What the King has chosen so far on a question's card, kept while the card is put aside.
+/** What the King has chosen so far on a question's card, kept while the card is kept for later.
     `picks` holds an option's index, "other", or null for each question; `touched` says which
     the King chose, as against the member's default. */
 function draftOf(q) {
@@ -45,13 +45,13 @@ function draftOf(q) {
   return ui.answers[q.id];
 }
 
-/** "2 of 3 picked · 1 default · 1 changed" */
+/** "2 of 3 chosen, 1 as the member set it, 1 changed" */
 function pickedWords(q) {
   const d = draftOf(q);
   const picked = d.picks.filter((p) => p != null).length;
   const defaults = d.picks.filter((p, i) => p != null && p === defaultOf(q.items[i])).length;
   const changed = picked - defaults;
-  return `${picked} of ${q.items.length} picked · ${plural(defaults, "default")} · ${changed} changed`;
+  return `${picked} of ${q.items.length} chosen, ${defaults} as the member set it, ${changed} changed`;
 }
 
 /** The answer as the court takes it, or the reason it cannot be sent yet. */
@@ -74,14 +74,14 @@ function answerLine(q) {
   const answer = q.answer || {};
   if (q.kind === "plan") {
     const note = answer.note ? `. ${answer.note}` : "";
-    if (answer.verdict === "critique") return `Critiqued the plan: ${answer.note || ""}`;
-    return `${answer.verdict === "abandon" ? "Abandoned" : "Approved"} the plan${note}`;
+    if (answer.verdict === "critique") return `Sent the plan back: ${answer.note || ""}`;
+    return `${answer.verdict === "abandon" ? "Let the plan go" : "Approved the plan"}${note}`;
   }
   const picks = q.items.map((item, i) => {
     const c = (answer.choices || [])[i] || {};
     return c.option != null && item.options[c.option] ? `“${item.options[c.option].label}”` : `“${c.other || ""}” (your own words)`;
   });
-  return `Chose ${picks.join(", ")}${answer.note ? `. ${answer.note}` : ""}`;
+  return `Picked ${picks.join(", ")}${answer.note ? `. ${answer.note}` : ""}`;
 }
 
 function deliverAnswer(q, answer) {
@@ -103,13 +103,14 @@ function sendChoices(q, note = null) {
   deliverAnswer(q, { choices, note });
 }
 
-/** Approves, critiques or abandons a plan. A critique takes its words from the reply box. */
+/** Approves a plan, sends it back (verdict "critique") or lets it go (verdict "abandon").
+    Sending it back takes its words from the reply box. */
 function judgePlan(q, verdict) {
   if (ui.sentAnswers[q.id] !== undefined) return;
   const key = `answer:${q.id}`;
   const note = (ui.replies[key] || "").trim();
   if (verdict === "critique" && !note) {
-    ui.answerError = { questionID: q.id, reason: "Say in the box below what should change, then critique." };
+    ui.answerError = { questionID: q.id, reason: "Say in the box below what should change, then send it back." };
     tell(ui.answerError.reason);
     setTimeout(() => $("#reply-text")?.focus(), 0);
     return;
@@ -118,7 +119,7 @@ function judgePlan(q, verdict) {
   deliverAnswer(q, { verdict, note: verdict === "critique" ? note : null });
 }
 
-/** What the King wrote in the reply box, as an answer: for a plan, its critique; for a choice
+/** What the King wrote in the reply box, as an answer: for a plan, what should change; for a choice
     card, the answer in the King's own words to every question the King has not chosen for,
     or a note with the answer when every one is chosen. */
 function answerFromReply(q, text) {
@@ -153,7 +154,7 @@ function questionChanged(q, wasOpen) {
   if (wasOpen) return;
   fly(q.delegationID, "mid");
   tell(`${nameOf(q.persona)} ${q.kind === "plan" ? "proposes a plan" : "asks you"}: ${q.title}`);
-  caption(`${nameOf(q.persona)} ${q.kind === "plan" ? "has a plan for you" : "asks you"}`);
+  caption(`${nameOf(q.persona)} ${q.kind === "plan" ? "has a plan for you" : "has a question for you"}`);
   // Opened in front, unless the King is in the middle of something; then it waits in the list.
   const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member;
   if (!isBusy) Object.assign(ui, { card: q.orderID, cardOpener: null, cardTask: null });
@@ -176,7 +177,7 @@ function answerRefused({ questionID, reason }) {
 
 /** Everything waiting on the King, in the order the stack goes: decisions, then what needs
     attention, then reports not yet read; each oldest first. Each has a `key` that stays while
-    it waits and a `stamp` that changes when it does, which brings it back if it was put aside. */
+    it waits and a `stamp` that changes when it does, which brings it back if it was kept for later. */
 function waitingItems() {
   const decisions = openQuestions().map((q) => ({
     key: `task:${q.delegationID}`,
@@ -207,6 +208,7 @@ function waitingItems() {
     .filter(Boolean)
     .map((r) => {
       const hasFailed = r.order.status === "failed";
+      const asks = !hasFailed && !!closingAsk(r);
       return {
         key: `order:${r.order.id}`,
         stamp: `${r.order.status}:${r.report?.id || ""}`,
@@ -215,7 +217,7 @@ function waitingItems() {
         taskID: null,
         persona: "mantri",
         title: r.order.text,
-        pill: hasFailed ? "Attention" : "Note",
+        pill: hasFailed ? "Attention" : asks ? "MANTRI asks" : "Note",
         at: toDate(r.order.endedAt) || toDate(r.order.createdAt),
       };
     });
@@ -224,7 +226,7 @@ function waitingItems() {
 
 const isAside = (item) => ui.aside[item.key] === item.stamp;
 const isSeen = (item) => ui.seen[item.key] === item.stamp;
-/** The stack: what waits on the King and was not put aside. */
+/** The stack: what waits on the King and was not kept for later. */
 const stack = () => waitingItems().filter((i) => !isAside(i));
 
 /** Where the card in front is in the stack, or -1 when it is not in it. */
@@ -260,7 +262,7 @@ function waitingRow(item, index) {
   );
 }
 
-/** The "Waiting on you" list: decisions and what needs attention, and the fold of what was put aside.
+/** The "Awaits your word" list: decisions and what needs attention, and the fold of what was kept for later.
     Reports not yet read keep their own rows (unreadRow); a stall is told of by MANTRI's line, except over a card. */
 function waitingList({ isCovered }) {
   const items = stack();
@@ -270,19 +272,19 @@ function waitingList({ isCovered }) {
   const aside = waitingItems().filter(isAside);
   if (!rows.length && !aside.length) return "";
   const fresh = items.filter((i, n) => n !== front && !isSeen(i)).length;
-  const head = `<div class="wait-head"><span class="caps">Waiting on you</span> <span class="mono mute">${items.length}</span> ${
-    fresh ? button("showNew", "", `${fresh} NEW`, { look: "new-pill", name: `${fresh} new. Open the first` }) : ""
-  }<span class="spacer"></span>${aside.length ? button("toggleAside", "", `${aside.length} put aside`, { look: "text-button", more: `aria-expanded="${!!ui.showsAside}"` }) : ""}</div>`;
+  const head = `<div class="wait-head"><span class="caps">Awaits your word</span> <span class="mono mute">${items.length}</span> ${
+    fresh ? button("showNew", "", `${fresh} unseen`, { look: "new-pill", name: `${fresh} unseen. Open the first` }) : ""
+  }<span class="spacer"></span>${aside.length ? button("toggleAside", "", `${aside.length} set aside for later`, { look: "text-button", more: `aria-expanded="${!!ui.showsAside}"` }) : ""}</div>`;
   const asideRows = ui.showsAside
     ? aside.map(
         (i) =>
           `<div class="aside-row"><span class="kind for-${i.kind}">${i.pill}</span> <span class="clip">${escape(i.title)}</span>${button("bringBack", i.key, "Bring back", { look: "text-button", name: `Bring back: ${i.title}` })}</div>`,
       )
     : [];
-  return `<div class="waiting" role="group" aria-label="Waiting on you">${head}${rows.map((i) => waitingRow(i, items.indexOf(i))).join("")}${asideRows.join("")}</div>`;
+  return `<div class="waiting" role="group" aria-label="Awaits your word">${head}${rows.map((i) => waitingRow(i, items.indexOf(i))).join("")}${asideRows.join("")}</div>`;
 }
 
-/** The kind of the open card, the pager through the stack and the "N NEW" pill, for its head. */
+/** The kind of the open card, the pager through the stack and the "N unseen" pill, for its head. */
 function cardStackParts(record) {
   const items = stack();
   const front = frontIndex(items);
@@ -291,16 +293,18 @@ function cardStackParts(record) {
     ? `<span class="kind for-decision">${kindWord(threadQuestions(record)[0])}</span>`
     : court.stalls.some((s) => s.orderID === record.order.id) || record.order.status === "failed"
       ? '<span class="kind for-attention">Attention</span>'
-      : record.report
-        ? '<span class="kind for-note">Note</span>'
-        : "";
+      : closingAsk(record)
+        ? '<span class="kind for-decision">MANTRI asks</span>'
+        : record.report
+          ? '<span class="kind for-note">Note</span>'
+          : "";
   const fresh = items.filter((i, n) => n !== front && !isSeen(i)).length;
-  const pill = fresh ? button("showNew", "", `${fresh} NEW`, { look: "new-pill", name: `${fresh} new. Open the first` }) : "";
+  const pill = fresh ? button("showNew", "", `${fresh} unseen`, { look: "new-pill", name: `${fresh} unseen. Open the first` }) : "";
   let pager = "";
   if (front >= 0 && items.length > 1) {
     pager = `<span class="pager">${iconButton("pageCards", "-1", "Previous card (⇧⌘[)", "back")}<span class="mono">${front + 1} / ${items.length}</span>${iconButton("pageCards", "1", "Next card (⇧⌘])", "next")}</span>`;
   } else if (front < 0 && items.length) {
-    pager = button("openWaiting", items[0].key, `${items.length} waiting`, { look: "text-button", name: `${plural(items.length, "card")} waiting on you. Open the first` });
+    pager = button("openWaiting", items[0].key, `${items.length} waiting`, { look: "text-button", name: `${plural(items.length, "card")} awaiting your word. Open the first` });
   }
   return { kind, pager: pager + pill, isStacked: items.length > 1 && front >= 0 };
 }
@@ -360,9 +364,9 @@ function choiceCard(q, isOneOfMany) {
       });
       const isOther = d.picks[i] === "other";
       tiles.push(
-        button("pickOther", `${q.id}|${i}`, `<span class="tile-top"><b>Something else…</b></span> <span class="tile-detail">Answer in your own words</span>`, {
+        button("pickOther", `${q.id}|${i}`, `<span class="tile-top"><b>Your own answer…</b></span> <span class="tile-detail">Say it in your own words</span>`, {
           look: `tile other${isOther ? " picked" : ""}`,
-          name: "Something else: answer in your own words",
+          name: "Your own answer: say it in your own words",
           more: `role="radio" aria-checked="${isOther}"${isSent ? " disabled" : ""}`,
         }),
       );
@@ -379,7 +383,7 @@ function choiceCard(q, isOneOfMany) {
     name: `Send your answer to ${nameOf(q.persona)}`,
     more: isSent ? "disabled" : "",
   });
-  const aside = button("putAside", `task:${q.delegationID}`, `Put aside${isActive ? " <kbd>⇧⌘M</kbd>" : ""}`, { look: "button ghost", name: "Put aside: it comes back if it changes" });
+  const aside = button("putAside", `task:${q.delegationID}`, `Set aside for later${isActive ? " <kbd>⇧⌘M</kbd>" : ""}`, { look: "button ghost", name: "Set aside for later: it returns when it changes" });
   return `<section class="decision${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="ask-items">${items}</ol>${askError(q)}
   <footer class="decision-foot"><span class="mono mute count">${pickedWords(q)}</span><span class="spacer"></span>${aside}${send}</footer></section>`;
 }
@@ -395,16 +399,63 @@ function planCard(q, isOneOfMany) {
   const isActive = activeQuestionID() === q.id;
   const isSent = ui.sentAnswers[q.id] !== undefined;
   const k = (n) => (isActive ? ` <kbd>⌘${n}</kbd>` : "");
-  const steps = q.steps.map((s) => `<li><b>${escape(s.title)}</b>${s.detail ? `<p class="note">${escape(s.detail)}</p>` : ""}</li>`).join("");
+  const steps = q.steps.map((s) => `<li><b>${escape(s.title)}</b>${stepMarks(s)}${s.detail ? `<p class="note">${escape(s.detail)}</p>` : ""}</li>`).join("");
+  const yours = q.steps.filter((s) => s.byKing).length;
   const off = isSent ? "disabled" : "";
   const buttons =
-    button("judgePlan", `${q.id}|abandon`, `Abandon${k(3)}`, { look: "button bad", name: "Abandon the plan", more: off }) +
-    button("putAside", `task:${q.delegationID}`, `Save and defer${k(4)}`, { look: "button ghost", name: "Save and defer: put the plan aside until it changes" }) +
-    button("judgePlan", `${q.id}|critique`, `Critique${k(2)}`, { name: "Critique: send what is written in the box below", more: off }) +
+    button("judgePlan", `${q.id}|abandon`, `Let it go${k(3)}`, { look: "button bad", name: "Let the plan go", more: off }) +
+    button("putAside", `task:${q.delegationID}`, `Set aside for later${k(4)}`, { look: "button ghost", name: "Set aside for later: the plan returns when it changes" }) +
+    button("judgePlan", `${q.id}|critique`, `Send back${k(2)}`, { name: "Send back, with what is written in the box below", more: off }) +
     button("judgePlan", `${q.id}|approve`, isSent ? "Sending…" : `Approve and carry out${k(1)}`, { look: "button main", name: "Approve the plan and carry it out", more: off });
-  return `<section class="decision plan${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="plan-steps">${steps}</ol>
-  <p class="note">To critique it, write what should change in the box below the thread.</p>${askError(q)}
-  <footer class="decision-foot"><span class="mono mute count">${plural(q.steps.length, "step")}</span><span class="spacer"></span>${buttons}</footer></section>`;
+  return `<section class="decision plan${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="plan-steps">${steps}</ol>${startChart(q.steps)}
+  ${yours ? `<p class="note">${yours === 1 ? "One step is yours" : `${yours} steps are yours`}: ${escape(nameOf(q.persona))} leaves ${yours === 1 ? "it" : "them"} for you, and you are asked to do ${yours === 1 ? "it" : "them"} once the work is merged.</p>` : ""}
+  <p class="note">To send it back, write what should change in the box below the thread.</p>${askError(q)}
+  <footer class="decision-foot"><span class="mono mute count">${plural(q.steps.length, "step")}${yours ? ` · ${yours} yours` : ""}</span><span class="spacer"></span>${buttons}</footer></section>`;
+}
+
+/* ---------- A plan's steps: whose they are, when each starts ---------- */
+
+/** What marks a step: only the King can do it, or its work is to be looked at closely before it is merged. */
+function stepMarks(s) {
+  const marks = [];
+  if (s.byKing) marks.push('<span class="chip step-mark yours">Yours to do</span>');
+  if (s.careful) marks.push('<span class="chip step-mark careful">Look closely before merging</span>');
+  return marks.length ? ` ${marks.join(" ")}` : "";
+}
+
+/** The steps a step waits for, by number: those it names, or else the one before it. */
+const waitsOf = (s, i) => s.after ?? (i ? [i] : []);
+
+/** For each step, how many waits come before it starts: 0 starts at once. Steps wait only for steps before them. */
+function startColumns(steps) {
+  const columns = [];
+  steps.forEach((s, i) => {
+    const waits = waitsOf(s, i).filter((n) => n >= 1 && n <= i);
+    columns.push(waits.length ? Math.max(...waits.map((n) => columns[n - 1])) + 1 : 0);
+  });
+  return columns;
+}
+
+function startWords(s, i) {
+  const waits = waitsOf(s, i);
+  if (!waits.length) return "Starts at once";
+  return waits.length === 1 ? `Starts when step ${waits[0]} is done` : `Starts when steps ${listWords(waits.map(String))} are done`;
+}
+
+/** When each step starts, as a chart: steps in one column start together. Drawn only when the member said
+    which steps wait for which; a plan of steps one after another is its list. */
+function startChart(steps) {
+  if (!steps.some((s) => s.after !== undefined && s.after !== null)) return "";
+  const columns = startColumns(steps);
+  const count = Math.max(...columns) + 1;
+  const rows = steps
+    .map((s, i) => {
+      const bar = `<span class="bar${s.byKing ? " yours" : ""}${s.careful ? " careful" : ""}" style="grid-column: ${columns[i] + 2} / -1">${escape(s.title)}${s.byKing ? " · yours" : ""}${s.careful ? " · look closely" : ""}</span>`;
+      return `<li style="grid-template-columns: 26px repeat(${count}, minmax(0, 1fr))"><span class="num">${i + 1}</span>${bar}<span class="when">${startWords(s, i)}</span></li>`;
+    })
+    .join("");
+  const together = count < steps.length ? ` Steps in one column start together: ${plural(count, "round")} in all.` : "";
+  return `<figure class="start-chart"><figcaption class="label">When each step starts</figcaption><ol>${rows}</ol><p class="note">Each step starts once the steps it waits for are done.${together}</p></figure>`;
 }
 
 const activeQuestionID = () => {
@@ -421,6 +472,50 @@ function fillAskInputs() {
   }
 }
 
+/* ---------- What MANTRI's report asks ---------- */
+
+/** The question a thread waits on: the one its newest report ends on (Report.asks), while that
+    order has ended with nothing said after it. Bound to that report, and to no other. */
+function closingAsk(record) {
+  const latest = [record, ...followUpsOf(record.order.id)].at(-1);
+  const { order, report } = latest;
+  if (!report?.asks || order.status !== "reported" || report.orderID !== order.id) return null;
+  return { orderID: order.id, reportID: report.id, words: report.asks };
+}
+
+/** MANTRI's question, bound to the very order that asked, with Type a reply. It is read from MANTRI's own
+    words, so nothing guesses an answer for it: no Go ahead, no No. Quick answers come only from a court
+    member's ask, whose options are its buttons. `inCard` says whether the card's own box takes the reply. */
+function closingAskBlock(ask, { inCard }) {
+  const type = button("answerAsk", `${ask.orderID}|${ask.reportID}|type`, "Type a reply", {
+    look: "button small main",
+    name: inCard ? "Type a reply to MANTRI in the box below" : "Type a reply to MANTRI in the order box",
+  });
+  return `<section class="ask closing" aria-label="MANTRI asks you" data-key="closing:${escape(ask.reportID)}" data-report="${escape(ask.reportID)}">
+    <div class="ask-top">${emblem("mantri", 0.08)}<b>MANTRI</b> <span class="note">asks you</span></div>
+    <p class="ask-what">${escape(ask.words)}</p>
+    <div class="actions"><span class="spacer"></span>${type}</div></section>`;
+}
+
+/** Type a reply: the box that answers MANTRI's question takes the focus. It acts only while that question
+    is still the one waiting: the King is never sent to answer a newer or older question than the one pressed on. */
+function answerAsk(value) {
+  const [orderID, reportID, choice] = value.split("|");
+  const record = recordOf(orderID);
+  const ask = record && closingAsk(record);
+  if (!ask || ask.orderID !== orderID || ask.reportID !== reportID) {
+    const why = "That question is no longer the one waiting. Answer the newest one.";
+    addNotice(why);
+    tell(why);
+    return;
+  }
+  // A question read from a report never takes a quick answer: quick answers come only from an ask's options.
+  if (choice !== "type") return;
+  const box = ui.card && recordOf(ui.card) && closingAsk(recordOf(ui.card))?.reportID === reportID ? $("#reply-text") : $("#order-text");
+  setTimeout(() => box?.focus(), 0);
+  tell("Type your answer to MANTRI, then give it.");
+}
+
 /* ---------- Thread rows ---------- */
 
 /** What was asked of the King on an order, and answered, as rows of its thread. */
@@ -434,13 +529,13 @@ function questionRows(record, taskID = null) {
       who: nameOf(q.persona),
       at: toDate(q.askedAt),
       html: `<p><span class="kind for-decision">${kindWord(q)}</span> ${escape(q.title)}</p>${
-        q.status === "open" ? `<p class="note">Waiting on you. Answer on the card${q.kind === "plan" ? ", or write a critique below" : ", or in your own words below"}.</p>` : ""
+        q.status === "open" ? `<p class="note">Awaits your word. Answer on the card${q.kind === "plan" ? ", or write below what should change" : ", or in your own words below"}.</p>` : ""
       }`,
     });
     if (q.status === "answered" && q.answer) {
-      rows.push({ id: `answered:${q.id}`, kind: "you", who: "you", at: toDate(q.answer.answeredAt), to: nameOf(q.persona), text: answerLine(q) });
+      rows.push({ id: `answered:${q.id}`, kind: "you", who: "King", at: toDate(q.answer.answeredAt), to: nameOf(q.persona), text: answerLine(q) });
     } else if (q.status === "withdrawn") {
-      rows.push({ id: `withdrawn:${q.id}`, kind: "app", who: "app", at: toDate(q.endedAt), text: `Not answered: ${q.withdrawnBecause || "withdrawn."}` });
+      rows.push({ id: `withdrawn:${q.id}`, kind: "app", who: "court", at: toDate(q.endedAt), text: `Not answered: ${q.withdrawnBecause || "withdrawn."}` });
     }
   }
   return rows;
@@ -463,6 +558,7 @@ function openWaiting(key) {
 
 const CARD_ACTIONS = {
   openWaiting,
+  answerAsk,
   pickOption(value) {
     const [id, i, o] = value.split("|");
     const q = openQuestions().find((x) => x.id === id);
@@ -471,7 +567,7 @@ const CARD_ACTIONS = {
     const n = Number(i);
     d.picks[n] = Number(o);
     d.touched[n] = true;
-    // On to the next question with nothing chosen, if there is one.
+    // On to the following question with nothing chosen, if there is one.
     const next = d.picks.findIndex((p, j) => j > n && !d.touched[j]);
     d.active = next >= 0 ? next : n;
     ui.activeQuestion = id;
@@ -502,7 +598,7 @@ const CARD_ACTIONS = {
     if (!item) return;
     if (item.kind === "note" || key.startsWith("order:")) ui.unread = ui.unread.filter((id) => `order:${id}` !== key);
     else ui.aside[key] = item.stamp;
-    toast("Put aside. It comes back if it changes.");
+    toast("Set aside for later. It returns when it changes.");
     // The next card comes to the front, if there is one.
     if (ui.card === item.orderID || isInThreadOf(ui.card, item.orderID)) {
       const next = stack()[0];
@@ -544,7 +640,7 @@ function pageTo(item, direction) {
   openWaiting(item.key);
 }
 
-/** ⌘1 to ⌘4: on a decision card, its options (for a plan: Approve, Critique, Abandon, Save and defer);
+/** ⌘1 to ⌘4: on a decision card, its options (for a plan: Approve, Send back, Let it go, Set aside for later);
     on a report, Got it; with no card open, the first four things waiting. */
 function numberKey(n) {
   if (ui.page || ui.dialog) return false;
@@ -576,7 +672,7 @@ function numberKey(n) {
   return false;
 }
 
-/** The card keys: ⌘1–⌘4, ⌘Return to send, ⌘J for the next question, ⇧⌘[ ⇧⌘] to page, ⇧⌘M to put aside.
+/** The card keys: ⌘1–⌘4, ⌘Return to send, ⌘J to move the › on a question, ⇧⌘[ ⇧⌘] to go back and forth through the stack, ⇧⌘M to set aside for later.
     Returns whether the key was one of them. */
 function cardKey({ code, key, metaKey, shiftKey, altKey }) {
   if (!metaKey || altKey || ui.dialog || ui.page || !showsCourt()) return false;

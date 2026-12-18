@@ -10,8 +10,15 @@ struct Dispatch: Sendable {
     static let bodyLimit = 180
 
     /// Posts a notification for `report`. Returns `true` if the system took it.
+    /// A report that ends on a question says that question, so the King reads
+    /// what is asked, and not the report's first lines.
     func deliver(_ report: Report, for order: Order, from orchestrator: PersonaInfo) async -> Bool {
         guard let poster else { return false }
+        if let asks = report.asks {
+            return await poster.post(
+                title: "\(orchestrator.name) asks you", body: "“\(Self.body(for: asks))” Open it to answer.",
+                identifier: report.id, orderID: order.id)
+        }
         return await poster.post(
             title: "Report from \(orchestrator.name)",
             body: Self.body(for: report.text),

@@ -173,6 +173,19 @@ import Testing
         #expect(state.notices == others[1...] + ["Refused 3", "Refused 4", "Refused 5"])
     }
 
+    @Test func aGitHubActionInTheFallbackWindowNamesTheMenuItemThatLeavesIt() {
+        var state = CourtState()
+        state.apply(.snapshot(snapshot()))
+        let action = GitHubAction(
+            id: "g1", orderID: "a", delegationID: "t1", persona: .mantri, kind: .cloneRepo,
+            command: "gh repo clone o/r /work/r", summary: "Copy o/r", reason: "Asked.", folder: "/work/r",
+            status: .waiting, result: nil, createdAt: at)
+        state.apply(.githubActionChanged(action))
+        // The menu item is the fallback window's toggle (CourtCommands), so the notice names it as the menu does.
+        #expect(state.notices.count == 1)
+        #expect(state.notices.first?.contains("View > Fallback Window") == true)
+    }
+
     @Test func theOrderBoxExplainsWhyItIsClosed() {
         var state = CourtState()
         state.apply(.snapshot(snapshot()))
