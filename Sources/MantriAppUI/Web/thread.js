@@ -240,7 +240,10 @@ function orderThread(record) {
           : { id: `report:${order.id}`, kind: "member", who: "MANTRI", at: toDate(r.report.createdAt), text: r.report.text, isMarkdown: true },
       );
     } else if (order.status !== "running") {
-      const why = order.failure || (order.status === "stopped" ? "Stopped by you." : "It ended without a report.");
+      const why =
+        order.failure ||
+        { stopped: "Stopped by you.", setAside: "Set aside by you. Each task keeps its copy and conversation for when you take it up again." }[order.status] ||
+        "It ended without a report.";
       // What came to nothing can be given again, from the newest order of the thread only.
       const after = r === thread.at(-1) ? giveAgainButton(order) : "";
       rows.push({ id: `end:${order.id}`, kind: "app", who: "court", at: ended, isBad: order.status === "failed", text: why, after });

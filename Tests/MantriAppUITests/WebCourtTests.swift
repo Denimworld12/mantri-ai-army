@@ -350,6 +350,27 @@ private let kept = KeptWorktree(
         #expect(page.copied == ["It is **done**.", "Done."])
     }
 
+    @Test func anOrderAtWorkCanBeSetAsideAndTakenUpAgainFromItsCard() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        try await page.run("ui.isHeld = true; setStillness()")
+        try await page.say(.orderChanged(order("a", "Add a flag")), .delegationChanged(task("t1", of: "a")))
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        // At work, it can be set aside; it is not deleted.
+        #expect(try await !page.bool("!!$('#card-foot [data-action=askToDelete]')"))
+        try await page.press("#card-foot [data-action=setOrderAside]")
+        try await page.waitForCommand(.setOrderAside(orderID: "a"))
+
+        // Set aside, it says so, and is taken up again rather than deleted or stopped.
+        try await page.say(.orderChanged(order("a", "Add a flag", .setAside)))
+        try await page.run("draw()")
+        #expect(try await page.text("#card-foot .outcome").contains("Set aside for later"))
+        #expect(try await !page.bool("!!$('#card-foot [data-action=askToDelete]')"))
+        #expect(try await !page.bool("!!$('#card-foot [data-action=stopOrder]')"))
+        try await page.press("#card-foot [data-action=takeUpOrder]")
+        try await page.waitForCommand(.takeUpOrder(orderID: "a"))
+    }
+
     @Test func theReportSaysWhichToolEachMemberUsedAndWhyItSwitched() async throws {
         let page = try await OpenPage()
         let codex = tool(.codex, name: "Codex")

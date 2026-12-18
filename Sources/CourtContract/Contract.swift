@@ -100,6 +100,10 @@ public enum OrderStatus: String, Codable, Sendable {
     case stopped
     /// It ended without a report.
     case failed
+    /// The King set it aside to come back to later. Nothing of it is at
+    /// work, but each of its tasks keeps its own copy of the folder and its
+    /// conversation, and goes on from there when the King takes it up again.
+    case setAside
 }
 
 /// One order from the King, word for word.
@@ -1329,6 +1333,11 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case issueOrder(text: String, attachments: [OrderAttachment]? = nil)
     /// Stop a running order and every session working on it.
     case stopOrder(orderID: String)
+    /// Sets a running order aside: its sessions stop, and its tasks keep
+    /// their copies and conversations until the King takes it up again.
+    case setOrderAside(orderID: String)
+    /// Takes up again an order the King set aside, in the folder it was given in.
+    case takeUpOrder(orderID: String)
     /// Stop one running task and leave the rest of its order at work.
     /// MANTRI is told the task did not finish.
     case stopTask(delegationID: String)

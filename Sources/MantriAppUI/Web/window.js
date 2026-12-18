@@ -208,8 +208,10 @@ function taskChanged(task) {
 function orderEnded(record) {
   const { id, status, text } = record.order;
   ui.lastEnded = id;
-  Scene.pulse({ failed: "fail", stopped: "stop" }[status]);
-  tell(`${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped" }[status]}: ${text}`);
+  Scene.pulse({ failed: "fail", stopped: "stop", setAside: "stop" }[status]);
+  tell(
+    `${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped", setAside: "The order was set aside" }[status]}: ${text}`,
+  );
   if (status === "failed") workFailed(record, null);
   if (status === "failed") bringCard(id);
 }
@@ -556,6 +558,12 @@ const ACTIONS = {
   },
   stopOrder(orderID) {
     send({ stopOrder: { orderID } });
+  },
+  setOrderAside(orderID) {
+    send({ setOrderAside: { orderID } });
+  },
+  takeUpOrder(orderID) {
+    send({ takeUpOrder: { orderID } });
   },
   toggleLine(id) {
     ui.opened[id] = !ui.opened[id];
