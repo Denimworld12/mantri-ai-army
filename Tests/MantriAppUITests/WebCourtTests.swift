@@ -1830,7 +1830,7 @@ private let kept = KeptWorktree(
         #expect(try await page.text("#thread-rows .trow.is-held .msg > p") == "SENAPATI · waits for your word. Tell it what to do instead, or let it carry on where it stopped.")
         #expect(try await page.text("#thread-rows .trow.is-held .who") == "interrupted")
         #expect(try await page.string("[...document.querySelectorAll('#thread-rows .trow.is-you')].map((r) => (r.querySelector('.to')?.textContent ?? '') + ':' + r.querySelector('.msg p').textContent).join(' | ')") == ":Build it | to SENAPATI:Rename every file. | to SENAPATI:Interrupted the work.")
-        #expect(try await page.text("#card-tasks details[data-opens=t1] summary .mono") == "interrupted")
+        #expect(try await page.text("#card-tasks details[data-opens=t1] summary .spacer + .mono") == "interrupted")
         // The box says what the King's words now do: take the work up again.
         #expect(try await page.string("$('#reply-text').placeholder") == "Tell SENAPATI what to do instead")
         #expect(try await page.text("#reply-label") == "Tell SENAPATI what to do instead. SENAPATI takes up its work again with your words.")
