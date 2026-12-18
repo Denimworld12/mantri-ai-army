@@ -669,6 +669,181 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         await core.shutdown()
     }
 
+    // MARK: How far a click reaches, and a switch per step
+
+    /// A reading step clicked For this task: later steps of that kind in the same task run without a click,
+    /// written in its activity with what let them. Another kind, and a copy, still wait; a wider click on a
+    /// copy runs only that copy, once.
+    @Test func aClickForThisTaskLetsTheSameReadRunWithoutAClickUntilTheTaskEnds() async throws {
+        let (core, log) = try await readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("d1", to: "senapati", "Look around"), saying: "Given out."))
+        backend.script(
+            .senapati,
+            [
+                .started(sessionID: "s-1", tools: Self.senapatiTools, sandboxed: true),
+                asks("c1", ["action": "view_repo", "repository": "acme/leads", "reason": "To read it."]),
+            ])
+        await core.send(.issueOrder(text: "Look at the acme repositories"))
+        let first = try await action(log, .waiting)
+        await core.send(.runGitHubAction(actionID: first.id, scope: .thisTask))
+        let senapati = try await waitForSession(.senapati)
+        try await TestSupport.eventually { senapati.answer(to: "c1") != nil }
+        try await TestSupport.eventually {
+            await log.activity.contains { $0.text == "The King let showing a repository run without a click for the rest of this task." }
+        }
+
+        senapati.push([asks("c2", ["action": "view_repo", "repository": "acme/other", "reason": "To read that too."])])
+        try await TestSupport.eventually { senapati.answer(to: "c2") != nil }
+        #expect(senapati.answer(to: "c2")?.isError == false)
+        #expect(gh.calls == ["repo view acme/leads", "repo view acme/other"])
+        try await TestSupport.eventually {
+            await log.activity.contains { $0.text == "Ran by itself, without a click (you let it run for this task): gh repo view acme/other" }
+        }
+        try await TestSupport.eventually {
+            let all = await actions(log)
+            return all.count == 2 && all[1].status == .done
+        }
+        let second = await actions(log)[1]
+        #expect(second.ranByItself && second.ranBecause == "you let it run for this task")
+        #expect(await !log.events.contains { if case .githubActionChanged(let a) = $0 { a.id == second.id && a.status == .waiting } else { false } })
+
+        // Another kind waits for its own click.
+        senapati.push([asks("c3", ["action": "list_repos", "owner": "acme", "reason": "To list them."])])
+        try await TestSupport.eventually { await actions(log).count == 3 }
+        let list = await actions(log)[2]
+        #expect(list.status == .waiting && !list.ranByItself)
+        await core.send(.declineGitHubAction(actionID: list.id))
+
+        // A copy cannot be let for the task: the wider click runs that one copy, once, and says so.
+        senapati.push([asks("c4", ["action": "clone_repo", "repository": "acme/leads", "reason": "A local copy."])])
+        try await TestSupport.eventually { await actions(log).count == 4 }
+        let copy = await actions(log)[3]
+        #expect(copy.status == .waiting)
+        await core.send(.runGitHubAction(actionID: copy.id, scope: .thisTask))
+        try await TestSupport.eventually { senapati.answer(to: "c4") != nil }
+        #expect(await log.notices.contains("Only a step that reads from GitHub can run without your click, so this one ran once."))
+        senapati.push([asks("c5", ["action": "clone_repo", "repository": "acme/other", "reason": "Another copy."])])
+        try await TestSupport.eventually { await actions(log).count == 5 }
+        #expect(await actions(log)[4].status == .waiting)
+        #expect(gh.calls.count == 3)
+        await core.shutdown()
+    }
+
+    /// Make it standing, from the card: refused in a folder the King has not trusted (the step runs once);
+    /// in a trusted folder it sets the folder's switch, later reads of that kind in any task run without a
+    /// click, and setting the switch back to Asks takes it back.
+    @Test func aStandingWordFromTheCardSetsTheFolderSwitchAndIsTakenBackThere() async throws {
+        let (core, log) = try await readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("d1", to: "senapati", "Look around"), saying: "Given out."))
+        backend.script(
+            .senapati,
+            [
+                .started(sessionID: "s-1", tools: Self.senapatiTools, sandboxed: true),
+                asks("c1", ["action": "view_repo", "repository": "acme/leads", "reason": "To read it."]),
+            ])
+        await core.send(.issueOrder(text: "Look at the acme repositories"))
+        let senapati = try await waitForSession(.senapati)
+        let first = try await action(log, .waiting)
+        await core.send(.runGitHubAction(actionID: first.id, scope: .thisFolder))
+        try await TestSupport.eventually { senapati.answer(to: "c1") != nil }
+        #expect(
+            await log.notices.contains(
+                "A step runs without your click only in a folder you trust. Trust this folder first, then choose it again. This step ran once."))
+        #expect(await core.stepRule(.viewRepo, in: fixture.workspace.path) == .asks)
+
+        await core.send(.giveFolderRules(gives: true))
+        senapati.push([asks("c2", ["action": "view_repo", "repository": "acme/other", "reason": "To read it."])])
+        try await TestSupport.eventually { await actions(log).count == 2 }
+        let second = await actions(log)[1]
+        #expect(second.status == .waiting)
+        await core.send(.runGitHubAction(actionID: second.id, scope: .thisFolder))
+        _ = try await log.first { event -> Bool? in
+            if case .standingChanged(let standing) = event, standing.rule(for: .viewRepo) == .runs { return true }
+            return nil
+        }
+        try await TestSupport.eventually { senapati.answer(to: "c2") != nil }
+        try await TestSupport.eventually {
+            await log.activity.contains {
+                $0.text == "The King made it a standing word: showing a repository runs without a click in this folder from now on. "
+                    + "Settings, Working folder takes it back."
+            }
+        }
+
+        senapati.push([asks("c3", ["action": "view_repo", "repository": "acme/third", "reason": "And this."])])
+        try await TestSupport.eventually { senapati.answer(to: "c3") != nil }
+        try await TestSupport.eventually {
+            await log.activity.contains {
+                $0.text == "Ran by itself, without a click (your standing word for this folder): gh repo view acme/third"
+            }
+        }
+        // Listing was not made standing.
+        senapati.push([asks("c4", ["action": "list_repos", "reason": "To list them."])])
+        try await TestSupport.eventually { await actions(log).count == 4 }
+        #expect(await actions(log)[3].status == .waiting)
+
+        // Taken back: it asks again.
+        await core.send(.setStepRule(kind: .viewRepo, rule: .asks))
+        _ = try await log.first { event -> Bool? in
+            if case .standingChanged(let standing) = event, standing.rule(for: .viewRepo) == .asks, standing.stepRules.isEmpty { return true }
+            return nil
+        }
+        senapati.push([asks("c5", ["action": "view_repo", "repository": "acme/fourth", "reason": "Once more."])])
+        try await TestSupport.eventually { await actions(log).count == 5 }
+        #expect(await actions(log)[4].status == .waiting)
+        #expect(gh.calls == ["repo view acme/leads", "repo view acme/other", "repo view acme/third"])
+        await core.shutdown()
+    }
+
+    /// A switch per step: Off refuses it outright, even where Auto for safe steps would run it; Runs is
+    /// refused for a step that does more than read, and in a folder the King has not trusted.
+    @Test func aStepSwitchedOffIsRefusedAndOnlyAReadCanBeSetToRun() async throws {
+        let (core, log) = try await readyCore()
+        await core.send(.setStepRule(kind: .cloneRepo, rule: .runs))
+        try await TestSupport.eventually {
+            await log.notices.contains(
+                "Only a step that reads from GitHub can run without your click. Copying or making a repository always asks.")
+        }
+        await core.send(.setStepRule(kind: .listRepos, rule: .runs))
+        try await TestSupport.eventually {
+            await log.notices.contains("A step runs without your click only in a folder you trust. Trust this folder first, then choose it again.")
+        }
+        #expect(await core.stepRule(.cloneRepo, in: fixture.workspace.path) == .asks)
+        #expect(await core.stepRule(.listRepos, in: fixture.workspace.path) == .asks)
+
+        await core.send(.giveFolderRules(gives: true))
+        await core.send(.setStepMode(mode: .autoForSafeSteps))
+        await core.send(.setStepRule(kind: .createRepo, rule: .off))
+        await core.send(.setStepRule(kind: .viewRepo, rule: .off))
+        _ = try await log.first { event -> Bool? in
+            if case .standingChanged(let standing) = event, standing.rule(for: .createRepo) == .off, standing.rule(for: .viewRepo) == .off {
+                return true
+            }
+            return nil
+        }
+        backend.script(.mantri, fixture.turn(fixture.delegates("d1", to: "senapati", "Set it up"), saying: "Given out."))
+        backend.script(
+            .senapati,
+            [
+                .started(sessionID: "s-1", tools: Self.senapatiTools, sandboxed: true),
+                asks("c1", ["action": "create_repo", "name": "leads", "reason": "For the work."]),
+                asks("c2", ["action": "view_repo", "repository": "acme/leads", "reason": "To read it."]),
+                asks("c3", ["action": "list_repos", "owner": "acme", "reason": "To list them."]),
+            ])
+        await core.send(.issueOrder(text: "Set up acme/leads"))
+        let senapati = try await waitForSession(.senapati)
+        try await TestSupport.eventually { senapati.answer(to: "c3") != nil }
+        #expect(senapati.answer(to: "c1")?.isError == true)
+        #expect(senapati.answer(to: "c1")?.text.hasPrefix("Refused: the King has switched off create_repo in this folder.") == true)
+        #expect(senapati.answer(to: "c2")?.text.hasPrefix("Refused: the King has switched off view_repo in this folder.") == true)
+        // A step left at Asks still runs by itself under Auto for safe steps.
+        #expect(senapati.answer(to: "c3")?.isError == false)
+        #expect(gh.calls == ["repo list acme --limit 200"])
+        #expect(await actions(log).map(\.kind) == [.listRepos])
+        // Each folder keeps its own switches.
+        #expect(await core.stepRule(.createRepo, in: fixture.records.path) == .asks)
+        await core.shutdown()
+    }
+
     private func waitForSession(_ persona: PersonaID) async throws -> FakeSession {
         try await TestSupport.eventually { !backend.sessions(of: persona).isEmpty }
         return try #require(backend.sessions(of: persona).first)

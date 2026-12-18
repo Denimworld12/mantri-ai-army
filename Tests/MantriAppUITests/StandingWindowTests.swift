@@ -180,6 +180,62 @@ extension OpenPage {
         #expect(try await page.text("[data-setting=steps] .refusal") == "The choice could not be written to the court's records.")
     }
 
+    /// A switch for each step on the Working folder page: Asks, Off, and Runs without asking for a step that
+    /// only reads, offered only in a trusted folder. A standing word shows here and is taken back here.
+    @Test func eachStepHasItsOwnSwitchOnTheWorkingFolderPage() async throws {
+        let page = try await OpenPage()
+        var untrusted = rules
+        untrusted.given = false
+        try await page.say(snapshot(standing: Standing(folderRules: untrusted)))
+        try await page.openPage("folder")
+        #expect(try await page.value(of: "step:view_repo") == "asks")
+        #expect(try await page.text("[data-setting=\"step:view_repo\"] .item-row .note") == "Waits for your click, unless Auto for safe steps lets it")
+        #expect(try await page.bool("$('[data-setting=\"step:view_repo\"] option[value=runs]').disabled"))
+        // A copy or a make can only ask or be off.
+        #expect(try await !page.bool("$('[data-setting=\"step:clone_repo\"] option[value=runs]')"))
+        #expect(try await page.text("[data-setting=\"step:create_repo\"] .item-row .note") == "Always waits for your click")
+
+        try await page.run(
+            "const s = withKey('step:create_repo'); s.value = 'off'; s.dispatchEvent(new Event('change', {bubbles: true}))")
+        try await page.waitForCommand(.setStepRule(kind: .createRepo, rule: .off))
+        try await page.say(.standingChanged(Standing(folderRules: rules, stepRules: ["create_repo": .off, "view_repo": .runs])))
+        #expect(try await page.text("[data-setting=\"step:create_repo\"] .item-row .note") == "Switched off: a member that asks is refused")
+        #expect(try await page.value(of: "step:view_repo") == "runs")
+        #expect(
+            try await page.text("[data-setting=\"step:view_repo\"] .item-row .note") == "Runs without your click; each one is written in the task's activity")
+        // Taken back.
+        try await page.run("const s = withKey('step:view_repo'); s.value = 'asks'; s.dispatchEvent(new Event('change', {bubbles: true}))")
+        try await page.waitForCommand(.setStepRule(kind: .viewRepo, rule: .asks))
+        // Trust taken back: still set, and it says it asks.
+        try await page.say(.standingChanged(Standing(folderRules: untrusted, stepRules: ["view_repo": .runs])))
+        #expect(try await page.text("[data-setting=\"step:view_repo\"] .item-row .note") == "Set to run, but it asks until you trust this folder")
+        try await page.say(.settingRefused("Only a step that reads from GitHub can run without your click."))
+        #expect(try await page.text("[data-setting=\"step:view_repo\"] .refusal") == "Only a step that reads from GitHub can run without your click.")
+    }
+
+    /// How the court's questions are answered in the working folder, chosen on its page; an answer the
+    /// court took by itself reads as the court's in the thread, not the King's.
+    @Test func theWorkingFolderPageChoosesHowQuestionsAreAnswered() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot(standing: Standing(folderRules: rules)))
+        try await page.openPage("folder")
+        #expect(try await page.value(of: "decisions") == "bringToKing")
+        #expect(try await page.text("[data-setting=decisions] .item-row .note") == "Every question waits for your answer")
+        try await page.run(
+            "const s = withKey('decisions'); s.value = 'takeRecommended'; s.dispatchEvent(new Event('change', {bubbles: true}))")
+        try await page.waitForCommand(.setDecisionMode(mode: .takeRecommended))
+        try await page.say(.standingChanged(Standing(folderRules: rules, decisionMode: .leaveToMember)))
+        #expect(try await page.value(of: "decisions") == "leaveToMember")
+        #expect(try await page.text("[data-setting=decisions] .item-row .note") == "The member chooses and says in its report what it chose")
+        #expect(try await page.text("#page").contains("A plan to approve always waits for you, in every mode."))
+
+        let line = """
+            answerLine({ kind: 'choice', items: [{ prompt: 'Which?', options: [{ label: 'pnpm' }] }],
+              answer: { byItself: true, choices: [{ option: 0 }] } })
+            """
+        #expect(try await page.string(line) == "Took the recommended answer by itself: “pnpm”")
+    }
+
     @Test func aFolderWithRulesAsksOnceWhetherToTrustThem() async throws {
         let page = try await OpenPage()
         var unasked = rules
