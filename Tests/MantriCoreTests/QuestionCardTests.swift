@@ -98,6 +98,8 @@ import Testing
         let (_, senapati) = try await twoAtWork(core, log)
         senapati.push([asks("ask-1", "How to install", questions: Self.answerableQuestions)])
         let answered = try await question(log, .answered)
+        // It was never shown as waiting on the King.
+        #expect(await questions(log, .open).isEmpty)
         #expect(answered.answer?.choices == [QuestionChoice(option: 1), QuestionChoice(option: 0)])
         #expect(answered.answer?.byItself == true)
         let words = try #require(senapati.answer(to: "ask-1"))

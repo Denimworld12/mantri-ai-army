@@ -203,12 +203,12 @@ extension OpenPage {
         #expect(try await page.value(of: "step:view_repo") == "runs")
         #expect(
             try await page.text("[data-setting=\"step:view_repo\"] .item-row .note") == "Runs without your click; each one is written in the task's activity")
-        // Taken back.
-        try await page.run("const s = withKey('step:view_repo'); s.value = 'asks'; s.dispatchEvent(new Event('change', {bubbles: true}))")
-        try await page.waitForCommand(.setStepRule(kind: .viewRepo, rule: .asks))
         // Trust taken back: still set, and it says it asks.
         try await page.say(.standingChanged(Standing(folderRules: untrusted, stepRules: ["view_repo": .runs])))
         #expect(try await page.text("[data-setting=\"step:view_repo\"] .item-row .note") == "Set to run, but it asks until you trust this folder")
+        // Taken back, and what the court says of it is said beside the switch.
+        try await page.run("const s = withKey('step:view_repo'); s.value = 'asks'; s.dispatchEvent(new Event('change', {bubbles: true}))")
+        try await page.waitForCommand(.setStepRule(kind: .viewRepo, rule: .asks))
         try await page.say(.settingRefused("Only a step that reads from GitHub can run without your click."))
         #expect(try await page.text("[data-setting=\"step:view_repo\"] .refusal") == "Only a step that reads from GitHub can run without your click.")
     }

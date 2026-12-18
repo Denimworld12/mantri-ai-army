@@ -78,9 +78,11 @@ extension CourtCore {
         }
         questions[question.id] = question
         askCalls[question.id] = AskCall(token: session.token, callID: callID)
-        emit(.questionChanged(question))
+        // Answered at once with the member's recommendation: it is never shown as waiting on the King.
+        let picks = mode == .takeRecommended ? Self.recommendedChoices(question) : nil
+        if picks == nil { emit(.questionChanged(question)) }
         record(delegation.persona, .asked, question.title, orderID: delegation.orderID, delegationID: id)
-        if mode == .takeRecommended, let picks = Self.recommendedChoices(question) {
+        if let picks {
             answerQuestion(questionID: question.id, choices: picks, verdict: nil, note: nil, byItself: true)
             return
         }
