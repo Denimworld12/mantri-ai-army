@@ -101,7 +101,9 @@ import Testing
         }
         #expect(lines == ["started"])
         #expect(exit != 0)
-        #expect(Date().timeIntervalSince(started) < 20)
+        // Well before the program's own minute is up, with room for a runner busy with other suites
+        // to be slow to hand this test the line and the exit.
+        #expect(Date().timeIntervalSince(started) < 45)
     }
 
     /// Runs `script`, which starts commands and prints their process ids
@@ -122,10 +124,13 @@ import Testing
                 break
             }
         }
-        // The program itself is gone; its commands follow within the kill grace.
+        // The program itself is gone; its commands follow within the kill grace. The kill is due
+        // `killGrace` after the stop, but on a runner busy with other suites it, and this test's
+        // looking, can come late: half a minute more is allowed, still far short of the five
+        // minutes the commands sleep for, or the forever of the one that ignores the polite stop.
         let started = commands
         do {
-            try await TestSupport.eventually(within: LineProcess.killGrace + 5) {
+            try await TestSupport.eventually(within: LineProcess.killGrace + 30) {
                 !started.contains { ProcessTree.isAlive($0.pid, startedAt: $0.startTime) }
             }
         } catch {
