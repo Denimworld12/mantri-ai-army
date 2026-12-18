@@ -151,6 +151,16 @@ struct BackendSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let defaultModel = backend.defaultModel {
+                Picker("Model", selection: modelBinding) {
+                    Text("Default (\(defaultModel))").tag(String?.none)
+                    ForEach(modelChoices(besides: defaultModel), id: \.self) { id in
+                        Text(id).tag(String?.some(id))
+                    }
+                }
+                .frame(width: BackendSettingsView.pickerWidth)
+                .accessibilityIdentifier("model-\(backend.id.rawValue)")
+            }
             ForEach(backend.accounts) { account in
                 AccountRow(account: account) { model.removeAccount(account.id) }
             }
@@ -178,6 +188,19 @@ struct BackendSection: View {
             .font(.callout)
         }
         .accessibilityIdentifier("backend-section-\(backend.id.rawValue)")
+    }
+
+    private var modelBinding: Binding<String?> {
+        Binding(
+            get: { backend.chosenModel },
+            set: { model.chooseModel($0, for: backend.id) })
+    }
+
+    /// The models the account offers, and the one chosen even if it is not listed.
+    private func modelChoices(besides defaultModel: String) -> [String] {
+        var ids = backend.models.map(\.id)
+        if let chosen = backend.chosenModel, !ids.contains(chosen) { ids.insert(chosen, at: 0) }
+        return ids
     }
 }
 
@@ -257,6 +280,11 @@ extension BackendAbilities {
         case .proven: parts.append("commands sandboxed, and the sandbox is confirmed at start")
         case .declared: parts.append("commands sandboxed, unconfirmed")
         case .none: parts.append("no sandbox: personas that change files cannot run on it")
+        }
+        switch editConfinement {
+        case .proven: parts.append("file changes kept to the folder by the system")
+        case .declared: parts.append("file changes kept to the folder only by the tool's own check, not by the system")
+        case .none: parts.append("file changes not kept to the folder")
         }
         if resumes { parts.append("continues earlier conversations") }
         return parts.joined(separator: "; ").prefix(1).uppercased() + parts.joined(separator: "; ").dropFirst() + "."

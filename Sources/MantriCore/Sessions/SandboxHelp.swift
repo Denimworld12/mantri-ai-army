@@ -10,7 +10,7 @@ import Foundation
 /// This says plainly what to install. Nothing is installed for the King.
 public enum SandboxHelp {
     /// The reason a session that reported its sandbox off is stopped.
-    public static let notConfined = "Stopped for safety: commands could not be confined to the working folder."
+    public static let notConfined = CourtCore.unconfinedFailure
 
     /// The programs Claude Code's sandbox needs on Linux, with the package
     /// each comes in on Ubuntu.

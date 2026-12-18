@@ -113,7 +113,7 @@ extension CourtCore {
 
     func chooseBackend(_ backendID: BackendID?, for persona: PersonaID?) {
         if let backendID, registry.backend(backendID) == nil {
-            emit(.notice("There is no tool named \(backendID.rawValue) in this app."))
+            emit(.settingRefused("There is no tool named \(backendID.rawValue) in this app."))
             return
         }
         guard let persona else {
@@ -121,7 +121,7 @@ extension CourtCore {
             // Every persona without an override follows the default.
             for member in court.personas where member.info.kind != .service && choice.overrides[member.info.id] == nil {
                 if let refusal = policyRefusal(for: member, on: backend) {
-                    emit(.notice(refusal))
+                    emit(.settingRefused(refusal))
                     return
                 }
             }
@@ -136,12 +136,12 @@ extension CourtCore {
         guard let member = court.persona(persona), member.info.kind != .service else { return }
         if let backendID, let backend = registry.backend(backendID) {
             if let refusal = policyRefusal(for: member, on: backend) {
-                emit(.notice(refusal))
+                emit(.settingRefused(refusal))
                 return
             }
             warnOnce(for: member, on: backend)
         } else if let refusal = policyRefusal(for: member, on: registry.backend(for: persona, choice: BackendChoice(courtDefault: choice.courtDefault))) {
-            emit(.notice(refusal))
+            emit(.settingRefused(refusal))
             return
         }
         persist { try store.setBackend(backendID, for: persona) }
@@ -155,9 +155,37 @@ extension CourtCore {
         backendChoiceChanged()
     }
 
+    /// The model the King chose for `backend`, if any.
+    func chosenModel(on backend: BackendID) -> String? {
+        chosenModels[backend]
+    }
+
+    static func modelSettingKey(_ backend: BackendID) -> String { "backend.model.\(backend.rawValue)" }
+
+    /// Runs every session on `backend` on `model`, or on its default with `nil`.
+    func chooseModel(_ model: String?, for backendID: BackendID) {
+        guard let backend = registry.backend(backendID) else {
+            emit(.settingRefused("There is no tool named \(backendID.rawValue) in this app."))
+            return
+        }
+        guard backend.defaultModel != nil else {
+            emit(.settingRefused("\(backend.displayName) runs each member on the model the court names for it; there is no model to choose."))
+            return
+        }
+        let model = model.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        // A model the account is known not to offer would fail every session.
+        if let model, let offered = backendModels[backendID], !offered.isEmpty, !offered.contains(where: { $0.id == model }) {
+            emit(.settingRefused("\(backend.displayName) does not offer the model \(model) to the signed-in account."))
+            return
+        }
+        guard persist({ try store.setSetting(Self.modelSettingKey(backendID), model) }) else { return }
+        chosenModels[backendID] = model
+        announceBackends()
+    }
+
     private func backendChoiceChanged() {
         if backendOverride != nil {
-            emit(.notice("MANTRI_BACKEND is set, so every persona runs on \(backendOverride!.rawValue) until it is removed."))
+            emit(.settingRefused("MANTRI_BACKEND is set, so every persona runs on \(backendOverride!.rawValue) until it is removed."))
         }
         announceBackends()
         settleReadiness()
@@ -187,31 +215,31 @@ extension CourtCore {
 
     func addAccount(backend backendID: BackendID, label: String, configPath: String) async {
         guard let backend = registry.backend(backendID) else {
-            emit(.notice("There is no tool named \(backendID.rawValue) in this app."))
+            emit(.settingRefused("There is no tool named \(backendID.rawValue) in this app."))
             return
         }
         let trimmed = configPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let path = (trimmed as NSString).expandingTildeInPath
         guard path.hasPrefix("/") else {
-            emit(.notice("The folder for a \(backend.displayName) account must be a full path, such as ~/.codex-work."))
+            emit(.settingRefused("The folder for a \(backend.displayName) account must be a full path, such as ~/.codex-work."))
             return
         }
         // One folder written two ways (through a link, say) is one account.
         func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path }
         // The ordinary account's own folder is the same sign-in under another name.
         if let ordinary = backend.ordinarySignInFolder(), resolved(ordinary.path) == resolved(path) {
-            emit(.notice("That folder is \(backend.displayName)'s ordinary sign-in, which is already one of its accounts."))
+            emit(.settingRefused("That folder is \(backend.displayName)'s ordinary sign-in, which is already one of its accounts."))
             return
         }
         do {
             try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
         } catch {
-            emit(.notice("The folder \(path) could not be made: \(error.localizedDescription)"))
+            emit(.settingRefused("The folder \(path) could not be made: \(error.localizedDescription)"))
             return
         }
         let folder = resolved(path)
         guard !addedAccounts.contains(where: { $0.backend == backendID && resolved($0.configPath) == folder }) else {
-            emit(.notice("That folder is already one of \(backend.displayName)'s accounts."))
+            emit(.settingRefused("That folder is already one of \(backend.displayName)'s accounts."))
             return
         }
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -230,7 +258,7 @@ extension CourtCore {
         accountReadiness[record.id] = checked
         if let room { observeRoom(room, accountID: record.id, announce: false) }
         if !checked.isReady {
-            emit(.notice("\(record.label) is added but nobody is signed in to it yet. \(backend.signInHint(folder: folder))"))
+            emit(.settingRefused("\(record.label) is added but nobody is signed in to it yet. \(backend.signInHint(folder: folder))"))
         }
         announceBackends()
         settleReadiness()
@@ -239,9 +267,9 @@ extension CourtCore {
     func removeAccount(_ id: String) {
         guard addedAccounts.contains(where: { $0.id == id }) else {
             if registry.ids.contains(where: { BackendAccount.ordinary($0).id == id }) {
-                emit(.notice("The ordinary account of a tool cannot be removed."))
+                emit(.settingRefused("The ordinary account of a tool cannot be removed."))
             } else {
-                emit(.notice("There is no account \(id)."))
+                emit(.settingRefused("There is no account \(id)."))
             }
             return
         }
@@ -259,7 +287,10 @@ extension CourtCore {
         let after = AccountPicker.usage(after: room, was: before, at: now())
         accountUsage[accountID] = after
         persist { try store.save(after, forAccount: accountID) }
-        let moved = abs((before?.room ?? -1) - (after.room ?? -1)) >= 0.01 || before?.coolingUntil != after.coolingUntil
+        let moved =
+            abs((before?.room ?? -1) - (after.room ?? -1)) >= 0.01 || before?.coolingUntil != after.coolingUntil
+            || AllowanceWindow.moved(before?.session, after.session) || AllowanceWindow.moved(before?.week, after.week)
+            || before?.onExtraUsage != after.onExtraUsage
         if announce, moved { announceBackends() }
     }
 
@@ -398,14 +429,18 @@ extension CourtCore {
                     readiness: accountsBeingChecked.contains(account.id) ? .checking : accountReadiness[account.id] ?? .unknown,
                     room: AccountPicker.knownRoom(usage, now: now()), roomMeasuredAt: usage?.measuredAt,
                     coolingUntil: AccountPicker.isCooling(usage, now: now()) ? usage?.coolingUntil : nil,
-                    lastUsedAt: usage?.lastUsedAt)
+                    lastUsedAt: usage?.lastUsedAt,
+                    signInCommand: backend.signInCommand(folder: account.configDirectory?.path),
+                    signsInFromApp: backend.signsInFromApp, session: usage?.session, week: usage?.week,
+                    onExtraUsage: usage?.onExtraUsage == true ? true : nil)
             }
             let folder = (FileManager.default.homeDirectoryForCurrentUser.path as NSString)
                 .appendingPathComponent(".\(backend.id.rawValue)-second")
             return BackendStatus(
                 id: backend.id, displayName: backend.displayName, readiness: readiness(of: backend.id),
                 abilities: backend.abilities, models: backendModels[backend.id] ?? [], accounts: accounts,
-                signInHint: backend.signInHint(folder: folder))
+                signInHint: backend.signInHint(folder: folder), defaultModel: backend.defaultModel,
+                chosenModel: backend.defaultModel == nil ? nil : chosenModel(on: backend.id))
         }
     }
 
@@ -607,6 +642,26 @@ extension CourtCore {
     func switchesNote(for orderID: String) -> String? {
         guard let told = toolSwitches[orderID], !told.isEmpty else { return nil }
         return "Court note: " + told.joined(separator: " ")
+    }
+
+    /// Records which tool and model a step of an order runs on now, and
+    /// tells the clients when that is new for the step. `away` is set when
+    /// the court switched the step off its member's own tool.
+    func recordToolUse(
+        on place: SessionPlace, request: SessionRequest, away: ToolSwitch?, orderID: String, delegationID: String?
+    ) {
+        let use = ToolUse(
+            orderID: orderID, persona: request.persona.info.id, delegationID: delegationID, backend: place.backend.id,
+            model: place.backend.modelInUse(for: request), switchedFrom: away?.from,
+            switchReason: away.map {
+                switch $0.why {
+                case .limit: .limit
+                case .signedOut: .signedOut
+                }
+            }, at: now())
+        var recorded = false
+        persist { recorded = try store.save(use) }
+        if recorded { emit(.toolUsed(use)) }
     }
 
     static func switchKey(task id: String) -> String { "task:" + id }

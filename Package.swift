@@ -8,11 +8,13 @@ import PackageDescription
 //   mantri-court (CLI)      -> CourtContract + MantriCore a second client of the same seam
 //   MantriCore              -> CourtContract              Foundation + SQLite, no UI imports
 //   CourtContract                                         the command/event shapes, Foundation only
+//   LocalTerminal                                         the King's own shell for the window's terminal
+//                                                         pane; nothing of the court's can reach it
 //
 // On Linux only the engine is built: CourtContract, MantriCore and
-// mantri-court, with their tests. The window and the app are Mac-only, and
-// CLinuxSystem gives MantriCore what the Mac's SDK has and Linux's Swift
-// does not (SQLite, and a file-clone call).
+// mantri-court, with their tests. The window, its terminal pane and the app
+// are Mac-only, and CLinuxSystem gives MantriCore what the Mac's SDK has and
+// Linux's Swift does not (SQLite, and a file-clone call).
 var products: [Product] = [
     .library(name: "CourtContract", targets: ["CourtContract"]),
     .library(name: "MantriCore", targets: ["MantriCore"]),
@@ -37,13 +39,15 @@ mantriCoreDependencies.append("CLinuxSystem")
 #elseif os(macOS)
 products.append(.executable(name: "MantriApp", targets: ["MantriApp"]))
 targets += [
+    .target(name: "LocalTerminal"),
     .target(
         name: "MantriAppUI",
-        dependencies: ["CourtContract"],
+        dependencies: ["CourtContract", "LocalTerminal"],
         resources: [.copy("Web")]
     ),
     .executableTarget(name: "MantriApp", dependencies: ["MantriAppUI", "MantriCore", "CourtContract"]),
-    .testTarget(name: "MantriAppUITests", dependencies: ["MantriAppUI", "CourtContract"]),
+    .testTarget(name: "MantriAppUITests", dependencies: ["MantriAppUI", "CourtContract", "LocalTerminal"]),
+    .testTarget(name: "LocalTerminalTests", dependencies: ["LocalTerminal"]),
     // Runs the real window and core against the real claude CLI. Skipped
     // unless MANTRI_LIVE_ACCEPTANCE=1; see Tests/AcceptanceTests.
     .testTarget(name: "AcceptanceTests", dependencies: ["MantriAppUI", "MantriCore", "CourtContract"]),

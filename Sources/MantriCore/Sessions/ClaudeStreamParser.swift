@@ -1,3 +1,4 @@
+import CourtContract
 import Foundation
 
 /// Turns the `claude` CLI's stream-json output, one JSON object per line,
@@ -67,23 +68,45 @@ struct ClaudeStreamParser {
     /// reports how much of each window is used and whether work is refused.
     /// Work past a window that is served on paid extra usage is not refused;
     /// such an account can be used, after any with more room.
+    ///
+    /// The windows come either all together, under `unifiedWindows`, or one
+    /// to a line, named by `rateLimitType` beside its `utilization`. The
+    /// five-hour window is the session one; the seven-day ones (all models,
+    /// or one model only) make the week, the fullest of them counting.
     static func room(from event: [String: Any]) -> AccountRoom? {
         guard let info = event["rate_limit_info"] as? [String: Any] else { return nil }
         let onExtraUsage = info["isUsingOverage"] as? Bool == true
         let refused = (info["status"] as? String) == "rejected" && !onExtraUsage
+        let date = { (value: Any?) in (value as? Double).map { Date(timeIntervalSince1970: $0) } }
         var used: Double?
-        var resetsAt = (info["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0) }
-        for case let window as [String: Any] in (info["unifiedWindows"] as? [String: Any] ?? [:]).values {
+        var resetsAt = date(info["resetsAt"])
+        var windows = (info["unifiedWindows"] as? [String: Any] ?? [:]).compactMap { name, window in
+            (window as? [String: Any]).map { (name, $0) }
+        }
+        if let name = info["rateLimitType"] as? String, let utilization = info["utilization"] as? Double {
+            windows.append((name, ["utilization": utilization, "resetsAt": info["resetsAt"] as Any]))
+        }
+        var session: AllowanceWindow?
+        var week: AllowanceWindow?
+        for (name, window) in windows where name != "overage" {
             guard let utilization = window["utilization"] as? Double else { continue }
             if used == nil || utilization > used! {
                 used = utilization
-                resetsAt = (window["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0) } ?? resetsAt
+                resetsAt = date(window["resetsAt"]) ?? resetsAt
+            }
+            let measured = AllowanceWindow(used: max(0, min(1, utilization)), resetsAt: date(window["resetsAt"]))
+            if name == "five_hour" {
+                session = AllowanceWindow.fuller(session, measured, length: AllowanceWindow.sessionLength)
+            } else if name.hasPrefix("seven_day") {
+                week = AllowanceWindow.fuller(week, measured, length: AllowanceWindow.weekLength)
             }
         }
         guard used != nil || refused || onExtraUsage else { return nil }
         let left = refused ? 0 : max(0, min(1, 1 - (used ?? 1)))
         let remaining = onExtraUsage ? max(AccountPicker.lowRoom, left) : left
-        return AccountRoom(remaining: remaining, resetsAt: resetsAt, limitReached: refused)
+        return AccountRoom(
+            remaining: remaining, resetsAt: resetsAt, limitReached: refused, session: session, week: week,
+            onExtraUsage: onExtraUsage)
     }
 
     private mutating func parseSystem(_ event: [String: Any]) -> [SessionEvent] {

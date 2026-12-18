@@ -88,6 +88,11 @@ public final class CourtViewModel {
         send(.allowToolSwitching(allowed: allowed))
     }
 
+    /// Runs every session on `backend` on `chosen`, or on the tool's default with `nil`.
+    public func chooseModel(_ chosen: String?, for backend: BackendID) {
+        send(.chooseModel(backend: backend, model: chosen))
+    }
+
     public func addAccount(backend: BackendID, label: String, configPath: String) {
         send(.addAccount(backend: backend, label: label, configPath: configPath))
     }

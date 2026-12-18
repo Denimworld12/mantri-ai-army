@@ -42,6 +42,10 @@ public struct CourtState: Equatable, Sendable {
     public static let folderRefusalLimit = 3
     /// Task folders kept aside (`KeptWorktree` says why).
     public var keptWorktrees: [KeptWorktree] = []
+    /// Whether the working folder asks before merging. Only the new window
+    /// shows it, with the work held for a merge.
+    public var asksBeforeMerging = false
+    public var waitingMerges: [WaitingMerge] = []
     /// The order shown in the detail pane. Moving away from an order lets
     /// go of its activity, so only the order being looked at holds it.
     public var selectedOrderID: String? {
@@ -164,14 +168,24 @@ public struct CourtState: Equatable, Sendable {
 
     /// The name of the tool a persona runs on.
     public func toolName(for persona: PersonaID) -> String {
-        if let known = backend(for: persona) { return known.displayName }
-        let id = backendChoice.backend(for: persona)
+        toolName(backendChoice.backend(for: persona))
+    }
+
+    /// A tool's name as the settings screen shows it.
+    public func toolName(_ id: BackendID) -> String {
+        if let known = backends.first(where: { $0.id == id }) { return known.displayName }
         switch id {
         case .claude: return "Claude Code"
         case .codex: return "Codex"
         case .copilot: return "GitHub Copilot"
         default: return id.rawValue
         }
+    }
+
+    /// The "Tools used" lines of an order's report. Empty for an order from
+    /// before tools were recorded.
+    public func toolsUsed(in record: OrderRecord) -> [ToolsUsed.Line] {
+        ToolsUsed.lines(record.toolUses) { toolName($0) }
     }
 
     public func name(_ persona: PersonaID) -> String {
@@ -195,6 +209,8 @@ public struct CourtState: Equatable, Sendable {
             waitingOrderIDs = snapshot.waitingOrderIDs
             stalls = snapshot.stalls
             keptWorktrees = snapshot.keptWorktrees
+            asksBeforeMerging = snapshot.asksBeforeMerging
+            waitingMerges = snapshot.waitingMerges
             if selectedRecord == nil {
                 selectedOrderID = snapshot.runningOrderIDs.last ?? snapshot.orders.last?.id
             }
@@ -261,26 +277,60 @@ public struct CourtState: Equatable, Sendable {
             records[index] = record
             loadedOrderIDs.insert(record.id)
 
+        case .toolUsed(let use):
+            guard let index = records.firstIndex(where: { $0.id == use.orderID }) else { return }
+            records[index].toolUses.append(use)
+
         case .orderDeleted(let orderID):
             records.removeAll { $0.id == orderID }
             runningOrderIDs.removeAll { $0 == orderID }
             waitingOrderIDs.removeAll { $0 == orderID }
             stalls.removeAll { $0.orderID == orderID }
             keptWorktrees.removeAll { $0.orderID == orderID }
+            waitingMerges.removeAll { $0.orderID == orderID }
             loadedOrderIDs.remove(orderID)
             if selectedOrderID == orderID { selectedOrderID = records.last?.id }
 
         case .keptWorktreesChanged(let kept):
             keptWorktrees = kept
 
-        case .notice(let text):
+        case .askBeforeMergingChanged(let asks):
+            asksBeforeMerging = asks
+
+        case .waitingMergesChanged(let merges):
+            waitingMerges = merges
+
+        case .githubActionChanged(let action) where action.status == .waiting:
+            // This window has no action cards: the new one runs or declines them.
+            addNotice(
+                "\(court.first { $0.id == action.persona }?.name ?? action.persona.rawValue.uppercased()) asks to run a GitHub "
+                    + "action: \(action.command). Choose View > Fallback Window to go back to the app's window and run it or not.")
+
+        case .githubChanged, .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead:
+            break
+
+        case .notice(let text), .settingRefused(let text):
             addNotice(text)
 
         case .folderRefused(let text):
             addFolderRefusal(text)
 
-        case .orderRefused(_, let reason):
+        case .orderRefused(_, let reason), .replyRefused(_, _, _, let reason), .answerRefused(_, let reason):
             addNotice(reason)
+
+        case .questionChanged(let question):
+            guard let index = records.firstIndex(where: { $0.id == question.orderID }) else { return }
+            if let existing = records[index].questions.firstIndex(where: { $0.id == question.id }) {
+                records[index].questions[existing] = question
+            } else {
+                records[index].questions.append(question)
+            }
+            // This window has no cards to answer on: the King is told where to answer.
+            if question.status == .open {
+                addNotice(
+                    "\(question.persona.rawValue.uppercased()) is waiting for your answer to “\(question.title)”. Answer it on "
+                        + "its card in the app's window: turn the fallback window off under View.")
+            }
         }
     }
 }

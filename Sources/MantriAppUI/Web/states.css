@@ -1,0 +1,113 @@
+/* The window's own states (states.js): the greeting on an empty court, and
+   what it says while the court is not answering or after its page stopped. */
+
+/* ---------- An empty court ---------- */
+.greeting {
+  display: grid;
+  gap: 11px;
+  justify-items: center;
+}
+.starters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.starter {
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: rgba(141, 148, 171, 0.06);
+  color: var(--soft);
+  font-size: 13px;
+  white-space: nowrap;
+  transition:
+    background var(--quick),
+    border-color var(--quick),
+    color var(--quick);
+}
+.starter:hover {
+  background: var(--raise);
+  border-color: var(--line-2);
+  color: var(--text);
+}
+
+/* ---------- The court and the page ---------- */
+#window-state {
+  position: absolute;
+  top: 44px;
+  left: 24px;
+  right: 24px;
+  max-width: 580px;
+  margin: 0 auto;
+  display: grid;
+  gap: 8px;
+  z-index: 7;
+}
+#notices {
+  top: calc(48px + var(--window-state, 0px));
+}
+.state-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 12px 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  border-radius: 11px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  font-size: 13px;
+  color: var(--soft);
+  animation: fade var(--move) var(--ease) both;
+}
+.state-notice > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--cyan);
+}
+.state-notice.red > svg {
+  color: var(--red);
+}
+.state-notice > div {
+  flex: 1;
+  min-width: 0;
+}
+.state-notice h2 {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  margin-bottom: 3px;
+}
+.state-notice .icon-button {
+  width: 30px;
+  height: 30px;
+}
+.opening {
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 14px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--raise);
+  color: var(--mute);
+  font-size: 13px;
+  animation: fade var(--move) var(--ease) both;
+}
+.opening::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cyan);
+  animation: breathe 1.4s ease-in-out infinite;
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.25;
+  }
+}

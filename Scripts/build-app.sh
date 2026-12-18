@@ -19,7 +19,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$products/MantriApp" "$app/Contents/MacOS/MantriApp"
 # The court's persona files. CourtDefinition.bundledDirectory looks for them here.
 cp -R "$products/MantriAIArmy_MantriCore.bundle" "$app/Contents/Resources/"
-# The new window's page. PageFiles.directory looks for it here.
+# The window's page. PageFiles.directory looks for it here.
 cp -R "$products/MantriAIArmy_MantriAppUI.bundle" "$app/Contents/Resources/"
 cp "$root/Scripts/Info.plist" "$app/Contents/Info.plist"
 
