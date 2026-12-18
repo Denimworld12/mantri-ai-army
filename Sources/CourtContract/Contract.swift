@@ -17,8 +17,10 @@ public enum CourtContract {
     /// (`Report.asks`); 16 how a task's work was delivered
     /// (`Delegation.delivery`) and held work's changes read line by line
     /// (`readHeldChanges`); 17 a folder's directions, rules and trust, and safe steps that run by
-    /// themselves (`CourtState.standing`, `GitHubAction.ranByItself`).
-    public static let version = 17
+    /// themselves (`CourtState.standing`, `GitHubAction.ranByItself`); 18 plan steps only the
+    /// King can do, what each waits for, and those to look at closely (`PlanStep.byKing`,
+    /// `after`, `careful`).
+    public static let version = 18
 }
 
 // MARK: - The court
