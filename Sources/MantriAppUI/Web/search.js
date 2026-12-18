@@ -88,6 +88,15 @@ const COMMANDS = [
     run: () => ACTIONS.resizeCard(),
   },
   {
+    id: "toggleThread",
+    name: () => (ui.foldsThread ? "Open the proceedings" : "Fold the proceedings"),
+    keys: "⌥⌘3",
+    words: "thread talk collapse hide show card",
+    isShown: canFoldThread,
+    why: () => null,
+    run: () => ACTIONS.toggleThread(),
+  },
+  {
     id: "chooseFolder",
     name: () => "Choose folder…",
     keys: "⌘O",

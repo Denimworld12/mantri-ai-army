@@ -176,7 +176,7 @@ func answer(_ question: CourtQuestion, from names: [PersonaID: String]) -> Court
     }
     if question.kind == .plan {
         while true {
-            switch ask("Approve (a), critique (c) or abandon (x)?").lowercased() {
+            switch ask("Approve (a), send back with changes (c) or let it go (x)?").lowercased() {
             case "a": return .answerQuestion(questionID: question.id, choices: [], verdict: .approve, note: nil)
             case "x": return .answerQuestion(questionID: question.id, choices: [], verdict: .abandon, note: nil)
             case "c":
@@ -558,7 +558,7 @@ case "order":
         case .githubActionChanged(let action) where action.ranByItself && action.status == .running:
             line("GITHUB", "Runs by itself, without a click, as the folder's Auto for safe steps lets it: \(action.command)")
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
-            .githubActionChanged, .signInChanged, .standingChanged:
+            .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead:
             break
         }
         // DOOT's delivery note is the last thing that happens for an order.

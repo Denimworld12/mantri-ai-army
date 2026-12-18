@@ -29,7 +29,7 @@ const ui = {
   isHeld: false, // the King has asked the court to hold still
   draft: "", // what is in the order box; typing.js keeps it through a restart
   waitsToGo: false, // the draft was given while the court was starting, and goes once it can
-  unread: [], // orders that ended while the King was busy with something else
+  unread: [], // orders that ended while the King was busy elsewhere
   lastEnded: null,
   opened: {}, // tasks, lines and forms whose details are open, by id
   cardTask: null, // the task whose own work the card shows, in place of the report
@@ -38,20 +38,28 @@ const ui = {
   replyError: null, // {key, reason}: why the court refused the last reply
   replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
   echoes: [], // the King's last words on cards, newest last (see echoRow)
+  foldsThread: false, // the King has folded the proceedings beside a card into its head (⌥⌘3)
+  givenAgain: new Set(), // orders that came to nothing and were given to MANTRI again, until the follow-up comes
+  readsWhole: null, // the order whose whole word from MANTRI is open above the order box (exchange.js)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
+  showsChanges: {}, // held work whose changes are open, line by line, on its Merge card, by task id
+  askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
+  deliveryNotes: [], // tasks whose work the court merged on its own in this launch, not yet read, oldest first
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
   sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
   answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
   activeQuestion: null, // the question the card's keys act on, when the card shows more than one
-  aside: {}, // what was put aside, by its key in the stack: the stamp it had then (see waitingItems)
+  aside: {}, // what was kept for later, by its key in the stack: the stamp it had then (see waitingItems)
   seen: {}, // what the King has seen on a card, the same way
-  showsAside: false, // the fold of what was put aside is open
+  showsAside: false, // the fold of what was kept for later is open
   front: null, // the key, in the stack, of the card in front
   slide: null, // "next" or "previous": the card in front came by paging, and slides in from that side
 };
 
 /** What `ui.card` holds, before a task's id, while that task's held work is on show. */
 const MERGE_CARD = "merge:";
+/** The same, while what was delivered of a task's work is on show. */
+const DELIVERY_CARD = "delivered:";
 
 /* ---------- To and from the app ---------- */
 
@@ -252,6 +260,33 @@ function mergesChanged(before) {
     if (before.some((m) => m.delegationID === id)) toast(answer === "merge" ? "Merged into your folder" : "Not merged; kept under Kept folders");
   }
   if (court.waitingMerges.length > before.length) tell(`Work is ready to merge: ${court.waitingMerges.at(-1).summary}`);
+  // Changes on show that were of work told again are read again.
+  for (const id of Object.keys(ui.showsChanges)) {
+    if (!mergeOf(id)) delete ui.showsChanges[id];
+    else if (ui.showsChanges[id]) readChanges(id);
+  }
+}
+
+/** Asks the court for what held work changes, line by line, unless it is here or on its way. */
+function readChanges(id) {
+  if (court.heldChanges[id] || ui.askedChanges.has(id)) return;
+  ui.askedChanges.add(id);
+  send({ readHeldChanges: { delegationID: id } });
+}
+
+/** The court's answer came. One read before the work was told again is asked for again. */
+function changesRead(id) {
+  ui.askedChanges.delete(id);
+  if (ui.showsChanges[id] && mergeOf(id)) readChanges(id);
+}
+
+/** A task's work was delivered. Work the court merged on its own, with no Merge card, is told of
+    with a note of the same facts, for the King to read. */
+function delivered(task) {
+  const { way, byKing } = task.delivery;
+  if (byKing || way !== "merged") return;
+  ui.deliveryNotes.push(task.id);
+  tell(`Merged on its own: ${task.summary}`);
 }
 
 function orderForgotten(orderID) {
@@ -260,6 +295,7 @@ function orderForgotten(orderID) {
   if (ui.lastEnded === orderID) ui.lastEnded = null;
   ui.unread = ui.unread.filter((id) => id !== orderID);
   ui.echoes = ui.echoes.filter((e) => e.orderID !== orderID);
+  ui.deliveryNotes = ui.deliveryNotes.filter(taskOf);
 }
 
 /** Opens the card of an order that has ended, or says so quietly if the King is in the middle of something. */
@@ -474,6 +510,17 @@ const ACTIONS = {
   openMerge(delegationID) {
     ACTIONS.openCard(MERGE_CARD + delegationID);
   },
+  openDelivery(delegationID) {
+    ACTIONS.openCard(DELIVERY_CARD + delegationID);
+    ui.deliveryNotes = ui.deliveryNotes.filter((id) => id !== delegationID);
+  },
+  dropDeliveryNote(delegationID) {
+    ui.deliveryNotes = ui.deliveryNotes.filter((id) => id !== delegationID);
+  },
+  toggleChanges(delegationID) {
+    ui.showsChanges[delegationID] = !ui.showsChanges[delegationID];
+    if (ui.showsChanges[delegationID]) readChanges(delegationID);
+  },
   mergeWork(delegationID) {
     ui.answered.set(delegationID, "merge");
     send({ mergeWork: { delegationID } });
@@ -579,7 +626,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -827,6 +874,7 @@ document.addEventListener("keydown", (event) => {
   } else if (ui.page && !ui.dialog && metaKey && code === "KeyF") $("#find-setting").focus();
   else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
   else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();
+  else if (metaKey && altKey && code === "Digit3" && canFoldThread()) ACTIONS.toggleThread();
   else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && recordOf(ui.card)?.report) ACTIONS.copyReport(ui.card);
   else isHandled = cardKey(event);
   if (!isHandled) return;

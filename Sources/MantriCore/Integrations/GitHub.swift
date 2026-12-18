@@ -248,7 +248,7 @@ struct GitHubRequest: Sendable, Equatable {
             guard isFolderName(name) else {
                 return .failure(
                     Refusal(
-                        "Refused: the folder must be one plain name inside the King's working folder, such as lead-finder: "
+                        "Refused: the folder must be one plain name inside the King's working folder, such as finder: "
                             + "letters, digits, dots, dashes and underscores, not starting with a dot or a dash. \"\(name)\" is not."))
             }
             let destination = (workspace as NSString).appendingPathComponent(name)
@@ -274,7 +274,7 @@ struct GitHubRequest: Sendable, Equatable {
             guard let target = newRepository(given) else {
                 return .failure(
                     Refusal(
-                        "Refused: give the new repository's name, such as lead-finder, or owner/lead-finder to make it under "
+                        "Refused: give the new repository's name, such as finder, or owner/finder to make it under "
                             + "an organisation: letters, digits, dots, dashes and underscores. \"\(given)\" is not one."))
             }
             let visibility = argument("visibility").lowercased()
@@ -307,7 +307,7 @@ struct GitHubRequest: Sendable, Equatable {
 
         static func badRepository(_ given: String) -> Refusal {
             Refusal(
-                "Refused: name the repository as owner/name, such as Denimworld12/lead-finder"
+                "Refused: name the repository as owner/name, such as Denimworld12/finder"
                     + (given.isEmpty ? "; none was given." : ". \"\(given)\" is not one."))
         }
     }

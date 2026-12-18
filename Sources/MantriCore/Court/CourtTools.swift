@@ -113,7 +113,7 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
             [
                 ("action", "One of: list_repos, view_repo, clone_repo, create_repo.", true),
                 ("reason", "One sentence for the King: why the work needs this.", true),
-                ("repository", "owner/name, such as Denimworld12/lead-finder. For create_repo, name or owner/name.", false),
+                ("repository", "owner/name, such as Denimworld12/finder. For create_repo, name or owner/name.", false),
                 ("owner", "For list_repos: the account or organisation. Leave it out for the King's own.", false),
                 ("folder", "For clone_repo: the folder's name inside the King's working folder.", false),
                 ("visibility", "For create_repo: private (the default) or public.", false),

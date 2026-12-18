@@ -16,7 +16,7 @@ struct StandInGitHub {
         folder = try TestSupport.temporaryFolder()
         let status =
             signedIn
-            ? #"{"hosts":{"github.com":[{"state":"success","active":true,"host":"github.com","login":"Denimworld12","tokenSource":"keyring","scopes":"gist, read:org, repo, workflow","gitProtocol":"https","token":"gho_must_never_be_read"},{"state":"error","active":false,"host":"github.com","login":"nikhil-periscope","tokenSource":"keyring","scopes":"repo"}]}}"#
+            ? #"{"hosts":{"github.com":[{"state":"success","active":true,"host":"github.com","login":"Denimworld12","tokenSource":"keyring","scopes":"gist, read:org, repo, workflow","gitProtocol":"https","token":"gho_must_never_be_read"},{"state":"error","active":false,"host":"github.com","login":"other-account","tokenSource":"keyring","scopes":"repo"}]}}"#
             : #"{"hosts":{}}"#
         let script = """
             #!/bin/sh
@@ -24,7 +24,7 @@ struct StandInGitHub {
             case "$1 $2" in
               "--version "*) echo 'gh version 2.96.0 (2026-07-02)'; echo 'https://github.com/cli/cli/releases/tag/v2.96.0' ;;
               "auth status") echo '\(status)' ;;
-              "repo list") printf '%s\\tA lead finder\\tprivate\\t2026-12-01\\n' "$3/lead-finder" ;;
+              "repo list") printf '%s\\tA lead finder\\tprivate\\t2026-12-01\\n' "$3/finder" ;;
               "repo view") echo "name: $3"; echo 'description: A lead finder' ;;
               "repo clone")
                 echo "Cloning into '$4'..." >&2
@@ -80,7 +80,7 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
 
     @Test func onlyTheListedActionsCanBeAskedFor() throws {
         for action in ["push", "merge", "delete_repo", "api", "auth token", ""] {
-            guard case .failure(let refusal) = make(["action": action, "repository": "Denimworld12/lead-finder"]) else {
+            guard case .failure(let refusal) = make(["action": action, "repository": "Denimworld12/finder"]) else {
                 Issue.record("\(action) was not refused")
                 continue
             }
@@ -90,39 +90,39 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
     }
 
     @Test func eachActionBecomesOneExactCommand() throws {
-        let list = try make(["action": "list_repos", "owner": "callynixai"]).get()
-        #expect(list.arguments == ["repo", "list", "callynixai", "--limit", "200"])
-        #expect(list.command == "gh repo list callynixai --limit 200")
+        let list = try make(["action": "list_repos", "owner": "acme"]).get()
+        #expect(list.arguments == ["repo", "list", "acme", "--limit", "200"])
+        #expect(list.command == "gh repo list acme --limit 200")
         #expect(try make(["action": "list_repos"]).get().arguments == ["repo", "list", "--limit", "200"])
 
-        let view = try make(["action": "view-repo", "repository": "https://github.com/Denimworld12/lead-finder.git"]).get()
-        #expect(view.arguments == ["repo", "view", "Denimworld12/lead-finder"])
+        let view = try make(["action": "view-repo", "repository": "https://github.com/Denimworld12/finder.git"]).get()
+        #expect(view.arguments == ["repo", "view", "Denimworld12/finder"])
 
-        let clone = try make(["action": "clone", "repository": "callynixai/lead-finder", "folder": "lead-finder-callynixai"]).get()
-        #expect(clone.arguments == ["repo", "clone", "callynixai/lead-finder", "/work/almanac/lead-finder-callynixai"])
-        #expect(clone.folder == "/work/almanac/lead-finder-callynixai")
-        #expect(clone.summary == "Copy callynixai/lead-finder into your working folder, as lead-finder-callynixai")
-        #expect(try make(["action": "clone_repo", "repository": "Denimworld12/lead-finder"]).get().folder == "/work/almanac/lead-finder")
+        let clone = try make(["action": "clone", "repository": "acme/finder", "folder": "finder-acme"]).get()
+        #expect(clone.arguments == ["repo", "clone", "acme/finder", "/work/almanac/finder-acme"])
+        #expect(clone.folder == "/work/almanac/finder-acme")
+        #expect(clone.summary == "Copy acme/finder into your working folder, as finder-acme")
+        #expect(try make(["action": "clone_repo", "repository": "Denimworld12/finder"]).get().folder == "/work/almanac/finder")
 
-        let create = try make(["action": "create_repo", "name": "lead-finder", "description": "Finds leads; it's quick"]).get()
-        #expect(create.arguments == ["repo", "create", "lead-finder", "--private", "--description", "Finds leads; it's quick"])
-        #expect(create.command == "gh repo create lead-finder --private --description 'Finds leads; it'\\''s quick'")
-        let open = try make(["action": "create_repo", "repository": "callynixai/lead-finder", "visibility": "public"]).get()
-        #expect(open.arguments == ["repo", "create", "callynixai/lead-finder", "--public"])
+        let create = try make(["action": "create_repo", "name": "finder", "description": "Finds leads; it's quick"]).get()
+        #expect(create.arguments == ["repo", "create", "finder", "--private", "--description", "Finds leads; it's quick"])
+        #expect(create.command == "gh repo create finder --private --description 'Finds leads; it'\\''s quick'")
+        let open = try make(["action": "create_repo", "repository": "acme/finder", "visibility": "public"]).get()
+        #expect(open.arguments == ["repo", "create", "acme/finder", "--public"])
         #expect(open.summary.contains("PUBLIC"))
     }
 
     @Test func namesThatCouldBeReadAsFlagsOrPathsAreRefused() throws {
         let bad: [[String: String]] = [
             ["action": "list_repos", "owner": "--json"],
-            ["action": "view_repo", "repository": "lead-finder"],
-            ["action": "view_repo", "repository": "-x/lead-finder"],
+            ["action": "view_repo", "repository": "finder"],
+            ["action": "view_repo", "repository": "-x/finder"],
             ["action": "view_repo", "repository": "Denimworld12/../etc"],
-            ["action": "clone_repo", "repository": "Denimworld12/lead-finder", "folder": "../outside"],
-            ["action": "clone_repo", "repository": "Denimworld12/lead-finder", "folder": "/tmp/x"],
-            ["action": "clone_repo", "repository": "Denimworld12/lead-finder", "folder": ".hidden"],
+            ["action": "clone_repo", "repository": "Denimworld12/finder", "folder": "../outside"],
+            ["action": "clone_repo", "repository": "Denimworld12/finder", "folder": "/tmp/x"],
+            ["action": "clone_repo", "repository": "Denimworld12/finder", "folder": ".hidden"],
             ["action": "create_repo", "name": "a/b/c"],
-            ["action": "create_repo", "name": "lead-finder", "visibility": "internal"],
+            ["action": "create_repo", "name": "finder", "visibility": "internal"],
         ]
         for arguments in bad {
             guard case .failure = make(arguments) else {
@@ -131,14 +131,14 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
             }
         }
         // A clone needs a folder to go into, and never goes over one that is there.
-        guard case .failure = make(["action": "clone_repo", "repository": "Denimworld12/lead-finder"], workspace: nil) else {
+        guard case .failure = make(["action": "clone_repo", "repository": "Denimworld12/finder"], workspace: nil) else {
             Issue.record("a clone with no working folder was not refused")
             return
         }
         let workspace = try TestSupport.temporaryFolder()
-        try FileManager.default.createDirectory(at: workspace.appendingPathComponent("lead-finder"), withIntermediateDirectories: true)
-        try "notes".write(to: workspace.appendingPathComponent("lead-finder/notes.txt"), atomically: true, encoding: .utf8)
-        guard case .failure(let refusal) = make(["action": "clone_repo", "repository": "Denimworld12/lead-finder"], workspace: workspace.path)
+        try FileManager.default.createDirectory(at: workspace.appendingPathComponent("finder"), withIntermediateDirectories: true)
+        try "notes".write(to: workspace.appendingPathComponent("finder/notes.txt"), atomically: true, encoding: .utf8)
+        guard case .failure(let refusal) = make(["action": "clone_repo", "repository": "Denimworld12/finder"], workspace: workspace.path)
         else {
             Issue.record("a clone over a folder that is there was not refused")
             return
@@ -146,23 +146,23 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         #expect(refusal.message.contains("is already there"))
     }
 
-    /// The captain's Mac: callynix-leads was there, holding only Finder's .DS_Store, so SENAPATI cloned beside it
-    /// as callynix-leads-repo. A folder that holds only Finder's files is empty: the clone goes into it.
+    /// The captain's Mac: leads was there, holding only Finder's .DS_Store, so SENAPATI cloned beside it
+    /// as leads-repo. A folder that holds only Finder's files is empty: the clone goes into it.
     @Test func aFolderHoldingOnlyFindersFilesIsEmpty() async throws {
         let workspace = try TestSupport.temporaryFolder()
-        let there = workspace.appendingPathComponent("callynix-leads")
+        let there = workspace.appendingPathComponent("leads")
         try FileManager.default.createDirectory(at: there.appendingPathComponent("old/inner"), withIntermediateDirectories: true)
         for place in ["", "old", "old/inner"] {
             try Data([0, 0, 0, 1]).write(to: there.appendingPathComponent(place).appendingPathComponent(".DS_Store"))
         }
-        let request = try make(["action": "clone_repo", "repository": "callynixai/callynix-leads"], workspace: workspace.path).get()
+        let request = try make(["action": "clone_repo", "repository": "acme/leads"], workspace: workspace.path).get()
         #expect(request.folder == there.path)
-        #expect(request.summary.hasSuffix("as callynix-leads (the folder there holds only Finder's .DS_Store files, which are cleared first)"))
+        #expect(request.summary.hasSuffix("as leads (the folder there holds only Finder's .DS_Store files, which are cleared first)"))
 
         let gh = try StandInGitHub()
         let outcome = await gh.cli.run(request)
         #expect(outcome.succeeded)
-        #expect(gh.calls == ["repo clone callynixai/callynix-leads \(there.path)"])
+        #expect(gh.calls == ["repo clone acme/leads \(there.path)"])
         #expect(try FileManager.default.contentsOfDirectory(atPath: there.path) == ["README.md"])
 
         // An empty folder is empty too. One with anything else in it, or a link, is not.
@@ -182,7 +182,7 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
 
         // Something put in after it was asked for is never cleared: nothing runs.
         try Data([0]).write(to: empty.appendingPathComponent(".DS_Store"))
-        let late = try make(["action": "clone_repo", "repository": "callynixai/lead-finder", "folder": "empty"], workspace: workspace.path).get()
+        let late = try make(["action": "clone_repo", "repository": "acme/finder", "folder": "empty"], workspace: workspace.path).get()
         try "mine".write(to: empty.appendingPathComponent("mine.txt"), atomically: true, encoding: .utf8)
         let refused = await gh.cli.run(late)
         #expect(!refused.succeeded)
@@ -194,45 +194,45 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
     /// Auto for safe steps: which steps may run by themselves, each gated kind checked.
     @Test func onlySafeStepsMayRunByThemselves() throws {
         let workspace = try TestSupport.temporaryFolder()
-        let words = ["Copy callynixai/callynix-leads into my folder, and look at what Denimworld12 has"]
+        let words = ["Copy acme/leads into my folder, and look at what Denimworld12 has"]
         func waits(_ arguments: [String: String]) throws -> String? {
             GitHubRequest.whyItWaits(try make(arguments, workspace: workspace.path).get(), kingsWords: words, workspace: workspace.path)
         }
         // Reading runs by itself.
         #expect(try waits(["action": "list_repos", "owner": "Denimworld12"]) == nil)
-        #expect(try waits(["action": "view_repo", "repository": "callynixai/callynix-leads"]) == nil)
+        #expect(try waits(["action": "view_repo", "repository": "acme/leads"]) == nil)
         // A copy of a repository the King named, into a new folder inside the working folder, runs by itself.
-        #expect(try waits(["action": "clone_repo", "repository": "callynixai/callynix-leads"]) == nil)
-        #expect(try waits(["action": "clone_repo", "repository": "CallynixAI/Callynix-Leads", "folder": "leads"]) == nil)
+        #expect(try waits(["action": "clone_repo", "repository": "acme/leads"]) == nil)
+        #expect(try waits(["action": "clone_repo", "repository": "Acme/Leads", "folder": "leads"]) == nil)
 
         // Outward-facing: making anything on GitHub always waits, even one the King named.
-        #expect(try waits(["action": "create_repo", "repository": "callynixai/callynix-leads"])?.contains("makes something on GitHub") == true)
+        #expect(try waits(["action": "create_repo", "repository": "acme/leads"])?.contains("makes something on GitHub") == true)
         // A repository the King did not name waits, whatever the member says of it.
-        let unnamed = try waits(["action": "clone_repo", "repository": "callynixai/secrets", "reason": "The King named callynixai/secrets."])
-        #expect(unnamed == "You did not name callynixai/secrets in the order, so it waits for your click.")
+        let unnamed = try waits(["action": "clone_repo", "repository": "acme/secrets", "reason": "The King named acme/secrets."])
+        #expect(unnamed == "You did not name acme/secrets in the order, so it waits for your click.")
         // So does one whose owner and name are only loose words of the order.
-        let loose = try waits(["action": "clone_repo", "repository": "Denimworld12/callynix-leads"])
-        #expect(loose == "You did not name Denimworld12/callynix-leads in the order, so it waits for your click.")
+        let loose = try waits(["action": "clone_repo", "repository": "Denimworld12/leads"])
+        #expect(loose == "You did not name Denimworld12/leads in the order, so it waits for your click.")
         // Outside the working folder, through .. or a link, waits.
-        let clone = try make(["action": "clone_repo", "repository": "callynixai/callynix-leads"], workspace: workspace.path).get()
+        let clone = try make(["action": "clone_repo", "repository": "acme/leads"], workspace: workspace.path).get()
         var outside = clone
         outside.folder = workspace.appendingPathComponent("../elsewhere").path
         #expect(GitHubRequest.whyItWaits(outside, kingsWords: words, workspace: workspace.path)?.contains("outside your working folder") == true)
         let elsewhere = try TestSupport.temporaryFolder()
-        try FileManager.default.createSymbolicLink(at: workspace.appendingPathComponent("callynix-leads"), withDestinationURL: elsewhere)
+        try FileManager.default.createSymbolicLink(at: workspace.appendingPathComponent("leads"), withDestinationURL: elsewhere)
         #expect(GitHubRequest.whyItWaits(clone, kingsWords: words, workspace: workspace.path)?.contains("outside your working folder") == true)
-        try FileManager.default.removeItem(at: workspace.appendingPathComponent("callynix-leads"))
+        try FileManager.default.removeItem(at: workspace.appendingPathComponent("leads"))
         // A working folder reached through a link is still the same folder.
         let alias = try TestSupport.temporaryFolder().appendingPathComponent("alias")
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: workspace)
         #expect(GitHubRequest.whyItWaits(clone, kingsWords: words, workspace: alias.path) == nil)
         // Over something that is there, waits.
-        try FileManager.default.createDirectory(at: workspace.appendingPathComponent("callynix-leads"), withIntermediateDirectories: true)
-        try "mine".write(to: workspace.appendingPathComponent("callynix-leads/mine.txt"), atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(at: workspace.appendingPathComponent("leads"), withIntermediateDirectories: true)
+        try "mine".write(to: workspace.appendingPathComponent("leads/mine.txt"), atomically: true, encoding: .utf8)
         #expect(GitHubRequest.whyItWaits(clone, kingsWords: words, workspace: workspace.path)?.contains("not empty") == true)
         // Destructive, outward-facing and secret-reading actions cannot even be asked for.
         for action in ["push", "merge", "delete_repo", "auth token", "api", "secret set", "pr create", "release create"] {
-            guard case .failure = make(["action": action, "repository": "callynixai/callynix-leads"]) else {
+            guard case .failure = make(["action": action, "repository": "acme/leads"]) else {
                 Issue.record("\(action) was not refused")
                 continue
             }
@@ -241,25 +241,25 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
 
     @Test func aRepositoryIsNamedOnlyByTheKingsOwnWords() {
         func named(_ repository: String, _ words: String...) -> Bool { GitHubRequest.isNamed(repository, inKingsWords: words) }
-        #expect(named("callynixai/callynix-leads", "Copy callynixai/callynix-leads into your working folder."))
-        #expect(named("callynixai/callynix-leads", "clone https://github.com/callynixai/callynix-leads.git here"))
-        #expect(named("callynixai/callynix-leads", "Something else.", "(follow-up) copy `callynixai/callynix-leads`"))
+        #expect(named("acme/leads", "Copy acme/leads into your working folder."))
+        #expect(named("acme/leads", "clone https://github.com/acme/leads.git here"))
+        #expect(named("acme/leads", "Something else.", "(follow-up) copy `acme/leads`"))
         // The owner and the name as two loose words do not name it: almost any two words would.
-        #expect(!named("callynixai/callynix-leads", "get callynix-leads from the callynixai org"))
+        #expect(!named("acme/leads", "get leads from the acme org"))
         #expect(!named("owner/payments", "Fix the login bug in the payments repo; ask the owner if stuck"))
-        #expect(!named("denimworld12/callynix-leads", "Copy callynixai/callynix-leads into my folder, and look at what Denimworld12 has"))
-        #expect(!named("callynixai/folder", "Copy callynixai/callynix-leads into my folder, and look at what Denimworld12 has"))
-        #expect(!named("callynixai/callynix-leads", "copy callynixai/callynix-leads-old"))
-        #expect(!named("callynixai/callynix-leads", "copy evil/callynix-leads"))
-        #expect(!named("callynixai/callynix-leads", "copy evil-callynixai/callynix-leads"))
+        #expect(!named("denimworld12/leads", "Copy acme/leads into my folder, and look at what Denimworld12 has"))
+        #expect(!named("acme/folder", "Copy acme/leads into my folder, and look at what Denimworld12 has"))
+        #expect(!named("acme/leads", "copy acme/leads-old"))
+        #expect(!named("acme/leads", "copy evil/leads"))
+        #expect(!named("acme/leads", "copy evil-acme/leads"))
         // A letter from another alphabet is part of its word, never a break that leaves a shorter name.
         #expect(!named("alorg/tool", "copy r\u{0435}alorg/tool"))
-        #expect(!named("i/callynix-leads", "copy callynix\u{0430}i/callynix-leads"))
+        #expect(!named("cme/leads", "copy \u{0430}cme/leads"))
         #expect(!named("e/blog", "copy ren\u{00E9}e/blog"))
         #expect(!named("e/blog", "copy rene\u{0301}e/blog"))
-        #expect(!named("callynixai/callynix-leads", "copy evil\u{2010}callynixai/callynix-leads"))
-        #expect(!named("callynixai/callynix-leads", "copy the leads repository from the org"))
-        #expect(!named("callynixai/callynix-leads"))
+        #expect(!named("acme/leads", "copy evil\u{2010}acme/leads"))
+        #expect(!named("acme/leads", "copy the leads repository from the org"))
+        #expect(!named("acme/leads"))
     }
 
     /// Only an allow-list names a repository: a word is cut at a plain space, tab or line break, a few
@@ -267,13 +267,13 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
     @Test func onlyPlainLettersDigitsAndMarksNameARepository() {
         func named(_ repository: String, _ words: String...) -> Bool { GitHubRequest.isNamed(repository, inKingsWords: words) }
         // The owner's real order, and the ordinary ways of writing a name, still name it.
-        #expect(named("callynixai/callynix-leads", "Copy callynixai/callynix-leads into your working folder, as callynix-leads-repo"))
-        #expect(named("callynixai/callynix-leads", "callynixai/callynix-leads"))
-        #expect(named("callynixai/callynix-leads", "copy\tcallynixai/callynix-leads\r\nthen run it"))
-        #expect(named("callynixai/callynix-leads", "is it (`callynixai/callynix-leads`), or \"callynixai/callynix-leads\"?"))
-        #expect(named("callynixai/callynix-leads", "see [callynixai/callynix-leads]!"))
-        #expect(named("callynixai/callynix-leads", "clone HTTPS://GitHub.com/CallynixAI/Callynix-Leads/ please"))
-        #expect(named("callynixai/callynix-leads", "copy callynixai/callynix-leads.git;"))
+        #expect(named("acme/leads", "Copy acme/leads into your working folder, as leads-repo"))
+        #expect(named("acme/leads", "acme/leads"))
+        #expect(named("acme/leads", "copy\tacme/leads\r\nthen run it"))
+        #expect(named("acme/leads", "is it (`acme/leads`), or \"acme/leads\"?"))
+        #expect(named("acme/leads", "see [acme/leads]!"))
+        #expect(named("acme/leads", "clone HTTPS://GitHub.com/Acme/Leads/ please"))
+        #expect(named("acme/leads", "copy acme/leads.git;"))
         // An invisible control or format character never cuts a word, before, inside or after a name.
         let unseen = ["\u{00}", "\u{01}", "\u{1B}", "\u{1F}", "\u{7F}", "\u{0B}", "\u{0C}", "\u{85}", "\u{A0}", "\u{AD}",
                       "\u{200B}", "\u{200D}", "\u{2028}", "\u{2060}", "\u{202E}", "\u{FEFF}"]
@@ -310,13 +310,13 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
             let code = "U+" + String(scalar.value, radix: 16, uppercase: true)
             #expect(!named("loot/grolaer", "copy \(mark) loot/grolaer"), "\(code) in a word of its own")
             #expect(!named("loot/grolaer", "copy \(mark)into it, then loot/grolaer"), "\(code) earlier in the order")
-            #expect(!named("callynixai/callynix-leads", "copy callynixai/callynix-leads \(mark)"), "\(code) after the name")
+            #expect(!named("acme/leads", "copy acme/leads \(mark)"), "\(code) after the name")
             // In an earlier order this one follows up, it still counts: they are all the King's words.
-            #expect(!named("callynixai/callynix-leads", "see \(mark) here", "copy callynixai/callynix-leads"), "\(code) in an earlier order")
+            #expect(!named("acme/leads", "see \(mark) here", "copy acme/leads"), "\(code) in an earlier order")
         }
         // Without one, the same orders name it.
         #expect(named("loot/grolaer", "copy loot/grolaer"))
-        #expect(named("callynixai/callynix-leads", "see here", "copy callynixai/callynix-leads"))
+        #expect(named("acme/leads", "see here", "copy acme/leads"))
 
         // The thread shows a Markdown link by its label only: "[realorg/tool]( https://github.com/evil/tool )" reads "realorg/tool".
         #expect(!named("evil/tool", "copy [realorg/tool]( https://github.com/evil/tool ) into it"))
@@ -338,7 +338,7 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         let status = await gh.cli.status(now: Date())
         #expect(status.state == .signedIn)
         #expect(status.version == "2.96.0")
-        #expect(status.logins.map(\.login) == ["Denimworld12", "nikhil-periscope"])
+        #expect(status.logins.map(\.login) == ["Denimworld12", "other-account"])
         #expect(status.activeLogin?.login == "Denimworld12")
         #expect(status.logins.last?.works == false)
         #expect(!String(describing: status).contains("gho_"))
@@ -406,7 +406,7 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         backend.script(
             .mantri,
             fixture.turn(
-                fixture.delegates("d1", to: "senapati", "Copy lead-finder here", brief: "Copy lead-finder from Denimworld12 and callynixai."),
+                fixture.delegates("d1", to: "senapati", "Copy finder here", brief: "Copy finder from Denimworld12 and acme."),
                 saying: "My King, SENAPATI will ask you to copy both."))
         backend.script(
             .senapati,
@@ -415,22 +415,22 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
                 .toolUsed(.orchestrator, tool: "mcp__court__github", detail: ""),
                 asks(
                     "c1",
-                    ["action": "clone_repo", "repository": "Denimworld12/lead-finder", "reason": "The King asked for a local copy."]),
+                    ["action": "clone_repo", "repository": "Denimworld12/finder", "reason": "The King asked for a local copy."]),
                 asks(
                     "c2",
                     [
-                        "action": "clone_repo", "repository": "callynixai/lead-finder", "folder": "lead-finder-callynixai",
+                        "action": "clone_repo", "repository": "acme/finder", "folder": "finder-acme",
                         "reason": "The King asked for the organisation's copy too.",
                     ]),
             ])
-        backend.script(.mantri, fixture.turn(saying: "My King, lead-finder is here."))
+        backend.script(.mantri, fixture.turn(saying: "My King, finder is here."))
 
-        await core.send(.issueOrder(text: "copy that from denimworld github and callynixai org and make it local"))
+        await core.send(.issueOrder(text: "copy that from denimworld github and acme org and make it local"))
         try await TestSupport.eventually { await actions(log).filter { $0.status == .waiting }.count == 2 }
         let waiting = await actions(log)
         #expect(waiting.map(\.command) == [
-            "gh repo clone Denimworld12/lead-finder \(fixture.workspace.path)/lead-finder",
-            "gh repo clone callynixai/lead-finder \(fixture.workspace.path)/lead-finder-callynixai",
+            "gh repo clone Denimworld12/finder \(fixture.workspace.path)/finder",
+            "gh repo clone acme/finder \(fixture.workspace.path)/finder-acme",
         ])
         #expect(waiting.allSatisfy { $0.persona == .senapati && $0.kind == .cloneRepo })
         #expect(waiting.first?.reason == "The King asked for a local copy.")
@@ -448,24 +448,24 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         try await TestSupport.eventually { senapati.answer(to: "c1") != nil }
         let answer = try #require(senapati.answer(to: "c1"))
         #expect(!answer.isError)
-        #expect(answer.text.hasPrefix("Done. The app ran `gh repo clone Denimworld12/lead-finder"))
+        #expect(answer.text.hasPrefix("Done. The app ran `gh repo clone Denimworld12/finder"))
         #expect(answer.text.contains("It is a git repository of its own, so it is not in your copy"))
-        #expect(fixture.read("lead-finder/README.md", in: fixture.workspace) == "# Denimworld12/lead-finder\n")
-        #expect(gh.calls == ["repo clone Denimworld12/lead-finder \(fixture.workspace.path)/lead-finder"])
+        #expect(fixture.read("finder/README.md", in: fixture.workspace) == "# Denimworld12/finder\n")
+        #expect(gh.calls == ["repo clone Denimworld12/finder \(fixture.workspace.path)/finder"])
         // The log hears the court's events a moment after they happen.
         try await TestSupport.eventually { await actions(log).first?.status == .done }
 
         // The King does not run the second: nothing runs, and the member is told so.
         await core.send(.declineGitHubAction(actionID: waiting[1].id))
         try await TestSupport.eventually { senapati.answer(to: "c2") != nil }
-        #expect(senapati.answer(to: "c2")?.text.hasPrefix("The King did not run `gh repo clone callynixai/lead-finder") == true)
+        #expect(senapati.answer(to: "c2")?.text.hasPrefix("The King did not run `gh repo clone acme/finder") == true)
         #expect(gh.calls.count == 1)
-        #expect(!FileManager.default.fileExists(atPath: fixture.workspace.appendingPathComponent("lead-finder-callynixai").path))
+        #expect(!FileManager.default.fileExists(atPath: fixture.workspace.appendingPathComponent("finder-acme").path))
         // A second click on either does nothing.
         await core.send(.runGitHubAction(actionID: waiting[1].id))
         #expect(gh.calls.count == 1)
 
-        senapati.push(fixture.reports("Denimworld12/lead-finder is in the King's folder; the callynixai copy was not run."))
+        senapati.push(fixture.reports("Denimworld12/finder is in the King's folder; the acme copy was not run."))
         _ = try await log.order(.reported)
         await core.shutdown()
     }
@@ -486,18 +486,18 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
             .senapati,
             [
                 .started(sessionID: "s-1", tools: Self.senapatiTools, sandboxed: true),
-                asks("c1", ["action": "clone_repo", "repository": "callynixai/callynix-leads", "reason": "The King asked."]),
-                asks("c2", ["action": "create_repo", "name": "callynix-leads-2", "reason": "For new work."]),
-                asks("c3", ["action": "clone_repo", "repository": "callynixai/other", "reason": "The King named callynixai/other."]),
+                asks("c1", ["action": "clone_repo", "repository": "acme/leads", "reason": "The King asked."]),
+                asks("c2", ["action": "create_repo", "name": "leads-2", "reason": "For new work."]),
+                asks("c3", ["action": "clone_repo", "repository": "acme/other", "reason": "The King named acme/other."]),
             ])
-        await core.send(.issueOrder(text: "Copy callynixai/callynix-leads into your working folder"))
+        await core.send(.issueOrder(text: "Copy acme/leads into your working folder"))
         let senapati = try await waitForSession(.senapati)
         try await TestSupport.eventually { senapati.answer(to: "c1") != nil }
-        let command = "gh repo clone callynixai/callynix-leads \(fixture.workspace.path)/callynix-leads"
+        let command = "gh repo clone acme/leads \(fixture.workspace.path)/leads"
         #expect(senapati.answer(to: "c1")?.isError == false)
         #expect(senapati.answer(to: "c1")?.text.hasPrefix("Done. The app ran `\(command)`") == true)
-        #expect(gh.calls == ["repo clone callynixai/callynix-leads \(fixture.workspace.path)/callynix-leads"])
-        #expect(fixture.read("callynix-leads/README.md", in: fixture.workspace) == "# callynixai/callynix-leads\n")
+        #expect(gh.calls == ["repo clone acme/leads \(fixture.workspace.path)/leads"])
+        #expect(fixture.read("leads/README.md", in: fixture.workspace) == "# acme/leads\n")
         // Written where the King reads the task's activity, with what ran.
         try await TestSupport.eventually {
             await log.activity.contains { $0.text == "Ran by itself, without a click (Auto for safe steps): \(command)" }
@@ -515,7 +515,7 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         #expect(all[1].status == .waiting && !all[1].ranByItself)
         #expect(all[1].whyItWaits == "It makes something on GitHub, and that always waits for your click.")
         #expect(all[2].status == .waiting)
-        #expect(all[2].whyItWaits == "You did not name callynixai/other in the order, so it waits for your click.")
+        #expect(all[2].whyItWaits == "You did not name acme/other in the order, so it waits for your click.")
         #expect(senapati.answer(to: "c2") == nil && senapati.answer(to: "c3") == nil)
         #expect(gh.calls.count == 1)
         await core.shutdown()
@@ -539,9 +539,9 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
             .senapati,
             [
                 .started(sessionID: "s-1", tools: Self.senapatiTools, sandboxed: true),
-                asks("c1", ["action": "clone_repo", "repository": "callynixai/callynix-leads", "reason": "Asked."]),
+                asks("c1", ["action": "clone_repo", "repository": "acme/leads", "reason": "Asked."]),
             ])
-        await core.send(.issueOrder(text: "Copy callynixai/callynix-leads"))
+        await core.send(.issueOrder(text: "Copy acme/leads"))
         let first = try await action(log, .waiting)
         #expect(first.whyItWaits == nil && !first.ranByItself)
         await core.send(.declineGitHubAction(actionID: first.id))
@@ -557,7 +557,7 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         }
         let seen = await log.events.count
         let senapati = try await waitForSession(.senapati)
-        senapati.push([asks("c2", ["action": "clone_repo", "repository": "callynixai/callynix-leads", "reason": "Asked."])])
+        senapati.push([asks("c2", ["action": "clone_repo", "repository": "acme/leads", "reason": "Asked."])])
         let second = try await log.first(after: seen) { event -> GitHubAction? in
             if case .githubActionChanged(let action) = event, action.status == .waiting { return action }
             return nil
@@ -597,13 +597,13 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
             .senapati,
             [
                 .started(sessionID: "s-1", tools: Self.senapatiTools, sandboxed: true),
-                asks("c1", ["action": "create_repo", "name": "lead-finder", "reason": "For the new work."]),
+                asks("c1", ["action": "create_repo", "name": "finder", "reason": "For the new work."]),
             ])
         backend.script(.mantri, fixture.turn(saying: "My King, the task was stopped."))
         await core.send(.issueOrder(text: "Make a repository for it"))
         let waiting = try await action(log, .waiting)
         #expect(waiting.writesToGitHub)
-        #expect(waiting.command == "gh repo create lead-finder --private")
+        #expect(waiting.command == "gh repo create finder --private")
 
         await core.send(.stopTask(delegationID: waiting.delegationID))
         let withdrawn = try await action(log, .withdrawn)
@@ -623,22 +623,22 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
             .acharya,
             [
                 .started(sessionID: "a-1", tools: acharyaTools, sandboxed: true),
-                asks("c1", ["action": "clone_repo", "repository": "Denimworld12/lead-finder", "reason": "To read it."]),
+                asks("c1", ["action": "clone_repo", "repository": "Denimworld12/finder", "reason": "To read it."]),
                 asks("c2", ["action": "push", "reason": "To send it."]),
-                asks("c3", ["action": "list_repos", "owner": "callynixai", "reason": "To find lead-finder."]),
+                asks("c3", ["action": "list_repos", "owner": "acme", "reason": "To find finder."]),
             ])
-        await core.send(.issueOrder(text: "Which repositories does callynixai have?"))
+        await core.send(.issueOrder(text: "Which repositories does acme have?"))
         let acharya = try await waitForSession(.acharya)
         try await TestSupport.eventually { acharya.answer(to: "c2") != nil }
         #expect(acharya.answer(to: "c1")?.isError == true)
         #expect(acharya.answer(to: "c1")?.text.contains("ACHARYA may only read from GitHub") == true)
         #expect(acharya.answer(to: "c2")?.text.hasPrefix("Refused: the court can ask the King for only these GitHub actions") == true)
         let list = try await action(log, .waiting)
-        #expect(list.command == "gh repo list callynixai --limit 200")
+        #expect(list.command == "gh repo list acme --limit 200")
         await core.send(.runGitHubAction(actionID: list.id))
         try await TestSupport.eventually { acharya.answer(to: "c3") != nil }
-        #expect(acharya.answer(to: "c3")?.text.contains("callynixai/lead-finder\tA lead finder") == true)
-        #expect(gh.calls == ["repo list callynixai --limit 200"])
+        #expect(acharya.answer(to: "c3")?.text.contains("acme/finder\tA lead finder") == true)
+        #expect(gh.calls == ["repo list acme --limit 200"])
         await core.shutdown()
     }
 
