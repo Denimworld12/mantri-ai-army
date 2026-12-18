@@ -132,6 +132,12 @@ import Testing
         // MANTRI hears that it was not merged.
         let told = backend.sessions(of: .mantri)[1].request.message
         #expect(told.contains("has not been merged into the King's working folder"))
+        // DOOT says outside the window what its card asks, and for which folder.
+        let ready = FakeNotifier.Posted(
+            title: "Ready to merge · \(workspace.lastPathComponent)",
+            body: "SENAPATI's work on “Write hello.txt” changes 1 file. Merge or discard it on its card.")
+        try await TestSupport.eventually { fixture.notifier.posted.contains(ready) }
+        #expect(fixture.notifier.orderIDs[try #require(fixture.notifier.posted.firstIndex(of: ready))] == task.orderID)
 
         let seen = await log.events.count
         try await send(.mergeWork(delegationID: task.id), to: core, log)

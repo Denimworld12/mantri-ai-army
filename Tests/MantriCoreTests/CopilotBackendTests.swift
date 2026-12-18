@@ -586,10 +586,11 @@ struct CopilotCourtTests {
         // One the account does not offer, and a tool that takes no choice, are refused.
         await core.send(.chooseModel(backend: .copilot, model: "no-such-model"))
         await core.send(.chooseModel(backend: .claude, model: "opus"))
-        try await TestSupport.eventually { await log.notices.count >= 2 }
-        let notices = await log.notices
-        #expect(notices.contains { $0.contains("no-such-model") })
-        #expect(notices.contains { $0.contains("no model to choose") })
+        // As refusals of the setting, said beside it, not as notices behind the settings.
+        try await TestSupport.eventually { await log.settingRefusals.count >= 2 }
+        let refusals = await log.settingRefusals
+        #expect(refusals.contains { $0.contains("no-such-model") })
+        #expect(refusals.contains { $0.contains("no model to choose") })
         #expect(try await log.snapshot(from: core).backends.first { $0.id == .copilot }?.chosenModel == "claude-sonnet-5.5")
 
         // The choice reaches the session, and is kept for the next launch.

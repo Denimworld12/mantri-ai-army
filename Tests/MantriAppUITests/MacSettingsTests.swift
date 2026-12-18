@@ -1,3 +1,4 @@
+import CourtContract
 import Foundation
 import Testing
 
@@ -23,6 +24,30 @@ import Testing
             settings.notifies = true
             #expect(!defaults.bool(forKey: SystemMacSettings.notificationsOffKey))
         }
+    }
+
+    @Test func dootPostsNothingWhileNotificationsAreOff() async {
+        final class Counting: NotificationPosting, @unchecked Sendable {
+            var posted = 0
+            func post(title: String, body: String, identifier: String, orderID: String) async -> Bool {
+                posted += 1
+                return true
+            }
+        }
+        let name = "MacSettingsTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let poster = Counting()
+        let notifier = SwitchedNotifier(poster, defaults: defaults)
+        let settings = SystemMacSettings(defaults: defaults)
+
+        #expect(await notifier.post(title: "Ready", body: "", identifier: "1", orderID: "o"))
+        settings.notifies = false
+        #expect(await !notifier.post(title: "Ready", body: "", identifier: "2", orderID: "o"))
+        #expect(poster.posted == 1)
+        settings.notifies = true
+        #expect(await notifier.post(title: "Ready", body: "", identifier: "3", orderID: "o"))
+        #expect(poster.posted == 2)
     }
 
     @Test func aRefusalFromMacOSIsSaidInPlainWords() {

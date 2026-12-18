@@ -46,6 +46,14 @@ public final class WebCourt: NSObject {
     @ObservationIgnored private var commands: AsyncStream<CourtCommand>.Continuation
     /// The King's own shells, shown in the page's terminal pane. Never the court's.
     @ObservationIgnored let terminals: TerminalRoom
+    /// Room on the disks the court writes to, and memory: told to the page when either runs short.
+    @ObservationIgnored let machine: MachineWatch?
+    /// The King is away from the window: the app is in the background, or its window is in the Dock.
+    /// What comes meanwhile stays new until the King is back (see `setAway` in notify.js).
+    @ObservationIgnored private var isAppActive = true
+    @ObservationIgnored private var isMinimized = false
+    /// Written only on the main actor, in `watchAway`; read once more as the window goes, in `deinit`.
+    @ObservationIgnored nonisolated(unsafe) private var watchers: [any NSObjectProtocol] = []
     @ObservationIgnored private(set) lazy var webView = makeWebView()
 
     private static let log = Logger(subsystem: "MantriAppUI", category: "WebCourt")
@@ -63,14 +71,16 @@ public final class WebCourt: NSObject {
                 NSPasteboard.general.setString(text, forType: .string)
             },
             openURL: { NSWorkspace.shared.open($0) },
-            settings: SystemMacSettings())
+            settings: SystemMacSettings(),
+            // Task copies are kept beside the records, as the window's memory is.
+            machine: MachineWatch(tasksFolder: memoryFile?.deletingLastPathComponent()))
     }
 
     /// Tests put copied text, opened links, saved files and the Mac's settings elsewhere, and may give the terminal pane shells of their own.
     init(
         client: any CourtClient, memoryFile: URL? = nil, copyText: @escaping @MainActor (String) -> Void,
         openURL: @escaping @MainActor (URL) -> Void, settings: any MacSettings = SystemMacSettings(),
-        terminals: TerminalRoom = TerminalRoom(), files: FileHands = .mac
+        terminals: TerminalRoom = TerminalRoom(), files: FileHands = .mac, machine: MachineWatch? = nil
     ) {
         self.client = client
         self.memoryFile = memoryFile
@@ -82,8 +92,11 @@ public final class WebCourt: NSObject {
         self.settings = settings
         self.terminals = terminals
         self.files = files
+        self.machine = machine
         commands = Self.commandLine(to: client)
         super.init()
+        machine?.changed = { [weak self] strain in self?.tellMachine(strain) }
+        watchAway()
         terminals.callPage = { [weak self] script, arguments in
             guard let self else { return }
             _ = try await webView.callAsyncJavaScript(script, arguments: arguments, contentWorld: .page)
@@ -105,6 +118,7 @@ public final class WebCourt: NSObject {
 
     deinit {
         commands.finish()
+        for watcher in watchers { NotificationCenter.default.removeObserver(watcher) }
     }
 
     // MARK: To the page
@@ -112,6 +126,12 @@ public final class WebCourt: NSObject {
     /// The page has loaded: for the first time, or again after its process ended.
     private func pageIsReady() {
         failure = nil
+        // A page loaded again knows nothing of the Mac until it is told.
+        tellAway()
+        if let machine {
+            machine.start()
+            if machine.strain != MachineStrain() { tellMachine(machine.strain) }
+        }
         // A page that loaded again has no terminal open: the shells it showed go.
         terminals.closeAll()
         if let lostAt {
@@ -165,6 +185,11 @@ public final class WebCourt: NSObject {
     }
 
     private func deliver(_ event: CourtEvent) async {
+        switch event {
+        case .snapshot(let snapshot): machine?.workingFolder = snapshot.workspacePath
+        case .workspaceChanged(let path): machine?.workingFolder = path
+        default: break
+        }
         do {
             let json = String(decoding: try JSONEncoder().encode(event), as: UTF8.self)
             _ = try await webView.callAsyncJavaScript("receive(json)", arguments: ["json": json], contentWorld: .page)
@@ -224,6 +249,58 @@ public final class WebCourt: NSObject {
         case .saveToDownloads(let name, let data): saveToDownloads(name: name, base64: data)
         case .copyPicture(let data): copyPicture(base64: data)
         }
+    }
+
+    // MARK: Away, and what the Mac is short of
+
+    /// Follows the app into the background and back, and its window into the Dock and back.
+    private func watchAway() {
+        let center = NotificationCenter.default
+        let app: [(Notification.Name, Bool)] = [
+            (NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false),
+        ]
+        for (name, isActive) in app {
+            watchers.append(
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.appActivityChanged(isActive: isActive) }
+                })
+        }
+        let window: [(Notification.Name, Bool)] = [
+            (NSWindow.didMiniaturizeNotification, true), (NSWindow.didDeminiaturizeNotification, false),
+        ]
+        for (name, isMinimized) in window {
+            watchers.append(
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                    let window = note.object as? NSWindow
+                    MainActor.assumeIsolated {
+                        guard let self, let window, window === self.webView.window else { return }
+                        self.windowMinimized(isMinimized)
+                    }
+                })
+        }
+    }
+
+    func appActivityChanged(isActive: Bool) {
+        guard isAppActive != isActive else { return }
+        isAppActive = isActive
+        tellAway()
+    }
+
+    func windowMinimized(_ isMinimized: Bool) {
+        guard self.isMinimized != isMinimized else { return }
+        self.isMinimized = isMinimized
+        tellAway()
+    }
+
+    var isAway: Bool { !isAppActive || isMinimized }
+
+    private func tellAway() {
+        webView.callAsyncJavaScript("setAway(isAway)", arguments: ["isAway": isAway], in: nil, in: .page)
+    }
+
+    private func tellMachine(_ strain: MachineStrain) {
+        let json = String(decoding: (try? JSONEncoder().encode(strain)) ?? Data("{}".utf8), as: UTF8.self)
+        webView.callAsyncJavaScript("machineChanged(json)", arguments: ["json": json], in: nil, in: .page)
     }
 
     // MARK: The Mac's own settings
