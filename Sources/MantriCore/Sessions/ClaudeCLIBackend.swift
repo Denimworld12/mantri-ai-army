@@ -18,7 +18,7 @@ struct ClaudeCLIBackend: SessionBackend {
     var abilities: BackendAbilities { Self.claudeAbilities }
     static let claudeAbilities = BackendAbilities(
         steering: .whileWorking, commandConfinement: .proven, editConfinement: .declared,
-        canRemoveBuiltInTools: true, resumes: true, listsModels: false)
+        canRemoveBuiltInTools: true, resumes: true, listsModels: false, streamsReplies: true)
     var locator: ClaudeLocator
     /// Replaces every persona's model. For cheap test runs only.
     var modelOverride: String?
@@ -420,6 +420,8 @@ extension ClaudeCLIBackend {
             "--output-format", "stream-json",
             "--input-format", "stream-json",
             "--verbose",
+            // Words as they are written, so the window can show a reply growing.
+            "--include-partial-messages",
             "--replay-user-messages",
             "--setting-sources", "",
             "--strict-mcp-config",

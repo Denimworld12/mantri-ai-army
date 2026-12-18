@@ -233,6 +233,9 @@ public actor CourtCore: CourtClient {
     var endings: [String: Ending] = [:]
     /// What each running task is doing right now, by task id.
     var latestLine: [String: String] = [:]
+    /// The message each session is part-way through writing, as last told
+    /// to the clients, by session key: the orchestrator's, or a task id.
+    var drafts: [String: ReplyDraft] = [:]
     /// The task each court member was last seen working on.
     var lastActiveTask: [PersonaID: String] = [:]
     /// Work left by the last launch has been taken up again.
@@ -607,6 +610,8 @@ public actor CourtCore: CourtClient {
             await mergeWork(delegationID: delegationID)
         case .discardWork(let delegationID):
             discardWork(delegationID: delegationID)
+        case .readHeldChanges(let delegationID):
+            await readHeldChanges(delegationID: delegationID)
         case .checkGitHub:
             await checkGitHub()
         case .signIn(let accountID):
@@ -617,6 +622,24 @@ public actor CourtCore: CourtClient {
             await runGitHubAction(actionID: actionID)
         case .declineGitHubAction(let actionID):
             declineGitHubAction(actionID: actionID)
+        case .addDirection(let text):
+            addDirection(text)
+        case .changeDirection(let id, let text):
+            changeDirection(id: id, to: text)
+        case .removeDirection(let id):
+            removeDirection(id: id)
+        case .checkFolderRules:
+            emitStanding()
+        case .giveFolderRules(let gives):
+            giveFolderRules(gives)
+        case .setStepMode(let mode):
+            setStepMode(mode)
+        case .saveTemplate(let name, let text):
+            saveTemplate(name: name, text: text)
+        case .changeTemplate(let id, let name, let text):
+            changeTemplate(id: id, name: name, text: text)
+        case .removeTemplate(let id):
+            removeTemplate(id: id)
         }
     }
 
@@ -703,7 +726,8 @@ public actor CourtCore: CourtClient {
             waitingMerges: waitingMerges(),
             github: github,
             githubActions: githubActionList(),
-            signIns: signIns.values.sorted { $0.id < $1.id })
+            signIns: signIns.values.sorted { $0.id < $1.id },
+            standing: standing())
     }
 
     // MARK: - Commands
@@ -729,6 +753,7 @@ public actor CourtCore: CourtClient {
             persist { try store.setWorkspacePath(chosen.path) }
             emit(.workspaceChanged(path: chosen.path))
             emit(.askBeforeMergingChanged(asks: asksBeforeMerging(in: chosen.path)))
+            emitStanding()
         } catch {
             emit(.folderRefused("\(error)"))
         }
@@ -1106,7 +1131,7 @@ public actor CourtCore: CourtClient {
                 } else if interrupted.contains(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Interrupted: waits for your word")
                 } else if let waiting = parked.first(where: { $0.persona == persona }) {
-                    set(persona, .waiting, "Waiting on you: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
+                    set(persona, .waiting, "Awaits your word: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
                 } else {
                     set(persona, .idle, "")
                 }
@@ -1218,6 +1243,23 @@ public actor CourtCore: CourtClient {
             text: text, at: now())
         persist { try store.save(activity) }
         emit(.activity(activity))
+    }
+
+    /// Tells the clients what a session has written so far of the message
+    /// it is writing. Kept nowhere: only the finished message is recorded.
+    func showDraft(_ text: String, key: String, persona: PersonaID, orderID: String, delegationID: String? = nil) {
+        let draft = ReplyDraft(orderID: orderID, persona: persona, delegationID: delegationID, text: text)
+        guard !text.isEmpty, drafts[key] != draft else { return }
+        drafts[key] = draft
+        emit(.replyWriting(draft))
+    }
+
+    /// The session's message being written is over: it was said in full,
+    /// or the session ended first. Clients drop what they showed of it.
+    func endDraft(key: String) {
+        guard var draft = drafts.removeValue(forKey: key) else { return }
+        draft.text = ""
+        emit(.replyWriting(draft))
     }
 
     func note(_ persona: PersonaID, _ text: String, orderID: String, delegationID: String? = nil) {

@@ -80,7 +80,7 @@ extension CourtCore {
         emit(.questionChanged(question))
         record(delegation.persona, .asked, question.title, orderID: delegation.orderID, delegationID: id)
         if supervisor.waitOnKing(key: id, true, at: moment()) { emit(.stallsChanged(supervisor.flags)) }
-        latestLine[id] = "Waiting on you: \(question.title)"
+        latestLine[id] = "Awaits your word: \(question.title)"
         refreshCourt()
         Task { await deliverQuestion(question) }
     }
@@ -162,8 +162,8 @@ extension CourtCore {
                 }
             }
         case .plan:
-            guard let verdict else { return refuse("Approve, critique or abandon the plan.") }
-            if verdict == .critique, note == nil { return refuse("Say what to change in the plan, then send the critique.") }
+            guard let verdict else { return refuse("Approve the plan, send it back or let it go.") }
+            if verdict == .critique, note == nil { return refuse("Say what to change in the plan, then send it back.") }
             answer.verdict = verdict
         }
 
@@ -262,8 +262,9 @@ extension CourtCore {
                 return "The King approved your plan \"\(question.title)\"."
                     + (answer.note.map { " The King adds: \($0)" } ?? "")
                     + " Carry it out now, step by step, and hand back with the report tool when it is done."
+                    + kingsStepsWords(question.steps)
             case .critique:
-                return "The King does not approve your plan \"\(question.title)\" as it stands. The King's critique:\n\n"
+                return "The King does not approve your plan \"\(question.title)\" as it stands. The King's reasons:\n\n"
                     + (answer.note ?? "")
                     + "\n\nChange the plan as the King says. Propose it again with the propose tool if it changes a lot; "
                     + "otherwise carry it out with the changes."
@@ -275,6 +276,16 @@ extension CourtCore {
         }
     }
 
+    /// What the member is told of the steps it marked as the King's own. Empty when there are none.
+    static func kingsStepsWords(_ steps: [PlanStep]) -> String {
+        let kings = steps.indices.filter { steps[$0].byKing }
+        guard !kings.isEmpty else { return "" }
+        let named = kings.map { "\($0 + 1) (\(steps[$0].title))" }
+        let which = kings.count == 1 ? "Step \(named[0]) is" : "Steps \(named.dropLast().joined(separator: ", ")) and \(named.last!) are"
+        return " \(which) the King's own to do: do not do \(kings.count == 1 ? "it" : "them") yourself. Leave the work ready for "
+            + "the King, and say in your report what the King must do. The King is asked to do \(kings.count == 1 ? "it" : "them") once your work is merged."
+    }
+
     /// The answer in one line, as the task's activity and its card's thread show it.
     static func answerLine(_ question: CourtQuestion, _ answer: QuestionAnswer) -> String {
         switch question.kind {
@@ -284,12 +295,12 @@ extension CourtCore {
                 if let option = choice.option, item.options.indices.contains(option) { return "“\(item.options[option].label)”" }
                 return "“\(choice.other ?? "")” (your own words)"
             }
-            return "Chose " + picks.joined(separator: ", ") + (answer.note.map { ". \($0)" } ?? "")
+            return "Picked " + picks.joined(separator: ", ") + (answer.note.map { ". \($0)" } ?? "")
         case .plan:
             switch answer.verdict ?? .approve {
             case .approve: return "Approved the plan" + (answer.note.map { ". \($0)" } ?? "")
-            case .critique: return "Critiqued the plan: \(answer.note ?? "")"
-            case .abandon: return "Abandoned the plan" + (answer.note.map { ". \($0)" } ?? "")
+            case .critique: return "Sent the plan back: \(answer.note ?? "")"
+            case .abandon: return "Let the plan go" + (answer.note.map { ". \($0)" } ?? "")
             }
         }
     }

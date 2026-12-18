@@ -98,6 +98,8 @@ function abilityWords(abilities) {
     }[abilities.editConfinement],
   ];
   if (abilities.resumes) parts.push("continues earlier conversations");
+  // A tool that hands over no partial words still works: its replies are shown once finished.
+  parts.push(abilities.streamsReplies ? "replies appear as they are written" : "replies appear only once finished");
   const line = parts.join("; ");
   return line[0].toUpperCase() + line.slice(1) + ".";
 }

@@ -363,6 +363,24 @@ struct CodexBackendTests {
         #expect(parser.parse(method: "turn/completed", params: ["turn": ["status": "completed"]]) == [.turnResult(text: "Done.", isError: false)])
     }
 
+    @Test func aMessageIsSeenAsItIsWrittenAndThenWhole() {
+        var parser = CodexEventParser()
+        func delta(_ item: String, _ piece: String) -> [SessionEvent] {
+            parser.parse(method: "item/agentMessage/delta", params: ["itemId": item, "delta": piece, "threadId": "t", "turnId": "u"])
+        }
+        #expect(delta("m1", "\n") == [.heartbeat])
+        #expect(delta("m1", "Looking") == [.saying(.orchestrator, text: "Looking")])
+        #expect(delta("m1", " at it") == [.saying(.orchestrator, text: "Looking at it")])
+        #expect(
+            parser.parse(method: "item/completed", params: ["item": ["type": "agentMessage", "id": "m1", "text": "Looking at it."]])
+                == [.said(.orchestrator, text: "Looking at it.")])
+        // The next message is its own.
+        #expect(delta("m2", "Done") == [.saying(.orchestrator, text: "Done")])
+        // A turn that ends part-way through a message leaves nothing to add to.
+        _ = parser.parse(method: "turn/completed", params: ["turn": ["status": "interrupted"]])
+        #expect(delta("m2", " now") == [.saying(.orchestrator, text: "now")])
+    }
+
     @Test func theShellCodexWrapsACommandInIsTakenOff() {
         #expect(CodexEventParser.command("/bin/zsh -lc 'ls -la'") == "ls -la")
         #expect(CodexEventParser.command("/bin/zsh -lc \"sed -n '1,160p' calc.py\"") == "sed -n '1,160p' calc.py")
