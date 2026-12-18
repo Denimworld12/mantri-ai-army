@@ -115,6 +115,7 @@ function sendReply() {
 
 /** What the court refused of a reply goes back into the box it was written in. */
 function replyRefused({ orderID, delegationID, text, reason }) {
+  if (!delegationID) ui.givenAgain.delete(orderID);
   const key = delegationID ? `task:${delegationID}` : `order:${orderID}`;
   ui.replies[key] = ui.replies[key] ? `${text}\n${ui.replies[key]}` : text;
   const i = ui.echoes.findLastIndex((e) => e.text === text);
@@ -130,7 +131,8 @@ function replyRefused({ orderID, delegationID, text, reason }) {
 /** About as many characters as fit in one line of the thread. */
 const THREAD_WIDTH = 38;
 
-/** One row: a small speaker label, the message and its time. A long message is cut short, with a way to open it. */
+/** One row: a small speaker label, the message and its time. A long message is cut short, with a way to open it.
+    `after` is HTML put under the message, such as a button that acts on it. */
 function threadRow(row) {
   const time = row.at === Infinity ? running(row.since) : row.at ? clock(row.at) : "";
   let message = row.html;
@@ -143,6 +145,7 @@ function threadRow(row) {
       `<div class="${isLong && !isOpen ? "cut" : ""}">${body}</div>` +
       (isLong ? button("toggleRow", row.id, isOpen ? "Show less" : "Show all", { look: "text-button", name: lineToggleName(isOpen, row.who, row.text) }) : "");
   }
+  if (row.after) message += row.after;
   return `<div class="trow is-${row.kind}${row.isBad ? " bad" : ""}" data-row="${escape(row.id)}"><span class="who mono">${escape(row.who)}</span><div class="msg">${message}</div><time class="mono">${time}</time></div>`;
 }
 
@@ -203,7 +206,8 @@ function orderThread(record) {
       html: `<p>Follows up ${button("openCard", earlier.order.id, escape(earlier.order.text), { look: "link-button", name: `Follows up: ${earlier.order.text}. Open it` })}</p>`,
     });
   }
-  for (const r of [record, ...followUpsOf(record.order.id)]) {
+  const thread = [record, ...followUpsOf(record.order.id)];
+  for (const r of thread) {
     const { order } = r;
     rows.push({ id: `order:${order.id}`, kind: "you", who: "King", at: toDate(order.createdAt), text: order.text });
     for (const task of r.delegations) {
@@ -237,15 +241,29 @@ function orderThread(record) {
       );
     } else if (order.status !== "running") {
       const why = order.failure || (order.status === "stopped" ? "Stopped by you." : "It ended without a report.");
-      rows.push({ id: `end:${order.id}`, kind: "app", who: "court", at: ended, isBad: order.status === "failed", text: why });
+      // What came to nothing can be given again, from the newest order of the thread only.
+      const after = r === thread.at(-1) ? giveAgainButton(order) : "";
+      rows.push({ id: `end:${order.id}`, kind: "app", who: "court", at: ended, isBad: order.status === "failed", text: why, after });
     }
     if (order.status !== "running") continue;
     const atWork = r.delegations.filter((t) => t.status === "running");
     for (const task of atWork) rows.push(workingRow(r, task));
     if (!atWork.length) {
       const { detail, since } = personaState("mantri");
+      const quiet = court.stalls.find((s) => s.orderID === order.id && !s.delegationID);
       rows.push(
-        isWaiting(r)
+        quiet && !isWaiting(r)
+          ? {
+              id: `quiet:${order.id}`,
+              kind: "app",
+              who: "SARATHI",
+              at: Infinity,
+              since: toDate(since),
+              isBad: true,
+              text: `No word from MANTRI on this order for ${quiet.quietSeconds} seconds. It may have lost hold of it. You can wait, or stop the order and give it again.`,
+              after: button("stopOrder", order.id, "Stop order", { look: "text-button", name: `Stop order: ${order.text}` }),
+            }
+          : isWaiting(r)
           ? { id: `waiting:${order.id}`, kind: "app", who: "court", at: Infinity, since: null, text: "Waiting for MANTRI, who hears one order at a time." }
           : { id: `working:${order.id}`, kind: "working", who: "at work", at: Infinity, since: toDate(since), html: `<p><b>MANTRI</b> · ${escape((isMantrisTurnOn(order) && detail) || "Has the order")}</p>` },
       );
@@ -320,22 +338,103 @@ function sessionView(record, task) {
 
 /* ---------- Drawing ---------- */
 
+/** A row that has been said and stays as it is; a live row (at work, waiting) changes as it goes. */
+const isSettled = (row) => row.at !== Infinity;
+
+/** A row as one line of plain words, for the folded proceedings. */
+function rowWords(row) {
+  if (row.text != null) return row.text.replace(/\s+/g, " ").trim();
+  const shaper = document.createElement("template");
+  shaper.innerHTML = row.html;
+  return [...shaper.content.querySelectorAll("p")].map((p) => p.textContent).join(" ").replace(/\s+/g, " ").trim();
+}
+
+/** The head of the proceedings: its title and the key that folds it; folded, one button that
+    shows the newest line and how many there are, and opens it again. */
+function threadHead(rows, title) {
+  if (!ui.foldsThread) {
+    return `<span class="caps" id="thread-title">${title}</span><span class="spacer"></span>${iconButton("toggleThread", "", "Fold the proceedings (⌥⌘3)", "down", 'aria-expanded="true" aria-controls="thread-rows"')}`;
+  }
+  const newest = rows.at(-1);
+  const count = plural(rows.filter(isSettled).length, "entry", "entries");
+  const words = newest ? rowWords(newest) : "";
+  const label = `<span class="caps" id="thread-title">${title}</span><span class="mono count">${count}</span>${newest ? `<span class="mono who">${escape(newest.who)}</span><span class="clip">${escape(words)}</span>` : ""}${ICONS.up}`;
+  const name = `Open the proceedings (⌥⌘3): ${count}${newest ? `. The newest, ${newest.who}: ${words}` : ""}`;
+  return button("toggleThread", "", label, { look: "thread-fold", name, more: 'aria-expanded="false" aria-controls="thread-rows"' });
+}
+
 /** The thread column and its reply box. Called by drawCard once the card is in place. */
 function drawThread(record) {
   const task = ui.cardTask && record.delegations.find((t) => t.id === ui.cardTask);
   const rows = task ? taskThread(record, task) : orderThread(record);
-  const title = task ? `Proceedings · ${escape(nameOf(task.persona))}` : "Proceedings";
-  put("#thread-head", `<span class="caps" id="thread-title">${title}</span>`);
-  const log = $("#thread-rows");
-  const isAtBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
   const view = `${record.order.id}|${task?.id || ""}`;
+  const log = $("#thread-rows");
   const isNewView = log.view !== view;
+  // A folded thread opens again when something new is said in it. Its records coming in, for
+  // the card or for a follow-up in it, bring old words, not new ones: the fold stays.
+  const settled = rows.filter(isSettled).map((r) => r.id);
+  const held = [record, ...followUpsOf(record.order.id)].filter(holdsActivity).length;
+  if (ui.foldsThread && !isNewView && held === log.held && settled.length > log.said) ui.foldsThread = false;
+  Object.assign(log, { said: settled.length, held });
+  const title = task ? `Proceedings · ${escape(nameOf(task.persona))}` : "Proceedings";
+  const hadFocus = $("#card-thread").contains(document.activeElement);
+  put("#thread-head", threadHead(rows, title));
+  $("#card-thread").classList.toggle("is-folded", ui.foldsThread);
+  $(".card-main").classList.toggle("is-folded", ui.foldsThread);
+  log.hidden = ui.foldsThread;
+  $("#card-reply").hidden = ui.foldsThread;
+  if (ui.foldsThread) {
+    // The focus is not lost under the fold: it goes to the head that opens it again.
+    if (hadFocus) refocus(withKey("toggleThread:"));
+    // Opened again, the thread starts from its foot.
+    Object.assign(log, { view, seen: null, unseen: [] });
+    drawNewMark(log, []);
+    return;
+  }
+  const isAtBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
   put(log, rows.map(threadRow).join(""));
-  // The thread follows what is said, unless the King has scrolled up to read.
-  if (isNewView || isAtBottom) log.scrollTop = log.scrollHeight;
+  // The thread follows what is said, unless the King has scrolled up to read: then it keeps
+  // the King's place, and a mark at its foot counts what came below and goes to it.
+  if (isNewView || isAtBottom || !log.seen) {
+    log.scrollTop = log.scrollHeight;
+    log.seen = new Set(settled);
+    log.unseen = [];
+  } else {
+    const fresh = settled.filter((id) => !log.seen.has(id));
+    for (const id of fresh) log.seen.add(id);
+    log.unseen = [...log.unseen.filter((id) => settled.includes(id)), ...fresh];
+  }
   log.view = view;
+  drawNewMark(log, log.unseen);
   drawReply(record);
 }
+
+/** The mark at the foot of the thread: how many lines came below where the King is reading. */
+function drawNewMark(log, unseen) {
+  const mark = $("#thread-new");
+  const said = unseen.length ? `${plural(unseen.length, "new entry", "new entries")} below` : "";
+  mark.hidden = !said;
+  // It stands just above the reply box, however tall the box has grown.
+  if (said) mark.style.bottom = `${$("#card-reply").offsetHeight + 10}px`;
+  const label = `${ICONS.down}<span>${said}</span>`;
+  if (mark.drawnHTML !== label) {
+    mark.innerHTML = label;
+    mark.drawnHTML = label;
+  }
+  mark.ariaLabel = said && `${said}. Go to the first`;
+}
+
+/** Scrolling down to the foot of the thread has read what was new. */
+document.addEventListener(
+  "scroll",
+  ({ target }) => {
+    if (target.id !== "thread-rows" || !target.unseen?.length) return;
+    if (target.scrollTop + target.clientHeight < target.scrollHeight - 24) return;
+    target.unseen = [];
+    drawNewMark(target, []);
+  },
+  true,
+);
 
 /** Words written for a task of this card's thread that can no longer be told, such as a reply
     refused because its task had just handed its work back: [{key, to}], `to` naming the member. */
@@ -410,6 +509,7 @@ function drawReply(record) {
 /** The parts of the card the thread needs, put in place with the card. */
 const THREAD_PARTS = `<aside id="card-thread" aria-labelledby="thread-title"><header id="thread-head"></header>
   <div class="scroll" id="thread-rows" data-key="thread-rows" tabindex="0" role="log" aria-labelledby="thread-title"></div>
+  <button class="thread-new" id="thread-new" data-action="jumpToNew" data-value="" data-key="jumpToNew:" hidden></button>
   <div id="card-reply"><p id="reply-note" class="note"></p><div id="reply-field"><label class="spoken" id="reply-label" for="reply-text">Add to this order</label><textarea id="reply-text" rows="1" data-key="reply-text"></textarea><button class="button small main" id="reply-send" data-key="reply-send" aria-label="Give (Return)">Give <kbd>⏎</kbd></button></div><p id="reply-error" class="red" role="alert" hidden></p></div></aside>`;
 
 /** The chips above the order box: the King's last words on cards, each opening the card it was said on.
@@ -430,9 +530,39 @@ function echoRow(rounds = []) {
 
 /* ---------- What its buttons and keys do ---------- */
 
+/** Whether an order's card is open with its proceedings beside it, to fold or open. */
+const canFoldThread = () => showsCourt() && !ui.page && !ui.dialog && !!recordOf(ui.card);
+
+/** A button that gives an order that came to nothing to MANTRI again, as a follow-up in the same
+    thread; once given, it waits for the new order. Nothing while the order is at work. */
+function giveAgainButton(order) {
+  if (order.status === "running") return "";
+  if (ui.givenAgain.has(order.id)) return '<p class="note">Given again. MANTRI takes it up as a follow-up.</p>';
+  return button("giveAgain", order.id, "Give it again", { look: "text-button", name: `Give the order again: ${order.text}` });
+}
+
 const THREAD_ACTIONS = {
   toggleRow(id) {
     ui.opened[id] = !ui.opened[id];
+  },
+  toggleThread() {
+    ui.foldsThread = !ui.foldsThread;
+  },
+  jumpToNew() {
+    const log = $("#thread-rows");
+    const first = log.unseen?.length && log.querySelector(`[data-row="${CSS.escape(log.unseen[0])}"]`);
+    if (first) log.scrollTop += first.getBoundingClientRect().top - log.getBoundingClientRect().top - 6;
+    log.unseen = [];
+    drawNewMark(log, []);
+    log.focus({ preventScroll: true });
+  },
+  giveAgain(orderID) {
+    const record = recordOf(orderID);
+    if (!record || record.order.status === "running" || ui.givenAgain.has(orderID)) return;
+    ui.givenAgain.add(orderID);
+    ui.unread = ui.unread.filter((id) => id !== orderID);
+    send({ followUp: { orderID, text: record.order.text } });
+    tell("Given to MANTRI again, as a follow-up.");
   },
   openTask(value) {
     const [orderID, taskID] = value.split("|");

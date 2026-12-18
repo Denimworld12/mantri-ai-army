@@ -378,7 +378,7 @@ function unreadRow({ order }) {
     order.id,
     "Read",
     { look: "button small main", name: `Read about: ${order.text}` },
-  )}${iconButton("setAside", order.id, "Clear this; it stays in Orders", "remove")}</div>`;
+  )}${hasFailed ? button("giveAgain", order.id, "Give again", { look: "button small", name: `Give the order again: ${order.text}` }) : ""}${iconButton("setAside", order.id, "Clear this; it stays in Orders", "remove")}</div>`;
 }
 
 /** Work held on its branch, waiting for the King to merge or discard it. */
