@@ -403,3 +403,170 @@
 .echo:hover {
   background: rgba(141, 148, 171, 0.12);
 }
+
+/* ---------- The view switch in the bar: List, Card, Chronicle (⌃⌘1–3) ---------- */
+.view-switch {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin-right: 6px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--well) 70%, transparent);
+}
+.view-part {
+  height: 18px;
+  padding: 0 9px;
+  border-radius: 6px;
+  color: var(--mute);
+  font-size: 12px;
+  line-height: 18px;
+  transition:
+    color var(--quick),
+    background var(--quick);
+}
+.view-part:hover:not([aria-disabled="true"]) {
+  color: var(--text);
+}
+.view-part[aria-pressed="true"] {
+  background: var(--raise);
+  color: var(--text);
+  box-shadow: inset 0 -1px 0 var(--cyan);
+}
+.view-part[aria-disabled="true"] {
+  opacity: 0.45;
+}
+
+/* ---------- The chronicle: an order's whole exchange, in full, by day ---------- */
+.card-main.reads {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+#card-chronicle {
+  min-height: 0;
+  padding: 4px 20px 22px;
+}
+.chron-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 0 6px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+  color: var(--mute);
+}
+.chron-head .text-button .mono {
+  margin-left: 4px;
+  color: var(--mute);
+  font-size: 11px;
+}
+.chron-waits {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--cyan-dim);
+  border-radius: 10px;
+  color: var(--soft);
+}
+.chron-waits svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--cyan);
+}
+.chron-waits span {
+  flex: 1;
+}
+.chron-day h3 {
+  margin: 18px 0 6px;
+  color: var(--mute);
+  font-size: 11px;
+  font-weight: 500;
+}
+.chron-day ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* Who and when on the left, as in a court's own record; what was said, whole, beside them. */
+.chron-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 14px;
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+.chron-who {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.chron-who .who {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chron-who time {
+  font-size: 10.5px;
+  color: var(--mute);
+}
+.chron-row .msg {
+  min-width: 0;
+  color: var(--soft);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.chron-row .msg p {
+  margin: 0;
+  white-space: pre-line;
+}
+.chron-row .msg .prose {
+  max-width: 72ch;
+}
+.chron-row .to {
+  display: block;
+  font-size: 10.5px;
+  color: var(--mute);
+  letter-spacing: 0.03em;
+}
+.chron-row .msg .text-button {
+  padding-left: 0;
+  margin-top: 2px;
+}
+.chron-row.is-you {
+  background: color-mix(in srgb, var(--cyan) 6%, transparent);
+}
+.chron-row.is-you .who {
+  color: var(--cyan);
+}
+.chron-row.is-you .msg,
+.chron-row.is-member .who {
+  color: var(--text);
+}
+.chron-row.is-app .msg {
+  color: var(--mute);
+}
+.chron-row.bad .msg {
+  color: var(--red);
+}
+.chron-row.is-working .who,
+.chron-row.is-working time {
+  color: var(--warm);
+}
+/* An open question's note points to the card's own box; the chronicle says it once, at its head. */
+.chron-row.is-ask .note {
+  display: none;
+}

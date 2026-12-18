@@ -138,7 +138,8 @@ function drawBar() {
   );
   put(
     "#bar-right",
-    iconButton("findCommand", "", "Find a command (⌘K)", "search") +
+    (showsCourt() ? viewSwitch() : "") +
+      iconButton("findCommand", "", "Find a command (⌘K)", "search") +
       iconButton("findPastWork", "", "Find past work (⇧⌘F)", "findPast") +
       iconButton("hold", "", ui.isHeld ? "Let the court move" : "Hold the court still", ui.isHeld ? "play" : "pause") +
       iconButton("toggleTerminal", "", `${pane.isOpen ? "Hide" : "Open"} Your Terminal (Control-\`)`, "terminal") +
@@ -146,6 +147,23 @@ function drawBar() {
   );
   $("#bar-left").hidden = $("#bar-right").hidden = !!ui.page;
   $("#bar").inert = !!(ui.dialog || ui.page);
+}
+
+/** The switch between the three ways the court is shown: the list, the card in front, and its chronicle (thread.js).
+    The card and the chronicle need an order to show; with none on record they cannot be chosen. */
+function viewSwitch() {
+  const now = currentView();
+  const hasOrder = !!viewOrder();
+  const parts = VIEWS.map((v) => {
+    const isOff = v.id !== "list" && !hasOrder;
+    return button("showView", v.id, v.word, {
+      look: "view-part",
+      name: `${v.name} (${v.keys})${isOff ? ". No order to show yet" : ""}`,
+      tip: `${v.name} (${v.keys})`,
+      more: `aria-pressed="${now === v.id}"${isOff ? ' aria-disabled="true"' : ""}`,
+    });
+  });
+  return `<div class="view-switch" role="group" aria-label="Show the court as">${parts.join("")}</div>`;
 }
 
 /* ---------- The court ---------- */
@@ -593,6 +611,8 @@ function drawCard() {
     // A card that had the focus hands it back to the button it was opened from.
     const hadFocus = room.contains(document.activeElement);
     ui.card = null;
+    // However the card went (closed, the list, its order deleted), the next card opens as a card.
+    ui.reads = false;
     put(room, "");
     if (hadFocus) focusAfterCard();
     room.orderID = null;
@@ -604,7 +624,7 @@ function drawCard() {
     put(
       room,
       `<article class="card has-thread ${ui.slide ? `slides-${ui.slide}` : "rises"}" role="dialog" aria-labelledby="card-title" aria-describedby="card-asked" tabindex="-1" data-key="card"><header id="card-head"></header>
-      <div class="card-main"><div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-ask"></div><div id="card-asks"></div><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>${THREAD_PARTS}</div>
+      <div class="card-main"><div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The report and the court's work"><div id="card-ask"></div><div id="card-asks"></div><div id="card-body"></div><div id="card-tools"></div><div id="card-tasks"></div></div>${THREAD_PARTS}<div class="scroll" id="card-chronicle" data-key="card-chronicle" tabindex="0" role="region" aria-labelledby="chronicle-title" hidden></div></div>
       <footer id="card-foot"></footer></article>`,
     );
     room.orderID = record.order.id;
@@ -633,6 +653,7 @@ function drawCard() {
   put("#card-tasks", tasks && `<fieldset class="tasks"><legend>The court's work</legend>${tasks}</fieldset>`);
   put("#card-foot", cardFoot(record));
   drawThread(record);
+  drawChronicle(record);
   if (isNew) $(".card").focus({ preventScroll: true });
   if (ui.task) {
     const scroll = $("#card-scroll");
