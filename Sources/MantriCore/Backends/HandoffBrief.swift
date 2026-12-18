@@ -44,8 +44,9 @@ enum HandoffBrief {
         for delegation in current.delegations {
             decisions.append("Gave task \(delegation.id) to \(name(delegation.persona)): \"\(delegation.summary)\"")
             for steer in current.activity
-            where [.steered, .told, .asked, .answered].contains(steer.kind) && steer.delegationID == delegation.id {
+            where [.steered, .told, .asked, .answered, .interrupted].contains(steer.kind) && steer.delegationID == delegation.id {
                 switch steer.kind {
+                case .interrupted: decisions.append("The King interrupted task \(delegation.id) while it worked")
                 case .told: decisions.append("The King told task \(delegation.id), from its card: \"\(shorten(steer.text, to: 300))\"")
                 case .asked: decisions.append("Task \(delegation.id) asked the King: \"\(shorten(steer.text, to: 300))\"")
                 case .answered: decisions.append("The King answered task \(delegation.id): \(shorten(steer.text, to: 300))")
@@ -116,8 +117,9 @@ enum HandoffBrief {
         ]
         parts.append(section("Goal", ["The brief below, as you were first given it: \"\(delegation.summary)\"."]))
 
-        let steers = mine.filter { [.steered, .told, .asked, .answered].contains($0.kind) }.map { line -> String in
+        let steers = mine.filter { [.steered, .told, .asked, .answered, .interrupted].contains($0.kind) }.map { line -> String in
             switch line.kind {
+            case .interrupted: "The King interrupted your work here, then let it go on."
             case .asked: "You asked the King: \"\(shorten(line.text, to: 400))\""
             case .answered: "The King answered: \(shorten(line.text, to: 400))"
             default:
