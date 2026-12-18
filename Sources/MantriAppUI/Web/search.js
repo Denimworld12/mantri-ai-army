@@ -245,9 +245,11 @@ function found(typed) {
     };
   });
   const isTyped = !!typed.trim();
+  const saved = savedFound();
   return [
     ...byMatch(commands),
     ...byMatch(pages),
+    ...(isTyped ? byMatch(saved) : saved.slice(0, RECENT_FOUND)),
     ...(isTyped ? byMatch(orders).slice(0, MOST_FOUND) : orders.slice(0, RECENT_FOUND)),
   ];
 }
@@ -289,7 +291,7 @@ function drawSearch() {
   const things = found(ui.search.typed);
   if (!things.some((t) => t.id === ui.search.chosen)) ui.search.chosen = things[0]?.id ?? null;
   let index = 0;
-  const groups = ["Commands", "Settings", "Orders"]
+  const groups = ["Commands", "Settings", "Saved orders", "Orders"]
     .map((group) => {
       const rows = things.filter((t) => t.group === group).map((t) => foundRow(t, index++));
       const title = group === "Orders" && !ui.search.typed.trim() ? "Recent orders" : group;

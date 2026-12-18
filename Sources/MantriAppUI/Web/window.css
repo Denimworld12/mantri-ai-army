@@ -1032,6 +1032,90 @@ button.panel-head:hover {
 .minus {
   color: var(--red);
 }
+/* Held work's changes, line by line: read here, never run. */
+.changes-toggle {
+  margin-top: 6px;
+}
+.held-changes {
+  margin-top: 8px;
+}
+.diff-file + .diff-file {
+  margin-top: 12px;
+}
+.diff-file h4 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--soft);
+}
+.diff {
+  margin: 0;
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--well);
+  padding: 6px 0;
+  font: 12px/1.5 var(--mono);
+  tab-size: 4;
+}
+.diff span {
+  display: block;
+  padding: 0 12px;
+  white-space: pre;
+  color: var(--soft);
+}
+.diff .added {
+  color: var(--cyan);
+  background: rgba(var(--glow), 0.08);
+}
+.diff .removed {
+  color: var(--red);
+  background: rgba(255, 127, 110, 0.08);
+}
+.diff .at {
+  color: var(--mute);
+  border-top: 1px dashed var(--line);
+  margin-top: 4px;
+}
+.diff .at:first-child {
+  border-top: 0;
+  margin-top: 0;
+}
+.diff .aside {
+  color: var(--mute);
+}
+/* Beside the Merge button: whether merging ends the order or it carries on. */
+.card > footer .outcome .said {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.after-merge {
+  font-size: 12px;
+  color: var(--mute);
+}
+.after-merge.ends {
+  color: var(--warm);
+}
+/* A task's delivered row: merged or kept, and what its checks rest on. */
+.delivered {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  color: var(--soft);
+  border: 1px dashed var(--line-2);
+  border-radius: 10px;
+  padding: 8px 13px;
+  overflow-wrap: anywhere;
+}
+.delivered > svg {
+  color: var(--cyan);
+}
+.delivered span {
+  flex: 1;
+  min-width: 0;
+}
 .tools-used {
   border: 1px solid var(--line);
   border-radius: 10px;

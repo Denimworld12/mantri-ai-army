@@ -42,6 +42,9 @@ const ui = {
   givenAgain: new Set(), // orders that came to nothing and were given to MANTRI again, until the follow-up comes
   readsWhole: null, // the order whose whole word from MANTRI is open above the order box (exchange.js)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
+  showsChanges: {}, // held work whose changes are open, line by line, on its Merge card, by task id
+  askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
+  deliveryNotes: [], // tasks whose work the court merged on its own in this launch, not yet read, oldest first
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
   sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
   answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
@@ -55,6 +58,8 @@ const ui = {
 
 /** What `ui.card` holds, before a task's id, while that task's held work is on show. */
 const MERGE_CARD = "merge:";
+/** The same, while what was delivered of a task's work is on show. */
+const DELIVERY_CARD = "delivered:";
 
 /* ---------- To and from the app ---------- */
 
@@ -255,6 +260,33 @@ function mergesChanged(before) {
     if (before.some((m) => m.delegationID === id)) toast(answer === "merge" ? "Merged into your folder" : "Not merged; kept under Kept folders");
   }
   if (court.waitingMerges.length > before.length) tell(`Work is ready to merge: ${court.waitingMerges.at(-1).summary}`);
+  // Changes on show that were of work told again are read again.
+  for (const id of Object.keys(ui.showsChanges)) {
+    if (!mergeOf(id)) delete ui.showsChanges[id];
+    else if (ui.showsChanges[id]) readChanges(id);
+  }
+}
+
+/** Asks the court for what held work changes, line by line, unless it is here or on its way. */
+function readChanges(id) {
+  if (court.heldChanges[id] || ui.askedChanges.has(id)) return;
+  ui.askedChanges.add(id);
+  send({ readHeldChanges: { delegationID: id } });
+}
+
+/** The court's answer came. One read before the work was told again is asked for again. */
+function changesRead(id) {
+  ui.askedChanges.delete(id);
+  if (ui.showsChanges[id] && mergeOf(id)) readChanges(id);
+}
+
+/** A task's work was delivered. Work the court merged on its own, with no Merge card, is told of
+    with a note of the same facts, for the King to read. */
+function delivered(task) {
+  const { way, byKing } = task.delivery;
+  if (byKing || way !== "merged") return;
+  ui.deliveryNotes.push(task.id);
+  tell(`Merged on its own: ${task.summary}`);
 }
 
 function orderForgotten(orderID) {
@@ -263,6 +295,7 @@ function orderForgotten(orderID) {
   if (ui.lastEnded === orderID) ui.lastEnded = null;
   ui.unread = ui.unread.filter((id) => id !== orderID);
   ui.echoes = ui.echoes.filter((e) => e.orderID !== orderID);
+  ui.deliveryNotes = ui.deliveryNotes.filter(taskOf);
 }
 
 /** Opens the card of an order that has ended, or says so quietly if the King is in the middle of something. */
@@ -477,6 +510,17 @@ const ACTIONS = {
   openMerge(delegationID) {
     ACTIONS.openCard(MERGE_CARD + delegationID);
   },
+  openDelivery(delegationID) {
+    ACTIONS.openCard(DELIVERY_CARD + delegationID);
+    ui.deliveryNotes = ui.deliveryNotes.filter((id) => id !== delegationID);
+  },
+  dropDeliveryNote(delegationID) {
+    ui.deliveryNotes = ui.deliveryNotes.filter((id) => id !== delegationID);
+  },
+  toggleChanges(delegationID) {
+    ui.showsChanges[delegationID] = !ui.showsChanges[delegationID];
+    if (ui.showsChanges[delegationID]) readChanges(delegationID);
+  },
   mergeWork(delegationID) {
     ui.answered.set(delegationID, "merge");
     send({ mergeWork: { delegationID } });
@@ -582,7 +626,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -630,6 +674,10 @@ document.addEventListener("change", (event) => {
   }
   // A menu's choice is sent at once; what is typed in a field is not, until its form is.
   if (event.target.matches("#page select[data-key]")) awaitAnswer(event.target.dataset.key);
+  if (event.target.dataset.steps !== undefined) {
+    send({ setStepMode: { mode: event.target.value } });
+    return;
+  }
   if (event.target.dataset.switching !== undefined) {
     send({ allowToolSwitching: { allowed: event.target.value === "on" } });
     return;
@@ -651,6 +699,7 @@ document.addEventListener("change", (event) => {
 document.addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.target;
+  if (form.dataset.form) return submitStanding(form);
   const { backend } = form.dataset;
   const configPath = form.folder.value.trim();
   if (!configPath) return form.folder.focus();

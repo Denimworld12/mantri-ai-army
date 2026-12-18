@@ -15,6 +15,11 @@ import Foundation
 /// A waiting action lives only as long as the session that asked: when the
 /// task ends, is stopped, or the app quits, it is withdrawn with nothing run.
 /// The records keep what happened as the task's activity.
+///
+/// In a folder the King trusts and has set to run safe steps by themselves
+/// (`StepMode.autoForSafeSteps`), a step `GitHubRequest.whyItWaits` finds
+/// safe runs at once instead, the same way, and is written in the task's
+/// activity with its exact command. The app still runs it; no model does.
 extension CourtCore {
     /// One member's call that waits on the King's click.
     struct GitHubWait {
@@ -67,20 +72,63 @@ extension CourtCore {
         }
         let reason = (arguments["reason"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let actionID = newGitHubActionID()
+        let waits = whyStepWaits(request, in: order)
         let action = GitHubAction(
             id: actionID, orderID: order.id, delegationID: id, persona: delegation.persona, kind: request.kind,
             command: request.command, summary: request.summary,
             reason: reason.isEmpty ? "\(persona.info.name) gave no reason." : ClaudeStreamParser.shorten(reason, to: 500),
-            folder: request.folder, createdAt: now())
+            folder: request.folder, ranByItself: waits == nil, whyItWaits: waits.flatMap { $0.shown ? $0.words : nil },
+            createdAt: now())
         githubActions[actionID] = action
         githubWaits[actionID] = GitHubWait(request: request, delegationID: id, session: session.token, callID: callID)
         supervisor.waitStarted(key: id, id: actionID)
+        lastActiveTask[delegation.persona] = id
+        guard waits != nil else {
+            record(delegation.persona, .tool, "Asked the app to run: \(request.command)", orderID: order.id, delegationID: id)
+            guard let wait = beginRun(actionID) else { return }
+            Task { await self.finishRun(actionID, wait: wait) }
+            return
+        }
         record(
             delegation.persona, .tool, "Asked the King to run: \(request.command)", orderID: order.id, delegationID: id)
         latestLine[id] = "Waiting for your click: \(request.summary)"
-        lastActiveTask[delegation.persona] = id
         emit(.githubActionChanged(action))
         refreshCourt()
+    }
+
+    /// Why a step waits for the King's click in the order's folder, or `nil`
+    /// when it runs by itself. The words are `shown` on the card only when the
+    /// folder is set to run safe steps by themselves, where they explain why
+    /// this one still asks.
+    func whyStepWaits(_ request: GitHubRequest, in order: Order) -> (words: String, shown: Bool)? {
+        let folder = order.workspacePath
+        guard stepMode(in: folder) == .autoForSafeSteps else { return ("This folder asks every time.", false) }
+        guard givesFolderRules(in: folder) else {
+            return ("Auto for safe steps works only in a folder you trust, and you have not trusted this one.", true)
+        }
+        return GitHubRequest.whyItWaits(request, kingsWords: kingsWords(for: order), workspace: folder).map { ($0, true) }
+    }
+
+    /// The King's own words for an order: its text, and the text of each
+    /// earlier order it follows up. A member's words are never among them.
+    func kingsWords(for order: Order) -> [String] {
+        var words = [order.text]
+        var earlierID = order.followUpOf
+        while let id = earlierID, words.count < 50 {
+            var earlier = orders[id]
+            if earlier == nil { persist { earlier = try store.order(id: id) } }
+            guard let earlier else { break }
+            words.append(earlier.text)
+            earlierID = earlier.followUpOf
+        }
+        return words
+    }
+
+    /// Whether the folder at `path` asks before every step, or runs the safe ones by themselves.
+    func stepMode(in path: String) -> StepMode {
+        var mode = StepMode.askEveryTime
+        persist { mode = try store.stepMode(in: path) }
+        return mode
     }
 
     private func newGitHubActionID() -> String {
@@ -94,21 +142,35 @@ extension CourtCore {
 
     /// Runs a waiting action, exactly as its card shows it.
     func runGitHubAction(actionID: String) async {
+        guard let wait = beginRun(actionID) else { return }
+        await finishRun(actionID, wait: wait)
+    }
+
+    /// Marks a waiting action running, and writes who ran it in the task's
+    /// activity: the King, or the folder's Auto for safe steps.
+    private func beginRun(_ actionID: String) -> GitHubWait? {
         guard var action = githubActions[actionID], action.status == .waiting, let wait = githubWaits[actionID] else {
             emit(.notice("That GitHub action is no longer waiting, so nothing was run."))
-            return
+            return nil
         }
         guard takesUpWork else {
             emit(.notice("This court is only looking at the records, so it runs nothing."))
-            return
+            return nil
         }
         action.status = .running
         githubActions[actionID] = action
         emit(.githubActionChanged(action))
-        note(.sarathi, "The King ran: \(action.command)", orderID: action.orderID, delegationID: action.delegationID)
+        note(
+            .sarathi,
+            action.ranByItself
+                ? "Ran by itself, without a click (Auto for safe steps): \(action.command)" : "The King ran: \(action.command)",
+            orderID: action.orderID, delegationID: action.delegationID)
         latestLine[action.delegationID] = "Running on GitHub: \(action.summary)"
         refreshCourt()
+        return wait
+    }
 
+    private func finishRun(_ actionID: String, wait: GitHubWait) async {
         let cli = gitHubCLI
         let request = wait.request
         let outcome = await cli.run(request)
@@ -131,7 +193,8 @@ extension CourtCore {
     static func answer(for action: GitHubAction, outcome: GitHubCLI.Outcome) -> String {
         let said = outcome.said.isEmpty ? "" : "\n\nWhat gh said:\n\(outcome.said)"
         guard outcome.succeeded else {
-            return "The King clicked and the app ran `\(action.command)`, but it did not succeed. Do not try to reach "
+            let who = action.ranByItself ? "The app ran `\(action.command)` by itself" : "The King clicked and the app ran `\(action.command)`"
+            return "\(who), but it did not succeed. Do not try to reach "
                 + "GitHub another way. Carry on without it, and say in your report what was not done.\(said)"
         }
         switch action.kind {

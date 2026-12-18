@@ -183,7 +183,7 @@ extension CourtCore {
         if landing.removesCopy {
             await offActor { workspace.remove(worktree, git: git) }
         }
-        setOutcome(outcome, ofTask: id)
+        setOutcome(outcome, ofTask: id, delivery: Self.delivery(of: merge, as: .merged, at: now()))
         let how =
             above.map { "The King merged the work of task \($0.delegationID) (\($0.summary)), which was built on this, and so this. " }
             ?? "The King merged the work. "
@@ -267,8 +267,36 @@ extension CourtCore {
         let outcome =
             why + " It is kept as commit \(merge.commit) on branch \(merge.branch), in \(record.worktreeRoot), with the kept "
             + "folders, until it is removed."
-        setOutcome(outcome, ofTask: merge.delegationID)
+        setOutcome(outcome, ofTask: merge.delegationID, delivery: Self.delivery(of: merge, as: .kept, at: now()))
         note(merge.persona, outcome, orderID: merge.orderID, delegationID: merge.delegationID)
+    }
+
+    /// Held work, delivered at the King's word, with the facts its Merge card showed.
+    private static func delivery(of merge: WaitingMerge, as way: Delivery.Way, at date: Date) -> Delivery {
+        Delivery(
+            way: way, byKing: true, workspacePath: merge.workspacePath, branch: merge.branch, commit: merge.commit, files: merge.files,
+            checked: merge.checked, notChecked: merge.notChecked, at: date)
+    }
+
+    /// Reads what held work changes, line by line, for its Merge card, and
+    /// sends it as `heldChangesRead`. Git only reads: see `Workspace.heldChanges`.
+    /// Work no longer held is told by the list of what is.
+    func readHeldChanges(delegationID id: String) async {
+        guard let record = waitingMergeRecords().first(where: { $0.merge.delegationID == id }) else {
+            announceWaitingMerges()
+            return
+        }
+        let workspace = Workspace(url: URL(fileURLWithPath: record.merge.workspacePath))
+        let worktree = worktree(of: record)
+        let git = git
+        let read = await offActor { Result { try workspace.heldChanges(of: worktree, git: git) } }
+        let commit = record.merge.commit
+        switch read {
+        case .success(let told):
+            emit(.heldChangesRead(HeldChanges(delegationID: id, commit: commit, files: told.files, isCut: told.isCut)))
+        case .failure(let error):
+            emit(.heldChangesRead(HeldChanges(delegationID: id, commit: commit, files: [], problem: "\(error)")))
+        }
     }
 
     /// The work is still held: says why it did not go through.
@@ -281,11 +309,12 @@ extension CourtCore {
     }
 
     /// Writes what became of a task's files, once it has ended.
-    private func setOutcome(_ outcome: String, ofTask id: String) {
+    private func setOutcome(_ outcome: String, ofTask id: String, delivery: Delivery) {
         var recorded: Delegation?
         persist { recorded = try store.delegation(id: id) }
         guard var delegation = delegations[id] ?? recorded else { return }
         delegation.outcome = outcome
+        delegation.delivery = delivery
         persist { try store.save(delegation) }
         if delegations[id] != nil { delegations[id] = delegation }
         emit(.delegationChanged(delegation))
@@ -319,6 +348,17 @@ struct BuiltOn: Sendable, Equatable {
 }
 
 extension Landing {
+    /// How the work was delivered, with its commit, once it was merged or
+    /// kept aside. `nil` while it is held, and when nothing was changed.
+    var delivered: (way: Delivery.Way, commit: String)? {
+        switch self {
+        case .landed(let commit, _): (.merged, commit)
+        case .kept(let commit, _): (.kept, commit)
+        case .leftInCopy(_, let rest): rest.delivered
+        case .unchanged, .held: nil
+        }
+    }
+
     /// The commit held for the King, if the work was held.
     var heldCommit: String? {
         switch self {

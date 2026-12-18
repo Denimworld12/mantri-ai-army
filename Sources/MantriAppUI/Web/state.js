@@ -24,12 +24,16 @@ const court = {
   asksBeforeMerging: false,
   /** Finished work held on its branch for the King to merge or discard, oldest first. */
   waitingMerges: [],
+  /** What held work changes, line by line, as the court read it when asked: HeldChanges, by task id. */
+  heldChanges: {},
   /** Who is signed in to GitHub's own program, gh: {state, version, path, logins, problem}. */
   github: { state: "unknown", logins: [] },
   /** The GitHub actions court members asked for in this launch, oldest first. */
   githubActions: [],
   /** The sign-ins the King started from the window, by account id ("github" for gh). */
   signIns: {},
+  /** The working folder's directions with their history and its own rules, and the King's saved orders (standing.js). */
+  standing: { directions: [], history: [], folderRules: null, templates: [], stepMode: "askEveryTime" },
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -59,6 +63,8 @@ const nameOf = (id) => member(id).name;
 const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === delegationID) || null;
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
 const mergeOf = (delegationID) => court.waitingMerges.find((m) => m.delegationID === delegationID) || null;
+/** A task of any order on record, by its id. */
+const taskOf = (id) => court.records.flatMap((r) => r.delegations).find((t) => t.id === id) || null;
 /** GitHub actions that wait for the King's click, oldest first; of one order, when it is given. */
 const waitingActions = (orderID) => court.githubActions.filter((a) => a.status === "waiting" && (!orderID || a.orderID === orderID));
 const actionsOfTask = (delegationID) => court.githubActions.filter((a) => a.delegationID === delegationID);
@@ -173,6 +179,15 @@ function setBackends(backends, choice) {
   court.backendChoice = { courtDefault: choice.courtDefault, overrides, switchesTools: choice.switchesTools !== false };
 }
 
+/** The court's Standing as the window holds it: every part there, even from a court that sends none. */
+const standingOf = (s) => ({
+  directions: s?.directions ?? [],
+  history: s?.history ?? [],
+  folderRules: s?.folderRules ?? null,
+  templates: s?.templates ?? [],
+  stepMode: s?.stepMode ?? "askEveryTime",
+});
+
 const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [], questions: [] });
 
 /** Whether an order's activity is held: the loaded order's, or a follow-up's that began on the open card. */
@@ -204,9 +219,11 @@ const TAKE = {
       keptWorktrees: s.keptWorktrees,
       asksBeforeMerging: !!s.asksBeforeMerging,
       waitingMerges: s.waitingMerges ?? [],
+      heldChanges: {},
       github: s.github ?? { state: "unknown", logins: [] },
       githubActions: s.githubActions ?? [],
       signIns: Object.fromEntries((s.signIns ?? []).map((p) => [p.id, p])),
+      standing: standingOf(s.standing),
       loadedOrderID: null,
     });
     court.askedFor.clear();
@@ -255,9 +272,11 @@ const TAKE = {
     if (!record) return;
     const i = record.delegations.findIndex((t) => t.id === task.id);
     const before = record.delegations[i]?.status;
+    const wasDelivered = !!record.delegations[i]?.delivery;
     if (i < 0) record.delegations.push(task);
     else record.delegations[i] = task;
     if (task.status !== before) taskChanged(task);
+    if (task.delivery && !wasDelivered) delivered(task);
   },
   activity({ _0: line }) {
     // An order whose activity is not held gets it all when it is loaded.
@@ -314,7 +333,19 @@ const TAKE = {
   waitingMergesChanged({ _0: merges }) {
     const before = court.waitingMerges;
     court.waitingMerges = merges;
+    // Changes read before the work was merged, discarded or told again are of what is no longer held.
+    const same = (a, b) => a.commit === b.commit && JSON.stringify(a.files) === JSON.stringify(b.files);
+    for (const id of Object.keys(court.heldChanges)) {
+      const was = before.find((m) => m.delegationID === id);
+      const now = mergeOf(id);
+      if (!now || !was || !same(was, now)) delete court.heldChanges[id];
+    }
     mergesChanged(before);
+  },
+  heldChangesRead({ _0: changes }) {
+    // Only of work still held at that commit: what was merged or told again since is read again if it is on show.
+    if (mergeOf(changes.delegationID)?.commit === changes.commit) court.heldChanges[changes.delegationID] = changes;
+    changesRead(changes.delegationID);
   },
   githubChanged({ _0: status }) {
     court.github = status;
@@ -356,6 +387,10 @@ const TAKE = {
   },
   answerRefused(refusal) {
     answerRefused(refusal);
+  },
+  standingChanged({ _0: standing }) {
+    court.standing = standingOf(standing);
+    settingsAnswered();
   },
   orderRefused({ text, reason }) {
     addNotice(reason);
