@@ -228,12 +228,12 @@ extension CourtCore {
             // Its next session is told, as it starts.
             pendingAnswers[id] = words
         } else {
-            // It waited with no session: the app closed while it waited.
+            // It waited with no session: the app closed while it waited, or it waits for a sign-in.
             pendingAnswers[id] = words
             self.note(delegation.persona, "Taking the task up again with the King's answer.", orderID: delegation.orderID, delegationID: id)
-            if let failure = startTask(delegation, after: resumable[id], resuming: Self.answeredAfterReopeningMessage) {
-                closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
-            }
+            // Still signed out, it is held again for a sign-in rather than failed (carryOn).
+            if signInHolds.removeValue(forKey: id) != nil { announceSignInWaits() }
+            carryOn(delegation, after: resumable[id], resuming: Self.answeredAfterReopeningMessage)
         }
         refreshCourt()
     }

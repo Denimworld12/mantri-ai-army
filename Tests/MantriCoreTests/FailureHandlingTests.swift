@@ -586,22 +586,29 @@ struct FakeClaude {
         #expect(try await log.order(.reported).text == "Second")
     }
 
-    @Test func aTaskOnAnotherToolThatIsSignedOutIsToldToMantri() async throws {
+    @Test func aTaskOnAnotherToolThatIsSignedOutWaitsForTheKingToSignIn() async throws {
         let codex = FakeBackend(id: .codex, displayName: "Codex")
         let core = try TestSupport.core(in: fixture.records, registry: BackendRegistry([backend, codex]))
         let log = await EventLog(core)
-        // Kept on its tool, so the sign-in is what MANTRI hears of.
+        // Kept on its tool, so the sign-in is what it waits on.
         await core.send(.allowToolSwitching(allowed: false))
         await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: fixture.workspace.path))
         await core.send(.chooseBackend(persona: .acharya, backend: .codex))
         backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "At work."))
         codex.script(.acharya, [fixture.starts(.acharya, session: "a-1")] + signedOut)
-        backend.script(.mantri, fixture.turn(saying: "My King, Codex is signed out."))
         await core.send(.issueOrder(text: "Plan"))
-        _ = try await log.order(.reported)
-        #expect(backend.sessions(of: .mantri).last?.request.message.contains("run “codex login” in the Terminal") == true)
-        #expect(try await log.snapshot(from: core).readiness.isReady)
+        let wait = try await log.first { event -> SignInWait? in
+            if case .signInWaitsChanged(let waits) = event { return waits.first }
+            return nil
+        }
+        #expect(wait.backend == .codex)
+        #expect(wait.persona == .acharya)
+        // MANTRI is not told of a failure, and the court stays ready.
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.readiness.isReady)
+        #expect(snapshot.orders.first?.delegations.map(\.status) == [.running])
+        #expect(backend.sessions(of: .mantri).count == 1)
     }
 
     /// A court on an added Claude Code account only, with Codex signed out.
@@ -616,15 +623,19 @@ struct FakeClaude {
         return (core, log)
     }
 
-    @Test func aTaskMovedToASignedOutToolDuringAWaitIsToldThatToolsOwnSignIn() async throws {
+    @Test func aTaskMovedToASignedOutToolDuringAWaitWaitsForThatToolsOwnSignIn() async throws {
         let (core, log) = try await coreOnAnAddedAccount()
-        // Kept on the tool it was moved to, so that tool's sign-in is what it is told.
+        // Kept on the tool it was moved to, so that tool's sign-in is what it waits on.
         await core.send(.allowToolSwitching(allowed: false))
-        _ = try await orderBetweenTries(core, log)
-        backend.script(.mantri, fixture.turn(saying: "My King, Codex is signed out."))
+        let (_, task) = try await orderBetweenTries(core, log)
         await core.send(.chooseBackend(persona: .acharya, backend: .codex))
-        let failed = try await log.delegation(.failed, persona: .acharya)
-        #expect(failed.result?.contains("No Codex account is signed in. To sign in, run “codex login”") == true)
+        let wait = try await log.first { event -> SignInWait? in
+            if case .signInWaitsChanged(let waits) = event { return waits.first }
+            return nil
+        }
+        #expect(wait.delegationID == task.id)
+        #expect(wait.backend == .codex)
+        #expect(wait.accountID == "codex:ordinary")
     }
 
     @Test(arguments: [false, true])

@@ -467,7 +467,8 @@ function mantriRow() {
   if (court.stalls.length) {
     const isMantri = court.stalls.length === 1 && court.stalls[0].persona === "mantri";
     const choice = isMantri ? "stop the order" : court.stalls.length > 1 ? "stop them" : "stop the task";
-    return `<div class="says wraps red">${ICONS.warning}<p>${escape(stallWords(court.stalls))} You can wait, or ${choice}.</p></div>`;
+    const look = button("openWaiting", stallKey(court.stalls[0]), "What is stuck", { look: "button small", name: "Show what is stuck, and what you can do" });
+    return `<div class="says wraps red">${ICONS.warning}<p>${escape(stallWords(court.stalls))} You can wait, or ${choice}.</p>${look}</div>`;
   }
   const blocker = orderBlocker();
   const waits = ui.waitsToGo ? ` ${WAITING_WORDS}` : "";
@@ -677,9 +678,11 @@ function drawCard() {
   if (scroll.view !== (task?.id || "")) scroll.scrollTop = 0;
   scroll.view = task?.id || "";
   put("#card-head", cardHead(record));
-  // What the card asks of the King comes first: a member's question, then MANTRI's own (cards.js).
+  // What the card asks of the King comes first: a member's question, then a task waiting for
+  // a sign-in or gone quiet (waits.js), then MANTRI's own question (cards.js).
   const ask = !task && closingAsk(record);
-  put("#card-ask", askingPart(() => askCards(record, task) + (ask ? closingAskBlock(ask, { inCard: true }) : "")));
+  put("#card-ask", askingPart(() => askCards(record, task) + waitCards(record, task)
+    + (ask ? closingAskBlock(ask, { inCard: true }) : "")));
   fillAskInputs();
   // GitHub actions waiting for the King's click on this order (see github.js).
   put("#card-asks", askingPart(() => cardAsks(record)));

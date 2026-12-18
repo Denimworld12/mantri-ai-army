@@ -26,6 +26,10 @@ public enum CourtContract {
     /// (`OrderRecord.attachments`, `AttachmentInfo`, `loadAttachment`, `attachmentsKept`, `attachmentLoaded`);
     /// 22 an order set aside and taken up again (`OrderStatus.setAside`, `setOrderAside`, `takeUpOrder`);
     /// 23 task keys and the task's record actions (`Delegation.key`, `closeTaskAsDone`, `retryTask`).
+    /// TODO-contract: tasks waiting for a sign-in, words held for a task, tasks waiting to be tried
+    /// again, and what the King means by stopping a task (`CourtSnapshot.signInWaits`, `heldWords`,
+    /// `retryingTaskIDs`, `SignInWait`, `HeldWords`, `TaskStopIntent`, `stopTask(intent:)`,
+    /// `keepWaiting`, `moveTask`, `signInWaitsChanged`, `heldWordsChanged`, `retryingTasksChanged`).
     public static let version = 23
 }
 
@@ -1235,6 +1239,12 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     /// The working folder's directions and rules, and the King's saved
     /// orders. `nil` from a court that does not keep them.
     public var standing: Standing?
+    /// Tasks waiting for a sign-in to their member's tool, oldest first.
+    public var signInWaits: [SignInWait]
+    /// Words the King wrote for tasks that could not take them yet, oldest first.
+    public var heldWords: [HeldWords]
+    /// Tasks whose failed session waits to be tried again, oldest first.
+    public var retryingTaskIDs: [String]
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
@@ -1243,7 +1253,8 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         runningOrderIDs: [String], waitingOrderIDs: [String] = [], stalls: [StallFlag],
         keptWorktrees: [KeptWorktree] = [], asksBeforeMerging: Bool = false, waitingMerges: [WaitingMerge] = [],
         github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [], signIns: [SignInProgress] = [],
-        standing: Standing? = nil
+        standing: Standing? = nil,
+        signInWaits: [SignInWait] = [], heldWords: [HeldWords] = [], retryingTaskIDs: [String] = []
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -1260,6 +1271,9 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.github = github
         self.githubActions = githubActions
         self.signIns = signIns
+        self.signInWaits = signInWaits
+        self.heldWords = heldWords
+        self.retryingTaskIDs = retryingTaskIDs
         self.asksBeforeMerging = asksBeforeMerging
         self.waitingMerges = waitingMerges
         self.standing = standing
@@ -1433,6 +1447,67 @@ public struct StallFlag: Codable, Sendable, Hashable {
     }
 }
 
+/// A task that cannot go on because nobody is signed in to its member's
+/// tool, and no other tool may take it. It waits, its work so far kept,
+/// until the King signs in (it then carries on where it stopped) or moves
+/// it to another tool (`CourtCommand.moveTask`). See `CourtEvent.signInWaitsChanged`.
+public struct SignInWait: Codable, Sendable, Hashable {
+    public var orderID: String
+    public var delegationID: String
+    public var persona: PersonaID
+    /// The tool that needs a sign-in.
+    public var backend: BackendID
+    /// The account to sign in to: the one the task last ran on, or the tool's ordinary account.
+    public var accountID: String
+    /// Other tools that are signed in, have room, and may run the member, in
+    /// the order the court would try them. Empty when there is none.
+    public var movableTo: [BackendID]
+    public var since: Date
+
+    public init(
+        orderID: String, delegationID: String, persona: PersonaID, backend: BackendID, accountID: String,
+        movableTo: [BackendID] = [], since: Date
+    ) {
+        self.orderID = orderID
+        self.delegationID = delegationID
+        self.persona = persona
+        self.backend = backend
+        self.accountID = accountID
+        self.movableTo = movableTo
+        self.since = since
+    }
+}
+
+/// Words the King wrote on a task's card while it had no session to take
+/// them: it was waiting for a sign-in, or to start again after an error.
+/// They are kept, and told to the task first when it carries on.
+public struct HeldWords: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var orderID: String
+    public var delegationID: String
+    public var text: String
+    public var at: Date
+
+    public init(id: String, orderID: String, delegationID: String, text: String, at: Date) {
+        self.id = id
+        self.orderID = orderID
+        self.delegationID = delegationID
+        self.text = text
+        self.at = at
+    }
+}
+
+/// What the King means by stopping a task, when the card says.
+public enum TaskStopIntent: String, Codable, Sendable {
+    /// Stop it and hand it back to MANTRI, who may give it out again.
+    case giveBack
+    /// Stop it for good: MANTRI is told not to give it out again.
+    case discard
+    /// Stop a task waiting for a sign-in that nobody can give: MANTRI is told
+    /// which tool needs one, and not to give the work out again until the King signs in.
+    case signInNeeded
+}
+
 // MARK: - The seam
 
 /// Everything a client may ask of the core.
@@ -1478,8 +1553,18 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Takes up again an order the King set aside, in the folder it was given in.
     case takeUpOrder(orderID: String)
     /// Stop one running task and leave the rest of its order at work.
-    /// MANTRI is told the task did not finish.
-    case stopTask(delegationID: String)
+    /// MANTRI is told the task did not finish, and, with an `intent`, what
+    /// the King wants done about it.
+    case stopTask(delegationID: String, intent: TaskStopIntent? = nil)
+    /// Tell SARATHI the King gives a session that has gone quiet more
+    /// time: its flag is lifted and its silence counted again from now, so
+    /// it is flagged again if it stays quiet. `delegationID` is `nil` for
+    /// MANTRI's own turn.
+    case keepWaiting(orderID: String, delegationID: String?)
+    /// Carry a task that waits for a sign-in (`SignInWait`) on to another
+    /// tool that is signed in. It starts afresh there with a summary of the
+    /// work so far, as when the court switches tools by itself.
+    case moveTask(delegationID: String, backend: BackendID)
     /// End one running task as done at the King's word, before its member
     /// has handed the work back: its session is stopped, and what it wrote
     /// is brought into the King's folder (or held for a Merge card) as if it
@@ -1493,8 +1578,10 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case retryTask(delegationID: String)
     /// Say something to one running task, from its card: it goes straight
     /// into the task's session, without waiting for MANTRI, who hears of it
-    /// with the task's result. Other tasks are not told. Refused with
-    /// `replyRefused` when the task cannot be told now.
+    /// with the task's result. Other tasks are not told. A task with no
+    /// session for now (waiting for a sign-in, or to start again after an
+    /// error) is told it first when it carries on: see `HeldWords`. Refused
+    /// with `replyRefused` when the task cannot be told at all.
     case tellTask(delegationID: String, text: String)
     /// Answer the card of an order that has ended: MANTRI is given `text` as
     /// a new order that follows that one up, in the same conversation. The
@@ -1630,6 +1717,12 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case githubActionChanged(GitHubAction)
     /// A sign-in the King started from the window, or a change to one.
     case signInChanged(SignInProgress)
+    /// The full list of tasks waiting for a sign-in, whenever it changes.
+    case signInWaitsChanged([SignInWait])
+    /// The full list of the King's words held for tasks, whenever it changes.
+    case heldWordsChanged([HeldWords])
+    /// The full list of tasks waiting to be tried again after an error, whenever it changes.
+    case retryingTasksChanged([String])
     /// Something the King should be told that belongs to no order.
     case notice(String)
     /// The court's answer to a change to a setting that it did not take, or took with a word of warning.

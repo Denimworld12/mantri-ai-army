@@ -698,7 +698,10 @@ extension CourtCore {
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         let betweenTries = tasksBetweenTries()
         let parked = delegations.values.filter { isParked($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
-        guard !atWork.isEmpty || !beingBroughtIn.isEmpty || !betweenTries.isEmpty || !parked.isEmpty else { return "No task is running." }
+        let signingIn = tasksWaitingForSignIn()
+        guard !atWork.isEmpty || !beingBroughtIn.isEmpty || !betweenTries.isEmpty || !parked.isEmpty || !signingIn.isEmpty else {
+            return "No task is running."
+        }
 
         let flagged = Dictionary(
             supervisor.flags.compactMap { flag in flag.delegationID.map { ($0, flag) } }, uniquingKeysWith: { first, _ in first })
@@ -714,6 +717,12 @@ extension CourtCore {
             lines.append(
                 "- task \(delegation.id)\(Self.kingsName(delegation)): \(name(delegation.persona)), \"\(delegation.summary)\", waiting for the King's answer to "
                     + "\"\(openQuestion(of: delegation.id)?.title ?? "")\"; it carries on once the King answers")
+        }
+        for delegation in signingIn {
+            let tool = signInHolds[delegation.id].flatMap { registry.backend($0.backend)?.displayName } ?? "its tool"
+            lines.append(
+                "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", waiting for the King to sign in to "
+                    + "\(tool), with no session at work; it carries on once the King signs in or moves it to another tool")
         }
         for delegation in atWork {
             var line =
@@ -748,6 +757,11 @@ extension CourtCore {
             return (
                 "Task \(taskID) is waiting for the King's answer to \"\(question.title)\", with no session at work. It "
                     + "carries on once the King answers on its card; send the instruction again then.", true)
+        }
+        if signInHolds[taskID] != nil {
+            return (
+                "Task \(taskID) is waiting for the King to sign in to its tool, with no session at work. It carries on once "
+                    + "the King signs in or moves it to another tool; send the instruction again then.", true)
         }
         guard let session = tasks[taskID], let delegation = delegations[taskID], endings[delegation.orderID] == nil else {
             return ("No running task has the id \"\(taskID)\". \(courtStatus())", true)

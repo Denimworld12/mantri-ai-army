@@ -256,7 +256,7 @@ import Testing
         #expect(!(await activity(log)).contains { $0.contains("continues on") })
     }
 
-    @Test func anOrderFailsSayingHowToSignInWhenClaudeIsSignedOutAndCodexHasReachedItsLimit() async throws {
+    @Test func aTaskWaitsForASignInWhenClaudeIsSignedOutAndCodexHasReachedItsLimit() async throws {
         let (core, log) = try await core()
         codex.setRoom(AccountRoom(remaining: 0, resetsAt: Date().addingTimeInterval(3600), limitReached: true), of: "codex:ordinary")
         await core.send(.checkBackends)
@@ -264,9 +264,17 @@ import Testing
         claude.script(.mantri, mantriGivesOut())
         claude.script(.senapati, signedOut(.senapati, "s-1"))
         await core.send(.issueOrder(text: "Build the thing"))
-        let failed = try await log.order(.failed)
-        #expect(failed.failure?.hasPrefix("No Claude Code account is signed in. To sign in, run") == true)
+        // Nothing else can take the task, so it waits for the King to sign in, its work kept.
+        let wait = try await log.first { event -> SignInWait? in
+            if case .signInWaitsChanged(let waits) = event { return waits.first }
+            return nil
+        }
+        #expect(wait.backend == .claude)
+        #expect(wait.persona == .senapati)
+        // Codex is at its limit, so it is not offered.
+        #expect(wait.movableTo.isEmpty)
         #expect(codex.sessions.isEmpty)
+        #expect(try await log.snapshot(from: core).orders.last?.order.status == .running)
     }
 
     // MARK: - No loop
