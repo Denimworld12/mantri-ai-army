@@ -1,0 +1,254 @@
+/* What the King sent with an order, under the King's words, and the viewer
+   that opens each file (viewer.js). Colours are the window's own (window.css). */
+
+/* ---------- Under the words ---------- */
+.sent-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Above the box they sit under the King's bubble, on the right. */
+.sent-files.at-round {
+  justify-content: flex-end;
+  justify-self: end;
+}
+.sent-files.at-card {
+  margin-top: 10px;
+}
+.sent-files li {
+  display: flex;
+  min-width: 0;
+}
+.sent-thumb {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 56px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--raise);
+  overflow: hidden;
+  cursor: zoom-in;
+  transition: border-color var(--quick) var(--ease);
+}
+.at-round .sent-thumb {
+  width: 60px;
+  height: 46px;
+}
+.sent-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sent-thumb:hover {
+  border-color: var(--line-2);
+}
+.thumb-wait {
+  display: grid;
+  place-items: center;
+  color: var(--mute);
+}
+.thumb-wait svg {
+  width: 20px;
+  height: 20px;
+}
+.thumb-wait:not(.is-blank) svg {
+  opacity: 0.55;
+}
+.sent-file {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 280px;
+  height: 32px;
+  padding: 0 11px 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--raise);
+  color: var(--soft);
+  font-size: 12.5px;
+  transition: border-color var(--quick) var(--ease);
+}
+.sent-file:hover {
+  border-color: var(--line-2);
+  color: var(--text);
+}
+.sent-file svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--mute);
+}
+.sent-file .mono {
+  flex: none;
+  font-size: 11px;
+}
+
+/* ---------- The viewer ---------- */
+#file-view {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  background: rgba(5, 6, 11, 0.82);
+}
+#file-view[hidden] {
+  display: none;
+}
+#file-view .sheet {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(1120px, 100%);
+  height: 100%;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+#file-view header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+#file-view .named {
+  flex: 1;
+  min-width: 0;
+}
+#file-view h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+#file-view .named p {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+#file-view header .button svg {
+  width: 15px;
+  height: 15px;
+  margin-right: 5px;
+  vertical-align: -3px;
+}
+#file-view .zoom,
+#file-view .pages-step {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+#file-view .zoom {
+  margin-right: 4px;
+  padding-right: 10px;
+  border-right: 1px solid var(--line);
+}
+#file-view .zoom output,
+#file-view .pages-step output {
+  min-width: 44px;
+  color: var(--soft);
+  font-size: 12px;
+  text-align: center;
+}
+#file-view .pages-step output {
+  min-width: 96px;
+}
+#file-view .zoom .button[aria-pressed="true"] {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+/* The file sits in the middle while it is smaller than the view, and scrolls from its corner when it is not. */
+#file-view .view-body {
+  /* The pages measure where they are from the top of what scrolls. */
+  position: relative;
+  display: flex;
+  overflow: auto;
+  min-height: 0;
+  padding: 24px;
+  background: var(--well);
+  outline-offset: -2px;
+}
+#file-view .view-body > * {
+  margin: auto;
+}
+#file-view img.shown {
+  flex: none;
+  max-width: none;
+  image-rendering: auto;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+}
+#file-view video.shown {
+  max-width: 100%;
+  max-height: 100%;
+}
+#file-view pre {
+  align-self: flex-start;
+  width: 100%;
+  margin: 0;
+  font: 13px/1.55 var(--mono);
+  color: var(--soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#file-view .pdf-pages {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  margin: 0 auto;
+}
+#file-view .pdf-page {
+  flex: none;
+  background: #fff;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+}
+#file-view .pdf-page img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#file-view .pdf-page img:not([src]) {
+  visibility: hidden;
+}
+#file-view .view-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 420px;
+  color: var(--soft);
+}
+#file-view .view-note svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  color: var(--mute);
+}
+#file-view footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 38px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--line);
+}
+#file-view footer .keys {
+  display: block;
+  position: static;
+  margin: 0 0 0 auto;
+  color: var(--mute);
+  font-size: 11.5px;
+}
+#file-view footer .keys kbd {
+  margin-right: 2px;
+}

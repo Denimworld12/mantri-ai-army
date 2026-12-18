@@ -98,6 +98,8 @@ import Testing
 
         // The task already at work is heard all the while.
         let planning = try await log.delegation(.running, persona: .acharya)
+        // Said to be at work in the same step as its session starts, which may still be under way.
+        try await TestSupport.eventually { backend.sessions(of: .acharya).first != nil }
         let acharya = try #require(backend.sessions(of: .acharya).first)
         acharya.push([.toolUsed(.orchestrator, tool: "Read", detail: "notes.txt")])
         _ = try await log.first { event -> Bool? in

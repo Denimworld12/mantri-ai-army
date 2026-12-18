@@ -30,6 +30,25 @@ import Testing
         #expect(state.name(.doot) == "DOOT")
     }
 
+    @Test func toolsUsedComeWithTheRecordAndAsTheyStartAndOldOrdersHaveNone() {
+        var state = CourtState()
+        let first = ToolUse(orderID: "b", persona: .senapati, delegationID: "t", backend: .claude, model: "claude-opus-5-5", at: at)
+        state.apply(
+            .snapshot(
+                snapshot(orders: [OrderRecord(order: order("a", .reported)), OrderRecord(order: order("b", .running), toolUses: [first])])))
+        #expect(state.toolsUsed(in: state.records[0]).isEmpty)
+        state.apply(
+            .toolUsed(
+                ToolUse(
+                    orderID: "b", persona: .senapati, delegationID: "t", backend: .copilot, model: "gpt-6-luna",
+                    switchedFrom: .codex, switchReason: .signedOut, at: at)))
+        state.apply(.toolUsed(ToolUse(orderID: "gone", persona: .mantri, backend: .claude, at: at)))
+        let lines = state.toolsUsed(in: state.records[1])
+        #expect(lines.map(\.persona) == [.senapati])
+        #expect(lines.first?.tools == "Claude Code (claude-opus-5-5), then GitHub Copilot (gpt-6-luna)")
+        #expect(lines.first?.switches == ["No Codex account was signed in, so it went on on GitHub Copilot."])
+    }
+
     @Test func aLaterSnapshotKeepsTheKingsSelection() {
         var state = CourtState()
         let orders = [OrderRecord(order: order("a", .reported)), OrderRecord(order: order("b", .reported))]
@@ -152,6 +171,19 @@ import Testing
         // Each stands until the King dismisses it.
         state.dismissNotice(at: 0)
         #expect(state.notices == others[1...] + ["Refused 3", "Refused 4", "Refused 5"])
+    }
+
+    @Test func aGitHubActionInTheFallbackWindowNamesTheMenuItemThatLeavesIt() {
+        var state = CourtState()
+        state.apply(.snapshot(snapshot()))
+        let action = GitHubAction(
+            id: "g1", orderID: "a", delegationID: "t1", persona: .mantri, kind: .cloneRepo,
+            command: "gh repo clone o/r /work/r", summary: "Copy o/r", reason: "Asked.", folder: "/work/r",
+            status: .waiting, result: nil, createdAt: at)
+        state.apply(.githubActionChanged(action))
+        // The menu item is the fallback window's toggle (CourtCommands), so the notice names it as the menu does.
+        #expect(state.notices.count == 1)
+        #expect(state.notices.first?.contains("View > Fallback Window") == true)
     }
 
     @Test func theOrderBoxExplainsWhyItIsClosed() {

@@ -128,6 +128,223 @@ import Testing
         #expect(tasks.map(\.broughtIn) == [nil, nil, "The work is recorded as commit abc."])
     }
 
+    @Test func eachStepsToolIsKeptOnceUntilItChangesAndSurvivesReopening() throws {
+        let order = Order(id: "o", text: "a", workspacePath: "/work", status: .reported, createdAt: date(1))
+        let mantri = ToolUse(orderID: "o", persona: .mantri, backend: .claude, model: "claude-opus-5-5", at: date(2))
+        let onClaude = ToolUse(
+            orderID: "o", persona: .senapati, delegationID: "t", backend: .claude, model: "claude-opus-5-5", at: date(3))
+        let onCodex = ToolUse(
+            orderID: "o", persona: .senapati, delegationID: "t", backend: .codex, model: "gpt-5.5", switchedFrom: .claude,
+            switchReason: .limit, at: date(5))
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(order)
+            #expect(try store.save(mantri))
+            #expect(try store.save(onClaude))
+            // MANTRI's next turn on the same tool and model is not news.
+            #expect(try !store.save(ToolUse(orderID: "o", persona: .mantri, backend: .claude, model: "claude-opus-5-5", at: date(4))))
+            #expect(try store.save(onCodex))
+            #expect(try !store.save(onCodex))
+        }
+        let record = try #require(try CourtStore(url: databaseURL).loadRecord(orderID: "o"))
+        #expect(record.toolUses == [mantri, onClaude, onCodex])
+        // A snapshot without activity still carries them.
+        #expect(try CourtStore(url: databaseURL).loadRecords(activity: false).first?.toolUses == [mantri, onClaude, onCodex])
+    }
+
+    @Test func ordersFromVersionSixHaveNoToolsRecorded() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .reported, createdAt: date(1)))
+        }
+        do {
+            // As version 6 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in ["DROP TABLE tool_uses", "PRAGMA user_version = 6"] { try old.execute(sql) }
+        }
+        let store = try CourtStore(url: databaseURL)
+        #expect(try store.loadRecord(orderID: "o")?.toolUses == [])
+        #expect(try store.save(ToolUse(orderID: "o", persona: .mantri, backend: .codex, at: date(2))))
+        #expect(try store.loadRecord(orderID: "o")?.toolUses.map(\.backend) == [.codex])
+    }
+
+    @Test func anOrderKeepsTheOrderItFollowsUpAndOrdersFromVersionSevenFollowUpNone() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .reported, createdAt: date(1)))
+        }
+        do {
+            // As version 7 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in ["ALTER TABLE orders DROP COLUMN follow_up_of", "PRAGMA user_version = 7"] { try old.execute(sql) }
+        }
+        do {
+            let store = try CourtStore(url: databaseURL)
+            #expect(try store.order(id: "o")?.followUpOf == nil)
+            let next = Order(id: "p", text: "b", workspacePath: "/work", status: .running, createdAt: date(2), followUpOf: "o")
+            try store.save(next)
+            // Saving it again as it ends keeps the link.
+            var ended = next
+            ended.status = .reported
+            try store.save(ended)
+        }
+        let store = try CourtStore(url: databaseURL)
+        #expect(try store.loadRecords(activity: false).map(\.order.followUpOf) == [nil, "o"])
+    }
+
+    @Test func questionsAreKeptWithTheirOrderAndRecordsFromVersionEightHaveNone() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
+        }
+        do {
+            // As version 8 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in ["DROP TABLE questions", "PRAGMA user_version = 8"] { try old.execute(sql) }
+        }
+        let item = QuestionItem(
+            prompt: "Which?", options: [QuestionOption(label: "A", isDefault: true), QuestionOption(label: "B", detail: "b", isRecommended: true)],
+            tradeoff: Tradeoff(columns: ["Option", "Cost"], rows: [["A", "1"], ["B", "2"]]))
+        var asked = CourtQuestion(
+            id: "q1", orderID: "o", delegationID: "t1", persona: .senapati, kind: .choice, title: "Pick", context: "Why", items: [item],
+            askedAt: date(2))
+        let plan = CourtQuestion(
+            id: "q2", orderID: "o", delegationID: "t2", persona: .acharya, kind: .plan, title: "Plan", steps: [PlanStep(title: "One")],
+            askedAt: date(3))
+        do {
+            let store = try CourtStore(url: databaseURL)
+            #expect(try store.loadRecord(orderID: "o")?.questions == [])
+            try store.save(asked)
+            try store.save(plan)
+            #expect(try store.openQuestions().map(\.id) == ["q1", "q2"])
+            // Saved again as it is answered, in place.
+            asked.status = .answered
+            asked.answer = QuestionAnswer(choices: [QuestionChoice(option: 1)], note: "n", answeredAt: date(4))
+            asked.endedAt = date(4)
+            try store.save(asked)
+        }
+        let store = try CourtStore(url: databaseURL)
+        #expect(try store.openQuestions() == [plan])
+        #expect(try store.loadRecord(orderID: "o")?.questions == [asked, plan])
+        #expect(try store.loadRecords(activity: false).first?.questions == [asked, plan])
+        #expect(try store.questions(delegationID: "t1") == [asked])
+        try store.deleteOrder(id: "o")
+        #expect(try store.openQuestions().isEmpty)
+        #expect(try store.questions(delegationID: "t1").isEmpty)
+    }
+
+    @Test func whatTheKingToldATaskIsReadBackForThatTaskAlone() throws {
+        let store = try CourtStore(url: databaseURL)
+        try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
+        for (id, task, kind, text) in [("1", "t1", ActivityKind.told, "First"), ("2", "t2", .told, "Other"), ("3", "t1", .steered, "MANTRI's"), ("4", "t1", .told, "Second")] {
+            try store.save(Activity(id: id, orderID: "o", persona: .senapati, delegationID: task, kind: kind, text: text, at: date(Double(id)!)))
+        }
+        #expect(try store.toldLines(delegationID: "t1") == ["First", "Second"])
+        #expect(try store.toldLines(delegationID: "t3") == [])
+    }
+
+    @Test func recordsFromVersionSevenHaveNoWorkWaitingAndCanHoldSome() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .reported, createdAt: date(1)))
+            try store.save(
+                Delegation(
+                    id: "t", orderID: "o", persona: .senapati, summary: "s", brief: "b", status: .completed, result: "Done.",
+                    folder: "/trees/t", branch: "mantri/task-t", startedAt: date(2)),
+                worktreeRoot: "/trees/t", startedFrom: "abc refs/heads/main")
+        }
+        do {
+            // As version 7 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in ["DROP TABLE waiting_merges", "PRAGMA user_version = 7"] { try old.execute(sql) }
+        }
+        let store = try CourtStore(url: databaseURL)
+        #expect(try store.waitingMerges().isEmpty)
+        #expect(try store.asksBeforeMerging(in: "/work") == nil)
+        let files = [ChangedFile(path: "a.txt", added: 2, removed: 1)]
+        try store.saveWaitingMerge(
+            delegationID: "t", orderID: "o", commit: "abc1234", files: files, checked: ["tests"], notChecked: [], at: date(3))
+        try store.setMergeProblem("CONFLICT", forDelegation: "t")
+        let held = try #require(try store.waitingMerges().first)
+        #expect(held.merge.files == files)
+        #expect(held.merge.why == "Done.")
+        #expect(held.merge.orderText == "a")
+        #expect(held.merge.problem == "CONFLICT")
+        #expect(held.worktreeRoot == "/trees/t")
+        #expect(held.startedFrom == "abc refs/heads/main")
+        // Held again, it is the same work, with no problem yet.
+        try store.saveWaitingMerge(
+            delegationID: "t", orderID: "o", commit: "abc1234", files: files, checked: ["tests"], notChecked: [], at: date(4))
+        #expect(try store.waitingMerges().map(\.merge.problem) == [nil])
+        #expect(try store.waitingMerges().map(\.merge.createdAt) == [date(3)])
+        try store.deleteOrder(id: "o")
+        #expect(try store.waitingMerges().isEmpty)
+    }
+
+    @Test func recordsFromVersionTenHaveNothingBuiltOnHeldWorkAndCanRecordIt() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
+            try store.save(
+                Delegation(
+                    id: "t1", orderID: "o", persona: .senapati, summary: "s", brief: "b", status: .completed, result: "Done.",
+                    folder: "/trees/t1", branch: "mantri/task-t1", startedAt: date(2)),
+                worktreeRoot: "/trees/t1", startedFrom: "abc refs/heads/main")
+        }
+        do {
+            // As version 10 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in ["ALTER TABLE delegations DROP COLUMN built_on", "PRAGMA user_version = 10"] { try old.execute(sql) }
+        }
+        let store = try CourtStore(url: databaseURL)
+        #expect(try store.tasksOfRunningOrders().map(\.builtOn) == [nil])
+        try store.save(
+            Delegation(
+                id: "t2", orderID: "o", persona: .senapati, summary: "s2", brief: "b", status: .completed, result: "Done.",
+                folder: "/trees/t2", branch: "mantri/task-t2", startedAt: date(3)),
+            worktreeRoot: "/trees/t2", startedFrom: "abc refs/heads/main", builtOn: "def t1")
+        #expect(try store.tasksOfRunningOrders().map(\.builtOn) == [nil, "def t1"])
+        for id in ["t1", "t2"] {
+            try store.saveWaitingMerge(delegationID: id, orderID: "o", commit: "c", files: [], checked: [], notChecked: [], at: date(4))
+        }
+        #expect(try store.waitingMerges().map(\.builtOn) == [nil, "def t1"])
+        try store.setWaitingMergeFiles([ChangedFile(path: "two.txt", added: 1, removed: 0)], forDelegation: "t2")
+        #expect(try store.waitingMerges().last?.merge.files.map(\.path) == ["two.txt"])
+    }
+
+    @Test func recordsFromVersionElevenHaveNoDeliveryAndOneOnceRecordedStaysAcrossReopening() throws {
+        let delegation = Delegation(
+            id: "t1", orderID: "o", persona: .senapati, summary: "s", brief: "b", status: .completed, result: "Done.",
+            folder: "/trees/t1", branch: "mantri/task-t1", startedAt: date(2))
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
+            try store.save(delegation, worktreeRoot: "/trees/t1")
+        }
+        do {
+            // As version 11 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in ["ALTER TABLE delegations DROP COLUMN delivery", "PRAGMA user_version = 11"] { try old.execute(sql) }
+        }
+        let delivery = Delivery(
+            way: .merged, byKing: false, workspacePath: "/work", branch: "mantri/task-t1", commit: "abc1234",
+            files: [ChangedFile(path: "a.txt", added: 2, removed: 1)], checked: ["ran the tests"], notChecked: ["the phone"],
+            at: date(5))
+        do {
+            let store = try CourtStore(url: databaseURL)
+            #expect(try store.delegation(id: "t1")?.delivery == nil)
+            var delivered = delegation
+            delivered.delivery = delivery
+            try store.save(delivered)
+            // A later save that does not know of it does not forget it.
+            try store.save(delegation)
+        }
+        let reopened = try CourtStore(url: databaseURL)
+        #expect(try reopened.delegation(id: "t1")?.delivery == delivery)
+        #expect(try reopened.loadRecords(activity: false).first?.delegations.first?.delivery == delivery)
+        #expect(try reopened.tasksOfRunningOrders().map(\.worktreeRoot) == ["/trees/t1"])
+    }
+
     @Test func tasksFromVersionFiveAreBroughtForwardAsNotHandedBack() throws {
         do {
             let store = try CourtStore(url: databaseURL)
@@ -287,7 +504,12 @@ import Testing
             try store.save(activity)
             try store.save(report)
             try store.enqueue(.init(id: "i-\(id)", orderID: id, delegationID: nil, text: "t", createdAt: date(start + 1)))
-            records.append(OrderRecord(order: order, delegations: [delegation], activity: [activity], report: report))
+            let use = ToolUse(
+                orderID: id, persona: .senapati, delegationID: "d-\(id)", backend: .claude, model: "claude-opus-5-5",
+                at: date(start + 2))
+            _ = try store.save(use)
+            records.append(
+                OrderRecord(order: order, delegations: [delegation], activity: [activity], report: report, toolUses: [use]))
         }
         return records
     }
@@ -575,7 +797,9 @@ import Testing
         let commands: [CourtCommand] = [
             .refresh, .checkBackends, .checkBackendsAgain, .chooseWorkspace(path: "/work"), .issueOrder(text: "Go"), .stopOrder(orderID: "o1"),
             .stopTask(delegationID: "t1"), .loadOrder(orderID: "o1"), .deleteOrder(orderID: "o1"),
-            .removeKeptWorktree(delegationID: "t1"),
+            .removeKeptWorktree(delegationID: "t1"), .tellTask(delegationID: "t1", text: "Use pnpm."),
+            .followUp(orderID: "o1", text: "And the README."), .setAskBeforeMerging(asks: true), .mergeWork(delegationID: "t1"),
+            .discardWork(delegationID: "t1"),
         ]
         let decodedCommands = try JSONDecoder().decode([CourtCommand].self, from: JSONEncoder().encode(commands))
         #expect(decodedCommands == commands)
@@ -599,18 +823,41 @@ import Testing
             .notice("n"),
             .folderRefused("f"),
             .orderRefused(text: "t", reason: "r"),
+            .replyRefused(orderID: "o", delegationID: "t1", text: "t", reason: "r"),
+            .replyRefused(orderID: "o", delegationID: nil, text: "t", reason: "r"),
+            .orderChanged(Order(id: "o2", text: "t", workspacePath: "/w", status: .running, createdAt: at, followUpOf: "o")),
+            .activity(Activity(id: "c", orderID: "o", persona: .senapati, delegationID: "t1", kind: .told, text: "x", at: at)),
             .orderLoaded(
                 OrderRecord(
                     order: Order(id: "o", text: "t", workspacePath: "/w", status: .reported, createdAt: at),
                     activity: [Activity(id: "a", orderID: "o", persona: .acharya, kind: .said, text: "x", at: at)])),
+            .toolUsed(
+                ToolUse(
+                    orderID: "o", persona: .senapati, delegationID: "t1", backend: .codex, model: "gpt-5.5", switchedFrom: .claude,
+                    switchReason: .signedOut, at: at)),
             .orderDeleted(orderID: "o"),
             .keptWorktreesChanged([
                 KeptWorktree(
                     delegationID: "t1", orderID: "o", persona: .senapati, summary: "s", status: .failed, path: "/trees/t1",
                     branch: "mantri/task-t1", endedAt: at)
             ]),
+            .askBeforeMergingChanged(asks: false),
+            .waitingMergesChanged([
+                WaitingMerge(
+                    delegationID: "t1", orderID: "o", persona: .senapati, summary: "s", orderText: "t", why: "r",
+                    workspacePath: "/w", branch: "mantri/task-t1", commit: "abc1234",
+                    files: [ChangedFile(path: "a.txt", added: 1, removed: 0), ChangedFile(path: "b.png", added: nil, removed: nil)],
+                    checked: ["tests"], notChecked: ["the phone"], problem: "CONFLICT", createdAt: at)
+            ]),
         ]
         let decodedEvents = try JSONDecoder().decode([CourtEvent].self, from: JSONEncoder().encode(events))
         #expect(decodedEvents == events)
+    }
+
+    @Test func aRecordSentBeforeToolsWereRecordedReadsWithNone() throws {
+        let json = #"{"order":{"id":"o","text":"t","workspacePath":"/w","status":"reported","createdAt":0},"delegations":[],"activity":[]}"#
+        let record = try JSONDecoder().decode(OrderRecord.self, from: Data(json.utf8))
+        #expect(record.toolUses == [])
+        #expect(record.report == nil)
     }
 }

@@ -2,47 +2,113 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; media-src blob:">
 <title>MANTRI AI Army</title>
 <link rel="stylesheet" href="window.css">
+<link rel="stylesheet" href="thread.css">
+<link rel="stylesheet" href="exchange.css">
+<link rel="stylesheet" href="cards.css">
+<link rel="stylesheet" href="xterm/xterm.css">
+<link rel="stylesheet" href="terminal.css">
+<link rel="stylesheet" href="finder.css">
+<link rel="stylesheet" href="states.css">
+<link rel="stylesheet" href="tasks.css">
+<link rel="stylesheet" href="record.css">
+<link rel="stylesheet" href="allowance.css">
+<link rel="stylesheet" href="attach.css">
+<link rel="stylesheet" href="viewer.css">
+<link rel="stylesheet" href="search.css">
+<link rel="stylesheet" href="access.css">
+<link rel="stylesheet" href="motion.css">
+<link rel="stylesheet" href="standing.css">
+<link rel="stylesheet" href="notify.css">
+<link rel="stylesheet" href="keys.css">
 </head>
 <body>
-<!-- The window's fixed parts. draw.js and settings.js fill them. -->
+<!-- The window's fixed parts. draw.js, settings.js and finder.js fill them. -->
 <div id="app">
   <header id="bar"><div id="bar-left"></div><div id="bar-right"></div></header>
   <main id="court" aria-label="The court">
     <canvas id="sky" aria-hidden="true"></canvas>
     <div id="bodies" role="group" aria-label="MANTRI and the court"></div>
+    <div id="caption" aria-hidden="true" hidden></div>
     <div id="details" role="group" aria-labelledby="details-title" hidden></div>
     <div id="notices" role="region" aria-label="Notices"></div>
     <div id="talk">
-      <div id="lines" role="group" aria-label="Orders under way"></div>
+      <div id="lines" role="group" aria-label="Your last orders and MANTRI's word on them"></div>
       <div id="order-box">
         <label class="spoken" for="order-text">Your order for MANTRI</label>
         <span class="hint" aria-hidden="true">Your order for MANTRI</span>
+        <div id="attached" hidden></div>
         <textarea id="order-text" rows="1" aria-describedby="blocker"></textarea>
-        <button id="give" aria-label="Give Order" title="Give Order (Return)"></button>
+        <button id="clip" aria-label="Add files: pictures, text, PDFs. Or drop or paste them here." data-tip="Add files: pictures, text, PDFs. Or drop or paste them here."></button>
+        <input id="files" type="file" multiple hidden tabindex="-1">
+        <button id="give" aria-label="Give Order (Return)" data-tip="Give Order (Return)"></button>
         <p class="keys" aria-hidden="true"><kbd>⏎</kbd> give · <kbd>⌥⏎</kbd> new line</p>
       </div>
     </div>
     <section id="activity" aria-label="Activity"></section>
     <section id="orders" aria-label="Orders"></section>
+    <section id="allowance" aria-label="Allowance" hidden></section>
   </main>
   <div id="card-room"></div>
+  <div id="allowance-out" hidden></div>
   <div id="page" hidden></div>
+  <div id="news" role="region" aria-label="Reports ready" hidden></div>
+  <div id="window-state" role="region" aria-label="The window" hidden></div>
   <div id="setup" hidden></div>
+  <div id="finder" tabindex="-1" hidden></div>
   <div id="scrim" hidden></div>
+  <div id="attach-view" hidden></div>
+  <div id="file-view" hidden></div>
+  <dialog id="search" aria-label="Find a command">
+    <div class="search-box">
+      <input id="search-text" type="text" role="combobox" aria-expanded="true" aria-controls="search-list" aria-autocomplete="list" aria-label="Find a command, a setting or an order" placeholder="Find a command, a setting or an order" autocomplete="off" spellcheck="false">
+      <kbd aria-hidden="true">esc</kbd>
+    </div>
+    <div id="search-list" role="listbox" aria-label="Found"></div>
+    <p class="keys" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>⏎</kbd> do it · <kbd>⌘K</kbd> close</p>
+    <p id="search-said" class="spoken" role="status" aria-live="polite"></p>
+  </dialog>
   <div id="toast" aria-hidden="true"></div>
   <div id="live" class="spoken" role="status" aria-live="polite"></div>
 </div>
+<!-- The King's own terminal, under everything else. terminal.js fills it. -->
+<section id="terminal" aria-label="Your own terminal, not the court's" hidden>
+  <div id="terminal-edge" aria-hidden="true"></div>
+  <header></header>
+  <div id="terminal-screen"></div>
+</section>
 <script src="state.js"></script>
 <script src="markdown.js"></script>
 <script src="words.js"></script>
 <script src="figures.js"></script>
 <script src="icons.js"></script>
+<script src="access.js"></script>
+<script src="keys.js"></script>
 <script src="scene.js"></script>
 <script src="draw.js"></script>
+<script src="github.js"></script>
+<script src="attach.js"></script>
+<script src="viewer.js"></script>
+<script src="standing.js"></script>
 <script src="settings.js"></script>
+<script src="thread.js"></script>
+<script src="exchange.js"></script>
+<script src="cards.js"></script>
+<script src="finder.js"></script>
+<script src="states.js"></script>
+<script src="allowance.js"></script>
+<script src="search.js"></script>
+<script src="notify.js"></script>
+<script src="motion.js"></script>
 <script src="window.js"></script>
+<script src="regions.js"></script>
+<script src="xterm/xterm.js"></script>
+<script src="xterm/addon-fit.js"></script>
+<script src="terminal.js"></script>
+<script src="tasks.js"></script>
+<script src="record.js"></script>
+<script src="typing.js"></script>
 </body>
 </html>

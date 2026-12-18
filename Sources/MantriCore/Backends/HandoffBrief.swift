@@ -43,8 +43,14 @@ enum HandoffBrief {
         var decisions: [String] = []
         for delegation in current.delegations {
             decisions.append("Gave task \(delegation.id) to \(name(delegation.persona)): \"\(delegation.summary)\"")
-            for steer in current.activity where steer.kind == .steered && steer.delegationID == delegation.id {
-                decisions.append("Sent task \(delegation.id) a new instruction: \"\(shorten(steer.text, to: 300))\"")
+            for steer in current.activity
+            where [.steered, .told, .asked, .answered].contains(steer.kind) && steer.delegationID == delegation.id {
+                switch steer.kind {
+                case .told: decisions.append("The King told task \(delegation.id), from its card: \"\(shorten(steer.text, to: 300))\"")
+                case .asked: decisions.append("Task \(delegation.id) asked the King: \"\(shorten(steer.text, to: 300))\"")
+                case .answered: decisions.append("The King answered task \(delegation.id): \(shorten(steer.text, to: 300))")
+                default: decisions.append("Sent task \(delegation.id) a new instruction: \"\(shorten(steer.text, to: 300))\"")
+                }
             }
         }
         parts.append(section("Decisions so far", decisions, empty: "No work has been given out for this order yet."))
@@ -84,6 +90,7 @@ enum HandoffBrief {
             case .reported: return "\(order): reported. \(shorten(record.report?.text ?? "", to: 300))"
             case .running: return "\(order): still running."
             case .stopped: return "\(order): stopped by the King."
+            case .setAside: return "\(order): set aside by the King, to be taken up later."
             case .failed: return "\(order): failed. \(shorten(record.order.failure ?? "", to: 200))"
             }
         }
@@ -109,7 +116,14 @@ enum HandoffBrief {
         ]
         parts.append(section("Goal", ["The brief below, as you were first given it: \"\(delegation.summary)\"."]))
 
-        let steers = mine.filter { $0.kind == .steered }.map { "Instruction from \(name(.mantri)) while the work went on: \"\(shorten($0.text, to: 400))\"" }
+        let steers = mine.filter { [.steered, .told, .asked, .answered].contains($0.kind) }.map { line -> String in
+            switch line.kind {
+            case .asked: "You asked the King: \"\(shorten(line.text, to: 400))\""
+            case .answered: "The King answered: \(shorten(line.text, to: 400))"
+            default:
+                "Instruction from \(line.kind == .told ? "the King" : name(.mantri)) while the work went on: \"\(shorten(line.text, to: 400))\""
+            }
+        }
         parts.append(section("Decisions so far", steers, empty: "No instruction beyond the brief was recorded."))
 
         var status: [String] = []

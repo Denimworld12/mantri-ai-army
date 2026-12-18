@@ -6,7 +6,30 @@ import Foundation
 /// Everything here is plain `Codable` data so the same shapes can travel over
 /// a wire unchanged. Bump `version` whenever a shape changes incompatibly.
 public enum CourtContract {
-    public static let version = 7
+    /// The one place the number is kept: nothing else in the tree repeats it.
+    /// Raise it once for each change that lands, even when two branches were
+    /// written against the same number, so no two changes share one.
+    /// 7 main; 8 GitHub Copilot; 9 the tool each step ran on; 10 replies on a
+    /// card and held merges; 11 questions and plans; 12 GitHub actions and
+    /// sign-ins from the window; 13 held work built on held work
+    /// (`WaitingMerge.builtOn`); 14 the order MANTRI's turn is on
+    /// (`PersonaState.orderID`); 15 the question a report ends on
+    /// (`Report.asks`); 16 how a task's work was delivered
+    /// (`Delegation.delivery`) and held work's changes read line by line
+    /// (`readHeldChanges`); 17 a folder's directions, rules and trust, and safe steps that run by
+    /// themselves (`CourtState.standing`, `GitHubAction.ranByItself`); 18 plan steps only the
+    /// King can do, what each waits for, and those to look at closely (`PlanStep.byKing`,
+    /// `after`, `careful`); 19 replies shown as they are written (`CourtEvent.replyWriting`,
+    /// `BackendAbilities.streamsReplies`); 20 a switch per step, how far a click reaches, and how
+    /// questions are answered (`Standing.stepRules`, `Standing.decisionMode`, `ApprovalScope`,
+    /// `GitHubAction.ranBecause`, `QuestionAnswer.byItself`); 21 the files sent with an order
+    /// (`OrderRecord.attachments`, `AttachmentInfo`, `loadAttachment`, `attachmentsKept`, `attachmentLoaded`);
+    /// 22 an order set aside and taken up again (`OrderStatus.setAside`, `setOrderAside`, `takeUpOrder`);
+    /// 23 task keys and the task's record actions (`Delegation.key`, `closeTaskAsDone`, `retryTask`);
+    /// 24 ACHARYA's review of held work before a merge, and the folder's rule that waits for it
+    /// (`WaitingMerge.review`, `WaitingMerge.awaitsReview`, `MergeReview`, `CourtSnapshot.reviewsBeforeMerging`,
+    /// `reviewWork`, `stopReview`, `setReviewBeforeMerging`, `mergeWithoutReview`, `reviewBeforeMergingChanged`).
+    public static let version = 24
 }
 
 // MARK: - The court
@@ -61,14 +84,18 @@ public struct PersonaState: Codable, Sendable, Hashable, Identifiable {
     /// One line saying what the persona is doing right now.
     public var detail: String
     public var since: Date
+    /// The order the line is about, when it is about one: for MANTRI, the
+    /// order its turn is on. `nil` between turns and for the other members.
+    public var orderID: String?
 
     public var id: PersonaID { persona }
 
-    public init(persona: PersonaID, status: PersonaStatus, detail: String, since: Date) {
+    public init(persona: PersonaID, status: PersonaStatus, detail: String, since: Date, orderID: String? = nil) {
         self.persona = persona
         self.status = status
         self.detail = detail
         self.since = since
+        self.orderID = orderID
     }
 }
 
@@ -84,6 +111,10 @@ public enum OrderStatus: String, Codable, Sendable {
     case stopped
     /// It ended without a report.
     case failed
+    /// The King set it aside to come back to later. Nothing of it is at
+    /// work, but each of its tasks keeps its own copy of the folder and its
+    /// conversation, and goes on from there when the King takes it up again.
+    case setAside
 }
 
 /// One order from the King, word for word.
@@ -96,10 +127,13 @@ public struct Order: Codable, Sendable, Hashable, Identifiable {
     public var endedAt: Date?
     /// Why the order failed or was stopped, when it was.
     public var failure: String?
+    /// The order this one follows up: the King answered that order's card
+    /// after it ended. `nil` for an order given in the order box.
+    public var followUpOf: String?
 
     public init(
         id: String, text: String, workspacePath: String, status: OrderStatus,
-        createdAt: Date, endedAt: Date? = nil, failure: String? = nil
+        createdAt: Date, endedAt: Date? = nil, failure: String? = nil, followUpOf: String? = nil
     ) {
         self.id = id
         self.text = text
@@ -108,6 +142,7 @@ public struct Order: Codable, Sendable, Hashable, Identifiable {
         self.createdAt = createdAt
         self.endedAt = endedAt
         self.failure = failure
+        self.followUpOf = followUpOf
     }
 }
 
@@ -139,11 +174,21 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
     public var outcome: String?
     public var startedAt: Date
     public var endedAt: Date?
+    /// The task's short name for the King, such as `ALM-12`: its working
+    /// folder's letters and how many tasks that folder has been given, this
+    /// one included. Given once and never given again, even when its order
+    /// is deleted. See `TaskKey`. `nil` for a task the court has not named.
+    public var key: String?
+    /// How its finished work was delivered, once it was merged or kept
+    /// aside. `nil` while it is at work or waits for the King's word, for a
+    /// task that changed nothing, and for one from before this was recorded.
+    public var delivery: Delivery?
 
     public init(
         id: String, orderID: String, persona: PersonaID, summary: String, brief: String,
         status: DelegationStatus, result: String? = nil, folder: String? = nil, branch: String? = nil,
-        outcome: String? = nil, startedAt: Date, endedAt: Date? = nil
+        outcome: String? = nil, startedAt: Date, endedAt: Date? = nil, key: String? = nil,
+        delivery: Delivery? = nil
     ) {
         self.id = id
         self.orderID = orderID
@@ -157,6 +202,89 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
         self.outcome = outcome
         self.startedAt = startedAt
         self.endedAt = endedAt
+        self.key = key
+        self.delivery = delivery
+    }
+}
+
+/// How a task's key is made: the working folder's letters, a dash, and the
+/// task's number in that folder, counted from 1.
+public enum TaskKey {
+    /// The letters for a working folder, from its name: the first letter of
+    /// each word for a name of several words (`mantri-ai-army` is `MAA`), or
+    /// the first three letters of a name of one (`almanac` is `ALM`). Only
+    /// the letters A to Z are used; a name with none gives `TASK`.
+    public static func prefix(forFolder path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        // Words are split at anything but a letter or a digit, and where a small letter meets a capital.
+        var words: [String] = []
+        var word = ""
+        var last: Character?
+        for character in name {
+            let isWordPart = character.isASCII && (character.isLetter || character.isNumber)
+            if !isWordPart || (character.isUppercase && last?.isLowercase == true) {
+                if !word.isEmpty { words.append(word) }
+                word = ""
+            }
+            if isWordPart { word.append(character) }
+            last = character
+        }
+        if !word.isEmpty { words.append(word) }
+        let lettered = words.map { String($0.filter(\.isLetter)).uppercased() }.filter { !$0.isEmpty }
+        let letters =
+            lettered.count > 1
+            ? String(lettered.prefix(4).compactMap(\.first))
+            : String((lettered.first ?? "").prefix(3))
+        return letters.isEmpty ? "TASK" : letters
+    }
+
+    /// The key of a folder's `number`th task.
+    public static func key(forFolder path: String, number: Int) -> String {
+        "\(prefix(forFolder: path))-\(number)"
+    }
+}
+
+/// How a task's finished work was delivered: merged into the King's folder,
+/// or kept on its branch, and who said so. It keeps the facts its Merge card
+/// showed, so that work merged without a card can be told the same way.
+public struct Delivery: Codable, Sendable, Hashable {
+    public enum Way: String, Codable, Sendable {
+        /// Merged into the King's folder.
+        case merged
+        /// Kept on its branch and not merged: the King chose not to merge
+        /// it, or it could not be merged.
+        case kept
+    }
+
+    public var way: Way
+    /// The King's click on its Merge card decided it. `false` when the court
+    /// did it on its own, in a folder that does not hold work for the King's seal.
+    public var byKing: Bool
+    /// The King's folder it was merged into, or was to be.
+    public var workspacePath: String
+    public var branch: String
+    /// The tip of the branch, shortened.
+    public var commit: String
+    public var files: [ChangedFile]
+    /// What the member said it checked, and what it said it did not. The
+    /// court runs no check of its own: these are as the member stated them.
+    public var checked: [String]
+    public var notChecked: [String]
+    public var at: Date
+
+    public init(
+        way: Way, byKing: Bool, workspacePath: String, branch: String, commit: String, files: [ChangedFile],
+        checked: [String] = [], notChecked: [String] = [], at: Date
+    ) {
+        self.way = way
+        self.byKing = byKing
+        self.workspacePath = workspacePath
+        self.branch = branch
+        self.commit = commit
+        self.files = files
+        self.checked = checked
+        self.notChecked = notChecked
+        self.at = at
     }
 }
 
@@ -173,6 +301,30 @@ public struct Report: Codable, Sendable, Hashable, Identifiable {
         self.text = text
         self.createdAt = createdAt
     }
+
+    /// The question the report ends on, in plain words, when it ends on one
+    /// (see `ClosingQuestion`). It is worked out from the text, so it is
+    /// always the question of this report and of no other.
+    public var asks: String? { ClosingQuestion.of(text) }
+
+    private enum CodingKeys: String, CodingKey { case id, orderID, text, createdAt, asks }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(String.self, forKey: .id), orderID: try values.decode(String.self, forKey: .orderID),
+            text: try values.decode(String.self, forKey: .text), createdAt: try values.decode(Date.self, forKey: .createdAt))
+    }
+
+    /// `asks` goes with the report, so the window shows the very question the court read.
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(orderID, forKey: .orderID)
+        try values.encode(text, forKey: .text)
+        try values.encode(createdAt, forKey: .createdAt)
+        try values.encodeIfPresent(asks, forKey: .asks)
+    }
 }
 
 public enum ActivityKind: String, Codable, Sendable {
@@ -186,6 +338,14 @@ public enum ActivityKind: String, Codable, Sendable {
     case finished
     /// MANTRI sent the persona a new instruction while it worked.
     case steered
+    /// The King told the persona something from its task's card while it
+    /// worked, straight into its session. See `CourtCommand.tellTask`.
+    case told
+    /// A court member asked the King something, or proposed a plan, and
+    /// waits for the answer. See `CourtQuestion`.
+    case asked
+    /// The King answered a question or a plan. See `CourtCommand.answerQuestion`.
+    case answered
     /// A tool use was refused or failed.
     case refused
     /// A note from the app itself (stall flagged, order stopped, ...).
@@ -220,6 +380,68 @@ public struct Activity: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+/// What a member has written so far of a message it is still writing, so a
+/// client can show the words as they come. Never kept in the records: the
+/// finished message arrives as an `Activity` of kind `said`, and the draft
+/// is then over. A draft with empty `text` is over too: its message was
+/// finished, or its session ended before it was.
+public struct ReplyDraft: Codable, Sendable, Hashable {
+    public var orderID: String
+    public var persona: PersonaID
+    /// The task the words belong to. `nil` for MANTRI's own words on the order.
+    public var delegationID: String?
+    /// Everything written so far, whole each time rather than the newest
+    /// part, so a client that missed one draft loses nothing.
+    public var text: String
+
+    public init(orderID: String, persona: PersonaID, delegationID: String? = nil, text: String) {
+        self.orderID = orderID
+        self.persona = persona
+        self.delegationID = delegationID
+        self.text = text
+    }
+}
+
+/// Which tool, and which model, ran one step of an order: MANTRI's part in
+/// it, or one task. A step is recorded when its first session starts, and
+/// again only when a later session of it runs on another tool or model.
+public struct ToolUse: Codable, Sendable, Hashable {
+    /// Why a step ran on a tool other than the one chosen for its member.
+    public enum SwitchReason: String, Codable, Sendable {
+        /// Every signed-in account of the chosen tool was at its limit.
+        case limit
+        /// No account of the chosen tool was signed in.
+        case signedOut
+    }
+
+    public var orderID: String
+    public var persona: PersonaID
+    /// The task the step is. `nil` for MANTRI's part in the order.
+    public var delegationID: String?
+    public var backend: BackendID
+    /// The model the session ran on, when it is known. `nil` when the tool
+    /// chose its own default.
+    public var model: String?
+    /// The member's own tool, when the court switched away from it.
+    public var switchedFrom: BackendID?
+    public var switchReason: SwitchReason?
+    public var at: Date
+
+    public init(
+        orderID: String, persona: PersonaID, delegationID: String? = nil, backend: BackendID, model: String? = nil,
+        switchedFrom: BackendID? = nil, switchReason: SwitchReason? = nil, at: Date
+    ) {
+        self.orderID = orderID
+        self.persona = persona
+        self.delegationID = delegationID
+        self.backend = backend
+        self.model = model
+        self.switchedFrom = switchedFrom
+        self.switchReason = switchReason
+        self.at = at
+    }
+}
+
 /// An order together with everything that happened under it.
 ///
 /// In a snapshot `activity` is left empty: an order's activity can run to
@@ -230,14 +452,272 @@ public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
     public var delegations: [Delegation]
     public var activity: [Activity]
     public var report: Report?
+    /// Which tool ran each step, oldest first. Empty for an order from
+    /// before this was recorded.
+    public var toolUses: [ToolUse]
+    /// What the order's tasks asked the King, open or not, oldest first.
+    public var questions: [CourtQuestion]
+    /// The files the King sent with the order, in the order given; their
+    /// bytes come one at a time with `loadAttachment`.
+    public var attachments: [AttachmentInfo]
 
     public var id: String { order.id }
 
-    public init(order: Order, delegations: [Delegation] = [], activity: [Activity] = [], report: Report? = nil) {
+    public init(
+        order: Order, delegations: [Delegation] = [], activity: [Activity] = [], report: Report? = nil,
+        toolUses: [ToolUse] = [], questions: [CourtQuestion] = [], attachments: [AttachmentInfo] = []
+    ) {
         self.order = order
         self.delegations = delegations
         self.activity = activity
         self.report = report
+        self.toolUses = toolUses
+        self.questions = questions
+        self.attachments = attachments
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case order, delegations, activity, report, toolUses, questions, attachments
+    }
+
+    /// A record written before tools, questions, or files were recorded has none.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        order = try container.decode(Order.self, forKey: .order)
+        delegations = try container.decode([Delegation].self, forKey: .delegations)
+        activity = try container.decode([Activity].self, forKey: .activity)
+        report = try container.decodeIfPresent(Report.self, forKey: .report)
+        toolUses = try container.decodeIfPresent([ToolUse].self, forKey: .toolUses) ?? []
+        questions = try container.decodeIfPresent([CourtQuestion].self, forKey: .questions) ?? []
+        attachments = try container.decodeIfPresent([AttachmentInfo].self, forKey: .attachments) ?? []
+    }
+}
+
+// MARK: - Questions and plans for the King
+
+/// What a court member puts to the King in the middle of its task: one or
+/// more questions with options (`choice`), or a plan of steps (`plan`). The
+/// member's session waits for the answer; the rest of the court works on.
+public enum QuestionKind: String, Codable, Sendable {
+    case choice, plan
+}
+
+public enum QuestionStatus: String, Codable, Sendable {
+    /// Waiting on the King.
+    case open
+    /// The King answered, and the answer went to the task.
+    case answered
+    /// The task ended, or its order did, before the King answered.
+    case withdrawn
+}
+
+/// One option of a question, as a tile on its card.
+public struct QuestionOption: Codable, Sendable, Hashable {
+    public var label: String
+    /// A line saying what choosing it means.
+    public var detail: String?
+    /// The member recommends it.
+    public var isRecommended: Bool
+    /// What the member does if the King does not choose otherwise.
+    public var isDefault: Bool
+
+    public init(label: String, detail: String? = nil, isRecommended: Bool = false, isDefault: Bool = false) {
+        self.label = label
+        self.detail = detail
+        self.isRecommended = isRecommended
+        self.isDefault = isDefault
+    }
+}
+
+/// The trade-off between a question's options, as a small table.
+public struct Tradeoff: Codable, Sendable, Hashable {
+    public var columns: [String]
+    public var rows: [[String]]
+
+    public init(columns: [String], rows: [[String]]) {
+        self.columns = columns
+        self.rows = rows
+    }
+}
+
+/// One numbered question of a choice card.
+public struct QuestionItem: Codable, Sendable, Hashable {
+    public var prompt: String
+    /// Two or more. The King may also answer with words of their own (the "Your own answer" tile).
+    public var options: [QuestionOption]
+    public var tradeoff: Tradeoff?
+
+    public init(prompt: String, options: [QuestionOption], tradeoff: Tradeoff? = nil) {
+        self.prompt = prompt
+        self.options = options
+        self.tradeoff = tradeoff
+    }
+
+    /// The option the member falls back on, if it named one.
+    public var defaultIndex: Int? { options.firstIndex(where: \.isDefault) }
+}
+
+/// One step of a proposed plan.
+public struct PlanStep: Codable, Sendable, Hashable {
+    public var title: String
+    public var detail: String?
+    /// Only the King can do it (a sign-in, a secret, a payment, a word with
+    /// someone): the member leaves it for the King, who is asked to do it
+    /// once the work is merged.
+    public var byKing: Bool
+    /// The steps it waits for, by number from 1, all before it. `nil` when
+    /// the member said nothing: it follows the step before it. Empty: it
+    /// starts at once.
+    public var after: [Int]?
+    /// The member asks for a careful look at this step's work before it is merged.
+    public var careful: Bool
+
+    public init(title: String, detail: String? = nil, byKing: Bool = false, after: [Int]? = nil, careful: Bool = false) {
+        self.title = title
+        self.detail = detail
+        self.byKing = byKing
+        self.after = after
+        self.careful = careful
+    }
+
+    private enum CodingKeys: String, CodingKey { case title, detail, byKing, after, careful }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decode(String.self, forKey: .title)
+        detail = try container.decodeIfPresent(String.self, forKey: .detail)
+        // Steps recorded before these were kept read as the plain, in-order steps they were.
+        byKing = try container.decodeIfPresent(Bool.self, forKey: .byKing) ?? false
+        after = try container.decodeIfPresent([Int].self, forKey: .after)
+        careful = try container.decodeIfPresent(Bool.self, forKey: .careful) ?? false
+    }
+}
+
+/// What the King made of a plan.
+public enum PlanVerdict: String, Codable, Sendable {
+    /// Carry it out.
+    case approve
+    /// Not yet: the King's words say what to change.
+    case critique
+    /// Do not carry it out.
+    case abandon
+}
+
+/// The King's answer to one question: one of its options, by index, or
+/// words of the King's own.
+public struct QuestionChoice: Codable, Sendable, Hashable {
+    public var option: Int?
+    public var other: String?
+
+    public init(option: Int? = nil, other: String? = nil) {
+        self.option = option
+        self.other = other
+    }
+}
+
+public struct QuestionAnswer: Codable, Sendable, Hashable {
+    /// One for each question of a choice card, in order. Empty for a plan.
+    public var choices: [QuestionChoice]
+    /// The King's verdict on a plan. `nil` for a choice card.
+    public var verdict: PlanVerdict?
+    /// Words the King added: the critique of a plan, or a note with a choice.
+    public var note: String?
+    public var answeredAt: Date
+    /// The court answered for the King, because the folder takes the
+    /// recommended answer (`DecisionMode.takeRecommended`). `nil` when the King answered.
+    public var byItself: Bool?
+
+    public init(
+        choices: [QuestionChoice] = [], verdict: PlanVerdict? = nil, note: String? = nil, answeredAt: Date, byItself: Bool? = nil
+    ) {
+        self.choices = choices
+        self.verdict = verdict
+        self.note = note
+        self.answeredAt = answeredAt
+        self.byItself = byItself
+    }
+}
+
+/// A question or plan from a court member, shown to the King as a decision
+/// card, and kept in the records so that an open one survives a relaunch.
+public struct CourtQuestion: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var orderID: String
+    /// The task that asks. Its session waits for the answer.
+    public var delegationID: String
+    public var persona: PersonaID
+    public var kind: QuestionKind
+    /// A few words naming the decision.
+    public var title: String
+    /// Why the member asks, or how the plan fits, in its words.
+    public var context: String?
+    /// The questions of a choice card. Empty for a plan.
+    public var items: [QuestionItem]
+    /// The steps of a plan. Empty for a choice card.
+    public var steps: [PlanStep]
+    public var status: QuestionStatus
+    public var answer: QuestionAnswer?
+    /// Why it was withdrawn, when it was.
+    public var withdrawnBecause: String?
+    public var askedAt: Date
+    public var endedAt: Date?
+
+    public init(
+        id: String, orderID: String, delegationID: String, persona: PersonaID, kind: QuestionKind, title: String,
+        context: String? = nil, items: [QuestionItem] = [], steps: [PlanStep] = [], status: QuestionStatus = .open,
+        answer: QuestionAnswer? = nil, withdrawnBecause: String? = nil, askedAt: Date, endedAt: Date? = nil
+    ) {
+        self.id = id
+        self.orderID = orderID
+        self.delegationID = delegationID
+        self.persona = persona
+        self.kind = kind
+        self.title = title
+        self.context = context
+        self.items = items
+        self.steps = steps
+        self.status = status
+        self.answer = answer
+        self.withdrawnBecause = withdrawnBecause
+        self.askedAt = askedAt
+        self.endedAt = endedAt
+    }
+}
+
+/// The "Tools used" part of an order's report: for each member, in the order
+/// it first worked, each change of the tool it ran on, in sequence (a switch
+/// back to its own tool is listed again), and any switch the court made.
+public enum ToolsUsed {
+    public struct Line: Sendable, Hashable {
+        public var persona: PersonaID
+        /// "Claude Code (claude-opus-5-5), then Codex (gpt-5.5)".
+        public var tools: String
+        /// "Claude Code reached its limit, so it went on on Codex.", one per switch.
+        public var switches: [String]
+    }
+
+    /// The lines for `uses`, naming each tool with `toolName`. Empty when
+    /// nothing was recorded.
+    public static func lines(_ uses: [ToolUse], toolName: (BackendID) -> String) -> [Line] {
+        var order: [PersonaID] = []
+        var tools: [PersonaID: [String]] = [:]
+        var switches: [PersonaID: [String]] = [:]
+        for use in uses {
+            if tools[use.persona] == nil { order.append(use.persona) }
+            let name = toolName(use.backend) + (use.model.map { " (\($0))" } ?? "")
+            if tools[use.persona, default: []].last != name { tools[use.persona, default: []].append(name) }
+            if let from = use.switchedFrom, let why = use.switchReason {
+                let said =
+                    switch why {
+                    case .limit: "\(toolName(from)) reached its limit, so it went on on \(toolName(use.backend))."
+                    case .signedOut: "No \(toolName(from)) account was signed in, so it went on on \(toolName(use.backend))."
+                    }
+                if switches[use.persona, default: []].contains(said) == false { switches[use.persona, default: []].append(said) }
+            }
+        }
+        return order.map {
+            Line(persona: $0, tools: (tools[$0] ?? []).joined(separator: ", then "), switches: switches[$0] ?? [])
+        }
     }
 }
 
@@ -319,10 +799,13 @@ public struct BackendAbilities: Sendable, Codable, Hashable {
     public var canRemoveBuiltInTools: Bool
     public var resumes: Bool
     public var listsModels: Bool
+    /// The tool hands over a reply part-way through, so it can be shown as
+    /// it is written. Without it a reply is shown once it is finished.
+    public var streamsReplies: Bool
 
     public init(
         steering: Steering, commandConfinement: Confinement, editConfinement: Confinement,
-        canRemoveBuiltInTools: Bool, resumes: Bool, listsModels: Bool
+        canRemoveBuiltInTools: Bool, resumes: Bool, listsModels: Bool, streamsReplies: Bool = false
     ) {
         self.steering = steering
         self.commandConfinement = commandConfinement
@@ -330,6 +813,24 @@ public struct BackendAbilities: Sendable, Codable, Hashable {
         self.canRemoveBuiltInTools = canRemoveBuiltInTools
         self.resumes = resumes
         self.listsModels = listsModels
+        self.streamsReplies = streamsReplies
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case steering, commandConfinement, editConfinement, canRemoveBuiltInTools, resumes, listsModels, streamsReplies
+    }
+
+    /// A tool described before `streamsReplies` was known is taken not to stream.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            steering: try values.decode(Steering.self, forKey: .steering),
+            commandConfinement: try values.decode(Confinement.self, forKey: .commandConfinement),
+            editConfinement: try values.decode(Confinement.self, forKey: .editConfinement),
+            canRemoveBuiltInTools: try values.decode(Bool.self, forKey: .canRemoveBuiltInTools),
+            resumes: try values.decode(Bool.self, forKey: .resumes),
+            listsModels: try values.decode(Bool.self, forKey: .listsModels),
+            streamsReplies: try values.decodeIfPresent(Bool.self, forKey: .streamsReplies) ?? false)
     }
 }
 
@@ -365,12 +866,27 @@ public struct AccountStatus: Codable, Sendable, Hashable, Identifiable {
     public var coolingUntil: Date?
     /// When a session was last started on it.
     public var lastUsedAt: Date?
+    /// The exact command that signs in to it in the Terminal.
+    public var signInCommand: String
+    /// Whether the app can sign in to it without the Terminal: the tool's
+    /// sign-in page opens in the browser instead. See `CourtCommand.signIn`.
+    public var signsInFromApp: Bool
+    /// The short window of its allowance (five hours on Claude Code and
+    /// Codex), as its tool last reported it. `nil` when never reported.
+    public var session: AllowanceWindow?
+    /// The week-long window of its allowance, as its tool last reported it.
+    public var week: AllowanceWindow?
+    /// The tool said the account was going on past its allowance on paid
+    /// extra use when it last reported.
+    public var onExtraUsage: Bool?
 
     public var isOrdinary: Bool { configPath == nil }
 
     public init(
         id: String, backend: BackendID, label: String, configPath: String?, readiness: BackendReadiness,
-        room: Double? = nil, roomMeasuredAt: Date? = nil, coolingUntil: Date? = nil, lastUsedAt: Date? = nil
+        room: Double? = nil, roomMeasuredAt: Date? = nil, coolingUntil: Date? = nil, lastUsedAt: Date? = nil,
+        signInCommand: String = "", signsInFromApp: Bool = false,
+        session: AllowanceWindow? = nil, week: AllowanceWindow? = nil, onExtraUsage: Bool? = nil
     ) {
         self.id = id
         self.backend = backend
@@ -381,7 +897,32 @@ public struct AccountStatus: Codable, Sendable, Hashable, Identifiable {
         self.roomMeasuredAt = roomMeasuredAt
         self.coolingUntil = coolingUntil
         self.lastUsedAt = lastUsedAt
+        self.signInCommand = signInCommand
+        self.signsInFromApp = signsInFromApp
+        self.session = session
+        self.week = week
+        self.onExtraUsage = onExtraUsage
     }
+}
+
+/// One window of an account's allowance: a share that is used up by work
+/// and starts over at a set time.
+public struct AllowanceWindow: Codable, Sendable, Hashable {
+    /// How much of it is used, from 0 (none) to 1 (all).
+    public var used: Double
+    /// When it starts over, if the tool said.
+    public var resetsAt: Date?
+    /// How long it runs from one start to the next, in seconds, if known.
+    public var length: TimeInterval?
+
+    public init(used: Double, resetsAt: Date? = nil, length: TimeInterval? = nil) {
+        self.used = used
+        self.resetsAt = resetsAt
+        self.length = length
+    }
+
+    public static let sessionLength: TimeInterval = 5 * 3600
+    public static let weekLength: TimeInterval = 7 * 24 * 3600
 }
 
 /// One tool the app knows, as the settings screen shows it.
@@ -396,10 +937,17 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
     public var accounts: [AccountStatus]
     /// How to sign in to another account on it, in one line.
     public var signInHint: String
+    /// The model every session on the tool runs on unless the King chooses
+    /// another. `nil` for a tool that takes no choice of model, whose
+    /// personas run on the models the court names for them.
+    public var defaultModel: String?
+    /// The model the King chose for the tool, if any. See `CourtCommand.chooseModel`.
+    public var chosenModel: String?
 
     public init(
         id: BackendID, displayName: String, readiness: BackendReadiness, abilities: BackendAbilities,
-        models: [ModelChoice] = [], accounts: [AccountStatus] = [], signInHint: String = ""
+        models: [ModelChoice] = [], accounts: [AccountStatus] = [], signInHint: String = "",
+        defaultModel: String? = nil, chosenModel: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -408,7 +956,12 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
         self.models = models
         self.accounts = accounts
         self.signInHint = signInHint
+        self.defaultModel = defaultModel
+        self.chosenModel = chosenModel
     }
+
+    /// The model the tool's sessions run on: the King's choice, or the default.
+    public var modelInUse: String? { chosenModel ?? defaultModel }
 }
 
 /// Which tool each persona runs on: one court-wide default, and an
@@ -445,6 +998,205 @@ public struct BackendChoice: Codable, Sendable, Hashable {
     }
 }
 
+// MARK: - GitHub
+
+/// What the app knows of GitHub's own program, `gh`, and who is signed in
+/// to it. The app asks `gh` itself, outside every sandbox; no token is ever
+/// read, kept or shown.
+public struct GitHubStatus: Codable, Sendable, Hashable {
+    public enum State: String, Codable, Sendable {
+        /// Not asked yet.
+        case unknown
+        case checking
+        /// `gh` was not found on this Mac.
+        case notInstalled
+        /// `gh` is there and nobody is signed in to it.
+        case signedOut
+        /// At least one sign-in works.
+        case signedIn
+        /// `gh` could not be asked, or every sign-in it has failed its check.
+        case unusable
+    }
+
+    /// One sign-in `gh` holds.
+    public struct Login: Codable, Sendable, Hashable {
+        public var host: String
+        public var login: String
+        /// The one `gh` uses for this host.
+        public var isActive: Bool
+        /// Whether `gh` found it working when it was checked.
+        public var works: Bool
+        /// What the sign-in may do, as `gh` lists it ("repo, read:org").
+        public var scopes: String?
+
+        public init(host: String, login: String, isActive: Bool, works: Bool, scopes: String? = nil) {
+            self.host = host
+            self.login = login
+            self.isActive = isActive
+            self.works = works
+            self.scopes = scopes
+        }
+    }
+
+    public var state: State
+    /// "2.96.0", when `gh` was found.
+    public var version: String?
+    /// Where `gh` was found.
+    public var path: String?
+    public var logins: [Login]
+    /// Why `gh` could not be asked, when it could not.
+    public var problem: String?
+    public var checkedAt: Date?
+
+    public init(
+        state: State = .unknown, version: String? = nil, path: String? = nil, logins: [Login] = [], problem: String? = nil,
+        checkedAt: Date? = nil
+    ) {
+        self.state = state
+        self.version = version
+        self.path = path
+        self.logins = logins
+        self.problem = problem
+        self.checkedAt = checkedAt
+    }
+
+    /// The sign-in `gh` uses for github.com, if there is one that works.
+    public var activeLogin: Login? {
+        logins.first { $0.host == "github.com" && $0.isActive && $0.works }
+    }
+}
+
+/// One GitHub action a court member asked the King to run: the court's
+/// `github` tool. The app never runs it by itself. The window shows the exact
+/// command, and the app runs it with the King's own `gh` sign-in only after
+/// the King's click, outside every sandbox, and hands the result back to the
+/// task. No token ever reaches a model's session.
+public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
+    public enum Kind: String, Codable, Sendable, CaseIterable {
+        /// List an owner's repositories.
+        case listRepos = "list_repos"
+        /// Show one repository: its description and README.
+        case viewRepo = "view_repo"
+        /// Copy a repository into the King's working folder.
+        case cloneRepo = "clone_repo"
+        /// Make a new, empty repository on GitHub.
+        case createRepo = "create_repo"
+
+        /// Whether the step only reads from GitHub: only such a step can be
+        /// let run without a click by a `StepRule` or an `ApprovalScope`.
+        public var onlyReads: Bool { self == .listRepos || self == .viewRepo }
+    }
+
+    public enum Status: String, Codable, Sendable {
+        /// Shown to the King; nothing has been run.
+        case waiting
+        /// The King clicked, or it runs by itself; `gh` is running.
+        case running
+        case done
+        /// `gh` ran and did not succeed.
+        case failed
+        /// The King chose not to run it.
+        case declined
+        /// The task ended, or was stopped, before the King clicked.
+        case withdrawn
+    }
+
+    public var id: String
+    public var orderID: String
+    public var delegationID: String
+    public var persona: PersonaID
+    public var kind: Kind
+    /// The exact command that runs on the King's click, as one line.
+    public var command: String
+    /// What it does, in a few plain words: "Copy Denimworld12/finder
+    /// into your working folder, as finder".
+    public var summary: String
+    /// Why the member asked, in its own words.
+    public var reason: String
+    /// The folder a clone goes into, when it is a clone.
+    public var folder: String?
+    /// It ran without the King's click, because the folder runs safe steps
+    /// by themselves (`StepMode.autoForSafeSteps`).
+    public var ranByItself: Bool
+    /// For one that ran by itself, what let it, in a few words: "Auto for
+    /// safe steps", or the King's word for the task or the folder.
+    public var ranBecause: String?
+    /// In a folder set to run safe steps by themselves, why this one still
+    /// waits for the King's click. `nil` in a folder that asks every time.
+    public var whyItWaits: String?
+    public var status: Status
+    /// What `gh` said, when it ran, or why it did not.
+    public var result: String?
+    public var createdAt: Date
+    public var endedAt: Date?
+
+    public init(
+        id: String, orderID: String, delegationID: String, persona: PersonaID, kind: Kind, command: String,
+        summary: String, reason: String, folder: String? = nil, ranByItself: Bool = false, ranBecause: String? = nil,
+        whyItWaits: String? = nil, status: Status = .waiting,
+        result: String? = nil, createdAt: Date, endedAt: Date? = nil
+    ) {
+        self.id = id
+        self.orderID = orderID
+        self.delegationID = delegationID
+        self.persona = persona
+        self.kind = kind
+        self.command = command
+        self.summary = summary
+        self.reason = reason
+        self.folder = folder
+        self.ranByItself = ranByItself
+        self.ranBecause = ranBecause
+        self.whyItWaits = whyItWaits
+        self.status = status
+        self.result = result
+        self.createdAt = createdAt
+        self.endedAt = endedAt
+    }
+
+    /// Whether it changes anything on GitHub, rather than only reading.
+    public var writesToGitHub: Bool { kind == .createRepo }
+}
+
+/// A sign-in the King started from the window, for one account of a tool or
+/// for `gh`.
+public struct SignInProgress: Codable, Sendable, Hashable, Identifiable {
+    public enum Stage: String, Codable, Sendable {
+        /// The Terminal opened with the sign-in command; the King finishes
+        /// there, then chooses Check again.
+        case inTerminal
+        /// The tool's sign-in page opened in the browser; the app waits for
+        /// the tool to say it is done.
+        case inBrowser
+        /// The tool said the sign-in is done.
+        case done
+        case failed
+    }
+
+    /// The account's id, or `github` for `gh`.
+    public var id: String
+    public var stage: Stage
+    /// The exact command the Terminal was opened with, when it was.
+    public var command: String?
+    /// The address of the sign-in page, when it opened in the browser.
+    public var address: String?
+    /// What to do next, or why it failed.
+    public var detail: String
+    public var at: Date
+
+    public init(id: String, stage: Stage, command: String? = nil, address: String? = nil, detail: String, at: Date) {
+        self.id = id
+        self.stage = stage
+        self.command = command
+        self.address = address
+        self.detail = detail
+        self.at = at
+    }
+
+    /// The id a `gh` sign-in is kept under.
+    public static let githubID = "github"
+}
+
 // MARK: - Snapshot
 
 /// Everything a client needs to draw the court from nothing.
@@ -471,13 +1223,33 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var stalls: [StallFlag]
     /// Task folders kept aside (`KeptWorktree` says why), oldest first.
     public var keptWorktrees: [KeptWorktree]
+    /// Whether the working folder asks before a task's work is merged into
+    /// it. `false` when no folder is chosen.
+    public var asksBeforeMerging: Bool
+    /// Finished work held on its branch for the King to merge or discard, oldest first.
+    public var waitingMerges: [WaitingMerge]
+    /// Whether the working folder has ACHARYA review each piece of held
+    /// work as soon as it is held. `false` when no folder is chosen.
+    public var reviewsBeforeMerging: Bool
+    /// Who is signed in to GitHub's own program, `gh`, as last checked.
+    public var github: GitHubStatus
+    /// The GitHub actions court members asked the King to run in this
+    /// launch, oldest first: those waiting for a click, and those done.
+    public var githubActions: [GitHubAction]
+    /// The sign-ins the King started from the window, by account id.
+    public var signIns: [SignInProgress]
+    /// The working folder's directions and rules, and the King's saved
+    /// orders. `nil` from a court that does not keep them.
+    public var standing: Standing?
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
         readiness: BackendReadiness, backends: [BackendStatus] = [], backendChoice: BackendChoice = BackendChoice(),
         workspacePath: String?, orders: [OrderRecord],
         runningOrderIDs: [String], waitingOrderIDs: [String] = [], stalls: [StallFlag],
-        keptWorktrees: [KeptWorktree] = []
+        keptWorktrees: [KeptWorktree] = [], asksBeforeMerging: Bool = false, waitingMerges: [WaitingMerge] = [],
+        reviewsBeforeMerging: Bool = false, github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [],
+        signIns: [SignInProgress] = [], standing: Standing? = nil
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -491,6 +1263,196 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.waitingOrderIDs = waitingOrderIDs
         self.stalls = stalls
         self.keptWorktrees = keptWorktrees
+        self.github = github
+        self.githubActions = githubActions
+        self.signIns = signIns
+        self.asksBeforeMerging = asksBeforeMerging
+        self.waitingMerges = waitingMerges
+        self.reviewsBeforeMerging = reviewsBeforeMerging
+        self.standing = standing
+    }
+}
+
+/// One file a task's work changes, with its lines added and removed.
+public struct ChangedFile: Codable, Sendable, Hashable {
+    /// From the top of the King's repository.
+    public var path: String
+    /// `nil` for a file git does not count in lines, such as an image.
+    public var added: Int?
+    public var removed: Int?
+
+    public init(path: String, added: Int?, removed: Int?) {
+        self.path = path
+        self.added = added
+        self.removed = removed
+    }
+}
+
+/// A task's finished work, committed on its own branch and held there,
+/// because its working folder asks before merging. It stays until the King
+/// merges it into the folder or discards it, across relaunches.
+public struct WaitingMerge: Codable, Sendable, Hashable, Identifiable {
+    /// The task whose work it is.
+    public var delegationID: String
+    public var orderID: String
+    public var persona: PersonaID
+    /// The task's short label.
+    public var summary: String
+    /// The King's order the task was given under, word for word.
+    public var orderText: String
+    /// What the member handed back, in its own words: why the work is as it is.
+    public var why: String
+    /// The King's folder it would be merged into.
+    public var workspacePath: String
+    public var branch: String
+    /// The tip of the branch, shortened.
+    public var commit: String
+    public var files: [ChangedFile]
+    /// What the member said it checked, and what it said it did not, one
+    /// item each. Empty when it did not say.
+    public var checked: [String]
+    public var notChecked: [String]
+    /// Why the last try to merge it did not go through, if one did not.
+    public var problem: String?
+    public var createdAt: Date
+    /// The task of the same order whose held work this task's copy was made
+    /// from, while that work is held too. Its branch holds that work, so
+    /// merging it brings that work in as well, and `files` counts both.
+    /// Work held one on another this way is a stack, merged as one from its top.
+    public var builtOn: String?
+    /// ACHARYA's careful read of the work, asked for by the King or by the
+    /// folder, under way or given. `nil` when none was asked for.
+    public var review: MergeReview?
+    /// Whether the work waits on ACHARYA before it may be merged: its folder
+    /// has each piece reviewed before merging, and no review has passed it
+    /// (none given, one under way or unfinished, or a verdict other than
+    /// sound). It is then merged only with `mergeWithoutReview`.
+    public var awaitsReview: Bool
+
+    public var id: String { delegationID }
+
+    public init(
+        delegationID: String, orderID: String, persona: PersonaID, summary: String, orderText: String, why: String,
+        workspacePath: String, branch: String, commit: String, files: [ChangedFile], checked: [String] = [],
+        notChecked: [String] = [], problem: String? = nil, createdAt: Date, builtOn: String? = nil, review: MergeReview? = nil,
+        awaitsReview: Bool = false
+    ) {
+        self.delegationID = delegationID
+        self.orderID = orderID
+        self.persona = persona
+        self.summary = summary
+        self.orderText = orderText
+        self.why = why
+        self.workspacePath = workspacePath
+        self.branch = branch
+        self.commit = commit
+        self.files = files
+        self.checked = checked
+        self.notChecked = notChecked
+        self.problem = problem
+        self.createdAt = createdAt
+        self.builtOn = builtOn
+        self.review = review
+        self.awaitsReview = awaitsReview
+    }
+}
+
+/// A careful second read of held work by the court's member who changes
+/// nothing (ACHARYA), before the King merges it. It reads the task's own
+/// copy and its changes, and says in plain words whether the work is fit
+/// to merge and what it found. It only advises: the work still waits for
+/// the King's click, whatever it says.
+public struct MergeReview: Codable, Sendable, Hashable {
+    public enum State: String, Codable, Sendable {
+        /// The reviewer is reading the work now.
+        case underway
+        /// The reviewer handed back its word.
+        case given
+        /// It ended without a word: stopped, failed, or cut off by a relaunch.
+        case unfinished
+    }
+
+    /// What the reviewer advises, in its own one word.
+    public enum Verdict: String, Codable, Sendable {
+        /// Fit to merge as it is.
+        case sound
+        /// Fit to merge once what it found is put right.
+        case needsChanges
+        /// Should not be merged.
+        case doNotMerge
+    }
+
+    public var state: State
+    public var reviewer: PersonaID
+    /// The tip of the branch it read, shortened.
+    public var commit: String
+    /// `nil` until it is given, and when the reviewer named none of the three.
+    public var verdict: Verdict?
+    /// Each thing it found wrong or missing, most serious first, as it said it.
+    public var findings: [String]
+    /// The rest of what it said, in its own words.
+    public var note: String
+    /// Why it did not finish, when it is `unfinished`.
+    public var problem: String?
+    /// The folder asked for it (`setReviewBeforeMerging`), not the King's click.
+    public var byFolder: Bool
+    public var startedAt: Date
+    public var endedAt: Date?
+
+    public init(
+        state: State, reviewer: PersonaID = .acharya, commit: String, verdict: Verdict? = nil, findings: [String] = [],
+        note: String = "", problem: String? = nil, byFolder: Bool = false, startedAt: Date, endedAt: Date? = nil
+    ) {
+        self.state = state
+        self.reviewer = reviewer
+        self.commit = commit
+        self.verdict = verdict
+        self.findings = findings
+        self.note = note
+        self.problem = problem
+        self.byFolder = byFolder
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+    }
+}
+
+/// What held work changes, line by line: what merging it would bring into
+/// the King's folder, as git tells it against where the two part. It is
+/// only read: nothing in it is run, and nothing is changed by reading it.
+public struct HeldChanges: Codable, Sendable, Hashable {
+    /// The task whose held work it is.
+    public var delegationID: String
+    /// The tip of the branch it was read at, shortened.
+    public var commit: String
+    /// In the order of `WaitingMerge.files`.
+    public var files: [FileChanges]
+    /// Some files were left out, or cut short, because there is too much to show.
+    public var isCut: Bool
+    /// Why the changes could not be read, when they could not.
+    public var problem: String?
+
+    public init(delegationID: String, commit: String, files: [FileChanges], isCut: Bool = false, problem: String? = nil) {
+        self.delegationID = delegationID
+        self.commit = commit
+        self.files = files
+        self.isCut = isCut
+        self.problem = problem
+    }
+}
+
+/// One file's changes, as `git diff` tells them.
+public struct FileChanges: Codable, Sendable, Hashable {
+    public var path: String
+    /// The changed lines with the lines around them, from the first "@@"
+    /// on, as git writes them. `nil` when they are not shown: for a file git
+    /// does not tell in lines (`isBinary`), or one left out as too long.
+    public var lines: String?
+    public var isBinary: Bool
+
+    public init(path: String, lines: String?, isBinary: Bool = false) {
+        self.path = path
+        self.lines = lines
+        self.isBinary = isBinary
     }
 }
 
@@ -568,6 +1530,10 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Let a persona whose tool has no account left to use go on on another
     /// tool, or keep every persona on its own tool. See `BackendChoice.switchesTools`.
     case allowToolSwitching(allowed: Bool)
+    /// Run every session on `backend` on `model`, or on the tool's default
+    /// model when it is `nil`. Only for a tool that takes a choice of model
+    /// (`BackendStatus.defaultModel`).
+    case chooseModel(backend: BackendID, model: String?)
     /// Register another sign-in on a tool, kept in `configPath`, a folder
     /// of the tool's own configuration. The app makes the folder if needed.
     case addAccount(backend: BackendID, label: String, configPath: String)
@@ -576,21 +1542,135 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Set the King's working folder.
     case chooseWorkspace(path: String)
     /// Give MANTRI an order. Orders may be given while earlier ones are
-    /// still being worked on; MANTRI hears them in turn.
-    case issueOrder(text: String)
+    /// still being worked on; MANTRI hears them in turn. `attachments` go
+    /// with it, within `AttachmentLimits`: MANTRI is shown them, and every
+    /// task it gives out for the order is handed them. Optional so that a
+    /// client that sends none may leave the field out.
+    case issueOrder(text: String, attachments: [OrderAttachment]? = nil)
     /// Stop a running order and every session working on it.
     case stopOrder(orderID: String)
+    /// Sets a running order aside: its sessions stop, and its tasks keep
+    /// their copies and conversations until the King takes it up again.
+    case setOrderAside(orderID: String)
+    /// Takes up again an order the King set aside, in the folder it was given in.
+    case takeUpOrder(orderID: String)
     /// Stop one running task and leave the rest of its order at work.
     /// MANTRI is told the task did not finish.
     case stopTask(delegationID: String)
+    /// End one running task as done at the King's word, before its member
+    /// has handed the work back: its session is stopped, and what it wrote
+    /// is brought into the King's folder (or held for a Merge card) as if it
+    /// had handed it back. MANTRI is told the King closed it. The rest of
+    /// its order goes on.
+    case closeTaskAsDone(delegationID: String)
+    /// Start a task of a running order again that failed or that the King
+    /// stopped: its member takes it up again in the same folder, carrying on
+    /// its conversation where it can, and MANTRI hears of it when it ends.
+    /// Refused with a `notice` when it cannot start again now.
+    case retryTask(delegationID: String)
+    /// Say something to one running task, from its card: it goes straight
+    /// into the task's session, without waiting for MANTRI, who hears of it
+    /// with the task's result. Other tasks are not told. Refused with
+    /// `replyRefused` when the task cannot be told now.
+    case tellTask(delegationID: String, text: String)
+    /// Answer the card of an order that has ended: MANTRI is given `text` as
+    /// a new order that follows that one up, in the same conversation. The
+    /// new order names the old one in `Order.followUpOf`. Refused with
+    /// `replyRefused` when it cannot be given now.
+    case followUp(orderID: String, text: String)
+    /// Answer a question or a plan a court member put to the King, from its
+    /// card. The answer goes straight into that task's session, which was
+    /// waiting for it; no other task is told. For a choice card, `choices`
+    /// holds one choice per question; for a plan, `verdict` says what to do
+    /// with it, and `note` holds a critique. Refused with `answerRefused`
+    /// when the question cannot be answered now.
+    case answerQuestion(questionID: String, choices: [QuestionChoice], verdict: PlanVerdict?, note: String?)
     /// Send the whole record of one order, its activity included, as `orderLoaded`.
     case loadOrder(orderID: String)
+    /// Send one file the King sent with an order, whole, as `attachmentLoaded`.
+    /// `index` counts from 0 in `OrderRecord.attachments`.
+    case loadAttachment(orderID: String, index: Int)
     /// Remove an order that has ended from the records, along with the
     /// folders and branches its tasks left kept aside.
     case deleteOrder(orderID: String)
     /// Remove the folder and the branch a task's work was kept aside in.
     /// The work on them is gone afterwards.
     case removeKeptWorktree(delegationID: String)
+    /// Whether the working folder asks before a task's work is merged into
+    /// it. When it asks, finished work is committed on its branch and held
+    /// there as a `WaitingMerge`. Work already held stays held.
+    case setAskBeforeMerging(asks: Bool)
+    /// Merge held work into its folder, the way work that does not wait is.
+    /// If it cannot go through it stays held, and says why. Held work it was
+    /// built on (`WaitingMerge.builtOn`) comes in with it. Work that
+    /// `awaitsReview` is not merged by it, and stays held, saying why.
+    case mergeWork(delegationID: String)
+    /// Merge held work as `mergeWork` does, though its folder asks for
+    /// ACHARYA's word first and no review has passed it: the King's own
+    /// choice to go ahead without it.
+    case mergeWithoutReview(delegationID: String)
+    /// Do not merge held work. Its folder and branch stay, under the kept
+    /// folders. Held work built on it is not merged either, since its branch
+    /// holds this work too.
+    case discardWork(delegationID: String)
+    /// Read what held work changes, line by line, and send it as
+    /// `heldChangesRead`. Only git's own diff of the branch is read: no
+    /// outside diff program or conversion runs, and nothing is changed.
+    case readHeldChanges(delegationID: String)
+    /// Have ACHARYA review held work carefully, reading only, and give its
+    /// word on the work's Merge card (`WaitingMerge.review`). A review
+    /// already given is replaced by the new one. Nothing is merged by it.
+    case reviewWork(delegationID: String)
+    /// Stop a review of held work that is under way. The work stays held.
+    case stopReview(delegationID: String)
+    /// Whether the working folder has ACHARYA review each piece of held work
+    /// as soon as it is held. Work already held is not reviewed by it.
+    case setReviewBeforeMerging(reviews: Bool)
+    /// Ask `gh` again who is signed in to GitHub, and report `githubChanged`.
+    case checkGitHub
+    /// Start signing in to one account of a tool, by `AccountStatus.id`.
+    /// Where the tool can sign in from the app (Codex), its sign-in page
+    /// opens in the browser; otherwise the Terminal opens with the tool's
+    /// own sign-in command, for the King to finish. See `SignInProgress`.
+    case signIn(accountID: String)
+    /// Open the Terminal with `gh auth login`, for the King to finish.
+    case signInToGitHub
+    /// Run a GitHub action a court member asked for, exactly as its card
+    /// shows it, with the King's own `gh` sign-in. Nothing is run before this.
+    /// `scope` says how far the click reaches (`ApprovalScope`); none is `once`.
+    case runGitHubAction(actionID: String, scope: ApprovalScope? = nil)
+    /// Do not run a GitHub action a court member asked for. The member is told.
+    case declineGitHubAction(actionID: String)
+    /// Add a standing direction to the working folder's, within
+    /// `DirectionLimits`. MANTRI is given it with every later order there,
+    /// and every task with its brief. Answered with `standingChanged`, or
+    /// `settingRefused` with the reason.
+    case addDirection(text: String)
+    /// Change the words of one of the working folder's directions.
+    case changeDirection(id: String, text: String)
+    /// Take one of the working folder's directions out of force. It stays in the history.
+    case removeDirection(id: String)
+    /// Look at the working folder's own rules again, and report `standingChanged`.
+    case checkFolderRules
+    /// Whether each task in the working folder is given the folder's own rules with its brief.
+    case giveFolderRules(gives: Bool)
+    /// Whether the working folder asks before every step the app runs for a
+    /// member, or runs the safe ones by itself (see `StepMode`). Auto is
+    /// refused in a folder the King has not trusted. Answered with
+    /// `standingChanged`, or `settingRefused` with the reason.
+    case setStepMode(mode: StepMode)
+    /// The working folder's switch for one kind of step (`StepRule`). `runs`
+    /// is refused for a step that does more than read, and in a folder the
+    /// King has not trusted. Answered with `standingChanged`, or `settingRefused`.
+    case setStepRule(kind: GitHubAction.Kind, rule: StepRule)
+    /// How the working folder's court members' questions are answered (`DecisionMode`).
+    case setDecisionMode(mode: DecisionMode)
+    /// Save an order to give again, within `TemplateLimits`.
+    case saveTemplate(name: String, text: String)
+    /// Change a saved order's name and words.
+    case changeTemplate(id: String, name: String, text: String)
+    /// Forget a saved order.
+    case removeTemplate(id: String)
 }
 
 /// Everything the core tells its clients.
@@ -607,23 +1687,63 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case delegationChanged(Delegation)
     case activity(Activity)
     case reportArrived(Report)
+    /// What a member has written so far of a message it is still writing, or
+    /// an empty draft once that message is finished or will not be. Comes
+    /// often while words arrive; the finished message is an `activity`.
+    case replyWriting(ReplyDraft)
     /// The full list of flagged sessions, whenever it changes. Empty when none are.
     case stallsChanged([StallFlag])
     /// The full list of running orders MANTRI has not taken up yet, whenever it changes.
     case waitingOrdersChanged([String])
     /// One order's whole record, activity included, as `loadOrder` asked.
     case orderLoaded(OrderRecord)
+    /// The files kept with a new order, right after its `orderChanged`.
+    case attachmentsKept(orderID: String, attachments: [AttachmentInfo])
+    /// One file of an order, whole, as `loadAttachment` asked. `nil` when
+    /// the order or the file is no longer kept.
+    case attachmentLoaded(orderID: String, index: Int, attachment: OrderAttachment?)
+    /// A step of an order started on a tool or model it had not run on yet.
+    case toolUsed(ToolUse)
     /// An order was removed from the records.
     case orderDeleted(orderID: String)
     /// The full list of kept task folders, whenever it changes.
     case keptWorktreesChanged([KeptWorktree])
+    /// Whether the working folder asks before merging, whenever it changes
+    /// or another folder is chosen.
+    case askBeforeMergingChanged(asks: Bool)
+    /// The full list of work held for the King's word, whenever it changes.
+    case waitingMergesChanged([WaitingMerge])
+    /// What held work changes, line by line, as `readHeldChanges` asked.
+    case heldChangesRead(HeldChanges)
+    /// Whether the working folder has held work reviewed as soon as it is
+    /// held, whenever it changes or another folder is chosen.
+    case reviewBeforeMergingChanged(reviews: Bool)
+    /// Who is signed in to `gh`, whenever it is checked.
+    case githubChanged(GitHubStatus)
+    /// A GitHub action a court member asked for, or a change to one.
+    case githubActionChanged(GitHubAction)
+    /// A sign-in the King started from the window, or a change to one.
+    case signInChanged(SignInProgress)
     /// Something the King should be told that belongs to no order.
     case notice(String)
+    /// The court's answer to a change to a setting that it did not take, or took with a word of warning.
+    case settingRefused(String)
     /// The working folder the King chose was refused, and why.
     case folderRefused(String)
     /// An order was refused before it was put on record, and why. `text` is
     /// the order as it was given, so a client can let the King give it again.
     case orderRefused(text: String, reason: String)
+    /// What the King wrote on a card was refused, and why: `tellTask` when
+    /// `delegationID` is set, `followUp` when it is not. `text` is what was
+    /// written, so the card can hold it again.
+    case replyRefused(orderID: String, delegationID: String?, text: String, reason: String)
+    /// A question or plan was put to the King, answered, or withdrawn.
+    case questionChanged(CourtQuestion)
+    /// An answer the King gave on a card was refused, and why. The card keeps the King's picks.
+    case answerRefused(questionID: String, reason: String)
+    /// The working folder's directions or rules, or the King's saved orders,
+    /// changed, or another folder was chosen. Always the whole of them.
+    case standingChanged(Standing)
 }
 
 /// The one seam between a client and the core: commands in, events out.
@@ -633,9 +1753,22 @@ public protocol CourtClient: Sendable {
     func events() async -> AsyncStream<CourtEvent>
 }
 
+/// What only the desktop can do for a sign-in: open the Terminal with a
+/// command for the King to finish, or a sign-in page in the browser. The
+/// shell supplies it, because both are platform matters. A court without
+/// one (the terminal client) says what to run instead.
+public protocol DesktopOpening: Sendable {
+    /// Opens a new Terminal window that runs `command` in the King's login
+    /// shell. Returns `true` when the Terminal was asked to open.
+    func openTerminal(running command: String) async -> Bool
+    /// Opens `url` in the King's browser. Returns `true` when it was handed over.
+    func openInBrowser(_ url: URL) async -> Bool
+}
+
 /// How DOOT reaches the King outside the window. The shell supplies it,
 /// because posting a system notification is a platform matter.
 public protocol NotificationPosting: Sendable {
     /// Returns `true` when the notification was handed to the system.
-    func post(title: String, body: String, identifier: String) async -> Bool
+    /// `orderID` is the order it is about, which a click on it opens.
+    func post(title: String, body: String, identifier: String, orderID: String) async -> Bool
 }

@@ -1,3 +1,4 @@
+import CourtContract
 import Foundation
 
 /// Turns the notifications of Codex's `app-server` into backend-neutral
@@ -24,6 +25,9 @@ struct CodexEventParser {
     private var lastError: String?
     /// That error was the service refusing the account's sign-in.
     private var lastErrorWasSignIn = false
+    /// The message being written, from `item/agentMessage/delta`: its item
+    /// and its words so far.
+    private var writing: (item: String, text: String)?
 
     mutating func parse(method: String, params: [String: Any]) -> [SessionEvent] {
         switch method {
@@ -31,6 +35,15 @@ struct CodexEventParser {
             return started(params["item"] as? [String: Any] ?? [:])
         case "item/completed":
             return completed(params["item"] as? [String: Any] ?? [:])
+        case "item/agentMessage/delta":
+            // {"itemId", "delta", "threadId", "turnId"}, per Codex 0.166.0's
+            // `app-server generate-json-schema`. The whole message still
+            // comes as the item's `item/completed`.
+            guard let item = params["itemId"] as? String, let piece = params["delta"] as? String else { return [.heartbeat] }
+            let text = (writing?.item == item ? writing!.text : "") + piece
+            writing = (item, text)
+            let shown = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return shown.isEmpty ? [.heartbeat] : [.saying(.orchestrator, text: shown)]
         case "turn/completed":
             let turn = params["turn"] as? [String: Any] ?? [:]
             let status = turn["status"] as? String ?? "completed"
@@ -40,6 +53,7 @@ struct CodexEventParser {
                 lastWords = ""
                 lastError = nil
                 lastErrorWasSignIn = false
+                writing = nil
             }
             switch status {
             case "failed":
@@ -137,6 +151,7 @@ struct CodexEventParser {
             }
             return events
         case "agentMessage":
+            if writing?.item == id { writing = nil }
             let text = (item["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return [.heartbeat] }
             lastWords = text
@@ -163,19 +178,33 @@ struct CodexEventParser {
 
     /// The account's allowance from one rate-limit snapshot: the tighter of
     /// its two windows, and whether Codex says the limit is reached.
+    ///
+    /// A window that says how long it runs is the session one when that is a
+    /// day or less, and the week otherwise; one that does not say is taken
+    /// as Codex lays them out: the primary is the session, the secondary the week.
     static func room(from snapshot: [String: Any]) -> AccountRoom? {
         var used: Double?
         var resetsAt: Date?
+        var session: AllowanceWindow?
+        var week: AllowanceWindow?
         for key in ["primary", "secondary"] {
             guard let window = snapshot[key] as? [String: Any], let percent = (window["usedPercent"] as? NSNumber)?.doubleValue else { continue }
+            let resets = (window["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
             if used == nil || percent > used! {
                 used = percent
-                resetsAt = (window["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+                resetsAt = resets
             }
+            let minutes = (window["windowDurationMins"] as? NSNumber)?.doubleValue
+            let isSession = minutes.map { $0 <= 24 * 60 } ?? (key == "primary")
+            let measured = AllowanceWindow(
+                used: max(0, min(1, percent / 100)), resetsAt: resets,
+                length: minutes.map { $0 * 60 } ?? (isSession ? AllowanceWindow.sessionLength : AllowanceWindow.weekLength))
+            if isSession { session = AllowanceWindow.fuller(session, measured, length: measured.length) }
+            else { week = AllowanceWindow.fuller(week, measured, length: measured.length) }
         }
         let reached = !(snapshot["rateLimitReachedType"] is NSNull) && snapshot["rateLimitReachedType"] != nil
         guard used != nil || reached else { return nil }
         let remaining = reached ? 0 : max(0, min(1, 1 - (used ?? 0) / 100))
-        return AccountRoom(remaining: remaining, resetsAt: resetsAt, limitReached: reached)
+        return AccountRoom(remaining: remaining, resetsAt: resetsAt, limitReached: reached, session: session, week: week)
     }
 }

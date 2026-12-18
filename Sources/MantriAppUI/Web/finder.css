@@ -1,0 +1,160 @@
+/* Find past work (finder.js): a field near the top of the window, over the
+   court, with what was found listed under it by kind. Only window.css's
+   colours are used. */
+
+#finder {
+  position: absolute;
+  inset: 0;
+  background: rgba(3, 4, 8, 0.62);
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  padding: 64px 24px 24px;
+  z-index: 10;
+  animation: fade var(--quick) both;
+}
+#finder:focus-visible {
+  outline: none;
+}
+.finder {
+  width: 100%;
+  max-width: 680px;
+  max-height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  box-shadow: 0 24px 90px rgba(0, 0, 0, 0.6);
+  animation: rise var(--move) var(--ease) both;
+}
+.finder:focus-visible {
+  outline: none;
+}
+.finder > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--mute);
+}
+.finder > header svg {
+  width: 20px;
+  height: 20px;
+}
+#finder-text {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  font-size: 16px;
+  padding: 4px 0;
+  color: var(--text);
+}
+#finder-text::placeholder {
+  color: var(--mute);
+}
+#finder-text:focus-visible {
+  outline: none;
+}
+.finder kbd {
+  font: 11px var(--mono);
+  color: var(--mute);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+#found {
+  padding: 6px 8px 10px;
+}
+#found section + section {
+  margin-top: 6px;
+}
+#found h3 {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--mute);
+  padding: 10px 8px 4px;
+}
+#found h3 .mono {
+  margin-left: 4px;
+}
+#found .none {
+  padding: 14px 8px;
+}
+.found {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 9px;
+  color: var(--soft);
+}
+.found:hover,
+.found:focus-visible {
+  background: var(--raise);
+}
+.found:focus-visible {
+  outline-offset: -2px;
+}
+.found-who {
+  font: 11.5px var(--mono);
+  color: var(--mute);
+  padding-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.found-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.found-title {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.found-text {
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.found-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.found-meta > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.found-meta .dot {
+  width: 6px;
+  height: 6px;
+}
+.found mark {
+  background: rgba(var(--glow), 0.22);
+  color: var(--text);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.finder > footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--mute);
+}
+.finder > footer .keys {
+  margin-left: auto;
+}

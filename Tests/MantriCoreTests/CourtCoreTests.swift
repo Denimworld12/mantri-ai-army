@@ -23,11 +23,13 @@ struct CourtFixture {
     func core(
         stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
+        newFoldersAskBeforeMerging: Bool = false,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) async throws -> (CourtCore, EventLog) {
         let core = try TestSupport.core(
             in: records, backend: backend, notifier: notifier, stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout,
-            git: git, turnRetryDelays: turnRetryDelays, taskLimits: taskLimits, awake: awake)
+            git: git, turnRetryDelays: turnRetryDelays, taskLimits: taskLimits, newFoldersAskBeforeMerging: newFoldersAskBeforeMerging,
+            awake: awake)
         return (core, await EventLog(core))
     }
 
@@ -35,11 +37,13 @@ struct CourtFixture {
     func readyCore(
         stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
+        newFoldersAskBeforeMerging: Bool = false,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) async throws -> (CourtCore, EventLog) {
         let (core, log) = try await core(
             stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, git: git,
-            turnRetryDelays: turnRetryDelays, taskLimits: taskLimits, awake: awake)
+            turnRetryDelays: turnRetryDelays, taskLimits: taskLimits, newFoldersAskBeforeMerging: newFoldersAskBeforeMerging,
+            awake: awake)
         await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: workspace.path))
         return (core, log)
@@ -145,6 +149,7 @@ struct CourtFixture {
         try fixture.write("print('todo')", to: "todo.py", in: folder)
         #expect(fixture.read("todo.py", in: workspace) == nil)
 
+        try await TestSupport.eventually { backend.sessions(of: .senapati).first != nil }
         let senapati = try #require(backend.sessions(of: .senapati).first)
         senapati.push(
             [
@@ -191,7 +196,12 @@ struct CourtFixture {
         // Every line of a member's work says which task it belongs to.
         #expect(record.activity.filter { $0.persona == .senapati }.allSatisfy { $0.delegationID == building.id })
 
-        #expect(fixture.notifier.posted == [.init(title: "Report from MANTRI", body: "My King, the to-do app is built.")])
+        #expect(
+            fixture.notifier.posted == [
+                .init(title: "Report to read · \(fixture.workspace.lastPathComponent)", body: "MANTRI: My King, the to-do app is built.")
+            ])
+        // A click on it opens this order.
+        #expect(fixture.notifier.orderIDs == [order.id])
 
         // What each session was started with.
         let turns = backend.sessions(of: .mantri)
@@ -234,6 +244,23 @@ struct CourtFixture {
         #expect(record.report?.text == "My King, it is Tuesday.")
         #expect(record.delegations.isEmpty)
         #expect(backend.sessions.count == 1)
+    }
+
+    @Test func mantrisLineMovesToAnotherOrderEvenWhenItsWordsAreTheSame() async throws {
+        let (core, log) = try await fixture.readyCore()
+        // A turn on the next order may start with the same words as the last one:
+        // the page still has to hear that the line is now on that order.
+        await core.set(.mantri, .working, "Considering the order", orderID: "first")
+        await core.set(.mantri, .working, "Considering the order", orderID: "second")
+        await core.set(.mantri, .working, "Considering the order", orderID: "second")
+
+        // The snapshot comes after the three calls' events, so they have all been heard by then.
+        let snapshot = try await log.snapshot(from: core)
+        let lines = await log.events.compactMap { event -> PersonaState? in
+            if case .personaChanged(let state) = event, state.persona == .mantri, state.status == .working { state } else { nil }
+        }
+        #expect(lines.map(\.orderID) == ["first", "second"])
+        #expect(snapshot.personas.first { $0.persona == .mantri }?.orderID == "second")
     }
 
     @Test func twoTasksRunAtOnceEachInItsOwnFolderAndBothAreBroughtIn() async throws {
@@ -294,6 +321,12 @@ struct CourtFixture {
         #expect(state(.sarathi)?.detail == "Watching: SENAPATI ×2 at work")
         #expect(state(.mantri)?.detail == "Waiting for SENAPATI")
         #expect(snapshot.runningOrderIDs.count == 1)
+        // MANTRI's line names the order its turn is on, and no order between turns.
+        #expect(state(.mantri)?.orderID == nil)
+        let turnLines = await log.events.compactMap { event -> PersonaState? in
+            if case .personaChanged(let state) = event, state.persona == .mantri, state.status == .working { state } else { nil }
+        }
+        #expect(!turnLines.isEmpty && turnLines.allSatisfy { $0.orderID == snapshot.runningOrderIDs.first })
 
         // The client finishes first. MANTRI starts hearing of it while the server is still at work.
         client.push(fixture.reports("The client is built."))
@@ -336,6 +369,8 @@ struct CourtFixture {
                 "message": ["content": [["type": "tool_use", "id": "t", "name": "Bash", "input": ["command": command]]]],
             ])
         }
+        // The task is said to be at work in the same step as its session starts, which may still be under way.
+        try await TestSupport.eventually { backend.sessions(of: .senapati).first != nil }
         try #require(backend.sessions(of: .senapati).first).push(used + fixture.reports("Built."))
 
         let order = try await log.order(.reported)
@@ -433,7 +468,8 @@ struct CourtFixture {
         try await TestSupport.eventually { steering.answer(to: "status") != nil }
         let status = try #require(steering.answer(to: "status"))
         #expect(!status.isError)
-        #expect(status.text.contains("task \(task.id): SENAPATI, \"Build it\""))
+        let key = try #require(task.key)
+        #expect(status.text.contains("task \(task.id) (known to the King as \(key)): SENAPATI, \"Build it\""))
         #expect(status.text.contains("for the order \"Build it\""))
 
         steering.push([.toolCalled(callID: "steer", tool: .steer, arguments: ["task": task.id, "instruction": " Use Python 3. "])])
@@ -562,6 +598,7 @@ struct CourtFixture {
         // Meanwhile the King changes the same file.
         try fixture.write("the King's version", to: "a.txt", in: workspace)
         try git.run(["-c", "user.name=King", "-c", "user.email=king@example.com", "commit", "-am", "Mine"], in: workspace)
+        try await TestSupport.eventually { backend.sessions(of: .senapati).first != nil }
         try #require(backend.sessions(of: .senapati).first).push(fixture.reports("Edited a.txt."))
 
         _ = try await log.order(.reported)
@@ -630,7 +667,7 @@ struct CourtFixture {
         try await TestSupport.eventually { backend.sessions(of: .mantri).first?.answer(to: "c1") != nil }
         let answer = try #require(backend.sessions(of: .mantri).first?.answer(to: "c1"))
         #expect(answer.text.contains("Tell the King: The working folder holds git repositories of their own (alpha)."))
-        #expect(await log.activity.contains { $0.text.hasPrefix("The working folder holds git repositories of their own (alpha).") })
+        try await TestSupport.eventually { await log.activity.contains { $0.text.hasPrefix("The working folder holds git repositories of their own (alpha).") } }
 
         try fixture.write("the task's", to: "alpha/new.txt", in: folder)
         try fixture.write("the task's", to: "b.txt", in: folder)
@@ -967,8 +1004,9 @@ struct CourtFixture {
             return nil
         }
         #expect(left.first?.delegationID == tasks.first { $0.persona == .senapati }?.id)
-        #expect(await log.activity.contains { $0.persona == .sarathi && $0.text == "ACHARYA is moving again." })
+        // The note comes after the flags, in the same step; the snapshot comes after both.
         snapshot = try await log.snapshot(from: core)
+        #expect(await log.activity.contains { $0.persona == .sarathi && $0.text == "ACHARYA is moving again." })
         #expect(snapshot.personas.first { $0.persona == .sarathi }?.detail.hasPrefix("No word from SENAPATI for") == true)
 
         // A flagged session that ends takes its flag with it.
@@ -1169,7 +1207,11 @@ struct CourtFixture {
         #expect(backend.sessions(of: .senapati)[0].stopCount == 1)
         #expect(try await log.snapshot(from: core).orders.first?.delegations.map(\.status) == [.completed, .stopped])
         try await TestSupport.eventually { !fixture.notifier.posted.isEmpty }
-        #expect(fixture.notifier.posted == [.init(title: "An order failed", body: "“Plan and build”: API Error: overloaded")])
+        #expect(
+            fixture.notifier.posted == [
+                .init(title: "Order failed · \(fixture.workspace.lastPathComponent)", body: "“Plan and build”: API Error: overloaded")
+            ])
+        #expect(fixture.notifier.orderIDs == [order.id])
     }
 
     @Test func aTurnThatEndsWithoutAWordFailsWithItsReason() async throws {
@@ -1299,7 +1341,10 @@ struct CourtFixture {
         // What it had written before the quit was still there, and was brought in with the rest.
         #expect(fixture.read("app.py", in: fixture.workspace) == "half")
         #expect(backend.sessions(of: .mantri).last?.request.message.contains("Built app.py after the pause.") == true)
-        #expect(fixture.notifier.posted == [.init(title: "Report from MANTRI", body: "My King, app.py is built.")])
+        #expect(
+            fixture.notifier.posted == [
+                .init(title: "Report to read · \(fixture.workspace.lastPathComponent)", body: "MANTRI: My King, app.py is built.")
+            ])
     }
 
     @Test func theBranchATaskStartedFromIsRememberedAcrossARelaunch() async throws {

@@ -42,7 +42,7 @@ struct CodexAppServerBackend: SessionBackend {
     /// a thread was given; the core learns them from what is used.
     let abilities = BackendAbilities(
         steering: .whileWorking, commandConfinement: .proven, editConfinement: .proven,
-        canRemoveBuiltInTools: true, resumes: true, listsModels: true)
+        canRemoveBuiltInTools: true, resumes: true, listsModels: true, streamsReplies: true)
 
     var locator: ProgramLocator
     /// Where the app-owned `CODEX_HOME` of each account is made.
@@ -228,6 +228,10 @@ struct CodexAppServerBackend: SessionBackend {
         modelOverride ?? persona.models[.codex]
     }
 
+    func modelInUse(for request: SessionRequest) -> String? {
+        Self.model(for: request.persona, modelOverride: modelOverride)
+    }
+
     /// The parameters of `thread/start`, or of `thread/resume` when the
     /// request continues a thread.
     static func threadParameters(for request: SessionRequest, modelOverride: String? = nil) -> [String: Any] {
@@ -322,8 +326,10 @@ enum CodexRPC {
         return line(object)
     }
 
-    static func notification(_ method: String) -> Data {
-        line(["jsonrpc": "2.0", "method": method])
+    static func notification(_ method: String, _ params: [String: Any]? = nil) -> Data {
+        var object: [String: Any] = ["jsonrpc": "2.0", "method": method]
+        if let params { object["params"] = params }
+        return line(object)
     }
 
     static func response(id: Any, result: [String: Any]) -> Data {
@@ -402,7 +408,12 @@ final class CodexSession: @unchecked Sendable {
         self.offered = offered
         self.continuation = continuation
         self.queued = [request.message]
+        // The first message carries the attachments, in place of its words alone.
+        self.opening = request.attachments.isEmpty ? nil : AttachmentInput.codexInput(request.opening(.codex))
     }
+
+    /// The first message with its attachments, when it has any.
+    private var opening: [[String: Any]]?
 
     func failedToStart(_ reason: String) {
         lock.withLock { finished = true }
@@ -508,10 +519,7 @@ final class CodexSession: @unchecked Sendable {
                 write(CodexRPC.response(id: id, result: Self.toolResult("There is no tool named \(name).", success: false)))
                 return [.heartbeat]
             }
-            var arguments: [String: String] = [:]
-            for (key, value) in params["arguments"] as? [String: Any] ?? [:] {
-                arguments[key] = value as? String ?? "\(value)"
-            }
+            let arguments = CourtTool.arguments(params["arguments"] as? [String: Any] ?? [:])
             let callID = "codex-\(CodexRPC.id(of: ["id": id]) ?? UUID().uuidString)"
             openCalls[callID] = id
             return [.toolCalled(callID: callID, tool: tool, arguments: arguments)]
@@ -615,7 +623,12 @@ final class CodexSession: @unchecked Sendable {
 
     private func startTurn(_ messages: [String], isFirst: Bool) {
         guard let threadID else { return }
-        send(.startTurn(isFirst: isFirst, messages: messages), "turn/start", ["threadId": threadID, "input": Self.input(messages)])
+        var input = Self.input(messages)
+        if isFirst, let opening, !messages.isEmpty {
+            input = opening + Self.input(Array(messages.dropFirst()))
+            self.opening = nil
+        }
+        send(.startTurn(isFirst: isFirst, messages: messages), "turn/start", ["threadId": threadID, "input": input])
     }
 
     /// Closes the input once nothing is owed an answer: no stretch of work

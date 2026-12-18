@@ -92,6 +92,14 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     private var _refuses: Set<PersonaID> = []
     private var _onRun: (@Sendable (SessionRequest) -> Void)?
     private var _ordinaryFolder: URL?
+    private var _defaultModel: String?
+    private var _copilotToolNames = false
+
+    /// Names the court's tools as Copilot does (`court-ask`) instead of as Claude does.
+    var copilotToolNames: Bool {
+        get { lock.withLock { _copilotToolNames } }
+        set { lock.withLock { _copilotToolNames = newValue } }
+    }
 
     var readiness: BackendReadiness {
         get { lock.withLock { _readiness } }
@@ -124,6 +132,12 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     }
 
     func ordinarySignInFolder() -> URL? { ordinaryFolder }
+
+    /// The model its sessions run on unless the King chooses one; `nil` takes no choice.
+    var defaultModel: String? {
+        get { lock.withLock { _defaultModel } }
+        set { lock.withLock { _defaultModel = newValue } }
+    }
 
     func signInCommand(folder: String?) -> String {
         (folder.map { "CONFIG='\($0)' " } ?? "") + "\(id.rawValue) login"
@@ -163,7 +177,8 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     }
 
     func courtToolNames(for persona: CourtDefinition.Persona) -> Set<String> {
-        Set(persona.courtTools.map(\.sessionName))
+        copilotToolNames
+            ? Set(persona.courtTools.map(CopilotACPBackend.courtToolName)) : Set(persona.courtTools.map(\.sessionName))
     }
 
     struct Refused: Error, CustomStringConvertible {
@@ -206,10 +221,16 @@ final class FakeNotifier: NotificationPosting, @unchecked Sendable {
     }
     private let lock = NSLock()
     private var _posted: [Posted] = []
+    private var _orderIDs: [String] = []
     var posted: [Posted] { lock.withLock { _posted } }
+    /// The order each notification is about, in the same order as `posted`.
+    var orderIDs: [String] { lock.withLock { _orderIDs } }
 
-    func post(title: String, body: String, identifier: String) async -> Bool {
-        lock.withLock { _posted.append(Posted(title: title, body: body)) }
+    func post(title: String, body: String, identifier: String, orderID: String) async -> Bool {
+        lock.withLock {
+            _posted.append(Posted(title: title, body: body))
+            _orderIDs.append(orderID)
+        }
         return true
     }
 }
@@ -260,12 +281,14 @@ enum TestSupport {
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
         shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
+        newFoldersAskBeforeMerging: Bool = false,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
             backend: backend, notifier: notifier, stallAfter: stallAfter,
-            worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, taskLimits: taskLimits, git: git,
+            worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, taskLimits: taskLimits,
+            newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, git: git,
             shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays, awake: awake)
     }
 
@@ -281,12 +304,17 @@ enum TestSupport {
     }
 
     /// Waits until `condition` holds.
+    ///
+    /// It is asked once more when the time is up, so a test that was not run again until after the
+    /// deadline, as on a runner whose threads are all busy with other suites, is judged by what is
+    /// true then and not by when it happened to wake.
     static func eventually(within seconds: TimeInterval = TestSupport.timeout, _ condition: @Sendable () async throws -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             if try await condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }
+        if try await condition() { return }
         throw TimedOut()
     }
 }
@@ -358,9 +386,17 @@ actor EventLog {
     var notices: [String] {
         events.compactMap {
             switch $0 {
-            case .notice(let text), .orderRefused(_, let text): return text
+            case .notice(let text), .settingRefused(let text), .orderRefused(_, let text): return text
             default: return nil
             }
+        }
+    }
+
+    /// Refusals of a setting command alone, which the window says beside that setting.
+    var settingRefusals: [String] {
+        events.compactMap {
+            if case .settingRefused(let text) = $0 { return text }
+            return nil
         }
     }
 

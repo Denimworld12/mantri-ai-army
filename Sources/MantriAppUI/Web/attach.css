@@ -1,0 +1,233 @@
+/* What goes with an order (attach.js): the clip, the chips waiting in the order
+   box, the line that says what was not added, and a file open to look at. Only
+   the colours of window.css are used. */
+
+#order-box {
+  grid-template-columns: 1fr auto auto;
+  column-gap: 6px;
+}
+#order-box.has-files {
+  border-radius: 22px;
+  padding-top: 12px;
+}
+/* With chips above, the words "Your order for MANTRI" stay on the line they belong to. */
+#order-box.has-files .hint {
+  inset: auto 0 0 0;
+  height: 60px;
+}
+#order-box.dropping {
+  border-color: var(--cyan);
+  border-style: dashed;
+  box-shadow: 0 0 34px rgba(var(--glow), 0.34);
+}
+
+#clip {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--mute);
+  transition:
+    color var(--quick),
+    background var(--quick);
+}
+#clip svg {
+  width: 19px;
+  height: 19px;
+}
+#clip:hover {
+  color: var(--text);
+  background: var(--raise);
+}
+#order-box.long #clip {
+  position: absolute;
+  right: 54px;
+  bottom: 9px;
+}
+
+#attached {
+  grid-column: 1 / -1;
+  margin: 0 0 6px -16px;
+  display: grid;
+  gap: 6px;
+}
+#attached[hidden] {
+  display: none;
+}
+#attached ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.attachment {
+  position: relative;
+  display: flex;
+  align-items: center;
+  max-width: 240px;
+  height: 46px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--card);
+}
+.chip-face {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 100%;
+  padding: 4px 4px 4px 5px;
+  border-radius: 12px;
+  text-align: left;
+}
+button.chip-face:hover {
+  background: var(--raise);
+}
+.attachment .thumb {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+  background: var(--well);
+  color: var(--cyan);
+}
+.attachment .thumb svg {
+  width: 19px;
+  height: 19px;
+}
+.attachment.is-file .thumb {
+  color: var(--soft);
+}
+.chip-words {
+  display: grid;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 17px;
+  color: var(--soft);
+}
+.chip-words .mono {
+  font-size: 11px;
+}
+.chip-remove {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 6px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--mute);
+}
+.chip-remove svg {
+  width: 11px;
+  height: 11px;
+}
+.chip-remove:hover {
+  color: var(--text);
+  background: var(--raise);
+}
+/* A picture shows larger just above the box while the pointer rests on it, or the keyboard is on it. */
+.attachment .peek {
+  display: none;
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  max-width: 280px;
+  max-height: 220px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--well);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  z-index: 2;
+}
+.chip-face:hover .peek,
+.chip-face:focus-visible .peek {
+  display: block;
+}
+.attach-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  color: var(--warm);
+  font-size: 13px;
+}
+.attach-note svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+}
+
+#attach-view {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  padding: 40px;
+  background: rgba(5, 6, 11, 0.8);
+}
+#attach-view[hidden] {
+  display: none;
+}
+#attach-view .sheet {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(960px, 100%);
+  max-height: 100%;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+#attach-view header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+#attach-view header > div {
+  flex: 1;
+  min-width: 0;
+}
+#attach-view h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+#attach-view header p {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+#attach-view .view-body {
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  background: var(--well);
+}
+#attach-view img {
+  max-width: 100%;
+  max-height: calc(100vh - 180px);
+  object-fit: contain;
+}
+#attach-view pre {
+  justify-self: stretch;
+  align-self: start;
+  margin: 0;
+  padding: 16px 18px;
+  font: 13px/1.55 var(--mono);
+  color: var(--soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

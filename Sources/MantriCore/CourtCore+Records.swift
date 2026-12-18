@@ -8,7 +8,7 @@ extension CourtCore {
     func loadOrder(orderID: String) {
         var record: OrderRecord?
         persist { record = try store.loadRecord(orderID: orderID) }
-        if let record { emit(.orderLoaded(record)) }
+        if let record { emit(.orderLoaded(withAttachments([record])[0])) }
     }
 
     // MARK: - Kept task folders
@@ -21,13 +21,18 @@ extension CourtCore {
         var workspace: Workspace
     }
 
-    /// Every task folder that is still there after its task ended, oldest first.
+    /// Every task folder that is still there after its task ended, oldest
+    /// first. Work held for the King's merge is not among them: it waits on
+    /// its Merge card instead, until it is merged or discarded.
     func keptTasks() -> [KeptTask] {
         var ended: [CourtStore.EndedTaskFolder] = []
         persist { ended = try store.endedTasksWithOwnFolder() }
+        let held = Set(waitingMergeRecords().map(\.merge.delegationID))
         return ended.compactMap { record in
             let delegation = record.delegation
-            guard let branch = delegation.branch, FileManager.default.fileExists(atPath: record.worktreeRoot) else {
+            guard let branch = delegation.branch, !held.contains(delegation.id),
+                FileManager.default.fileExists(atPath: record.worktreeRoot)
+            else {
                 return nil
             }
             let root = URL(fileURLWithPath: record.worktreeRoot)
@@ -101,9 +106,18 @@ extension CourtCore {
             return
         }
         guard !deleting.contains(orderID) else { return }
+        guard !waitingMergeRecords().contains(where: { $0.merge.orderID == orderID }) else {
+            emit(.notice("This order's work is waiting to be merged. Merge it or discard it first."))
+            return
+        }
         var order: Order?
         persist { order = try store.order(id: orderID) }
-        guard order != nil else { return }
+        guard let order else { return }
+        // Its tasks' copies and conversations are kept for when it is taken up again.
+        guard order.status != .setAside else {
+            emit(.notice("A set-aside order cannot be deleted. Take it up again and stop it first."))
+            return
+        }
         deleting.insert(orderID)
         defer { deleting.remove(orderID) }
 
@@ -115,6 +129,8 @@ extension CourtCore {
             }
         }
         if persist({ try store.deleteOrder(id: orderID) }) {
+            forgetGitHubActions(ofOrder: orderID)
+            attachments.remove(for: orderID)
             emit(.orderDeleted(orderID: orderID))
         }
         announceKeptWorktrees()

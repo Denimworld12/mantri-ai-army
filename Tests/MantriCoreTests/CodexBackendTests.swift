@@ -196,7 +196,7 @@ struct CodexBackendTests {
             return nil
         }.first)
         #expect(started.0 == "thr-1")
-        #expect(Set(started.1) == ["shell", "apply_patch", "report"])
+        #expect(Set(started.1) == ["shell", "apply_patch", "report", "ask", "propose", "github"])
         #expect(started.2)
         #expect(events.contains(.toolUsed(.orchestrator, tool: "shell", detail: "ls -la")))
         #expect(events.contains(.said(.orchestrator, text: "Heard: Then report.")))
@@ -223,7 +223,7 @@ struct CodexBackendTests {
         #expect(start["sandbox"] as? String == "workspace-write")
         #expect(start["approvalPolicy"] as? String == "never")
         #expect((start["developerInstructions"] as? String)?.isEmpty == false)
-        #expect((start["dynamicTools"] as? [[String: Any]])?.map { $0["name"] as? String } == ["report"])
+        #expect((start["dynamicTools"] as? [[String: Any]])?.map { $0["name"] as? String } == ["report", "ask", "propose", "github"])
 
         // Run in an app-owned CODEX_HOME linked to the user's sign-in, with no API key.
         let environment = try #require(
@@ -278,6 +278,25 @@ struct CodexBackendTests {
         #expect(CodexAppServerBackend.sandbox(for: mantri).asked == "read-only")
         #expect(CodexAppServerBackend.sandbox(for: acharya).asked == "read-only")
         #expect(CodexAppServerBackend.sandbox(for: senapati).asked == "workspace-write")
+    }
+
+    @Test func theModelRecordedForAStepIsTheOneTheThreadStartsOn() throws {
+        var named = try request(.senapati, "Build it")
+        named.persona.models[.codex] = "gpt-5.5"
+        var unnamed = named
+        unnamed.persona.models[.codex] = nil
+        let overridden = CodexAppServerBackend(locator: ProgramLocator(program: "codex"), homesFolder: folder, modelOverride: "gpt-mini")
+        for request in [named, unnamed] {
+            #expect(
+                backend.modelInUse(for: request) == CodexAppServerBackend.threadParameters(for: request)["model"] as? String)
+            #expect(
+                overridden.modelInUse(for: request)
+                    == CodexAppServerBackend.threadParameters(for: request, modelOverride: "gpt-mini")["model"] as? String)
+        }
+        #expect(backend.modelInUse(for: named) == "gpt-5.5")
+        // No model named: Codex chooses the account's default, which the court learns from Codex.
+        #expect(backend.modelInUse(for: unnamed) == nil)
+        #expect(overridden.modelInUse(for: unnamed) == "gpt-mini")
     }
 
     @Test func aSandboxThatReachesBeyondTheFolderIsNotConfined() throws {
@@ -342,6 +361,24 @@ struct CodexBackendTests {
         #expect(parser.parse(method: "item/started", params: ["item": patch]).contains { if case .toolUsed(_, "apply_patch", _) = $0 { true } else { false } })
         #expect(parser.parse(method: "item/completed", params: ["item": ["type": "agentMessage", "text": "Done."]]) == [.said(.orchestrator, text: "Done.")])
         #expect(parser.parse(method: "turn/completed", params: ["turn": ["status": "completed"]]) == [.turnResult(text: "Done.", isError: false)])
+    }
+
+    @Test func aMessageIsSeenAsItIsWrittenAndThenWhole() {
+        var parser = CodexEventParser()
+        func delta(_ item: String, _ piece: String) -> [SessionEvent] {
+            parser.parse(method: "item/agentMessage/delta", params: ["itemId": item, "delta": piece, "threadId": "t", "turnId": "u"])
+        }
+        #expect(delta("m1", "\n") == [.heartbeat])
+        #expect(delta("m1", "Looking") == [.saying(.orchestrator, text: "Looking")])
+        #expect(delta("m1", " at it") == [.saying(.orchestrator, text: "Looking at it")])
+        #expect(
+            parser.parse(method: "item/completed", params: ["item": ["type": "agentMessage", "id": "m1", "text": "Looking at it."]])
+                == [.said(.orchestrator, text: "Looking at it.")])
+        // The next message is its own.
+        #expect(delta("m2", "Done") == [.saying(.orchestrator, text: "Done")])
+        // A turn that ends part-way through a message leaves nothing to add to.
+        _ = parser.parse(method: "turn/completed", params: ["turn": ["status": "interrupted"]])
+        #expect(delta("m2", " now") == [.saying(.orchestrator, text: "now")])
     }
 
     @Test func theShellCodexWrapsACommandInIsTakenOff() {
