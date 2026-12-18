@@ -83,6 +83,21 @@ private final class PanelPage {
     func reason(_ id: String) async throws -> String { try await text("#orders .row[data-value=\"\(id)\"] .why") }
     /// A time as the page writes it, for a date given in seconds since 1970.
     func at(_ date: Date) async throws -> String { try await string("at(new Date(\(date.timeIntervalSince1970 * 1000)))") }
+    /// Sets the page's clock, what `new Date()` and `Date.now()` say there, to `date`, where it stays until set again.
+    /// A date the page is given, `new Date(when)`, is as it was.
+    func setClock(to date: Date) async throws {
+        try await run(
+            """
+            if (!window.TrueDate) {
+              window.TrueDate = Date;
+              window.Date = class extends TrueDate {
+                constructor(...given) { if (given.length) super(...given); else super(window.pretendNow); }
+                static now() { return window.pretendNow; }
+              };
+            }
+            window.pretendNow = \(date.timeIntervalSince1970 * 1000);
+            """)
+    }
 }
 
 private let ready = BackendReadiness.ready(version: "2.1.349 (Claude Code)", path: "/bin/claude")
@@ -212,7 +227,11 @@ private func snapshot(
 
     @Test func anAllowanceAtItsLimitHoldsTheOrderUntilItFreesUp() async throws {
         let page = try await PanelPage()
-        let freeAt = Date().addingTimeInterval(2)
+        // The page's clock is the test's, so the allowance frees up when the test says and not while a loaded
+        // machine is still drawing the page: with the wall clock and two seconds to go, the setup alone took longer.
+        let clock = Date()
+        try await page.setClock(to: clock)
+        let freeAt = clock.addingTimeInterval(2)
         try await page.say(
             snapshot(
                 backends: [tool(accounts: [account("claude:work", on: .claude, resting: freeAt)])],
@@ -223,7 +242,11 @@ private func snapshot(
         // It frees up by the clock, with no event to say so. (A page off the screen is hidden, so its clock is turned by hand.)
         try await page.run("redrawWhenWaitsMove()")
         #expect(try await page.groups() == "Waiting1: a")
-        try await waitFor("the allowance to come back", seconds: 10) {
+        try await page.setClock(to: clock.addingTimeInterval(1.9))
+        try await page.run("redrawWhenWaitsMove()")
+        #expect(try await page.reason("a") == "Waiting for Claude Code allowance · until \(try await page.at(freeAt))")
+        try await page.setClock(to: freeAt.addingTimeInterval(0.1))
+        try await waitFor("the allowance to come back") {
             try await page.run("redrawWhenWaitsMove()")
             return try await page.reason("a").hasPrefix("Next in line")
         }

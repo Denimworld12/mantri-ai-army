@@ -698,17 +698,32 @@ final class CourtStore {
         try loadOrders(where: "WHERE status = 'running'")
     }
 
+    /// Orders the King set aside to come back to later, oldest first.
+    func setAsideOrders() throws -> [Order] {
+        try loadOrders(where: "WHERE status = ?", [.text(OrderStatus.setAside.rawValue)])
+    }
+
     /// Every task of every running order, oldest first, finished or not.
     func tasksOfRunningOrders() throws -> [TaskRecord] {
+        try taskRecords(where: "WHERE orders.status = 'running'")
+    }
+
+    /// Every task of one order, oldest first, finished or not.
+    func tasks(ofOrder id: String) throws -> [TaskRecord] {
+        try taskRecords(where: "WHERE orders.id = ?", [.text(id)])
+    }
+
+    private func taskRecords(where filter: String, _ values: [SQLiteValue] = []) throws -> [TaskRecord] {
         try database.query(
             """
             SELECT \(Self.delegationColumns), delegations.session_id, delegations.worktree_root,
                 delegations.backend, delegations.account_id, delegations.started_from, delegations.handed_back,
                 delegations.brought_in, delegations.built_on
             FROM delegations JOIN orders ON orders.id = delegations.order_id
-            WHERE orders.status = 'running'
+            \(filter)
             ORDER BY delegations.started_at, delegations.rowid
-            """
+            """,
+            values
         ).compactMap { row in
             Self.delegation(from: row).map {
                 TaskRecord(

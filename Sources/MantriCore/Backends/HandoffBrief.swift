@@ -90,6 +90,7 @@ enum HandoffBrief {
             case .reported: return "\(order): reported. \(shorten(record.report?.text ?? "", to: 300))"
             case .running: return "\(order): still running."
             case .stopped: return "\(order): stopped by the King."
+            case .setAside: return "\(order): set aside by the King, to be taken up later."
             case .failed: return "\(order): failed. \(shorten(record.order.failure ?? "", to: 200))"
             }
         }

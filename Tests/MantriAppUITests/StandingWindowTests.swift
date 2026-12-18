@@ -111,10 +111,12 @@ extension OpenPage {
         try await page.waitForCommand(.addDirection(text: "Ask before deleting."))
 
         // A refusal is said beside the directions.
-        try await page.typeInSetting("Use pnpm, never npm.", into: "new-direction")
-        try await page.submit("new-direction")
-        try await page.say(.settingRefused("That direction is already in force here."))
-        #expect(try await page.text("#page-body [data-setting=directions] .refusal") == "That direction is already in force here.")
+        try await page.withTheClockStill {
+            try await page.typeInSetting("Use pnpm, never npm.", into: "new-direction")
+            try await page.submit("new-direction")
+            try await page.say(.settingRefused("That direction is already in force here."))
+            #expect(try await page.text("#page-body [data-setting=directions] .refusal") == "That direction is already in force here.")
+        }
     }
 
     @Test func theWorkingFolderPageShowsTheFoldersOwnRules() async throws {
@@ -174,10 +176,12 @@ extension OpenPage {
         try await page.say(.standingChanged(Standing(folderRules: untrusted, stepMode: .autoForSafeSteps)))
         #expect(try await page.text("[data-setting=steps] .item-row .note") == "Set to Auto, but nothing runs by itself until you trust this folder")
         // A refusal is said beside the switch.
-        try await page.run("const s = withKey('steps'); s.value = 'askEveryTime'; s.dispatchEvent(new Event('change', {bubbles: true}))")
-        try await page.waitForCommand(.setStepMode(mode: .askEveryTime))
-        try await page.say(.settingRefused("The choice could not be written to the court's records."))
-        #expect(try await page.text("[data-setting=steps] .refusal") == "The choice could not be written to the court's records.")
+        try await page.withTheClockStill {
+            try await page.run("const s = withKey('steps'); s.value = 'askEveryTime'; s.dispatchEvent(new Event('change', {bubbles: true}))")
+            try await page.waitForCommand(.setStepMode(mode: .askEveryTime))
+            try await page.say(.settingRefused("The choice could not be written to the court's records."))
+            #expect(try await page.text("[data-setting=steps] .refusal") == "The choice could not be written to the court's records.")
+        }
     }
 
     /// A switch for each step on the Working folder page: Asks, Off, and Runs without asking for a step that
@@ -207,10 +211,13 @@ extension OpenPage {
         try await page.say(.standingChanged(Standing(folderRules: untrusted, stepRules: ["view_repo": .runs])))
         #expect(try await page.text("[data-setting=\"step:view_repo\"] .item-row .note") == "Set to run, but it asks until you trust this folder")
         // Taken back, and what the court says of it is said beside the switch.
-        try await page.run("const s = withKey('step:view_repo'); s.value = 'asks'; s.dispatchEvent(new Event('change', {bubbles: true}))")
-        try await page.waitForCommand(.setStepRule(kind: .viewRepo, rule: .asks))
-        try await page.say(.settingRefused("Only a step that reads from GitHub can run without your click."))
-        #expect(try await page.text("[data-setting=\"step:view_repo\"] .refusal") == "Only a step that reads from GitHub can run without your click.")
+        try await page.withTheClockStill {
+            try await page.run("const s = withKey('step:view_repo'); s.value = 'asks'; s.dispatchEvent(new Event('change', {bubbles: true}))")
+            try await page.waitForCommand(.setStepRule(kind: .viewRepo, rule: .asks))
+            try await page.say(.settingRefused("Only a step that reads from GitHub can run without your click."))
+            #expect(
+                try await page.text("[data-setting=\"step:view_repo\"] .refusal") == "Only a step that reads from GitHub can run without your click.")
+        }
     }
 
     /// How the court's questions are answered in the working folder, chosen on its page; an answer the

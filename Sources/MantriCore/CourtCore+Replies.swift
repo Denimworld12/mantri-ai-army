@@ -60,6 +60,9 @@ extension CourtCore {
             return refuse(
                 "This order is still at work. Tell one of its tasks from the task's card, or follow it up once \(name(.mantri)) has reported.")
         }
+        guard earlier.status != .setAside else {
+            return refuse("This order is set aside. Take it up again to go on with it, or give a new order.")
+        }
         if let reason = newOrderRefusal() { return refuse(reason) }
         guard let folder = chosenFolder, folder == earlier.workspacePath else {
             return refuse(
@@ -72,6 +75,7 @@ extension CourtCore {
             case .failed: "which failed"
             case .stopped: "which the King stopped"
             case .running: "which is still at work"
+            case .setAside: "which the King set aside"
             }
         let heard =
             "[Follow-up from the King] This follows up the King's earlier order \"\(ClaudeStreamParser.shorten(earlier.text, to: 300))\", "

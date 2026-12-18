@@ -419,6 +419,13 @@ extension CourtCore {
             return
         }
 
+        // The King set the order aside: the task stays on record as at work,
+        // with its copy, its conversation and anything it handed back, and
+        // goes on from there when the order is taken up again.
+        if endings[order.id]?.status == .setAside {
+            settleEnding(of: order.id)
+            return
+        }
         // The King stopped the order, or it failed: nothing more is brought in.
         guard endings[order.id] == nil else {
             closeDelegation(delegation, as: .stopped, result: nil, tellMantri: false)
@@ -536,8 +543,10 @@ extension CourtCore {
         // The King may have stopped the order while git was at work. The
         // work is where git left it all the same, so the task is recorded
         // as it ended; only MANTRI is no longer told.
+        // An order being set aside is still told, when it is taken up again.
         let orderEnding = endings[order.id] != nil
-        closeDelegation(delegation, as: .completed, result: result, outcome: outcome, delivery: delivery, tellMantri: !orderEnding)
+        let orderStopping = orderEnding && endings[order.id]?.status != .setAside
+        closeDelegation(delegation, as: .completed, result: result, outcome: outcome, delivery: delivery, tellMantri: !orderStopping)
         // Once the task is on record as ended, with what it handed back.
         if held {
             announceWaitingMerges()
@@ -857,9 +866,61 @@ extension CourtCore {
         guard !recovered, readiness.isReady else { return }
         recovered = true
 
-        let unfinished = delegations.values
-            .filter { $0.status == .running && tasks[$0.id] == nil }
-            .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        takeUp(
+            delegations.values.filter { $0.status == .running && tasks[$0.id] == nil },
+            after: .appClosed)
+
+        // An order with nothing at work and nothing for MANTRI to hear can never finish.
+        var waiting: [CourtStore.InboxItem] = []
+        persist { waiting = try store.waitingInbox() }
+        let stranded = orders.values
+            .filter { order in tasksAtWork(on: order.id).isEmpty && !waiting.contains { $0.orderID == order.id } }
+            .sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+        for order in stranded {
+            end(order.id, as: .failed, reason: "The app closed while this order was running.")
+        }
+        // A task waiting on the King's answer shows so.
+        refreshCourt()
+    }
+
+    /// Why a task's sessions stopped before it is taken up again, in the words its notes use.
+    enum Pause {
+        /// The app was closed while it was at work.
+        case appClosed
+        /// The King set its order aside.
+        case setAside
+
+        /// When the task stopped, as in "when the app closed".
+        var when: String {
+            switch self {
+            case .appClosed: "when the app closed"
+            case .setAside: "when the order was set aside"
+            }
+        }
+
+        /// After what it goes on, as in "after the app was closed".
+        var after: String {
+            switch self {
+            case .appClosed: "after the app was closed"
+            case .setAside: "after the order was set aside"
+            }
+        }
+
+        /// What its session is told when it continues its conversation.
+        var resuming: String {
+            switch self {
+            case .appClosed: CourtCore.resumeMessage
+            case .setAside: CourtCore.setAsideResumeMessage
+            }
+        }
+    }
+
+    /// Takes up tasks whose sessions stopped while they were at work: each
+    /// goes on in its own copy, in the conversation it was in. One that had
+    /// handed its work back is not run again: bringing its work in is
+    /// finished from where it stopped.
+    func takeUp(_ stopped: [Delegation], after pause: Pause) {
+        let unfinished = stopped.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         for delegation in unfinished {
             guard delegations[delegation.id]?.status == .running, orders[delegation.orderID] != nil,
                 endings[delegation.orderID] == nil
@@ -867,7 +928,7 @@ extension CourtCore {
             if let handBack = handedBack[delegation.id], let order = orders[delegation.orderID] {
                 note(
                     delegation.persona,
-                    "The work had been handed back when the app closed, so the task is not run again. Bringing it in is "
+                    "The work had been handed back \(pause.when), so the task is not run again. Bringing it in is "
                         + "finished from where it stopped.",
                     orderID: order.id, delegationID: delegation.id)
                 // At once, so that nothing takes the task for one at work meanwhile.
@@ -883,7 +944,7 @@ extension CourtCore {
             if let question = openQuestion(of: delegation.id) {
                 note(
                     delegation.persona,
-                    "The task was waiting for the King's answer to \"\(question.title)\" when the app closed. It carries on "
+                    "The task was waiting for the King's answer to \"\(question.title)\" \(pause.when). It carries on "
                         + "once the King answers on its card.",
                     orderID: delegation.orderID, delegationID: delegation.id)
                 continue
@@ -892,23 +953,11 @@ extension CourtCore {
             note(
                 delegation.persona,
                 previous?.sessionID == nil
-                    ? "Starting the task again after the app was closed." : "Taking the task up again after the app was closed.",
+                    ? "Starting the task again \(pause.after)." : "Taking the task up again \(pause.after).",
                 orderID: delegation.orderID, delegationID: delegation.id)
-            if let failure = startTask(delegation, after: previous) {
+            if let failure = startTask(delegation, after: previous, resuming: pause.resuming) {
                 closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
             }
         }
-
-        // An order with nothing at work and nothing for MANTRI to hear can never finish.
-        var waiting: [CourtStore.InboxItem] = []
-        persist { waiting = try store.waitingInbox() }
-        let stranded = orders.values
-            .filter { order in tasksAtWork(on: order.id).isEmpty && !waiting.contains { $0.orderID == order.id } }
-            .sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
-        for order in stranded {
-            end(order.id, as: .failed, reason: "The app closed while this order was running.")
-        }
-        // A task waiting on the King's answer shows so.
-        refreshCourt()
     }
 }

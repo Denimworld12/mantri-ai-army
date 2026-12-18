@@ -23,10 +23,10 @@ public enum CourtContract {
     /// `BackendAbilities.streamsReplies`); 20 a switch per step, how far a click reaches, and how
     /// questions are answered (`Standing.stepRules`, `Standing.decisionMode`, `ApprovalScope`,
     /// `GitHubAction.ranBecause`, `QuestionAnswer.byItself`); 21 the files sent with an order
-    /// (`OrderRecord.attachments`, `AttachmentInfo`, `loadAttachment`, `attachmentsKept`, `attachmentLoaded`).
-    // TODO-contract: task keys, the task record and its actions (`Delegation.key`,
-    // `closeTaskAsDone`, `retryTask`) need the next number; firstmate assigns it.
-    public static let version = 21
+    /// (`OrderRecord.attachments`, `AttachmentInfo`, `loadAttachment`, `attachmentsKept`, `attachmentLoaded`);
+    /// 22 an order set aside and taken up again (`OrderStatus.setAside`, `setOrderAside`, `takeUpOrder`);
+    /// 23 task keys and the task's record actions (`Delegation.key`, `closeTaskAsDone`, `retryTask`).
+    public static let version = 23
 }
 
 // MARK: - The court
@@ -108,6 +108,10 @@ public enum OrderStatus: String, Codable, Sendable {
     case stopped
     /// It ended without a report.
     case failed
+    /// The King set it aside to come back to later. Nothing of it is at
+    /// work, but each of its tasks keeps its own copy of the folder and its
+    /// conversation, and goes on from there when the King takes it up again.
+    case setAside
 }
 
 /// One order from the King, word for word.
@@ -1468,6 +1472,11 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case issueOrder(text: String, attachments: [OrderAttachment]? = nil)
     /// Stop a running order and every session working on it.
     case stopOrder(orderID: String)
+    /// Sets a running order aside: its sessions stop, and its tasks keep
+    /// their copies and conversations until the King takes it up again.
+    case setOrderAside(orderID: String)
+    /// Takes up again an order the King set aside, in the folder it was given in.
+    case takeUpOrder(orderID: String)
     /// Stop one running task and leave the rest of its order at work.
     /// MANTRI is told the task did not finish.
     case stopTask(delegationID: String)

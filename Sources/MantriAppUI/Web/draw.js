@@ -138,7 +138,8 @@ function drawBar() {
   );
   put(
     "#bar-right",
-    (showsCourt() ? viewSwitch() : "") +
+    stillBadge() +
+      (showsCourt() ? viewSwitch() : "") +
       iconButton("findCommand", "", "Find a command (⌘K)", "search") +
       iconButton("findPastWork", "", "Find past work (⇧⌘F)", "findPast") +
       iconButton("hold", "", ui.isHeld ? "Let the court move" : "Hold the court still", ui.isHeld ? "play" : "pause") +
@@ -238,9 +239,8 @@ function drawCourt() {
     button(
       "showDetails",
       x.id,
-      `<span class="who">${escape(nameOf(x.persona))}</span>` +
-        (x.word ? `<span class="state">${x.word} ${running(x.since)}</span>` : "") +
-        (x.about ? `<span class="about">${escape(x.about)}</span>` : ""),
+      // Under the name, what the King chose to see there (motion.js).
+      `<span class="who">${escape(nameOf(x.persona))}</span>${underFigure(x)}`,
       {
         look: `body is-${x.state}`,
         name: `${nameOf(x.persona)}, ${member(x.persona).title}. ${x.word || "Idle"}${x.about ? ": " + x.about : ""}. Show details`,
@@ -255,6 +255,7 @@ function drawCourt() {
   $("#court").inert = !!(ui.page || ui.dialog || !showsCourt());
   for (const id of ["#bodies", "#talk", "#notices"]) $(id).inert = !!ui.card;
   Scene.cover(isCovered);
+  if (isCovered) Caption.clear();
   Scene.set(centreState(), cast.map(({ id, persona, state }) => ({ id, persona, state })));
   if (isRedrawn) Scene.placeLabels();
   placeOverlay();
@@ -293,7 +294,7 @@ function drawDetails() {
   const actions = !record
     ? ""
     : button("openWork", `${record.order.id}|${task?.id || ""}`, task ? "Open its work" : "Open the order", { look: "button small" }) +
-      (task?.status === "running" ? stopTaskButton(task) : "");
+      (task?.status === "running" && record.order.status === "running" ? stopTaskButton(task) : "");
   put(
     el,
     `<div class="stem"></div>
@@ -317,6 +318,7 @@ function placeOverlay() {
     const size = r * 1.9;
     centre.style.cssText = `opacity:1;width:${size}px;height:${size}px;left:${-size / 2}px;top:${-size / 2}px;transform:translate(${x}px,${y}px)`;
   }
+  placeCaption();
   const el = $("#details");
   if (!ui.member || el.hidden) return;
   const isCentre = ui.member.id === "mantri";
@@ -640,6 +642,8 @@ function drawCard() {
     // A card that had the focus hands it back to the button it was opened from.
     const hadFocus = room.contains(document.activeElement);
     ui.card = null;
+    // It drops away as it goes (motion.js).
+    if (room.orderID) cardLeaves(room);
     // However the card went (closed, the list, its order deleted), the next card opens as a card.
     ui.reads = false;
     put(room, "");
@@ -648,6 +652,8 @@ function drawCard() {
     return;
   }
   const isNew = room.orderID !== record.order.id;
+  // The height of the card this one takes the place of, if any, to ease from once it is drawn.
+  const heightBefore = isNew ? room.querySelector(".card")?.offsetHeight || 0 : 0;
   if (isNew) {
     room.drawnHTML = null;
     put(
@@ -686,6 +692,7 @@ function drawCard() {
   put("#card-foot", cardFoot(record));
   drawThread(record);
   drawChronicle(record);
+  if (isNew) cardHeightEases($(".card"), heightBefore);
   if (isNew) $(".card").focus({ preventScroll: true });
   if (ui.task) {
     const scroll = $("#card-scroll");
@@ -745,10 +752,14 @@ function cardFoot(record) {
   const { order, delegations, report } = record;
   const state = orderState(record);
   const count = delegations.length ? ` <span class="mute">· ${plural(delegations.length, "task")}</span>` : "";
+  // An order at work can be set aside to come back to later; one set aside is taken up again, not deleted.
   const end =
     order.status === "running"
-      ? button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
-      : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
+      ? button("setOrderAside", order.id, "Set aside", { look: "button", name: "Set aside: stop for now, keep each task's copy and conversation" }) +
+        button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
+      : order.status === "setAside"
+        ? button("takeUpOrder", order.id, "Take up again", { look: "button main", name: "Take up again: each task goes on from where it stopped" })
+        : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
   const activity = ui.showsActivity ? "" : button("toggleActivity", "", "Activity", { name: "Activity: show what happened, line by line", tip: "Show what happened, line by line" });
   // Every ended order's card can be put down: Got it, at the right. It is the one main button, unless
   // MANTRI's report asks something, when the answers are, and it only leaves the question for later.
@@ -759,7 +770,7 @@ function cardFoot(record) {
     ? ""
     : asks
       ? button("gotIt", order.id, "Answer later <kbd>⌘1</kbd>", { look: "button", name: "Answer later, above the order box or on this card" })
-      : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" });
+      : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: order.status === "setAside" ? "button" : "button main", name: "Got it: on to what is next" });
   return `<span class="outcome">${orderMark(record)}<span>${state.ending}${count}</span></span>${end}${reuseButtons(record)}${activity}${copy}${gotIt}`;
 }
 
