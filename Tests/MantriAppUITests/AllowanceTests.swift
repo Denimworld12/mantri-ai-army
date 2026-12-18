@@ -236,6 +236,7 @@ private func task(_ id: String, of orderID: String, _ status: DelegationStatus =
         try await page.say(.orderChanged(order("a", "Ship the release", .failed)))
         #expect(try await page.text("#allowance-out p").contains("Add the flag"))
 
+        #expect(try await page.text("#allowance-out [data-action=recheckAllowance]") == "Look again")
         try await page.press("#allowance-out [data-action=recheckAllowance]")
         try await page.waitForCommand(.checkBackendsAgain)
         try await page.press("#allowance-out [data-action=moveToTool]")

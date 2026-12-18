@@ -175,7 +175,7 @@ function present() {
         record,
         task,
         state: isQuiet ? "flag" : asking ? "wait" : state.look,
-        word: isQuiet ? "Gone quiet" : asking ? "Waiting on you" : state.word,
+        word: isQuiet ? "Gone quiet" : asking ? "Awaits your word" : state.word,
         since: task.status === "running" ? toDate(task.startedAt) : null,
         about: task.summary,
       };
@@ -384,7 +384,7 @@ function unreadRow({ order }) {
     order.id,
     "Read",
     { look: "button small main", name: `Read about: ${order.text}` },
-  )}${iconButton("setAside", order.id, "Put this aside; it stays in Orders", "remove")}</div>`;
+  )}${hasFailed ? button("giveAgain", order.id, "Give again", { look: "button small", name: `Give the order again: ${order.text}` }) : ""}${iconButton("setAside", order.id, "Clear this; it stays in Orders", "remove")}</div>`;
 }
 
 /** Work held on its branch, waiting for the King to merge or discard it. */
@@ -405,7 +405,7 @@ function deliveryRow(task) {
     task.id,
     "Read",
     { look: "button small main", name: `Read what was merged: ${task.summary}` },
-  )}${iconButton("dropDeliveryNote", task.id, "Put this aside; it stays on its task", "remove")}</div>`;
+  )}${iconButton("dropDeliveryNote", task.id, "Clear this; it stays on its task", "remove")}</div>`;
 }
 
 /** The one line above the order box: what the King should know before giving the next order.
@@ -704,7 +704,7 @@ function cardFoot(record) {
   const gotIt = !isEnded
     ? ""
     : asks
-      ? button("gotIt", order.id, "Not now <kbd>⌘1</kbd>", { look: "button", name: "Not now: answer it later, above the order box or on this card" })
+      ? button("gotIt", order.id, "Answer later <kbd>⌘1</kbd>", { look: "button", name: "Answer later, above the order box or on this card" })
       : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" });
   return `<span class="outcome">${orderMark(record)}<span>${state.ending}${count}</span></span>${end}${activity}${copy}${gotIt}`;
 }
@@ -835,7 +835,7 @@ function mergeFoot(merge) {
   const id = merge.delegationID;
   const isAnswered = ui.answered.has(id);
   const busy = isAnswered ? "disabled" : "";
-  const mergeWords = ui.answered.get(id) === "merge" ? "Merging…" : merge.problem ? "Try merging again" : "Merge the branch";
+  const mergeWords = ui.answered.get(id) === "merge" ? "Merging…" : merge.problem ? "Try merging again" : "Seal and merge";
   const under = mergesUnder(merge).length;
   const what = under ? `it and the ${plural(under, "earlier task")} it was built on` : "it";
   const over = mergesOver(id).length;
@@ -967,7 +967,7 @@ function taskRow(record, task) {
     name: `Open its work: ${who}, ${task.summary}`,
   });
   const actions = open + copy + (isRunning ? stopTaskButton(task) : "");
-  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "waiting on you" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
+  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "awaits your word" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
     ${flag}${result}${task.status === "running" ? "" : deliveredRow(task)}${outcome}${taskActions(task)}
     <div><p class="label">The brief</p><p class="note brief">${escape(task.brief)}</p></div>
     <p class="path">Task ${escape(task.id)}${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p>

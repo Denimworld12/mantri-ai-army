@@ -504,7 +504,7 @@ private let kept = KeptWorktree(
         #expect(try await page.canUse(last))
     }
 
-    /// The strip's height limit (above) holds the Waiting on you list too, and its head stays in view
+    /// The strip's height limit (above) holds the Awaits your word list too, and its head stays in view
     /// while the rows under it are scrolled.
     @Test func theWaitingOnYouHeadStaysInViewWhenTheShortStripScrolls() async throws {
         let page = try await OpenPage()
@@ -1189,6 +1189,7 @@ private let kept = KeptWorktree(
         #expect(body.contains("Not checkedSENAPATI did not say what it left unchecked."))
         #expect(body.contains("Commit abc1234 on branch mantri/task-t1. Nothing is merged into your folder before you choose."))
 
+        #expect(try await page.text("#card-foot [data-action=mergeWork]") == "Seal and merge")
         try await page.press("#card-foot [data-action=mergeWork]")
         try await page.waitForCommand(.mergeWork(delegationID: "t1"))
         #expect(try await page.text("#card-foot [data-action=mergeWork]") == "Merging…")
@@ -1221,6 +1222,10 @@ private let kept = KeptWorktree(
         try await page.run("runCommand('tools')")
         try await page.press("#page nav [data-value=folder]")
         #expect(try await page.string("$('#page select[data-merging]').value") == "on")
+        #expect(try await page.string("$('#page select[data-merging]').getAttribute('aria-label')") == "Hold for my seal")
+        // Found by the word the King knows it by, under its old name as well.
+        #expect(try await page.string("findSettings('merging').map(s => s.name).join('|')") == "Hold for my seal")
+        #expect(try await page.string("findSettings('ask before merging').map(s => s.name).join('|')") == "Hold for my seal")
         try await page.run("const s = $('#page select[data-merging]'); s.value = 'off'; s.dispatchEvent(new Event('change', {bubbles: true}))")
         try await page.waitForCommand(.setAskBeforeMerging(asks: false))
         try await page.say(.askBeforeMergingChanged(asks: false))
@@ -1604,7 +1609,7 @@ private let kept = KeptWorktree(
         try await page.run("ACTIONS.closeCard(); draw()")
         #expect(try await page.string(rounds) == "b:round ended older,c:round ended")
         #expect(try await page.text("#lines .round[data-round=c] .answer") == "Wrote the README in full")
-        #expect(try await page.string("$('#lines .round[data-round=c] .answer p').dataset.tip") == "Wrote the README in full")
+        #expect(try await page.string("$('#lines .round[data-round=c] .answer .answer-line').dataset.tip") == "Wrote the README in full")
         #expect(try await page.number("document.querySelectorAll('#lines [data-action=stopOrder]').length") == 0)
         // What has ended rests dim, the older dimmer still, until the pointer or the focus comes to it.
         // A web view off the screen never has the focus, so the rule that lifts the dim is read from the page's style.
@@ -1882,7 +1887,7 @@ extension WebCourtTests {
         }
         do {
             let value = try await page.text("#card-ask .count")
-            #expect(value == "1 of 2 picked · 1 default · 0 changed")
+            #expect(value == "1 of 2 chosen, 1 as the member set it, 0 changed")
         }
         do {
             let value = try await page.text("#card-ask .tradeoff summary")
@@ -1891,7 +1896,7 @@ extension WebCourtTests {
         // Its member waits on the King; the other works on.
         do {
             let value = try await page.string("cast.find((x) => x.id === 't1').word")
-            #expect(value == "Waiting on you")
+            #expect(value == "Awaits your word")
         }
         do {
             let value = try await page.string("cast.find((x) => x.id === 't2').word")
@@ -1899,7 +1904,7 @@ extension WebCourtTests {
         }
         do {
             let value = try await page.text("#card-tasks details summary")
-            #expect(value.contains("waiting on you"))
+            #expect(value.contains("awaits your word"))
         }
         do {
             let value = try await page.text("#thread-rows .trow.is-ask .msg")
@@ -1910,7 +1915,7 @@ extension WebCourtTests {
             #expect(value == "SENAPATI · waits for your answer; the rest of the court works on")
         }
 
-        // ⌘1 picks the recommended pnpm and moves to the next question; ⌘1 there picks Yes.
+        // ⌘1 picks the recommended pnpm and moves to the following question; ⌘1 there picks Yes.
         try await page.command("1", code: "Digit1")
         do {
             let value = try await page.text("#card-ask .ask-item:first-child .tile.picked b")
@@ -1924,7 +1929,7 @@ extension WebCourtTests {
         }
         do {
             let value = try await page.text("#card-ask .count")
-            #expect(value == "2 of 2 picked · 0 defaults · 2 changed")
+            #expect(value == "2 of 2 chosen, 0 as the member set it, 2 changed")
         }
 
         // ⌘Return sends it.
@@ -1947,7 +1952,7 @@ extension WebCourtTests {
         }
         do {
             let value = try await page.text("#thread-rows [data-row=\"answered:q1\"] .msg")
-            #expect(value == "to SENAPATIChose “pnpm”, “Yes”")
+            #expect(value == "to SENAPATIPicked “pnpm”, “Yes”")
         }
         do {
             let value = try await page.string("cast.find((x) => x.id === 't1').word")
@@ -2004,7 +2009,7 @@ extension WebCourtTests {
         try await page.waitForCommand(.answerQuestion(questionID: "q1", choices: [QuestionChoice(other: "tap")], verdict: nil, note: nil))
     }
 
-    @Test func aPlanIsApprovedCritiquedOrAbandonedFromItsCard() async throws {
+    @Test func aPlanIsApprovedSentBackOrLetGoFromItsCard() async throws {
         let page = try await OpenPage()
         let record = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")], questions: [plan("p1", of: "a", task: "t1")])
         try await page.say(snapshot(orders: [record]))
@@ -2024,17 +2029,17 @@ extension WebCourtTests {
         }
         #expect(
             try await page.string("[...document.querySelectorAll('#card-ask .decision-foot button')].map((b) => b.textContent).join(' | ')")
-                == "Abandon ⌘3 | Save and defer ⌘4 | Critique ⌘2 | Approve and carry out ⌘1")
+                == "Let it go ⌘3 | Set aside for later ⌘4 | Send back ⌘2 | Approve and carry out ⌘1")
         do {
             let value = try await page.string("$('#reply-text').placeholder")
             #expect(value == "What should change in SENAPATI's plan?")
         }
 
-        // A critique needs words, from the box below the thread.
+        // Sending it back needs words, from the box below the thread.
         try await page.command("2", code: "Digit2")
         do {
             let value = try await page.text("#card-ask [role=alert]")
-            #expect(value == "Say in the box below what should change, then critique.")
+            #expect(value == "Say in the box below what should change, then send it back.")
         }
         #expect(await !page.court.commands.contains { if case .answerQuestion = $0 { true } else { false } })
         try await page.type("Keep an alias.", into: "#reply-text")
@@ -2052,9 +2057,15 @@ extension WebCourtTests {
 
         try await page.command("1", code: "Digit1")
         try await page.waitForCommand(.answerQuestion(questionID: "p1", choices: [], verdict: .approve, note: nil))
+
+        // The thread tells each answer in the court's words, as the court records it.
+        let line = { (verdict: String, note: String) in "answerLine({ kind: 'plan', answer: { verdict: '\(verdict)', note: \(note) } })" }
+        #expect(try await page.string(line("critique", "'Keep an alias.'")) == "Sent the plan back: Keep an alias.")
+        #expect(try await page.string(line("abandon", "null")) == "Let the plan go")
+        #expect(try await page.string(line("approve", "'Go.'")) == "Approved the plan. Go.")
     }
 
-    @Test func whatWaitsOnTheKingIsOneStackWithAPagerANewPillAndCardsPutAside() async throws {
+    @Test func whatWaitsOnTheKingIsOneStackWithAPagerAnUnseenPillAndCardsKeptForLater() async throws {
         let page = try await OpenPage()
         let first = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")])
         let second = OrderRecord(order: order("b", "Read it"), delegations: [task("t2", of: "b", by: .acharya, "Read it")])
@@ -2078,7 +2089,7 @@ extension WebCourtTests {
         }
         do {
             let value = try await page.text(".card-top .new-pill")
-            #expect(value == "1 NEW")
+            #expect(value == "1 unseen")
         }
         #expect(try await page.bool("$('.card').classList.contains('stacked')"))
         do {
@@ -2116,7 +2127,7 @@ extension WebCourtTests {
         #expect(try await page.bool("!$('.card-top .pager')"))
         do {
             let value = try await page.text("#news .wait-head")
-            #expect(value == "Waiting on you 1 1 put aside")
+            #expect(value == "Awaits your word 1 1 set aside for later")
         }
         // When it changes, it comes back by itself.
         try await page.say(
@@ -2890,6 +2901,295 @@ extension WebCourtTests {
     }
 }
 
+// MARK: - Finishing the proceedings: fold, keep the King's place, read a whole word, give again
+
+extension WebCourtTests {
+    /// Opens order `id`'s card and gives it its records, so the thread holds its activity.
+    private func openLoaded(_ record: OrderRecord, on page: OpenPage) async throws {
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('\(record.id)'); draw()")
+        try await page.waitForCommand(.loadOrder(orderID: record.id))
+        try await page.say(.orderLoaded(record))
+    }
+
+    private func said(_ id: String, _ text: String, at seconds: Double = 0) -> Activity {
+        Activity(id: id, orderID: "a", persona: .mantri, kind: .said, text: text, at: start.addingTimeInterval(seconds))
+    }
+
+    @Test func theProceedingsFoldIntoTheCardAndOpenAgainOnANewWord() async throws {
+        let page = try await OpenPage()
+        let record = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a", "Add the flag")])
+        try await page.say(snapshot(orders: [record]))
+        try await openLoaded(record, on: page)
+        #expect(try await page.bool("!$('#card-thread').classList.contains('is-folded')"))
+        #expect(try await page.string("$('#thread-head [data-action=toggleThread]').ariaLabel") == "Fold the proceedings (⌥⌘3)")
+
+        // Folded, the proceedings are one line: how many entries, and the newest of them.
+        try await page.run("$('#thread-head [data-action=toggleThread]').focus()")
+        try await page.press("#thread-head [data-action=toggleThread]")
+        #expect(try await page.bool("ui.foldsThread && $('.card-main').classList.contains('is-folded')"))
+        #expect(try await page.bool("$('#thread-rows').hidden && $('#card-reply').hidden"))
+        #expect(try await page.text("#thread-head .thread-fold .count") == "2 entries")
+        #expect(try await page.text("#thread-head .thread-fold .who") == "at work")
+        #expect(try await page.text("#thread-head .thread-fold .clip") == "SENAPATI · Add the flag")
+        #expect(try await page.string("$('#thread-head .thread-fold').getAttribute('aria-expanded')") == "false")
+        // The focus stays on the head that opens it again.
+        #expect(try await page.string("document.activeElement.dataset.key") == "toggleThread:")
+        // It stays folded on another card, and in the command search under its own name.
+        #expect(try await page.string("COMMANDS.find((c) => c.id === 'toggleThread').name()") == "Open the proceedings")
+
+        // ⌥⌘3 opens it and folds it again.
+        let optionCommandThree =
+            "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {code: 'Digit3', key: '3', metaKey: true, altKey: true, bubbles: true, cancelable: true}))"
+        try await page.run(optionCommandThree)
+        #expect(try await page.bool("!ui.foldsThread && !$('#thread-rows').hidden && !$('#card-reply').hidden"))
+        // Folded from the reply box, the focus is not lost under the fold.
+        try await page.run("$('#reply-text').focus()")
+        try await page.run(optionCommandThree)
+        #expect(try await page.bool("ui.foldsThread"))
+        #expect(try await page.string("document.activeElement.dataset.key") == "toggleThread:")
+
+        // A live row changing is not a new word: it stays folded, its line following along.
+        try await page.say(.personaChanged(PersonaState(persona: .senapati, status: .working, detail: "Bash: npm test", since: start, orderID: "a")))
+        #expect(try await page.bool("ui.foldsThread"))
+        // Something new said in it opens it, with the new word in view.
+        try await page.say(.activity(said("m1", "My King, the flag is half done.", at: 30)))
+        #expect(try await page.bool("!ui.foldsThread && !$('#thread-rows').hidden"))
+        #expect(try await page.text("#thread-rows .trow[data-row=m1] .msg") == "My King, the flag is half done.")
+
+        // With no card open there is nothing to fold, and the key does nothing.
+        try await page.run("ACTIONS.closeCard(); draw()")
+        try await page.run(optionCommandThree)
+        #expect(try await page.bool("!ui.foldsThread"))
+        #expect(try await page.bool("!COMMANDS.find((c) => c.id === 'toggleThread').isShown()"))
+    }
+
+    @Test func aFoldedThreadStaysFoldedWhenACardsRecordsComeIn() async throws {
+        let page = try await OpenPage()
+        let a = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a", "Add the flag")])
+        var b = OrderRecord(order: order("b", "Write the notes", .reported), report: Report(id: "r", orderID: "b", text: "Done.", createdAt: start))
+        b.activity = [
+            Activity(id: "x1", orderID: "b", persona: .mantri, kind: .said, text: "Looking at the notes.", at: start.addingTimeInterval(5)),
+            Activity(id: "x2", orderID: "b", persona: .mantri, kind: .said, text: "Writing them now.", at: start.addingTimeInterval(9)),
+        ]
+        try await page.say(snapshot(orders: [a, b]))
+        try await openLoaded(a, on: page)
+        try await page.press("#thread-head [data-action=toggleThread]")
+        #expect(try await page.bool("ui.foldsThread"))
+
+        // Another card opens folded, and its records coming in say nothing new: it stays folded.
+        try await page.run("ACTIONS.openCard('b'); draw()")
+        try await page.waitForCommand(.loadOrder(orderID: "b"))
+        #expect(try await page.bool("ui.foldsThread"))
+        try await page.say(.orderLoaded(b))
+        #expect(try await page.bool("ui.foldsThread && $('#thread-rows').hidden"))
+        #expect(try await page.text("#thread-head .thread-fold .count") == "4 entries")
+        // Something new said after that still opens it.
+        try await page.say(.activity(Activity(id: "x3", orderID: "b", persona: .mantri, kind: .said, text: "The notes are written.", at: start.addingTimeInterval(20))))
+        #expect(try await page.bool("!ui.foldsThread && !$('#thread-rows').hidden"))
+    }
+
+    @Test func theProceedingsKeepTheKingsPlaceAndAMarkGoesToWhatIsNew() async throws {
+        let page = try await OpenPage()
+        var record = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")])
+        try await page.say(snapshot(orders: [record]))
+        record.activity = (1...40).map { said("old\($0)", "Line \($0): the court weighs the matter at some length, as courts do.", at: Double($0)) }
+        try await openLoaded(record, on: page)
+        let isAtFoot = "(() => { const l = $('#thread-rows'); return l.scrollTop + l.clientHeight >= l.scrollHeight - 24; })()"
+        #expect(try await page.bool("$('#thread-rows').scrollHeight > $('#thread-rows').clientHeight * 2"))
+        #expect(try await page.bool(isAtFoot))
+
+        // At the foot, the thread follows what is said, and there is no mark.
+        try await page.say(.activity(said("new0", "Still at it.", at: 50)))
+        #expect(try await page.bool(isAtFoot))
+        #expect(try await page.bool("$('#thread-new').hidden"))
+
+        // Read further up, the King's place is kept, and the mark counts what came below.
+        try await page.run("$('#thread-rows').scrollTop = 0")
+        try await page.say(.activity(said("new1", "The flag is in.", at: 60)), .activity(said("new2", "Tests pass.", at: 61)))
+        #expect(try await page.number("$('#thread-rows').scrollTop") == 0)
+        #expect(try await page.bool("!$('#thread-new').hidden"))
+        #expect(try await page.text("#thread-new") == "2 new entries below")
+        #expect(try await page.string("$('#thread-new').ariaLabel") == "2 new entries below. Go to the first")
+        // A live row changing is not new.
+        try await page.say(.personaChanged(PersonaState(persona: .senapati, status: .working, detail: "Bash: ls", since: start, orderID: "a")))
+        #expect(try await page.text("#thread-new") == "2 new entries below")
+
+        // The mark goes to the first new entry, and is gone.
+        try await page.press("#thread-new")
+        #expect(try await page.bool("$('#thread-new').hidden"))
+        #expect(try await page.bool(
+            """
+            (() => {
+              const log = $('#thread-rows').getBoundingClientRect(), row = $('#thread-rows [data-row=new1]').getBoundingClientRect();
+              return row.top >= log.top && row.bottom <= log.bottom;
+            })()
+            """))
+        #expect(try await page.string("document.activeElement.id") == "thread-rows")
+
+        // Scrolling down to the foot by hand reads what was new too.
+        try await page.run("$('#thread-rows').scrollTop = 0")
+        try await page.say(.activity(said("new3", "Done.", at: 70)))
+        #expect(try await page.text("#thread-new") == "1 new entry below")
+        try await page.run("const l = $('#thread-rows'); l.scrollTop = l.scrollHeight; l.dispatchEvent(new Event('scroll'))")
+        #expect(try await page.bool("$('#thread-new').hidden"))
+    }
+
+    @Test func mantrisLineOnAnEndedOrderOpensToTheWholeOfIt() async throws {
+        let page = try await OpenPage()
+        let report = "## Wrote the README\n\nIt has **three** parts:\n\n- setup\n- use\n- limits"
+        let reported = OrderRecord(
+            order: order("a", "Write the README", .reported), report: Report(id: "r", orderID: "a", text: report, createdAt: start))
+        let failure = "Claude Code stopped answering: the service said it was overloaded, and three tries later it still was."
+        let failed = OrderRecord(order: order("b", "Mend the build", .failed, failure: failure))
+        try await page.say(snapshot(orders: [reported, failed]))
+        try await page.run("ui.isHeld = true; setStillness(); draw()")
+
+        // The line on the report is its first line, and pressing it opens the whole report under it.
+        let line = "#lines .round[data-round=a] .answer-line"
+        #expect(try await page.text(line) == "Wrote the README")
+        #expect(try await page.string("$('\(line)').getAttribute('aria-expanded')") == "false")
+        #expect(try await page.bool("!$('#lines .whole')"))
+        try await page.press(line)
+        #expect(try await page.string("ui.readsWhole") == "a")
+        #expect(try await page.string("$('\(line)').getAttribute('aria-expanded')") == "true")
+        #expect(try await page.string("$('#lines .round[data-round=a] .whole .prose').innerHTML").contains("It has <b>three</b> parts:"))
+        #expect(try await page.number("document.querySelectorAll('#lines .round[data-round=a] .whole li').length") == 3)
+        // Open, it is not dimmed with what has ended.
+        #expect(try await page.string("getComputedStyle($('#lines .round[data-round=a]')).opacity") == "1")
+        // Pressed again, it folds away.
+        try await page.press(line)
+        #expect(try await page.bool("!$('#lines .whole') && ui.readsWhole === null"))
+
+        // A failure is read whole the same way; opening one closes the other.
+        try await page.press(line)
+        try await page.press("#lines .round[data-round=b] .answer-line")
+        #expect(try await page.text("#lines .round[data-round=b] .whole") == failure)
+        #expect(try await page.number("document.querySelectorAll('#lines .whole').length") == 1)
+
+        // An order at work, or one stopped with nothing more to say, keeps a plain line.
+        try await page.say(
+            .orderChanged(order("c", "Count the tests")),
+            .orderChanged(order("c", "Count the tests", .stopped)))
+        #expect(try await page.text("#lines .round[data-round=c] .answer") == "Stopped by you.")
+        #expect(try await page.bool("!$('#lines .round[data-round=c] .answer-line') && $('#lines .round[data-round=c] .answer p')"))
+    }
+
+    /// Read whole and MANTRI's closing question together: an ended order's line opens to the whole of its
+    /// word with the question after it, and an answer to talk, already there in full, has no line to press.
+    @Test func aWholeWordComesBeforeItsQuestionAndTalkIsReadWholeWithNothingToPress() async throws {
+        let page = try await OpenPage()
+        let asking = OrderRecord(
+            order: order("a", "Copy it here", .reported), delegations: [task("t1", of: "a", "Clone it", .completed)],
+            report: Report(id: "r1", orderID: "a", text: goAheadReport, createdAt: start))
+        try await page.say(snapshot(orders: [asking]))
+        try await page.run("ui.isHeld = true; setStillness(); draw()")
+
+        // Work given out is not talk: its line opens to the whole report, and the question follows that.
+        let round = "#lines .round[data-round=a]"
+        #expect(try await page.bool("!$('\(round)').classList.contains('talk') && !!$('\(round) .ask.closing')"))
+        try await page.press("\(round) .answer-line")
+        #expect(try await page.string("ui.readsWhole") == "a")
+        #expect(try await page.string("[...$('\(round)').children].map((c) => c.classList[0]).join()") == "asked,says,whole,ask")
+        #expect(try await page.string("$('\(round) .whole').textContent").contains("Please confirm this is the right repo."))
+        #expect(try await page.everyOneCanBePressed("\(round) .ask.closing"))
+
+        // Talk that ends on a question: the answer is in full, with no line to press and nothing under it to open,
+        // and its question still comes after it.
+        var talk = order("q", "is that done")
+        talk.createdAt = start.addingTimeInterval(60)
+        try await page.say(.orderChanged(talk))
+        talk.status = .reported
+        let answer = "My King, the copy is done, but the review hasn't started yet.\n\nSay \"go\" and ACHARYA will start reviewing the code."
+        try await page.say(.reportArrived(Report(id: "r2", orderID: "q", text: answer, createdAt: start)), .orderChanged(talk))
+        let said = "#lines .round[data-round=q]"
+        #expect(try await page.bool("$('\(said)').classList.contains('talk')"))
+        #expect(try await page.bool("!$('\(said) .answer-line') && !$('\(said) .whole') && !$('\(said) [data-action=readWhole]')"))
+        #expect(try await page.string("[...$('\(said)').children].map((c) => c.classList[0]).join()") == "asked,says,ask")
+        #expect(try await page.text("\(said) .ask.closing .ask-what") == "Say \"go\" and ACHARYA will start reviewing the code.")
+        // Even told to read it whole, the talk answer is shown once, as it is.
+        try await page.run("ui.readsWhole = 'q'; draw()")
+        #expect(try await page.bool("!$('\(said) .whole') && !$('\(said)').classList.contains('reads-whole')"))
+        // The order before it, now the older one, still opens to the whole of its word.
+        try await page.press("\(round) .answer-line")
+        #expect(try await page.bool("!!$('\(round) .whole') && !$('\(round) .ask.closing')"))
+    }
+
+    @Test func anOrderThatCameToNothingCanBeGivenAgain() async throws {
+        let page = try await OpenPage()
+        let failed = OrderRecord(order: order("a", "Mend the build", .failed, failure: "Claude Code stopped answering."))
+        let stopped = OrderRecord(order: order("c", "Count the tests", .stopped))
+        let reported = OrderRecord(
+            order: order("d", "Add a flag", .reported), report: Report(id: "r", orderID: "d", text: "Done.", createdAt: start))
+        try await page.say(snapshot(orders: [failed, stopped, reported]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+
+        // The thread says why it ended, with a way to give it again, which goes once.
+        let again = "#thread-rows [data-action=giveAgain]"
+        let ending = "#thread-rows .trow[data-row=\"end:a\"]"
+        #expect(try await page.text("\(ending) .msg").hasPrefix("Claude Code stopped answering."))
+        #expect(try await page.string("$('\(again)').ariaLabel") == "Give the order again: Mend the build")
+        try await page.press(again)
+        try await page.waitForCommand(.followUp(orderID: "a", text: "Mend the build"))
+        #expect(try await page.bool("!$('\(again)')"))
+        #expect(try await page.text("\(ending) .note") == "Given again. MANTRI takes it up as a follow-up.")
+        try await page.run("ACTIONS.giveAgain('a'); draw()")
+        #expect(await page.court.commands.filter { $0 == .followUp(orderID: "a", text: "Mend the build") }.count == 1)
+
+        // Once the follow-up comes, it is the newest order of the thread, and the offer goes.
+        let followUp = Order(
+            id: "b", text: "Mend the build", workspacePath: "/work/almanac", status: .running, createdAt: start.addingTimeInterval(60), followUpOf: "a")
+        try await page.say(.orderChanged(followUp))
+        #expect(try await page.number("document.querySelectorAll('\(again)').length") == 0)
+        #expect(try await page.bool("$('#thread-rows .trow[data-row=\"order:b\"]') && !$('\(ending) .note')"))
+
+        // A stopped order can be given again too; an order that reported cannot.
+        try await page.run("ACTIONS.openCard('c'); draw()")
+        #expect(try await page.bool("$('\(again)')"))
+        try await page.run("ACTIONS.openCard('d'); draw()")
+        #expect(try await page.bool("!$('\(again)')"))
+
+        // Refused, the order's words come back into the box, and the offer with them.
+        try await page.run("ACTIONS.openCard('c'); draw()")
+        try await page.press(again)
+        try await page.waitForCommand(.followUp(orderID: "c", text: "Count the tests"))
+        try await page.say(.replyRefused(orderID: "c", delegationID: nil, text: "Count the tests", reason: "Choose that folder again to follow it up."))
+        #expect(try await page.bool("$('\(again)')"))
+        #expect(try await page.string("$('#reply-text').value") == "Count the tests")
+        #expect(try await page.text("#reply-error") == "Choose that folder again to follow it up.")
+
+        // A failure that came while the King was busy is told above the order box, and given again from there.
+        try await page.run("ACTIONS.closeCard(); ui.draft = 'Half an ord'; draw()")
+        try await page.say(
+            .orderChanged(order("e", "Write the notes")),
+            .orderChanged(order("e", "Write the notes", .failed, failure: "Copilot ended without a report (exit code 1).")))
+        #expect(try await page.string("ui.unread.join()") == "e")
+        try await page.press("#lines [data-action=giveAgain][data-value=e]")
+        try await page.waitForCommand(.followUp(orderID: "e", text: "Write the notes"))
+        #expect(try await page.string("ui.unread.join()") == "")
+    }
+
+    @Test func whenMantriHasGoneQuietOnAnOrderTheThreadSaysItMayHaveLostIt() async throws {
+        let page = try await OpenPage()
+        let record = OrderRecord(order: order("a", "Build it"))
+        let quiet = StallFlag(orderID: "a", delegationID: nil, persona: .mantri, quietSeconds: 180, flaggedAt: start)
+        try await page.say(snapshot(orders: [record]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+        #expect(try await page.text("#thread-rows .trow:last-child .who") == "at work")
+
+        try await page.say(.stallsChanged([quiet]))
+        #expect(try await page.text("#thread-rows .trow:last-child .who") == "SARATHI")
+        #expect(try await page.text("#thread-rows .trow:last-child .msg p").hasPrefix(
+            "No word from MANTRI on this order for 180 seconds. It may have lost hold of it. You can wait, or stop the order and give it again."))
+        #expect(try await page.bool("$('#thread-rows .trow:last-child').classList.contains('bad')"))
+        try await page.press("#thread-rows .trow:last-child [data-action=stopOrder]")
+        try await page.waitForCommand(.stopOrder(orderID: "a"))
+
+        // A task gone quiet is told on the task, not here.
+        try await page.say(.stallsChanged([StallFlag(orderID: "a", delegationID: "t1", persona: .senapati, quietSeconds: 90, flaggedAt: start)]))
+        #expect(try await page.text("#thread-rows .trow:last-child .who") == "at work")
+    }
+}
+
 // MARK: - What asks the King always has a way to answer, bound to what it asks
 
 /// MANTRI's report on the King's order to copy callynix-leads, as it ended (the owner's records, 2026-12-17).
@@ -2932,14 +3232,14 @@ extension WebCourtTests {
             .reportArrived(Report(id: "r1", orderID: "a", text: goAheadReport, createdAt: start)), .orderChanged(ended))
 
         #expect(try await page.string("ui.card") == "a")
-        #expect(try await page.text(".card-top .kind") == "Asks you")
+        #expect(try await page.text(".card-top .kind") == "MANTRI asks")
         let asks = try await page.text("#card-ask .ask.closing .ask-what")
         #expect(asks.hasPrefix("Please confirm this is the right repo."))
         #expect(asks.hasSuffix("tell me to go ahead and ACHARYA will review this code as planned."))
         #expect(try await page.string("$('#card-ask .ask.closing').dataset.report") == "r1")
         #expect(try await page.string("[...document.querySelectorAll('#card-ask .ask.closing button')].map((b) => b.textContent).join('|')") == "Type a reply")
         #expect(try await page.everyOneCanBePressed("#card-ask .ask.closing"))
-        #expect(try await page.text("#card-foot [data-action=gotIt]") == "Not now ⌘1")
+        #expect(try await page.text("#card-foot [data-action=gotIt]") == "Answer later ⌘1")
 
         // A typed reply still works: Type a reply goes to the box, which answers MANTRI.
         try await page.press("#card-ask [data-action=answerAsk][data-value='a|r1|type']")
@@ -3158,7 +3458,7 @@ extension WebCourtTests {
         #expect(try await page.string("ui.card") == "w")
     }
 
-    /// After Not now, the question still waits above the order box with Type a reply, even while a later
+    /// After Answer later, the question still waits above the order box with Type a reply, even while a later
     /// order is at work, and the list of what waits calls it a question, not a note.
     @Test func notNowLeavesTheQuestionAboveTheOrderBox() async throws {
         let page = try await OpenPage()
@@ -3170,7 +3470,7 @@ extension WebCourtTests {
         let later = OrderRecord(order: laterOrder, delegations: [task("t2", of: "b", "Write it")])
         try await page.say(snapshot(orders: [asking, later]))
         try await page.run("ui.isHeld = true; setStillness(); ui.unread = ['a']; draw()")
-        #expect(try await page.string("waitingItems().find((i) => i.orderID === 'a').pill") == "Asks you")
+        #expect(try await page.string("waitingItems().find((i) => i.orderID === 'a').pill") == "MANTRI asks")
 
         try await page.run("ACTIONS.openCard('a'); draw()")
         try await page.press("#card-foot [data-action=gotIt]")
@@ -3180,7 +3480,7 @@ extension WebCourtTests {
         try await waitUntil("the order box to take the focus") { try await page.string("document.activeElement.id") == "order-text" }
     }
 
-    /// After Not now, the question stays above the order box however many later orders are at work or
+    /// After Answer later, the question stays above the order box however many later orders are at work or
     /// waiting for MANTRI: it is shown right after the order MANTRI is on, not after all of them.
     @Test(arguments: [false, true])
     func notNowKeepsTheQuestionInSightBesideTwoLaterOrders(isLastWaiting: Bool) async throws {

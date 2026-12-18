@@ -29,7 +29,7 @@ const ui = {
   isHeld: false, // the King has asked the court to hold still
   draft: "", // what is in the order box; typing.js keeps it through a restart
   waitsToGo: false, // the draft was given while the court was starting, and goes once it can
-  unread: [], // orders that ended while the King was busy with something else
+  unread: [], // orders that ended while the King was busy elsewhere
   lastEnded: null,
   opened: {}, // tasks, lines and forms whose details are open, by id
   cardTask: null, // the task whose own work the card shows, in place of the report
@@ -38,6 +38,9 @@ const ui = {
   replyError: null, // {key, reason}: why the court refused the last reply
   replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
   echoes: [], // the King's last words on cards, newest last (see echoRow)
+  foldsThread: false, // the King has folded the proceedings beside a card into its head (⌥⌘3)
+  givenAgain: new Set(), // orders that came to nothing and were given to MANTRI again, until the follow-up comes
+  readsWhole: null, // the order whose whole word from MANTRI is open above the order box (exchange.js)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
   showsChanges: {}, // held work whose changes are open, line by line, on its Merge card, by task id
   askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
@@ -46,9 +49,9 @@ const ui = {
   sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
   answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
   activeQuestion: null, // the question the card's keys act on, when the card shows more than one
-  aside: {}, // what was put aside, by its key in the stack: the stamp it had then (see waitingItems)
+  aside: {}, // what was kept for later, by its key in the stack: the stamp it had then (see waitingItems)
   seen: {}, // what the King has seen on a card, the same way
-  showsAside: false, // the fold of what was put aside is open
+  showsAside: false, // the fold of what was kept for later is open
   front: null, // the key, in the stack, of the card in front
   slide: null, // "next" or "previous": the card in front came by paging, and slides in from that side
 };
@@ -623,7 +626,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, CARD_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -866,6 +869,7 @@ document.addEventListener("keydown", (event) => {
   } else if (ui.page && !ui.dialog && metaKey && code === "KeyF") $("#find-setting").focus();
   else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
   else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();
+  else if (metaKey && altKey && code === "Digit3" && canFoldThread()) ACTIONS.toggleThread();
   else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && recordOf(ui.card)?.report) ACTIONS.copyReport(ui.card);
   else isHandled = cardKey(event);
   if (!isHandled) return;

@@ -176,7 +176,7 @@ func answer(_ question: CourtQuestion, from names: [PersonaID: String]) -> Court
     }
     if question.kind == .plan {
         while true {
-            switch ask("Approve (a), critique (c) or abandon (x)?").lowercased() {
+            switch ask("Approve (a), send back with changes (c) or let it go (x)?").lowercased() {
             case "a": return .answerQuestion(questionID: question.id, choices: [], verdict: .approve, note: nil)
             case "x": return .answerQuestion(questionID: question.id, choices: [], verdict: .abandon, note: nil)
             case "c":

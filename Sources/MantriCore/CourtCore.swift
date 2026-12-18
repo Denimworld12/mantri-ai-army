@@ -1090,7 +1090,7 @@ public actor CourtCore: CourtClient {
                 if betweenTries.contains(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Retrying: the last session ended with an error")
                 } else if let waiting = parked.first(where: { $0.persona == persona }) {
-                    set(persona, .waiting, "Waiting on you: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
+                    set(persona, .waiting, "Awaits your word: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
                 } else {
                     set(persona, .idle, "")
                 }
