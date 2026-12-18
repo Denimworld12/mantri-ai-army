@@ -62,30 +62,46 @@ change() {
     commit
 }
 
-# Changes no build or test reads.
+# Changes on the documentation list.
 for path in \
     README.md \
     "docs/a guide.md" \
+    docs/images/window.png \
     CONTRIBUTING.md \
     LICENSE \
+    NOTICE \
+    .github/CODEOWNERS \
     .github/ISSUE_TEMPLATE/bug.yml \
-    .github/pull_request_template.md
+    .github/pull_request_template.md \
+    .github/PULL_REQUEST_TEMPLATE.md
 do
     change "$path"
     check "$path" false "$base"
 done
 
-# One change per rule, and per alternative within a rule.
+# Code, tests, build and CI, and anything not on the list, including paths
+# nobody has seen before.
 for path in \
     Sources/MantriCore/Engine.swift \
     Sources/MantriCore/Court/Resources/court.json \
+    Sources/MantriCore/Court/Resources/mantri.md \
     Sources/MantriAppUI/Web/window.js \
     Tests/reference-phrases.txt \
+    Tests/MantriCoreTests/Fixtures/notes.md \
     Tools/helper.swift \
     Package.swift \
     Package.resolved \
     Scripts/build-app.sh \
-    .github/workflows/ci.yml
+    .github/workflows/ci.yml \
+    .github/actions/x/action.yml \
+    .github/dependabot.yml \
+    .gitattributes \
+    .gitignore \
+    .no-mistakes.yaml \
+    Makefile \
+    Resources/court.json \
+    NewFolder/data.txt \
+    LICENSE.txt
 do
     change "$path"
     check "$path" true "$base"

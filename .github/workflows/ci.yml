@@ -5,9 +5,9 @@
 #
 # GitHub bills a macOS minute at about ten times a Linux one. The full macOS
 # suite runs on every push to main, and on a pull request unless
-# Scripts/ci-needs-macos.sh says the change touches nothing a build or test
-# reads (documentation only, for example), or always when the pull request
-# carries the `full-macos-tests` label. A macOS job that is not needed is
+# Scripts/ci-needs-macos.sh finds every changed path on its short list of
+# documentation and templates, or always when the pull request carries the
+# `full-macos-tests` label. A macOS job that is not needed is
 # skipped, which GitHub counts as passing, so it never waits forever if it is
 # made a required check.
 name: CI

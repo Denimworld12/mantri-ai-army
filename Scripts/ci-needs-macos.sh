@@ -2,23 +2,23 @@
 # Says whether a pull request needs the full macOS suite, which costs about
 # ten times as much on GitHub as Linux. Until the engine also builds and runs
 # its tests on Linux, the macOS job is the only test run, so this skips it
-# only for a change that no build or test reads: documentation, issue and
-# pull request templates and other files outside the code.
+# only when every changed path is on a short list of documentation and
+# templates that no build or test reads. Anything else, including a path
+# nobody has seen before, runs the suite.
 #
 #   Scripts/ci-needs-macos.sh <base commit> <head commit>
 #
-# Prints one line per reason, then `macos=true` or `macos=false` as its last
-# line, and exits 0. It answers true when the change touches any of:
+# Prints one line per path that needs the suite, then `macos=true` or
+# `macos=false` as its last line, and exits 0. A path may skip only if it is:
 #
-#   - Sources/ or Tests/ (Swift, the window's Web/ assets, the engine's
-#     resources and the tests' own data)
-#   - any Swift file, wherever it is
-#   - Package.swift or Package.resolved
-#   - Scripts/, which builds and tests, and .github/workflows/, which is CI
-#   - any path git has to quote (one with a `"`, a backslash, a tab or
-#     another control character), since it cannot be read as a path
+#   - a Markdown file (`*.md`) outside Sources/ and Tests/
+#   - anything under docs/
+#   - LICENSE, NOTICE or .github/CODEOWNERS
+#   - an issue template, under .github/ISSUE_TEMPLATE/
 #
-# When it cannot tell, for example when a commit is missing, it answers true.
+# A path git has to quote (one with a `"`, a backslash, a tab or another
+# control character) runs the suite, since it cannot be read as a path. When
+# it cannot tell, for example when a commit is missing, it answers true.
 set -u
 
 if [ "$#" -ne 2 ]; then
@@ -48,9 +48,8 @@ for path in $changed; do
     case "$path" in
         \"*) reason="path git had to quote; cannot read it" ;;
         Sources/* | Tests/*) reason="code or tests" ;;
-        Package.swift | Package.resolved) reason="package manifest" ;;
-        *.swift) reason="Swift file" ;;
-        Scripts/* | .github/workflows/*) reason="build, test or CI" ;;
+        *.md | docs/* | LICENSE | NOTICE | .github/CODEOWNERS | .github/ISSUE_TEMPLATE/*) ;;
+        *) reason="not on the documentation list" ;;
     esac
     if [ -n "$reason" ]; then
         echo "$path: $reason"
