@@ -1,7 +1,7 @@
 # MANTRI AI Army
 
 [![CI](https://github.com/Denimworld12/mantri-ai-army/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Denimworld12/mantri-ai-army/actions/workflows/ci.yml)
-![Platform: macOS 15+](https://img.shields.io/badge/platform-macOS%2015%2B-lightgrey)
+![Platform: macOS today, Windows in progress](https://img.shields.io/badge/platform-macOS%20today%2C%20Windows%20in%20progress-lightgrey)
 ![Swift 6](https://img.shields.io/badge/Swift-6-orange)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
@@ -9,13 +9,15 @@
   <img width="620" alt="शिवकवी कविराज भूषण" src="https://github.com/user-attachments/assets/4f485c9b-cc6f-4889-b4b0-6254ec29eaa5" />
 </p>
 
-MANTRI AI Army is a native macOS app in which a royal court of AI agents plans and carries out your coding orders. You give an order to MANTRI (मंत्री), the chief minister. MANTRI answers it, or hands the work to the court: ACHARYA reads and plans, SENAPATI edits files and runs commands, SARATHI watches every session at work, and DOOT brings you the news. The agents run on your own Claude Code, Codex and GitHub Copilot installs and sign-ins; the app never sees or stores your sign-in.
+MANTRI AI Army is a native macOS app today (macOS 15 or later, Apple silicon), with Windows support in progress. In it, a royal court of AI agents plans and carries out your coding orders. You give an order to MANTRI (मंत्री), the chief minister. MANTRI answers it, or hands the work to the court: ACHARYA reads and plans, SENAPATI edits files and runs commands, SARATHI watches every session at work, and DOOT brings you the news. The agents run on your own Claude Code, Codex and GitHub Copilot installs and sign-ins; the app never sees or stores your sign-in.
 
 ## Status
 
-- **Early.** The app works, but it is young: its wording and look are still changing, and there are no releases yet.
-- **macOS first.** macOS 15 or later. Windows support is work in progress on separate branches and is not on `main`. iOS and Android come later.
-- **No downloads yet.** Build it from source, as below. A build made here, and any preview build, is signed ad hoc only: no Developer ID and no notarization, so it is meant for the Mac that built it.
+- **Early.** The app works, but it is young: its wording and look are still changing.
+- **macOS today.** macOS 15 or later on Apple silicon; Intel Macs are not built or tested.
+- **Windows in progress.** Two routes are being worked on: running the court inside WSL2, and a native Windows engine. The work is in open pull requests ([#90](https://github.com/Denimworld12/mantri-ai-army/pull/90), [#92](https://github.com/Denimworld12/mantri-ai-army/pull/92), [#93](https://github.com/Denimworld12/mantri-ai-army/pull/93)) and is not on `main`; progress is tracked in [issue #190](https://github.com/Denimworld12/mantri-ai-army/issues/190). There is no Windows build or installer yet. iOS and Android come later.
+- **Download.** The macOS `.dmg` on the [Releases page](https://github.com/Denimworld12/mantri-ai-army/releases) (Apple silicon, macOS 15 or later). It is signed ad hoc and not notarized, so macOS warns the first time; see the next line. Windows will ship later as its own release.
+- **Opening an ad-hoc signed app the first time.** Open the app once, then choose **Open Anyway** in System Settings > Privacy & Security and confirm.
 - **`main` lags the preview branches.** Newer work is tried on preview branches before it reaches `main`. This README describes `main` only.
 
 ## Contents
@@ -160,7 +162,7 @@ Tools other than Claude Code, Codex and GitHub Copilot (local models come later,
 
 ## Requirements
 
-- macOS 15 or later, Xcode 16 or later (Swift 6).
+- macOS 15 or later, Xcode 16 or later (Swift 6); only Apple silicon is built and tested.
 - [Claude Code](https://code.claude.com/docs) installed and signed in. The app drives your own `claude` program and never sees or stores your sign-in. On first run it checks for this and tells you what to do if it is missing. A later **Check Again** leaves the court on show, and takes no order until it is done; the setup screen comes back only if the tool MANTRI runs on can no longer be used.
 - Optional: [Codex](https://developers.openai.com/codex) 0.166 or later, installed and signed in, to run some or all personas on Codex instead. See [Choosing a tool per persona](#choosing-a-tool-per-persona).
 - Optional: [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli) 1.0.125 or later (`brew install --cask copilot-cli`, then `copilot login`), as a third tool. Older versions cannot take an instruction in the middle of a task and are refused. See [GitHub Copilot](#github-copilot).
