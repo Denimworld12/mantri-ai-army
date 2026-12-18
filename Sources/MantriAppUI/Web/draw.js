@@ -294,11 +294,11 @@ function drawDetails() {
   const actions = !record
     ? ""
     : button("openWork", `${record.order.id}|${task?.id || ""}`, task ? "Open its work" : "Open the order", { look: "button small" }) +
-      (task?.status === "running" ? stopTaskButton(task) : "");
+      (task?.status === "running" && record.order.status === "running" ? stopTaskButton(task) : "");
   put(
     el,
     `<div class="stem"></div>
-    <h3 id="details-title">${task ? `<span class="mono">${escape(task.id)}</span>` : `<b>${escape(nameOf(persona))}</b>`}${mark}<span>${word} ${running(x.since)}</span></h3>
+    <h3 id="details-title">${task ? `<span class="mono">${escape(taskKey(task))}</span>` : `<b>${escape(nameOf(persona))}</b>`}${mark}<span>${word} ${running(x.since)}</span></h3>
     <dl>${task ? row("Task", escape(task.summary), true) : row("Role", escape(member(persona).title), true)}${record ? row("Order", escape(record.order.text)) : ""}${row("Now", now)}</dl>
     ${tool ? `<hr><dl>${row("Tool", tool)}</dl>` : ""}
     ${actions ? `<div class="actions">${actions}</div>` : ""}`,
@@ -752,10 +752,14 @@ function cardFoot(record) {
   const { order, delegations, report } = record;
   const state = orderState(record);
   const count = delegations.length ? ` <span class="mute">· ${plural(delegations.length, "task")}</span>` : "";
+  // An order at work can be set aside to come back to later; one set aside is taken up again, not deleted.
   const end =
     order.status === "running"
-      ? button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
-      : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
+      ? button("setOrderAside", order.id, "Set aside", { look: "button", name: "Set aside: stop for now, keep each task's copy and conversation" }) +
+        button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
+      : order.status === "setAside"
+        ? button("takeUpOrder", order.id, "Take up again", { look: "button main", name: "Take up again: each task goes on from where it stopped" })
+        : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
   const activity = ui.showsActivity ? "" : button("toggleActivity", "", "Activity", { name: "Activity: show what happened, line by line", tip: "Show what happened, line by line" });
   // Every ended order's card can be put down: Got it, at the right. It is the one main button, unless
   // MANTRI's report asks something, when the answers are, and it only leaves the question for later.
@@ -766,7 +770,7 @@ function cardFoot(record) {
     ? ""
     : asks
       ? button("gotIt", order.id, "Answer later <kbd>⌘1</kbd>", { look: "button", name: "Answer later, above the order box or on this card" })
-      : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" });
+      : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: order.status === "setAside" ? "button" : "button main", name: "Got it: on to what is next" });
   return `<span class="outcome">${orderMark(record)}<span>${state.ending}${count}</span></span>${end}${reuseButtons(record)}${activity}${copy}${gotIt}`;
 }
 
@@ -1076,10 +1080,11 @@ function taskRow(record, task) {
     look: "button small",
     name: `Open its work: ${who}, ${task.summary}`,
   });
-  const actions = open + copy + (isRunning ? stopTaskButton(task) : "");
-  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "awaits your word" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
+  // Stop it, finish it now, or try it again (record.js).
+  const actions = open + copy + taskActionButtons(record, task);
+  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="key mono">${escape(taskKey(task))}</span><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "awaits your word" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
     ${flag}${result}${task.status === "running" ? "" : deliveredRow(task)}${outcome}${taskActions(task)}
     <div><p class="label">The brief</p><p class="note brief">${escape(task.brief)}</p></div>
-    <p class="path">Task ${escape(task.id)}${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p>
+    <p class="path">Task ${escape(taskKey(task))} (${escape(task.id)})${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p>
     ${actions ? `<div class="actions">${actions}</div>` : ""}</div></details>`;
 }

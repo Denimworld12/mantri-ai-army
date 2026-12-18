@@ -250,7 +250,10 @@ function orderThread(record) {
           : { id: `report:${order.id}`, kind: "member", who: "MANTRI", at: toDate(r.report.createdAt), text: r.report.text, isMarkdown: true },
       );
     } else if (order.status !== "running") {
-      const why = order.failure || (order.status === "stopped" ? "Stopped by you." : "It ended without a report.");
+      const why =
+        order.failure ||
+        { stopped: "Stopped by you.", setAside: "Set aside by you. Each task keeps its copy and conversation for when you take it up again." }[order.status] ||
+        "It ended without a report.";
       // What came to nothing can be given again, from the newest order of the thread only.
       const after = r === thread.at(-1) ? giveAgainButton(order) : "";
       rows.push({ id: `end:${order.id}`, kind: "app", who: "court", at: ended, isBad: order.status === "failed", text: why, after });
@@ -307,13 +310,11 @@ function taskThread(record, task) {
 
 /* ---------- A task's own work ---------- */
 
-/** The task's work as a short tree: each command with how it came back, what the member said, and its report. */
+/** A task's record (record.js), whose Activity tab is the task's work as a short tree: each command with
+    how it came back, what the member said, and its report. */
 function sessionView(record, task) {
   const who = nameOf(task.persona);
   const stall = stallOf(task.id);
-  const state = TASK_STATES[task.status];
-  const asking = questionOf(task.id);
-  const colour = stall ? "red" : asking ? "cyan" : state.colour;
   const isLoaded = court.loadedOrderID === record.order.id;
   const lines = isLoaded ? record.activity.filter((a) => a.delegationID === task.id && a.kind !== "assigned" && a.kind !== "finished") : [];
   const isLive = isTellable(record, task);
@@ -338,19 +339,16 @@ function sessionView(record, task) {
   });
   const writing = isLive && writingOf(record.order.id, task.id);
   if (writing) steps.push(`<li class="work-step is-said is-writing"><p>${inline(writing)}</p></li>`);
-  const earlier = lines.length > STEP_LIMIT ? `<p class="note">${plural(lines.length - STEP_LIMIT, "earlier step")} are in Activity.</p>` : "";
+  const earlier = lines.length > STEP_LIMIT ? `<p class="note">${plural(lines.length - STEP_LIMIT, "earlier step")} are in the Activity panel.</p>` : "";
   const nothing = isLoaded ? (isLive ? "Starting…" : "Nothing was recorded.") : "Fetching what happened…";
   const report = task.result
     ? `<div class="prose">${markdown(task.result)}</div>`
     : `<p class="note">${isLive ? `Working. ${escape(who)} hands its report to MANTRI when it is done.` : "Nothing was handed back."}</p>`;
   const flag = stall ? `<div class="fact bad">${ICONS.warning}<span>${escape(stallWords([stall]))}</span></div>` : "";
   const outcome = task.outcome ? `<div class="fact">${ICONS.tray}<span>${escape(task.outcome)}</span></div>` : "";
-  return `<section class="session" aria-label="${escape(who)}'s work">
-    <div class="session-top">${button("closeTask", "", `${ICONS.back}<span>The order</span>`, { look: "text-button back", name: "Back to the order" })}<span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "awaits your word" : state.word.toLowerCase()} ${isLive ? running(toDate(task.startedAt)) : ""}</span></div>
-    ${flag}<p class="label">Its work</p>${earlier}<ol class="work-steps">${steps.join("") || `<li class="work-step is-note"><span>${nothing}</span></li>`}</ol>
-    <div class="report-block"><span class="chip ${task.result ? "cyan" : "mute"}">${dot()}Report</span> ${report}</div>${outcome}
-    <details data-opens="brief:${escape(task.id)}" ${ui.opened[`brief:${task.id}`] ? "open" : ""}><summary class="label" data-key="brief:${escape(task.id)}">The brief</summary><p class="note brief">${escape(task.brief)}</p></details>
-    <p class="path">Task ${escape(task.id)}${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p></section>`;
+  const activity = `${flag}<p class="label">Its work</p>${earlier}<ol class="work-steps">${steps.join("") || `<li class="work-step is-note"><span>${nothing}</span></li>`}</ol>
+    <div class="report-block"><span class="chip ${task.result ? "cyan" : "mute"}">${dot()}Report</span> ${report}</div>${outcome}`;
+  return taskRecord(record, task, activity);
 }
 
 /* ---------- Drawing ---------- */
@@ -647,7 +645,8 @@ const canFoldThread = () => showsCourt() && !ui.page && !ui.dialog && !!recordOf
 /** A button that gives an order that came to nothing to MANTRI again, as a follow-up in the same
     thread; once given, it waits for the new order. Nothing while the order is at work. */
 function giveAgainButton(order) {
-  if (order.status === "running") return "";
+  // A set-aside order is taken up again from its card, not given again.
+  if (order.status === "running" || order.status === "setAside") return "";
   if (ui.givenAgain.has(order.id)) return '<p class="note">Given again. MANTRI takes it up as a follow-up.</p>';
   return button("giveAgain", order.id, "Give it again", { look: "text-button", name: `Give the order again: ${order.text}` });
 }

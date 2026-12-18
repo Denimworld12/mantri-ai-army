@@ -131,6 +131,7 @@ extension OrderStatus {
         case .reported: "Reported"
         case .stopped: "Stopped"
         case .failed: "Failed"
+        case .setAside: "Set aside"
         }
     }
 
@@ -140,6 +141,7 @@ extension OrderStatus {
         case .reported: .blue
         case .stopped: .secondary
         case .failed: .red
+        case .setAside: .secondary
         }
     }
 }

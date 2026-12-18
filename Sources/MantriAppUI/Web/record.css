@@ -1,0 +1,167 @@
+/* A task's record with its Info and Activity tabs, task keys, the actions on a task, and a row's
+   summary in the Orders panel (record.js). */
+
+/* ---------- Keys ---------- */
+.key {
+  flex: none;
+  color: var(--mute);
+  font-size: 0.92em;
+  letter-spacing: 0.02em;
+}
+.task-chip .key {
+  font-weight: 400;
+}
+
+/* ---------- The record's tabs ---------- */
+.task-tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+}
+.task-tabs .tab {
+  position: relative;
+  padding: 6px 12px 8px;
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  border-radius: 6px 6px 0 0;
+}
+.task-tabs .tab:hover {
+  color: var(--soft);
+  background: var(--card);
+}
+.task-tabs .tab[aria-selected="true"] {
+  color: var(--text);
+}
+/* The tab on show is underlined, so it is told by more than its colour. */
+.task-tabs .tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--cyan);
+}
+.task-panel {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* ---------- Info: the facts, one to a line ---------- */
+.facts {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 7px 12px;
+  padding: 12px 14px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.facts dt {
+  font-size: 11px;
+  letter-spacing: 0.09em;
+  color: var(--mute);
+  line-height: 19px;
+  text-transform: uppercase;
+}
+.facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.facts dd .note {
+  flex-basis: 100%;
+}
+.task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---------- A row's summary in the Orders panel ---------- */
+.row-facts {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 11;
+  width: 300px;
+  padding: 13px 15px;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  animation: fade var(--quick) both;
+}
+.row-facts h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--soft);
+}
+.row-facts dl {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 5px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.row-facts dt {
+  font-size: 11px;
+  letter-spacing: 0.09em;
+  color: var(--mute);
+  line-height: 18px;
+  text-transform: uppercase;
+}
+.row-facts dd {
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.row-facts dd.strong {
+  color: var(--text);
+}
+.row-facts dd .mono {
+  white-space: normal;
+}
+.row-facts hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 11px 0 8px;
+}
+.row-facts .label {
+  margin-bottom: 6px;
+}
+.fact-tasks {
+  list-style: none;
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+}
+.fact-tasks li {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 6px;
+  color: var(--soft);
+}
+.fact-tasks li .mute {
+  grid-column: 2 / -1;
+  font-size: 11px;
+}
+.fact-tasks b {
+  font-weight: 500;
+  color: var(--text);
+}

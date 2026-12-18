@@ -259,6 +259,9 @@ public actor CourtCore: CourtClient {
     /// Tasks whose session reached its account's limit and were moved to
     /// another account. A task is moved once.
     var movedForLimit: Set<String> = []
+    /// Tasks the King had started again after they failed or were stopped,
+    /// until MANTRI hears how the new try ended. See `retryTask`.
+    var retriedByKing: Set<String> = []
     /// Tasks and orders whose work went on on another tool because its own
     /// had nothing left, keyed as `switchKey` makes them. A task, or
     /// MANTRI's part in an order, moves to another tool once.
@@ -357,6 +360,9 @@ public actor CourtCore: CourtClient {
         var guardFailure: String?
         /// The King stopped this one task; the rest of its order goes on.
         var stoppedByKing = false
+        /// The King closed this task as done: what it wrote is brought in as
+        /// if it had handed the work back. See `closeTaskAsDone`.
+        var closedByKing = false
         /// What the court member handed back with the `report` tool.
         var reported: String?
         /// The session's account said it reached its usage limit.
@@ -518,6 +524,7 @@ public actor CourtCore: CourtClient {
         for order in try store.runningOrders() {
             orders[order.id] = order
         }
+        // As `remember` holds them, which an initializer cannot call.
         for record in try store.tasksOfRunningOrders() {
             delegations[record.delegation.id] = record.delegation
             worktreeRoots[record.delegation.id] = record.worktreeRoot
@@ -529,9 +536,13 @@ public actor CourtCore: CourtClient {
                 handedBack[record.delegation.id] = HandBack(result: result, broughtIn: record.broughtIn)
             }
         }
+        // A set-aside order's questions stay open until it is taken up again.
+        let setAside = Set(try store.setAsideOrders().map(\.id))
         for var question in try store.openQuestions() {
             if delegations[question.delegationID]?.status == .running {
                 questions[question.id] = question
+            } else if setAside.contains(question.orderID) {
+                continue
             } else if takesUpWork {
                 // Its task ended as the last launch closed, before the question could be withdrawn.
                 question.status = .withdrawn
@@ -558,6 +569,19 @@ public actor CourtCore: CourtClient {
             // that it goes on merging by itself as it did.
             _ = try Self.decideAsksBeforeMerging(
                 in: restored.path, store: store, newFoldersAsk: newFoldersAskBeforeMerging, recording: takesUpWork)
+        }
+    }
+
+    /// Holds a task of a running order in memory, as the records keep it.
+    func remember(_ record: CourtStore.TaskRecord) {
+        delegations[record.delegation.id] = record.delegation
+        worktreeRoots[record.delegation.id] = record.worktreeRoot
+        startPoints[record.delegation.id] = record.startedFrom.map(CheckedOut.init(recorded:))
+        builtOns[record.delegation.id] = record.builtOn.flatMap(BuiltOn.init(recorded:))
+        resumable[record.delegation.id] = ResumePoint(
+            sessionID: record.sessionID, backend: record.backend, accountID: record.accountID)
+        if record.delegation.status == .running, let result = record.handedBack {
+            handedBack[record.delegation.id] = HandBack(result: result, broughtIn: record.broughtIn)
         }
     }
 
@@ -597,8 +621,16 @@ public actor CourtCore: CourtClient {
             issueOrder(text: text, attachments: attachments ?? [])
         case .stopOrder(let orderID):
             stopOrder(orderID: orderID)
+        case .setOrderAside(let orderID):
+            setOrderAside(orderID: orderID)
+        case .takeUpOrder(let orderID):
+            takeUpOrder(orderID: orderID)
         case .stopTask(let delegationID):
             stopTask(delegationID: delegationID)
+        case .closeTaskAsDone(let delegationID):
+            closeTaskAsDone(delegationID: delegationID)
+        case .retryTask(let delegationID):
+            retryTask(delegationID: delegationID)
         case .tellTask(let delegationID, let text):
             tellTask(delegationID: delegationID, text: text)
         case .followUp(let orderID, let text):
@@ -918,6 +950,12 @@ public actor CourtCore: CourtClient {
             // Work that is being brought in is finished first: git is not cut short.
             !landing.contains(where: { delegations[$0]?.orderID == orderID })
         else { return }
+        // Set aside: its tasks stay on record as at work, to be taken up again.
+        if ending.status == .setAside {
+            endings[orderID] = nil
+            shelve(order)
+            return
+        }
         // Tasks left by an earlier launch that were never taken up again.
         for delegation in tasksAtWork(on: orderID) {
             closeDelegation(delegation, as: .stopped, result: nil, tellMantri: false)
@@ -934,13 +972,25 @@ public actor CourtCore: CourtClient {
         order.endedAt = now()
         order.failure = failure
         persist { try store.save(order) }
-        orders[order.id] = nil
-        turnRetries[order.id] = nil
-        retryWaits.removeValue(forKey: order.id)?.cancel()
-        limitsNoted = limitsNoted.filter { !$0.hasPrefix(order.id + ":") }
-        switchedTools.remove(Self.switchKey(order: order.id))
-        toolSwitches[order.id] = nil
-        for id in delegations.values.filter({ $0.orderID == order.id }).map(\.id) {
+        forget(order.id)
+        emit(.orderChanged(order))
+        if let failure { note(.mantri, failure, orderID: order.id) }
+        refreshCourt()
+        // An order the King stopped is no news to the King.
+        if status == .failed, let failure {
+            Task { await deliverFailure(failure, of: order) }
+        }
+    }
+
+    /// Forgets an order's work in progress, once it is no longer running.
+    func forget(_ orderID: String) {
+        orders[orderID] = nil
+        turnRetries[orderID] = nil
+        retryWaits.removeValue(forKey: orderID)?.cancel()
+        limitsNoted = limitsNoted.filter { !$0.hasPrefix(orderID + ":") }
+        switchedTools.remove(Self.switchKey(order: orderID))
+        toolSwitches[orderID] = nil
+        for id in delegations.values.filter({ $0.orderID == orderID }).map(\.id) {
             movedForLimit.remove(id)
             switchedTools.remove(Self.switchKey(task: id))
             delegations[id] = nil
@@ -953,13 +1003,8 @@ public actor CourtCore: CourtClient {
             resumable[id] = nil
             handedBack[id] = nil
             latestLine[id] = nil
-        }
-        emit(.orderChanged(order))
-        if let failure { note(.mantri, failure, orderID: order.id) }
-        refreshCourt()
-        // An order the King stopped is no news to the King.
-        if status == .failed, let failure {
-            Task { await deliverFailure(failure, of: order) }
+            taskRetries[id] = nil
+            taskRetryWaits.removeValue(forKey: id)?.cancel()
         }
     }
 

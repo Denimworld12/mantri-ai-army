@@ -34,6 +34,7 @@ const ui = {
   opened: {}, // tasks, lines and forms whose details are open, by id
   cardTask: null, // the task whose own work the card shows, in place of the report
   cardTaskIsInner: false, // it was opened from inside the card, so Escape goes back to the order, not out
+  taskTab: null, // the tab a task's record shows, Info or Activity (record.js)
   replies: {}, // what is written in a card's reply box and not yet sent, by where it goes (see replyTarget)
   replyError: null, // {key, reason}: why the court refused the last reply
   replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
@@ -216,11 +217,13 @@ function taskChanged(task) {
 function orderEnded(record) {
   const { id, status, text } = record.order;
   ui.lastEnded = id;
-  Scene.pulse({ failed: "fail", stopped: "stop" }[status]);
-  tell(`${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped" }[status]}: ${text}`);
-  caption({ reported: "Report ready", failed: "The order failed", stopped: "Order stopped" }[status]);
-  // A report or a failure waits on the King; an order the King stopped does not.
-  if (status !== "stopped") chime("waiting");
+  Scene.pulse({ failed: "fail", stopped: "stop", setAside: "stop" }[status]);
+  tell(
+    `${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped", setAside: "The order was set aside" }[status]}: ${text}`,
+  );
+  caption({ reported: "Report ready", failed: "The order failed", stopped: "Order stopped", setAside: "Order set aside" }[status]);
+  // A report or a failure waits on the King; an order the King stopped or set aside does not.
+  if (status !== "stopped" && status !== "setAside") chime("waiting");
   if (status === "failed") workFailed(record, null);
   if (status === "failed") bringCard(id);
 }
@@ -612,6 +615,12 @@ const ACTIONS = {
   stopOrder(orderID) {
     send({ stopOrder: { orderID } });
   },
+  setOrderAside(orderID) {
+    send({ setOrderAside: { orderID } });
+  },
+  takeUpOrder(orderID) {
+    send({ takeUpOrder: { orderID } });
+  },
   toggleLine(id) {
     ui.opened[id] = !ui.opened[id];
     const line = orderOnShow()?.activity.find((a) => a.id === id);
@@ -654,7 +663,8 @@ const ACTIONS = {
       ui.answered.set(id, "merge");
       return send({ mergeWithoutReview: { delegationID: id } });
     }
-    send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
+    if (kind === "closeTask") send({ closeTaskAsDone: { delegationID: id } });
+    else send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
   },
   dismiss(index) {
     court.notices.splice(Number(index), 1);

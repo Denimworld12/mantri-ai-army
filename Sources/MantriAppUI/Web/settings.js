@@ -430,6 +430,7 @@ function drawSetup() {
 /* ---------- Dialogs ---------- */
 
 function dialogWords({ kind, id }) {
+  if (kind === "closeTask") return closeTaskWords(id);
   if (kind === "discardWork") {
     const over = mergesOver(id);
     const named = over.map((m) => `"${m.summary}"`).join(", ");
@@ -492,7 +493,7 @@ function drawDialog() {
   const { title, text, yes } = dialogWords(ui.dialog);
   put(
     el,
-    `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-text"><h2 id="dialog-title">${title}</h2><p class="note" id="dialog-text">${escape(text)}</p><footer>${button("cancel", "", "Cancel")}${button("confirm", "", yes, { look: "button bad" })}</footer></div>`,
+    `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-text"><h2 id="dialog-title">${title}</h2><p class="note" id="dialog-text">${escape(text)}</p><footer>${button("cancel", "", "Cancel")}${button("confirm", "", yes, { look: ui.dialog.kind === "closeTask" ? "button main" : "button bad" })}</footer></div>`,
   );
   if (wasHidden) el.querySelector("button").focus();
 }
