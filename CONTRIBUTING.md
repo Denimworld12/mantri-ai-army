@@ -10,7 +10,7 @@ Thank you for wanting to help. MANTRI AI Army is early and changes quickly, so a
 
 ## Build
 
-The app runs on macOS today, and Windows work is in progress. To build it you need macOS 15 or later on Apple silicon and Xcode 16 or later (Swift 6). To try the app with real orders you also need [Claude Code](https://code.claude.com/docs) installed and signed in; Codex and GitHub Copilot are optional. See [Requirements](README.md#requirements).
+The app runs on macOS today, and Windows work is in progress. To build it you need macOS 15 or later, Xcode 16 or later (Swift 6); only Apple silicon is built and tested. To try the app with real orders you also need [Claude Code](https://code.claude.com/docs) installed and signed in; Codex and GitHub Copilot are optional. See [Requirements](README.md#requirements).
 
 Windows contributions are welcome. The Windows work is in open pull requests ([#90](https://github.com/Denimworld12/mantri-ai-army/pull/90), [#92](https://github.com/Denimworld12/mantri-ai-army/pull/92), [#93](https://github.com/Denimworld12/mantri-ai-army/pull/93)); review, testing and changes there are the way in.
 
