@@ -32,7 +32,17 @@ The live acceptance tests (`MANTRI_LIVE_ACCEPTANCE=1 swift test --filter LiveAcc
 
 ## Pull requests
 
-- Branch from `main` and open the pull request against `main`.
+Anyone may contribute. This is how it works:
+
+1. Fork the repository and make a branch in your fork.
+2. Open a pull request against `main` and fill in the pull request template.
+3. CI runs on your pull request after the owner approves it to run.
+4. The owner reviews it and decides whether to merge or close it.
+
+Contributions are accepted under the Apache License, Version 2.0 (see [License of contributions](#license-of-contributions)).
+
+When you prepare the change:
+
 - Keep a pull request to one change. Say what it changes, why, and how you checked it.
 - Add or update tests for what you change. `swift test` must pass, and CI must be green.
 - If your change alters what the app does, update [README.md](README.md) in the same pull request, so the README keeps describing `main`.
@@ -50,4 +60,4 @@ This project is licensed under the [Apache License, Version 2.0](LICENSE). Unles
 
 ## Conduct
 
-Be respectful and constructive. Contributors are expected to follow [GitHub's Community Guidelines](https://docs.github.com/site-policy/github-terms/github-community-guidelines) in issues, pull requests and discussions.
+Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md), and [GitHub's Community Guidelines](https://docs.github.com/site-policy/github-terms/github-community-guidelines) in issues, pull requests and discussions.
