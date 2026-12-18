@@ -45,12 +45,24 @@ function firstLine(text) {
   ).trim();
 }
 
-/** MANTRI's word on one order: {words, colour}. MANTRI's live line is shown only on the order its turn is on;
-    another order whose tasks are at work says who has them. */
+/** How many characters of a reply being written the line above the box shows: its newest words. */
+const WRITING_SHOWN = 160;
+
+/** The newest words of a reply being written, as plain words on one line: its last line, from its end. */
+function newestWords(text) {
+  const last = text.split("\n").filter((l) => l.trim()).at(-1) || "";
+  const words = firstLine(last) || last.trim();
+  return words.length > WRITING_SHOWN ? `…${words.slice(-(WRITING_SHOWN - 1))}` : words;
+}
+
+/** MANTRI's word on one order: {words, colour, isWriting}. MANTRI's live line is shown only on the order its turn is on,
+    and while MANTRI writes there, its newest words; another order whose tasks are at work says who has them. */
 function answerOf(record) {
   const { order, report } = record;
   if (order.status === "running") {
     if (isWaiting(record)) return { words: "Waiting for MANTRI, who hears one order at a time.", colour: "mute" };
+    const writing = isMantrisTurnOn(order) && writingOf(order.id);
+    if (writing) return { words: newestWords(writing), colour: "warm", isWriting: true };
     const { status, detail } = personaState("mantri");
     if (isMantrisTurnOn(order) && status !== "idle" && detail) {
       const isWorking = status === "working";
@@ -115,9 +127,11 @@ function roundRow(record, { isOlder, asking }) {
   const looks = ["round", isRunning ? "" : "ended", isOlder ? "older" : "", isTalkAnswer ? "talk" : "", readsWhole ? "reads-whole" : ""]
     .filter(Boolean)
     .join(" ");
+  // While MANTRI writes, its line carries the newest words with a caret (a running order has no whole to open).
+  const says = ["says", "answer", answer.colour, answer.isWriting ? "writing" : ""].filter(Boolean).join(" ");
   const said = isTalkAnswer
     ? `<div class="says answer talk">${emblem("mantri")}<div class="prose" tabindex="0" role="note" data-key="answer:${escape(order.id)}">${markdown(record.report.text)}</div></div>`
-    : `<div class="says answer ${answer.colour}">${emblem("mantri")}${line}</div>${whole}`;
+    : `<div class="${says}">${emblem("mantri")}${line}</div>${whole}`;
   // The question MANTRI's newest asking word ends on, with its quick answers, bound to this order's report:
   // after the whole of the word, when the King has opened it.
   const ask = asking === record && closingAsk(record);
@@ -128,7 +142,7 @@ function roundRow(record, { isOlder, asking }) {
     escape(order.text),
     // When it was given, to the second, for the keyboard as for the pointer (access.js).
     { look: "bubble clip", name: `${order.text} (your order, given ${exactTime(created)}; open it)`, tip: `${order.text}\ngiven ${exactTime(created)}` },
-  )}</div>${said}${asks}</div>`;
+  )}</div>${sentStrip(record, { limit: SENT.SHOWN_ABOVE_BOX, where: "round" })}${said}${asks}</div>`;
 }
 
 const EXCHANGE_ACTIONS = {

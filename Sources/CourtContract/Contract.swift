@@ -17,8 +17,14 @@ public enum CourtContract {
     /// (`Report.asks`); 16 how a task's work was delivered
     /// (`Delegation.delivery`) and held work's changes read line by line
     /// (`readHeldChanges`); 17 a folder's directions, rules and trust, and safe steps that run by
-    /// themselves (`CourtState.standing`, `GitHubAction.ranByItself`).
-    public static let version = 17
+    /// themselves (`CourtState.standing`, `GitHubAction.ranByItself`); 18 plan steps only the
+    /// King can do, what each waits for, and those to look at closely (`PlanStep.byKing`,
+    /// `after`, `careful`); 19 replies shown as they are written (`CourtEvent.replyWriting`,
+    /// `BackendAbilities.streamsReplies`); 20 a switch per step, how far a click reaches, and how
+    /// questions are answered (`Standing.stepRules`, `Standing.decisionMode`, `ApprovalScope`,
+    /// `GitHubAction.ranBecause`, `QuestionAnswer.byItself`); 21 the files sent with an order
+    /// (`OrderRecord.attachments`, `AttachmentInfo`, `loadAttachment`, `attachmentsKept`, `attachmentLoaded`).
+    public static let version = 21
 }
 
 // MARK: - The court
@@ -325,6 +331,28 @@ public struct Activity: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+/// What a member has written so far of a message it is still writing, so a
+/// client can show the words as they come. Never kept in the records: the
+/// finished message arrives as an `Activity` of kind `said`, and the draft
+/// is then over. A draft with empty `text` is over too: its message was
+/// finished, or its session ended before it was.
+public struct ReplyDraft: Codable, Sendable, Hashable {
+    public var orderID: String
+    public var persona: PersonaID
+    /// The task the words belong to. `nil` for MANTRI's own words on the order.
+    public var delegationID: String?
+    /// Everything written so far, whole each time rather than the newest
+    /// part, so a client that missed one draft loses nothing.
+    public var text: String
+
+    public init(orderID: String, persona: PersonaID, delegationID: String? = nil, text: String) {
+        self.orderID = orderID
+        self.persona = persona
+        self.delegationID = delegationID
+        self.text = text
+    }
+}
+
 /// Which tool, and which model, ran one step of an order: MANTRI's part in
 /// it, or one task. A step is recorded when its first session starts, and
 /// again only when a later session of it runs on another tool or model.
@@ -380,12 +408,15 @@ public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
     public var toolUses: [ToolUse]
     /// What the order's tasks asked the King, open or not, oldest first.
     public var questions: [CourtQuestion]
+    /// The files the King sent with the order, in the order given; their
+    /// bytes come one at a time with `loadAttachment`.
+    public var attachments: [AttachmentInfo]
 
     public var id: String { order.id }
 
     public init(
         order: Order, delegations: [Delegation] = [], activity: [Activity] = [], report: Report? = nil,
-        toolUses: [ToolUse] = [], questions: [CourtQuestion] = []
+        toolUses: [ToolUse] = [], questions: [CourtQuestion] = [], attachments: [AttachmentInfo] = []
     ) {
         self.order = order
         self.delegations = delegations
@@ -393,13 +424,14 @@ public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
         self.report = report
         self.toolUses = toolUses
         self.questions = questions
+        self.attachments = attachments
     }
 
     private enum CodingKeys: String, CodingKey {
-        case order, delegations, activity, report, toolUses, questions
+        case order, delegations, activity, report, toolUses, questions, attachments
     }
 
-    /// A record written before tools, or questions, were recorded has none.
+    /// A record written before tools, questions, or files were recorded has none.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         order = try container.decode(Order.self, forKey: .order)
@@ -408,6 +440,7 @@ public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
         report = try container.decodeIfPresent(Report.self, forKey: .report)
         toolUses = try container.decodeIfPresent([ToolUse].self, forKey: .toolUses) ?? []
         questions = try container.decodeIfPresent([CourtQuestion].self, forKey: .questions) ?? []
+        attachments = try container.decodeIfPresent([AttachmentInfo].self, forKey: .attachments) ?? []
     }
 }
 
@@ -479,10 +512,35 @@ public struct QuestionItem: Codable, Sendable, Hashable {
 public struct PlanStep: Codable, Sendable, Hashable {
     public var title: String
     public var detail: String?
+    /// Only the King can do it (a sign-in, a secret, a payment, a word with
+    /// someone): the member leaves it for the King, who is asked to do it
+    /// once the work is merged.
+    public var byKing: Bool
+    /// The steps it waits for, by number from 1, all before it. `nil` when
+    /// the member said nothing: it follows the step before it. Empty: it
+    /// starts at once.
+    public var after: [Int]?
+    /// The member asks for a careful look at this step's work before it is merged.
+    public var careful: Bool
 
-    public init(title: String, detail: String? = nil) {
+    public init(title: String, detail: String? = nil, byKing: Bool = false, after: [Int]? = nil, careful: Bool = false) {
         self.title = title
         self.detail = detail
+        self.byKing = byKing
+        self.after = after
+        self.careful = careful
+    }
+
+    private enum CodingKeys: String, CodingKey { case title, detail, byKing, after, careful }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decode(String.self, forKey: .title)
+        detail = try container.decodeIfPresent(String.self, forKey: .detail)
+        // Steps recorded before these were kept read as the plain, in-order steps they were.
+        byKing = try container.decodeIfPresent(Bool.self, forKey: .byKing) ?? false
+        after = try container.decodeIfPresent([Int].self, forKey: .after)
+        careful = try container.decodeIfPresent(Bool.self, forKey: .careful) ?? false
     }
 }
 
@@ -516,12 +574,18 @@ public struct QuestionAnswer: Codable, Sendable, Hashable {
     /// Words the King added: the critique of a plan, or a note with a choice.
     public var note: String?
     public var answeredAt: Date
+    /// The court answered for the King, because the folder takes the
+    /// recommended answer (`DecisionMode.takeRecommended`). `nil` when the King answered.
+    public var byItself: Bool?
 
-    public init(choices: [QuestionChoice] = [], verdict: PlanVerdict? = nil, note: String? = nil, answeredAt: Date) {
+    public init(
+        choices: [QuestionChoice] = [], verdict: PlanVerdict? = nil, note: String? = nil, answeredAt: Date, byItself: Bool? = nil
+    ) {
         self.choices = choices
         self.verdict = verdict
         self.note = note
         self.answeredAt = answeredAt
+        self.byItself = byItself
     }
 }
 
@@ -686,10 +750,13 @@ public struct BackendAbilities: Sendable, Codable, Hashable {
     public var canRemoveBuiltInTools: Bool
     public var resumes: Bool
     public var listsModels: Bool
+    /// The tool hands over a reply part-way through, so it can be shown as
+    /// it is written. Without it a reply is shown once it is finished.
+    public var streamsReplies: Bool
 
     public init(
         steering: Steering, commandConfinement: Confinement, editConfinement: Confinement,
-        canRemoveBuiltInTools: Bool, resumes: Bool, listsModels: Bool
+        canRemoveBuiltInTools: Bool, resumes: Bool, listsModels: Bool, streamsReplies: Bool = false
     ) {
         self.steering = steering
         self.commandConfinement = commandConfinement
@@ -697,6 +764,24 @@ public struct BackendAbilities: Sendable, Codable, Hashable {
         self.canRemoveBuiltInTools = canRemoveBuiltInTools
         self.resumes = resumes
         self.listsModels = listsModels
+        self.streamsReplies = streamsReplies
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case steering, commandConfinement, editConfinement, canRemoveBuiltInTools, resumes, listsModels, streamsReplies
+    }
+
+    /// A tool described before `streamsReplies` was known is taken not to stream.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            steering: try values.decode(Steering.self, forKey: .steering),
+            commandConfinement: try values.decode(Confinement.self, forKey: .commandConfinement),
+            editConfinement: try values.decode(Confinement.self, forKey: .editConfinement),
+            canRemoveBuiltInTools: try values.decode(Bool.self, forKey: .canRemoveBuiltInTools),
+            resumes: try values.decode(Bool.self, forKey: .resumes),
+            listsModels: try values.decode(Bool.self, forKey: .listsModels),
+            streamsReplies: try values.decodeIfPresent(Bool.self, forKey: .streamsReplies) ?? false)
     }
 }
 
@@ -947,6 +1032,10 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
         case cloneRepo = "clone_repo"
         /// Make a new, empty repository on GitHub.
         case createRepo = "create_repo"
+
+        /// Whether the step only reads from GitHub: only such a step can be
+        /// let run without a click by a `StepRule` or an `ApprovalScope`.
+        public var onlyReads: Bool { self == .listRepos || self == .viewRepo }
     }
 
     public enum Status: String, Codable, Sendable {
@@ -980,6 +1069,9 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
     /// It ran without the King's click, because the folder runs safe steps
     /// by themselves (`StepMode.autoForSafeSteps`).
     public var ranByItself: Bool
+    /// For one that ran by itself, what let it, in a few words: "Auto for
+    /// safe steps", or the King's word for the task or the folder.
+    public var ranBecause: String?
     /// In a folder set to run safe steps by themselves, why this one still
     /// waits for the King's click. `nil` in a folder that asks every time.
     public var whyItWaits: String?
@@ -991,8 +1083,8 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
 
     public init(
         id: String, orderID: String, delegationID: String, persona: PersonaID, kind: Kind, command: String,
-        summary: String, reason: String, folder: String? = nil, ranByItself: Bool = false, whyItWaits: String? = nil,
-        status: Status = .waiting,
+        summary: String, reason: String, folder: String? = nil, ranByItself: Bool = false, ranBecause: String? = nil,
+        whyItWaits: String? = nil, status: Status = .waiting,
         result: String? = nil, createdAt: Date, endedAt: Date? = nil
     ) {
         self.id = id
@@ -1005,6 +1097,7 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
         self.reason = reason
         self.folder = folder
         self.ranByItself = ranByItself
+        self.ranBecause = ranBecause
         self.whyItWaits = whyItWaits
         self.status = status
         self.result = result
@@ -1360,6 +1453,9 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case answerQuestion(questionID: String, choices: [QuestionChoice], verdict: PlanVerdict?, note: String?)
     /// Send the whole record of one order, its activity included, as `orderLoaded`.
     case loadOrder(orderID: String)
+    /// Send one file the King sent with an order, whole, as `attachmentLoaded`.
+    /// `index` counts from 0 in `OrderRecord.attachments`.
+    case loadAttachment(orderID: String, index: Int)
     /// Remove an order that has ended from the records, along with the
     /// folders and branches its tasks left kept aside.
     case deleteOrder(orderID: String)
@@ -1393,7 +1489,8 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case signInToGitHub
     /// Run a GitHub action a court member asked for, exactly as its card
     /// shows it, with the King's own `gh` sign-in. Nothing is run before this.
-    case runGitHubAction(actionID: String)
+    /// `scope` says how far the click reaches (`ApprovalScope`); none is `once`.
+    case runGitHubAction(actionID: String, scope: ApprovalScope? = nil)
     /// Do not run a GitHub action a court member asked for. The member is told.
     case declineGitHubAction(actionID: String)
     /// Add a standing direction to the working folder's, within
@@ -1414,6 +1511,12 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// refused in a folder the King has not trusted. Answered with
     /// `standingChanged`, or `settingRefused` with the reason.
     case setStepMode(mode: StepMode)
+    /// The working folder's switch for one kind of step (`StepRule`). `runs`
+    /// is refused for a step that does more than read, and in a folder the
+    /// King has not trusted. Answered with `standingChanged`, or `settingRefused`.
+    case setStepRule(kind: GitHubAction.Kind, rule: StepRule)
+    /// How the working folder's court members' questions are answered (`DecisionMode`).
+    case setDecisionMode(mode: DecisionMode)
     /// Save an order to give again, within `TemplateLimits`.
     case saveTemplate(name: String, text: String)
     /// Change a saved order's name and words.
@@ -1436,12 +1539,21 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case delegationChanged(Delegation)
     case activity(Activity)
     case reportArrived(Report)
+    /// What a member has written so far of a message it is still writing, or
+    /// an empty draft once that message is finished or will not be. Comes
+    /// often while words arrive; the finished message is an `activity`.
+    case replyWriting(ReplyDraft)
     /// The full list of flagged sessions, whenever it changes. Empty when none are.
     case stallsChanged([StallFlag])
     /// The full list of running orders MANTRI has not taken up yet, whenever it changes.
     case waitingOrdersChanged([String])
     /// One order's whole record, activity included, as `loadOrder` asked.
     case orderLoaded(OrderRecord)
+    /// The files kept with a new order, right after its `orderChanged`.
+    case attachmentsKept(orderID: String, attachments: [AttachmentInfo])
+    /// One file of an order, whole, as `loadAttachment` asked. `nil` when
+    /// the order or the file is no longer kept.
+    case attachmentLoaded(orderID: String, index: Int, attachment: OrderAttachment?)
     /// A step of an order started on a tool or model it had not run on yet.
     case toolUsed(ToolUse)
     /// An order was removed from the records.

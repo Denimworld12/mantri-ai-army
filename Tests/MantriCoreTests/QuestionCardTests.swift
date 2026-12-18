@@ -76,6 +76,96 @@ import Testing
         return (try #require(backend.sessions(of: .acharya).first), try #require(backend.sessions(of: .senapati).first))
     }
 
+    // MARK: The folder's decision mode
+
+    /// Every part has a recommended or default option.
+    private static let answerableQuestions = """
+        [{"question": "Which package manager?", "options": [
+            {"label": "npm", "default": true}, {"label": "pnpm", "recommended": true}]},
+         {"question": "Keep the lock file?", "options": [{"label": "Yes", "default": true}, "No"]}]
+        """
+
+    /// In a folder that takes the recommended answer, a question whose every part has one is answered at
+    /// once, by the court and not the King, and nothing is posted; one with a part that has neither waits.
+    /// A plan waits in every mode.
+    @Test func aFolderThatTakesTheRecommendedAnswerAnswersAtOnce() async throws {
+        let (core, log) = try await fixture.readyCore()
+        await core.send(.setDecisionMode(mode: .takeRecommended))
+        _ = try await log.first { event -> Bool? in
+            if case .standingChanged(let standing) = event, standing.decisionMode == .takeRecommended { return true }
+            return nil
+        }
+        let (_, senapati) = try await twoAtWork(core, log)
+        senapati.push([asks("ask-1", "How to install", questions: Self.answerableQuestions)])
+        let answered = try await question(log, .answered)
+        // It was never shown as waiting on the King.
+        #expect(await questions(log, .open).isEmpty)
+        #expect(answered.answer?.choices == [QuestionChoice(option: 1), QuestionChoice(option: 0)])
+        #expect(answered.answer?.byItself == true)
+        let words = try #require(senapati.answer(to: "ask-1"))
+        #expect(!words.isError)
+        #expect(words.text.hasPrefix("\"How to install\" was not put to the King: in this folder the King takes the answer you recommended"))
+        #expect(words.text.contains("1. Which package manager?\nThe court took: pnpm (the option you recommended)"))
+        #expect(words.text.contains("2. Keep the lock file?\nThe court took: Yes (your default)"))
+        #expect(words.text.hasSuffix("Carry on with the work with these answers."))
+        #expect(!words.text.contains("The King chose") && !words.text.contains("as the King has chosen"))
+        try await TestSupport.eventually {
+            await log.activity.contains { $0.text == "Took the recommended answer by itself: “pnpm”, “Yes”" }
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!fixture.notifier.posted.contains { $0.title == "SENAPATI asks you" })
+
+        // "Keep the lock file?" has neither in the usual questions: it waits on the King.
+        senapati.push([asks("ask-2", "How to install, again")])
+        let open = try await question(log, .open)
+        #expect(open.title == "How to install, again")
+        #expect(senapati.answer(to: "ask-2") == nil)
+        await core.send(.answerQuestion(questionID: open.id, choices: [QuestionChoice(option: 0), QuestionChoice(option: 1)], verdict: nil, note: nil))
+        try await TestSupport.eventually { senapati.answer(to: "ask-2") != nil }
+        #expect(senapati.answer(to: "ask-2")?.text.hasPrefix("The King has answered") == true)
+
+        senapati.push([proposes("plan-1", "Rename it")])
+        let plan = try await log.first { event -> CourtQuestion? in
+            if case .questionChanged(let q) = event, q.kind == .plan, q.status == .open { return q }
+            return nil
+        }
+        #expect(plan.title == "Rename it")
+        #expect(senapati.answer(to: "plan-1") == nil)
+        await core.shutdown()
+    }
+
+    /// In a folder that leaves questions to the member, it is told at once to choose and say what it chose;
+    /// no card is raised. A plan still waits. Each folder keeps its own mode.
+    @Test func aFolderThatLeavesQuestionsToTheMemberTellsItToChoose() async throws {
+        let (core, log) = try await fixture.readyCore()
+        #expect(try await log.snapshot(from: core).standing?.decisionMode == .bringToKing)
+        await core.send(.setDecisionMode(mode: .leaveToMember))
+        _ = try await log.first { event -> Bool? in
+            if case .standingChanged(let standing) = event, standing.decisionMode == .leaveToMember { return true }
+            return nil
+        }
+        let (_, senapati) = try await twoAtWork(core, log)
+        senapati.push([asks("ask-1", "How to install")])
+        try await TestSupport.eventually { senapati.answer(to: "ask-1") != nil }
+        let words = try #require(senapati.answer(to: "ask-1"))
+        #expect(!words.isError)
+        #expect(words.text.hasPrefix("The King leaves questions like \"How to install\" to you in this folder"))
+        #expect(words.text.contains("say in your report what you chose and why"))
+        #expect(await questions(log).isEmpty)
+        try await TestSupport.eventually {
+            await log.activity.contains {
+                $0.text == "Asked \"How to install\", and decided it without you: this folder lets the court decide its own questions."
+            }
+        }
+
+        senapati.push([proposes("plan-1", "Rename it")])
+        let plan = try await question(log, .open)
+        #expect(plan.kind == .plan)
+        #expect(await core.decisionMode(in: fixture.workspace.path) == .leaveToMember)
+        #expect(await core.decisionMode(in: fixture.records.path) == .bringToKing)
+        await core.shutdown()
+    }
+
     // MARK: Asking and answering
 
     @Test func aMemberAsksAndWaitsWhileTheRestWorkAndTheAnswerGoesBackIntoItsSession() async throws {
@@ -103,7 +193,10 @@ import Testing
         #expect(snapshot.orders.first?.questions.map(\.id) == [asked.id])
         #expect(snapshot.personas.first { $0.persona == .senapati }?.detail == "Awaits your word: How to install")
         try await TestSupport.eventually {
-            fixture.notifier.posted.contains(.init(title: "SENAPATI asks you", body: "“How to install”. Answer it on its card."))
+            fixture.notifier.posted.contains(
+                .init(
+                    title: "Decision needed · \(fixture.workspace.lastPathComponent)",
+                    body: "SENAPATI asks “How to install”: 2 questions to answer on its card."))
         }
 
         // The rest of the court goes on: ACHARYA hands back meanwhile, and MANTRI hears it.
@@ -313,6 +406,39 @@ import Testing
         await core.shutdown()
     }
 
+    /// Copilot names the court's tool `court-ask`, and may report it after
+    /// the call itself: that report is not the session moving on.
+    @Test func aCopilotAskReportedAfterTheCallIsNotTakenAsMovingOn() async throws {
+        backend.copilotToolNames = true
+        let clock = StillClock()
+        let (core, log) = try await fixture.readyCore(stallAfter: 0.2, awake: { clock.read() })
+        let (acharya, senapati) = try await twoAtWork(core, log)
+        senapati.push([asks("ask-1", "How to install"), .toolUsed(.orchestrator, tool: "court-ask", detail: "")])
+        let asked = try await question(log, .open)
+        try await TestSupport.eventually {
+            try await log.snapshot(from: core).personas.first { $0.persona == .senapati }?.detail.hasPrefix("Awaits your word") == true
+        }
+        try await Task.sleep(for: .milliseconds(100))
+
+        // Still waiting on the King, so only the other silent task is flagged.
+        clock.advance(by: 1)
+        let flags = try await log.first { event -> [StallFlag]? in
+            if case .stallsChanged(let flags) = event, !flags.isEmpty { return flags }
+            return nil
+        }
+        #expect(flags.map(\.persona) == [.acharya])
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await log.snapshot(from: core).stalls.map(\.persona) == [.acharya])
+        acharya.push([.heartbeat])
+
+        // The answer goes back once, as the call's result, and not again as a message.
+        await core.send(.answerQuestion(questionID: asked.id, choices: [QuestionChoice(option: 0), QuestionChoice(option: 0)], verdict: nil, note: nil))
+        try await TestSupport.eventually { senapati.answer(to: "ask-1") != nil }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(senapati.sent.isEmpty)
+        await core.shutdown()
+    }
+
     // MARK: Across a relaunch
 
     @Test func anOpenQuestionSurvivesARelaunchAndItsAnswerTakesTheTaskUpAgain() async throws {
@@ -408,10 +534,64 @@ import Testing
         (.ask, ["title": "T", "questions": #"[{"question": "Q", "options": ["1","2","3","4","5","6","7"]}]"#], "Question 1 has more than 6 options."),
         (.propose, ["title": "T"], "Give the plan's steps, as a list of objects with a \"title\"."),
         (.propose, ["title": "T", "steps": #"[{"detail": "d"}]"#], "Step 1 has no title."),
+        (.propose, ["title": "T", "steps": #"[{"title": "A", "after": [1]}]"#], "Step 1 can wait only for steps before it; it is the first."),
+        (.propose, ["title": "T", "steps": #"["A", {"title": "B", "after": [2]}]"#], "Step 2 can wait only for steps before it, 1 to 1."),
+        (.propose, ["title": "T", "steps": #"["A", "B", {"title": "C", "after": [0, 1]}]"#], "Step 3 can wait only for steps before it, 1 to 2."),
+        (.propose, ["title": "T", "steps": #"["A", {"title": "B", "after": "first"}]"#], "Step 2: \"after\" is a list of step numbers, such as [1, 2]."),
+        (.propose, ["title": "T", "steps": #"["A", {"title": "B", "after": [1.5]}]"#], "Step 2: \"after\" is a list of step numbers, such as [1, 2]."),
         (.report, ["title": "T"], "That tool does not put anything to the King."),
     ])
     func whatCannotBeReadIsRefusedWithAReason(tool: CourtTool, arguments: [String: String], reason: String) {
         #expect(throws: KingsQuestion.Refusal(reason)) { try KingsQuestion.read(tool, arguments).get() }
+    }
+
+    @Test func aPlanSaysWhichStepsAreTheKingsWhatEachWaitsForAndWhichToLookAtClosely() throws {
+        let read = try KingsQuestion.read(
+            .propose,
+            [
+                "title": "Ship the release",
+                "steps": #"""
+                    [{"title": "Build"}, {"title": "Write the notes", "after": []},
+                     {"title": "Sign in to the store", "king": true, "after": ["1", 2, 1]},
+                     {"title": "Upload", "careful": true}, "Announce"]
+                    """#,
+            ]
+        ).get()
+        #expect(
+            read.steps == [
+                PlanStep(title: "Build"), PlanStep(title: "Write the notes", after: []),
+                PlanStep(title: "Sign in to the store", byKing: true, after: [1, 2]), PlanStep(title: "Upload", careful: true),
+                PlanStep(title: "Announce"),
+            ])
+        // The member is told it is offered all three.
+        let item = try #require(((CourtTool.propose.inputSchema["properties"] as? [String: Any])?["steps"] as? [String: Any])?["items"] as? [String: Any])
+        #expect(Set((item["properties"] as? [String: Any])?.keys.map { $0 } ?? []) == ["title", "detail", "king", "after", "careful"])
+        #expect(CourtTool.propose.summary.contains("Mark a step `king` when only the King can do it"))
+    }
+
+    @Test func approvedTheMemberIsToldToLeaveTheKingsStepsToTheKing() {
+        func approved(_ steps: [PlanStep]) -> String {
+            let plan = CourtQuestion(
+                id: "p", orderID: "o", delegationID: "t", persona: .senapati, kind: .plan, title: "Ship", steps: steps, askedAt: Date())
+            return CourtCore.answerWords(plan, QuestionAnswer(verdict: .approve, answeredAt: Date()))
+        }
+        let plain = approved([PlanStep(title: "Build"), PlanStep(title: "Upload")])
+        #expect(plain == "The King approved your plan \"Ship\". Carry it out now, step by step, and hand back with the report tool when it is done.")
+        #expect(
+            approved([PlanStep(title: "Build"), PlanStep(title: "Sign in", byKing: true)])
+                == plain + " Step 2 (Sign in) is the King's own to do: do not do it yourself. Leave the work ready for the King, and "
+                + "say in your report what the King must do. The King is asked to do it once your work is merged.")
+        #expect(
+            approved([PlanStep(title: "Pay", byKing: true), PlanStep(title: "Build"), PlanStep(title: "Sign in", byKing: true), PlanStep(title: "Call", byKing: true)])
+                .contains(" Steps 1 (Pay), 3 (Sign in) and 4 (Call) are the King's own to do: do not do them yourself."))
+    }
+
+    @Test func aPlanStepKeptBeforeItCouldBeTheKingsReadsAsAPlainStepInOrder() throws {
+        let old = try JSONDecoder().decode(PlanStep.self, from: Data(#"{"title": "Rename", "detail": "git mv"}"#.utf8))
+        #expect(old == PlanStep(title: "Rename", detail: "git mv"))
+        #expect(old.byKing == false && old.after == nil && old.careful == false)
+        let new = PlanStep(title: "Sign in", byKing: true, after: [], careful: true)
+        #expect(try JSONDecoder().decode(PlanStep.self, from: JSONEncoder().encode(new)) == new)
     }
 
     @Test func theToolsAreOfferedWithTheirShapes() throws {

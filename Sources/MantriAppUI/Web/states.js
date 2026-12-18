@@ -68,6 +68,8 @@ function drawWindowState() {
   const el = $("#window-state");
   const parts = [];
   if (link.reopenedAt) parts.push(reopenedNotice(link.reopenedAt));
+  // What the Mac is short of: room on a disk, or memory (notify.js).
+  parts.push(...machineNotices());
   if (!court.isLoaded) {
     const waited = performance.now() - link.askedAt;
     if (waited >= COURT_PATIENCE) parts.push(silentNotice(new Date(Date.now() - waited)));

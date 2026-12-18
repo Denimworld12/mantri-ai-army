@@ -192,7 +192,7 @@ function present() {
         persona,
         record,
         task,
-        state: isQuiet ? "flag" : asking ? "wait" : state.look,
+        state: isQuiet ? "flag" : asking ? "ask" : state.look,
         word: isQuiet ? "Gone quiet" : asking ? "Awaits your word" : state.word,
         since: task.status === "running" ? toDate(task.startedAt) : null,
         about: task.summary,
@@ -276,7 +276,7 @@ function drawDetails() {
   const record = x.record || (persona === "mantri" ? runningRecords().find((r) => !isWaiting(r)) : null);
   const state = personaState(persona);
   const word = x.word || { idle: "Idle", working: "Working", waiting: "Waiting", flagged: "Flagged" }[state.status];
-  const colour = { work: "warm", fail: "red", flag: "red", wait: "cyan", done: "cyan" }[x.state] || "mute";
+  const colour = { work: "warm", fail: "red", flag: "red", wait: "cyan", ask: "cyan", done: "cyan" }[x.state] || "mute";
   const mark = lookMark(x.state, colour);
   const row = (name, html, isStrong) => (html ? `<dt>${name}</dt><dd class="${isStrong ? "strong" : ""}">${html}</dd>` : "");
   const now = !task
@@ -372,6 +372,7 @@ function drawTalk() {
     const first = notes[0];
     rows.push(`<div class="asked">${button("openDelivery", first.id, `${notes.length - SHOWN_MERGES} more merged on their own`, { look: "text-button" })}</div>`);
   }
+  rows.push(...ui.kingsSteps.map(taskOf).filter((t) => t?.delivery).map(kingsStepsRow));
   rows.push(...askRows());
   rows.push(...rulesAskRows());
   if (!isCovered) rows.push(...ready);
@@ -425,6 +426,34 @@ function deliveryRow(task) {
     "Read",
     { look: "button small main", name: `Read what was merged: ${task.summary}` },
   )}${iconButton("dropDeliveryNote", task.id, "Clear this; it stays on its task", "remove")}</div>`;
+}
+
+/** Merged work whose plan left steps only the King can do: the row waits until the King marks them done. */
+function kingsStepsRow(task) {
+  const count = kingsStepsOf(task).length;
+  return `<div class="says yours">${emblem(task.persona)}<p class="clip">Merged, ${count === 1 ? "one step is" : `${count} steps are`} yours to do: ${escape(task.summary)}</p><span class="spacer"></span>${button(
+    "openDelivery",
+    task.id,
+    "See them",
+    { look: "button small main", name: `See the steps left for you: ${task.summary}` },
+  )}${iconButton("doneKingsSteps", task.id, "Mark them done; they stay listed on the task", "remove")}</div>`;
+}
+
+/** The steps of a task's approved plan that only the King can do, each with its number in the plan. Its last approved plan counts. */
+function kingsStepsOf(task) {
+  const plans = (recordOf(task.orderID)?.questions || []).filter(
+    (q) => q.delegationID === task.id && q.kind === "plan" && q.status === "answered" && q.answer?.verdict === "approve",
+  );
+  const plan = plans.sort((a, b) => a.askedAt - b.askedAt).pop();
+  return plan ? plan.steps.map((s, i) => ({ ...s, number: i + 1 })).filter((s) => s.byKing) : [];
+}
+
+/** The steps left for the King, as a part of a card. */
+function kingsStepsPart(task, heading) {
+  const steps = kingsStepsOf(task);
+  if (!steps.length) return "";
+  const items = steps.map((s) => `<li><span class="num">${s.number}</span><div><b>${escape(s.title)}</b>${s.detail ? `<p class="note">${escape(s.detail)}</p>` : ""}</div></li>`).join("");
+  return `<section class="merge-part kings-steps"><h3 class="label">${heading}</h3><ol>${items}</ol><p class="note">Only you can do ${steps.length === 1 ? "it" : "these"}: ${escape(nameOf(task.persona))} left ${steps.length === 1 ? "it" : "them"} for you, as its approved plan said. The number is the step's place in the plan.</p></section>`;
 }
 
 /** The one line above the order box: what the King should know before giving the next order.
@@ -630,6 +659,9 @@ function drawCard() {
     room.orderID = record.order.id;
   }
   ui.slide = null;
+  // A card that comes to the front is marked New afresh: if it was a report not yet read, or has anything new on it (notify.js).
+  if (isNew) ui.freshCard = ui.cameUnread === record.order.id ? record.order.id : null;
+  ui.cameUnread = null;
   markSeen();
   if (ui.task) ui.opened[ui.task] = true;
   // A task's own work stands in for the report while it is open.
@@ -671,8 +703,8 @@ function cardHead(record) {
   const { kind, pager } = cardStackParts(record);
   // When and where, to the second and in full, for the keyboard as for the pointer.
   const when = `Given ${exactTime(created)}\nin ${order.workspacePath}`;
-  return `<div class="card-top"><span class="chip ${state.colour}">${orderMark(record, "")}${state.word}</span>${kind ? ` ${kind} ` : ""}<span class="mono clip" tabindex="0" role="note" data-key="card-when" aria-label="${escape(when)}" data-tip="${escape(when)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${pager}${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
-  <h2 id="card-title"><span class="spoken">Your order: </span>${escape(order.text)}</h2>${askedOn(record)}`;
+  return `<div class="card-top"><span class="chip ${state.colour}">${orderMark(record, "")}${state.word}</span>${kind ? ` ${kind} ` : ""}${newTag(record)}<span class="mono clip" tabindex="0" role="note" data-key="card-when" aria-label="${escape(when)}" data-tip="${escape(when)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${pager}${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
+  <h2 id="card-title"><span class="spoken">Your order: </span>${escape(order.text)}</h2>${askedOn(record)}${sentStrip(record, { where: "card" })}`;
 }
 
 function cardBody(record) {
@@ -783,6 +815,7 @@ function mergeBody(merge) {
   return `${problem}${builtOver}
   <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${builtOn}
   <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${markdown(merge.why) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
+  ${kingsStepsPart(taskOf(merge.delegationID) || { id: merge.delegationID, orderID: merge.orderID, persona: merge.persona }, "Yours to do once it is merged")}
   ${changedFiles(merge.files, `What changed${under.length ? ", with the work it was built on" : ""}`, "No file is changed against what the task started from.", heldChangesPart(merge))}
   ${checks(merge, who)}
   <p class="path">Commit ${escape(merge.commit)} on branch ${escape(merge.branch)}. Nothing is merged into your folder before you choose.</p>`;
@@ -917,7 +950,8 @@ function checksWords(task) {
 function deliveredRow(task) {
   if (mergeOf(task.id)) return `<div class="delivered">${ICONS.tray}<span><b>Not delivered yet</b> · it waits for your word on its Merge card</span></div>`;
   if (!task.delivery) return "";
-  return `<div class="delivered">${ICONS.tray}<span><b>${deliveryWords(task)}</b> · ${checksWords(task)}</span>${button("openDelivery", task.id, "What was delivered", {
+  const yours = task.delivery.way === "merged" ? kingsStepsOf(task).length : 0;
+  return `<div class="delivered">${ICONS.tray}<span><b>${deliveryWords(task)}</b> · ${checksWords(task)}${yours ? ` · ${yours === 1 ? "one step" : `${yours} steps`} left for you` : ""}</span>${button("openDelivery", task.id, "What was delivered", {
     look: "button small",
     name: `What was delivered: ${task.summary}`,
   })}</div>`;
@@ -950,6 +984,7 @@ function drawDeliveryCard(room, task) {
     "#card-body",
     `${order ? `<div class="you-asked"><p class="label">Your order</p><p>${escape(order)}</p></div>` : ""}
   <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${markdown(task.result || "") || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
+  ${isMerged ? kingsStepsPart(task, "Yours to do now") : ""}
   ${changedFiles(d.files, "What changed", "No file change was counted.")}
   ${checks(d, who)}
   <p class="note">These are as ${escape(who)} stated them: the court ran no check of its own.</p>
@@ -962,7 +997,8 @@ function drawDeliveryCard(room, task) {
     : d.byKing
       ? "You chose not to merge it. It is kept under Kept folders"
       : "It could not be merged on its own. It is kept under Kept folders";
-  put("#card-foot", `<span class="outcome">${dot(isMerged ? "cyan" : "")}<span>${how}</span></span>${button("closeCard", "", "Got it", { look: "button main", name: "Got it: close this note" })}`);
+  const done = ui.kingsSteps.includes(task.id) ? button("doneKingsSteps", task.id, "I have done them", { look: "button", name: "I have done the steps left for me" }) : "";
+  put("#card-foot", `<span class="outcome">${dot(isMerged ? "cyan" : "")}<span>${how}</span></span>${done}${button("closeCard", "", "Got it", { look: "button main", name: "Got it: close this note" })}`);
   if (isNew) $(".card").focus({ preventScroll: true });
 }
 

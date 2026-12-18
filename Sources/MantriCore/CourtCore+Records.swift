@@ -8,7 +8,7 @@ extension CourtCore {
     func loadOrder(orderID: String) {
         var record: OrderRecord?
         persist { record = try store.loadRecord(orderID: orderID) }
-        if let record { emit(.orderLoaded(record)) }
+        if let record { emit(.orderLoaded(withAttachments([record])[0])) }
     }
 
     // MARK: - Kept task folders

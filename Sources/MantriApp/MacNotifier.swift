@@ -24,8 +24,8 @@ final class MacNotifier: NSObject, NotificationPosting, UNUserNotificationCenter
     }
 
     func post(title: String, body: String, identifier: String, orderID: String) async -> Bool {
-        // Turned off in Settings, General.
-        guard let center, !UserDefaults.standard.bool(forKey: SystemMacSettings.notificationsOffKey) else { return false }
+        // The switch in Settings, General, is SwitchedNotifier's, which wraps this one.
+        guard let center else { return false }
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
             return false

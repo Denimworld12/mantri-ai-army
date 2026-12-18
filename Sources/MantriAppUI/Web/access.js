@@ -28,7 +28,7 @@ const MARK_SHAPES = {
   dash: '<path d="M2 5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
 };
 /** The shape for each way the scene shows a member (Scene's looks). */
-const LOOK_MARKS = { work: "dot", wait: "ring", done: "check", fail: "cross", flag: "triangle", stop: "square", idle: "dash", off: "dash" };
+const LOOK_MARKS = { work: "dot", wait: "ring", ask: "ring", done: "check", fail: "cross", flag: "triangle", stop: "square", idle: "dash", off: "dash" };
 /** The shape for each of ORDER_STATES. */
 const ORDER_MARKS = { waiting: "ring", running: "dot", reported: "check", stopped: "square", failed: "cross", setAside: "dash" };
 

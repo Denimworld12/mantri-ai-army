@@ -235,8 +235,12 @@ extension CourtCore {
                 persist { try store.markHandoffConsumed(id: handoffID, at: now()) }
             }
 
+        case .saying(.orchestrator, let text):
+            showDraft(text, key: id, persona: delegation.persona, orderID: orderID, delegationID: id)
+
         case .said(.orchestrator, let text):
             record(delegation.persona, .said, text, orderID: orderID, delegationID: id)
+            endDraft(key: id)
 
         case .toolCalled(let callID, .github, let arguments):
             tasks[id] = session
@@ -301,14 +305,17 @@ extension CourtCore {
 
         case .turnResult(let text, let isError):
             session.lastResult = (text, isError)
+            // A stretch that ended part-way through a message never finishes it.
+            endDraft(key: id)
 
         case .ended(let exitCode, let errorOutput):
             tasks[id] = session
+            endDraft(key: id)
             await finishTask(id, exitCode: exitCode, errorOutput: errorOutput)
             return
 
-        case .said(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat, .inputAcknowledged,
-            .toolStarted, .toolReturned, .launched:
+        case .said(.delegate, _), .saying(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat,
+            .inputAcknowledged, .toolStarted, .toolReturned, .launched:
             break
         }
         tasks[id] = session
@@ -447,7 +454,12 @@ extension CourtCore {
         let orderStopping = orderEnding && endings[order.id]?.status != .setAside
         closeDelegation(delegation, as: .completed, result: result, outcome: outcome, delivery: delivery, tellMantri: !orderStopping)
         // Once the task is on record as ended, with what it handed back.
-        if held { announceWaitingMerges() }
+        if held {
+            announceWaitingMerges()
+            if let merge = waitingMerges().first(where: { $0.delegationID == delegation.id }) {
+                Task { await deliverMerge(merge) }
+            }
+        }
         if orderEnding { settleEnding(of: order.id) }
     }
 
@@ -669,6 +681,7 @@ extension CourtCore {
         _ delegation: Delegation, as status: DelegationStatus, result: String?, outcome: String? = nil, delivery: Delivery? = nil,
         tellMantri: Bool
     ) {
+        taskApprovals[delegation.id] = nil
         var delegation = delegation
         delegation.status = status
         delegation.result = result
