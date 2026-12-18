@@ -3,14 +3,20 @@
 [![CI](https://github.com/Denimworld12/mantri-ai-army/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Denimworld12/mantri-ai-army/actions/workflows/ci.yml)
 ![Platform: macOS 15+](https://img.shields.io/badge/platform-macOS%2015%2B-lightgrey)
 ![Swift 6](https://img.shields.io/badge/Swift-6-orange)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 <p align="center">
   <img width="620" alt="शिवकवी कविराज भूषण" src="https://github.com/user-attachments/assets/4f485c9b-cc6f-4889-b4b0-6254ec29eaa5" />
 </p>
 
-A native multi-agent AI orchestration app, built our own way (studying [infinitary-apps](https://github.com/infinitary-labs/infinitary-apps) for ideas, not forking it). Royal-court themed agent personas led by MANTRI (मंत्री), the chief advisor, commanding a crew of specialized agents.
+MANTRI AI Army is a native macOS app in which a royal court of AI agents plans and carries out your coding orders. You give an order to MANTRI (मंत्री), the chief minister. MANTRI answers it, or hands the work to the court: ACHARYA reads and plans, SENAPATI edits files and runs commands, SARATHI watches every session at work, and DOOT brings you the news. The agents run on your own Claude Code, Codex and GitHub Copilot installs and sign-ins; the app never sees or stores your sign-in.
 
-Starting platform: macOS. iOS, Android, and Windows follow later.
+## Status
+
+- **Early.** The app works, but it is young: its wording and look are still changing, and there are no releases yet.
+- **macOS first.** macOS 15 or later. Windows support is work in progress on separate branches and is not on `main`. iOS and Android come later.
+- **No downloads yet.** Build it from source, as below. A build made here, and any preview build, is signed ad hoc only: no Developer ID and no notarization, so it is meant for the Mac that built it.
+- **`main` lags the preview branches.** Newer work is tried on preview branches before it reaches `main`; it adds, among other things, answering a task's questions on its card, asking before work is merged, sending files with an order, signing in from the window, usage meters, a terminal pane, and command search. This README describes `main` only.
 
 ## Contents
 
@@ -20,11 +26,11 @@ Starting platform: macOS. iOS, Android, and Windows follow later.
 - [Test](#test)
 - [How it is put together](#how-it-is-put-together)
 - [Not decided yet](#not-decided-yet)
+- [Contributing and security](#contributing-and-security)
+- [Where it comes from](#where-it-comes-from)
 - [License](#license)
 
 ## What works today
-
-**M2: "The court works in parallel."**
 
 One window. You type an order to MANTRI. MANTRI answers, or gives the work to the court and reports back. You can give another order while the first is still being worked on.
 
@@ -38,13 +44,13 @@ One window. You type an order to MANTRI. MANTRI answers, or gives the work to th
 | SARATHI | Charioteer | App code. Watches every running session and flags each one that goes quiet; you can stop that one task, or the whole order. |
 | DOOT | Messenger | App code. Posts a macOS notification when MANTRI's report arrives, or when an order fails, with the order and the reason. The report text reads as plain sentences: headings, list dashes, tables and link marks are dropped, and a link shows as its words. Clicking one brings the window forward with that order open. An order you stopped posts none. |
 
-### What M2 added to M1
+### What the court does
 
 - **The court's own tools.** MANTRI delegates with tools the app owns and answers itself (`delegate`, `court_status`, `steer`), not with the runtime's built-in sub-agents. Court members hand their work back with `report`.
 - **Parallel work.** Each task is a separate supervised session, so several run at once, including several of SENAPATI's.
 - **Steering.** Tell MANTRI to change what a running task is doing. The instruction goes into the session that is already running; nothing is stopped or restarted.
 - **A durable inbox.** A finished task's result waits in the records until MANTRI has heard it. If you quit while a task is at work, nothing is left running; on the next launch the task is taken up again in the same conversation, and its result still reaches MANTRI and you. What a task hands back is written to the records as it arrives, so if the app is killed while that work is being brought in, the next launch finishes bringing it in, with the task's report, and does not run the task again.
-- **A git worktree per task.** SENAPATI works in a worktree the app makes, on a branch named `mantri/task-<id>`. When the task is handed back, the app commits the work and merges it into your working folder. If your folder is not a git repository yet, the app makes it one, with a first commit of what was there, [secrets and generated folders left out](#the-first-commit-in-a-plain-folder). [Known limits](#known-limits-in-m2) says when work is kept aside instead, and which folders are refused.
+- **A git worktree per task.** SENAPATI works in a worktree the app makes, on a branch named `mantri/task-<id>`. When the task is handed back, the app commits the work and merges it into your working folder. If your folder is not a git repository yet, the app makes it one, with a first commit of what was there, [secrets and generated folders left out](#the-first-commit-in-a-plain-folder). [Known limits](#known-limits) says when work is kept aside instead, and which folders are refused.
 
 Every order, task, line of activity and report is saved to SQLite as it happens and is there after a relaunch. A command a persona ran is kept in full, up to 20,000 characters; a longer one is cut there and says so. The window closes a long command to two lines, with **Show all** to open it; its words are left for selecting. A running order's page follows new activity only while you are at the bottom. **Copy** beside MANTRI's report, and beside a task's result, copies it as written, markdown and all. The conversation with MANTRI continues across relaunches, one conversation per working folder.
 
@@ -70,7 +76,7 @@ A worktree has only what is committed, so the app adds copies of the dependencie
 - **Python environments** hold the full path of the place they were made in, so only a part of one works in a copy. `.venv/bin/python` uses the copy's packages. `.venv/bin/pytest` and `activate` lead back to the environment in your folder, and a project installed with `pip install -e` is imported from your folder, not from the task's worktree. SENAPATI is told to use `python -m pytest` and to put its own source first with `PYTHONPATH`.
 - **Bundler** keeps its settings in `.bundle`, which is not copied. SENAPATI is told how to point it at `vendor/bundle` again.
 
-### Known limits in M2
+### Known limits
 
 - A task starts from your folder's last commit. Changes you have not committed are not seen by SENAPATI, and MANTRI is told to say so.
 - SENAPATI cannot build or test every project, so changes can be brought into your folder untested. Its commands have no network, so `npm install` and `pip install` fail: it has the [dependencies you have installed](#installed-dependencies-in-a-task) and can add none. `swift build` and `swift test` fail, because SwiftPM starts a sandbox of its own, which macOS refuses inside another. A build or test that reads `.env` does not find it. SENAPATI is told this, and told to say in its result what was not built or tested, and why. Build and test such a project yourself in your own folder.
@@ -85,7 +91,7 @@ A worktree has only what is committed, so the app adds copies of the dependencie
 - If the app is killed or crashes, the sessions it had started keep running, with the commands they started, until the app is opened again. At the next launch it ends them before taking their work up again.
 - MANTRI hears one thing at a time. A second order waits for MANTRI's current turn to end, though the tasks already given out keep working meanwhile.
 
-### Not in M2
+### Not built yet
 
 Tools other than Claude Code, Codex and GitHub Copilot (local models come later, and only for limited work), an API-key backend, phone apps, voice, schedules, outside integrations, model routing, auto-update, App Store distribution.
 
@@ -99,10 +105,16 @@ Tools other than Claude Code, Codex and GitHub Copilot (local models come later,
 
 ## Build and run
 
+There is no download yet, so build the app from source:
+
 ```sh
+git clone https://github.com/Denimworld12/mantri-ai-army.git
+cd mantri-ai-army
 Scripts/build-app.sh          # builds build/MANTRI AI Army.app (release, signed ad hoc)
 open "build/MANTRI AI Army.app"
 ```
+
+`Scripts/build-app.sh debug` makes a debug build instead. The app is signed ad hoc, which is enough to run it on the Mac that built it; it is not signed with a Developer ID or notarized, so copying it to another Mac is not supported.
 
 Choose a working folder, type an order, press Return.
 
@@ -123,8 +135,6 @@ The main actions are in the menu bar too. A command can be used whenever its but
 ### The window
 
 This is the app's window. It is one web page, made to be the same window, with the same look and motion, on every system: on the Mac now, and later in a browser on Windows and Linux and on a phone.
-
-The window's look and motion closely follow another product, so it must have a lawyer's review before any public release, demo or marketing picture.
 
 - MANTRI stands in the middle and the court moves around it: one figure for each task at work, and one for each member at rest. A spark passes between two figures when something really does. MANTRI glows orange while it thinks, and rings run out from it when an order's first work is handed out; a member at work glows orange too. When an order fails MANTRI flushes red for a moment, and when one is stopped it dims and the court slows. Point at a figure, or press Return on it, to see what it is doing and to open or stop its work.
 - A report opens as a card over the court, with each task's result under it. If you are busy with something else, such as typing, a line above the order box says that it is ready. If another order's card or Settings is open, that line shows in front of it, and the card makes room for it, so you never have to close anything to see a report has come. **Read** opens the report. What you were typing and where the focus was stay as they were. A card that is open on the order that reports fills in with the report where it is.
@@ -305,7 +315,7 @@ A Copilot session is one `copilot --acp` process (the Agent Client Protocol: JSO
 - Copilot runs in an app-owned `COPILOT_HOME` (in the records folder, `copilot-homes/`), one per account. Only who is signed in (`loggedInUsers` and `lastLoggedInUser` in `config.json`) is copied from your own Copilot folder each time a session starts; the sign-in itself stays in the macOS keychain, where Copilot keeps it. Your Copilot settings, hooks, tool servers, skills, agents and project instructions are not loaded, and `GH_TOKEN` and `GITHUB_TOKEN` are not passed on. No folder is ever marked trusted there, so a working folder's own tool servers (`.mcp.json`, `.github/mcp.json`) are never started: Copilot starts them only in a folder it trusts, and they would run outside its sandbox.
 - **What confines it.** Copilot's own sandbox is on for every session (`--sandbox`, so a Mac that cannot run the sandbox fails every command instead of running it unconfined). It is not wrapped in the app's own sandbox. Commands run in Copilot's sandbox, which macOS enforces: they cannot write outside the working folder and the temporary folders, and they have no network. Copilot asks before each command; the app answers yes, so that a command the sandbox refuses fails on its own and the work goes on (a "no" would end the whole stretch of work).
 - **File changes are kept to the folder only by Copilot's own check, not by the system.** Copilot's file-editing tool refuses a change outside the folder "on a best-effort basis", in Copilot's words, before it asks; the app also refuses a change outside the folder if Copilot does ask. This is weaker than Codex, whose sandbox macOS enforces for file changes too, and is the same kind of guard as Claude Code's. **Tools and Accounts…** says so for each tool.
-- **This is the safest default, not a final choice:** Copilot's sandbox, with no extra wrapping, was chosen pending the King's answer on how Copilot is to be confined.
+- **This is the safest default, not a final choice:** how Copilot is to be confined is still an open decision.
 - **Evidence.** Copilot's event stream says neither which tools the model was given nor whether the sandbox is on, so both are read from the session's own folder (`session-state/<id>/`): the tool list Copilot records when each stretch of work starts, and the sandbox policy it writes for commands. Nothing Copilot does reaches the court, and none of its requests is answered, until both have been read. A session whose policy lets commands reach the network or write outside the working folder, whose policy never appears, or that was given a tool the persona was not offered, is stopped. Copilot's extras the court does not offer (`skill`, `sql` and others) are left out with `--excluded-tools`.
 - The court's tools reach the app through a small relay: Copilot starts the system's `nc`, joined to a socket only this user can reach, that the app answers on. The relay runs outside Copilot's sandbox (`sandboxMcpServers` is off), since a sandboxed one cannot reach the app, and only a program that knows the session's key may use it.
 - **Version.** Copilot 1.0.125 or later is required: it takes new instructions in the middle of a task (1.0.120 does not). The version each session reports is checked, not only the one found at **Check Again**. Copilot updates itself; the app never passes `--no-auto-update`, which can run an old bundled copy instead of the newest one it downloaded.
@@ -332,17 +342,17 @@ Environment variables read at launch, all optional:
 | `MANTRI_COPILOT_PATH` | Use this exact `copilot`. | |
 | `MANTRI_COPILOT_MODEL` | Run every persona that is on GitHub Copilot on one model, whatever was chosen in the window. | |
 | `MANTRI_BACKEND` | Run every persona on one tool (`claude`, `codex` or `copilot`), whatever was chosen in the window, with no switching to another tool. | |
-| `MANTRI_MAX_TASKS_PER_ORDER` | The most tasks one order may give out, counting those that have ended. Past it `delegate` is refused and MANTRI is told to report what was done; the King sees a notice once. | 30 |
-| `MANTRI_MAX_TASKS_AT_ONCE` | The most tasks, across all orders, that may be at work at the same moment. Past it `delegate` is refused (not queued) until results come back; the King sees a notice once per order. | 12 |
+| `MANTRI_MAX_TASKS_PER_ORDER` | The most tasks one order may give out, counting those that have ended. Past it `delegate` is refused and MANTRI is told to report what was done; you see a notice once. | 30 |
+| `MANTRI_MAX_TASKS_AT_ONCE` | The most tasks, across all orders, that may be at work at the same moment. Past it `delegate` is refused (not queued) until results come back; you see a notice once per order. | 12 |
 
 ## Not decided yet
 
-The persona prompts, the wording in the window, the window's look, the hidden fallback window, the bundle identifier and ad hoc signing are working placeholders. Voice and wording, the royal-court visual design, licensing and distribution are open decisions and are not settled by this code.
+The persona prompts, the wording in the window, the window's look, the hidden fallback window, the bundle identifier and ad hoc signing are working placeholders. Voice and wording, the royal-court visual design and distribution are open decisions and are not settled by this code.
 
-Two things M2 does in the simplest way, which are also open:
+Two things the app does in the simplest way, which are also open:
 
 - SENAPATI's parallel tasks have no names of their own. Each is shown as SENAPATI with its task's summary and id.
-- A finished task's work is merged into your working folder straight away, as in M1 where SENAPATI wrote there directly. Holding it on its branch for you to review first would be a different choice.
+- A finished task's work is merged into your working folder straight away. Holding it on its branch for you to review first would be a different choice.
 
 The hidden [fallback window](#developer-settings) is still in the app until it is decided that it can go. What it has that the app's window does not:
 
@@ -353,8 +363,16 @@ The hidden [fallback window](#developer-settings) is still in the app until it i
 
 The window has not yet been tried with VoiceOver by a person; what it says, and where the keyboard goes, are checked by the tests and in a browser.
 
+## Contributing and security
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and send a pull request. To report a security problem, follow [SECURITY.md](SECURITY.md); please do not open a public issue for it.
+
+## Where it comes from
+
+MANTRI AI Army is an independent Mac multi-agent orchestration app, inspired by ideas from multi-agent desktop apps.
+
 ## License
 
-No license has been chosen yet; licensing is one of the open decisions listed above.
+This project's own code is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE). The license covers this project's own code only; material in this repository that comes from others stays under its own terms.
 
 The window's fonts are parts of Space Grotesk, JetBrains Mono and Poppins, each under the SIL Open Font License 1.1. Their licences are beside them in `Sources/MantriAppUI/Web/fonts`.

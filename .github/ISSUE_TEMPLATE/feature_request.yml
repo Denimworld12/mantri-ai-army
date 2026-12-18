@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest something MANTRI AI Army should do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the idea. Please describe it in your own words; do not paste text, screenshots of interfaces or assets from other products.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: How you would like the app to behave.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Other ways you considered
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: Which tools you use (Claude Code, Codex, GitHub Copilot), your platform, or anything else that helps.
