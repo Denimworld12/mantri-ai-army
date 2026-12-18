@@ -791,19 +791,24 @@ private let kept = KeptWorktree(
         // Once round the window with Tab, from the order box. Past the last
         // control the focus leaves the page, and comes back in at the top.
         try await page.run("$('#order-text').focus()")
-        var round: [String] = []
-        for _ in 0..<24 {
-            try await press(tab.0, tab.1)
-            round.append(try await focused())
-        }
-        #expect(
-            round == [
-                "order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:",
+        // A Mac that asks for reduced motion, as some test machines do, shows a badge in the top bar
+        // that the keyboard reaches too.
+        let badge = try await page.bool("!!$('.still-badge')") ? ["bar-right/still-badge"] : []
+        let expected =
+            ["order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:"]
+            + badge
+            + [
                 "bar-right/showView:list", "bar-right/showView:card", "bar-right/showView:chronicle", "bar-right/findCommand:", "bar-right/findPastWork:", "bar-right/hold:", "bar-right/toggleTerminal:",
                 "bar-right/openPage:general", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
                 "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "lines/answer:a", "order-box/order-text",
                 "order-box/clip",
-            ])
+            ]
+        var round: [String] = []
+        for _ in expected.indices {
+            try await press(tab.0, tab.1)
+            round.append(try await focused())
+        }
+        #expect(round == expected)
         // Shift-Tab goes back the same way.
         try await press(tab.0, tab.1, .shift)
         #expect(try await focused() == "order-box/order-text")
