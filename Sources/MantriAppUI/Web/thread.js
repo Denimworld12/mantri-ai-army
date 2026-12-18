@@ -571,12 +571,12 @@ function chronicleRows(record) {
 
 /** One entry, never cut short: who, when, and all that was said. */
 function chronicleRow(row) {
-  const time = row.at === Infinity ? running(row.since) : row.at ? clock(row.at) : "";
+  const time = row.isWriting ? "writing" : row.at === Infinity ? running(row.since) : row.at ? clock(row.at) : "";
   const said =
     row.text == null
       ? row.html
       : (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") + (row.isMarkdown ? `<div class="prose">${markdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`);
-  return `<li class="chron-row is-${row.kind}${row.isBad ? " bad" : ""}" data-row="${escape(row.id)}"><div class="chron-who"><span class="who mono">${escape(row.who)}</span><time class="mono">${time}</time></div><div class="msg">${said}${row.after || ""}</div></li>`;
+  return `<li class="chron-row is-${row.kind}${row.isBad ? " bad" : ""}${row.isWriting ? " is-writing" : ""}" data-row="${escape(row.id)}"><div class="chron-who"><span class="who mono">${escape(row.who)}</span><time class="mono">${time}</time></div><div class="msg">${said}${row.after || ""}</div></li>`;
 }
 
 /** The entries under a heading for each day they were said on; what goes on now comes last, under Now. */

@@ -144,6 +144,11 @@ private func acharyaWrites(_ text: String) -> CourtEvent {
             try await page.string("[...document.querySelectorAll(`#thread-rows [data-row='writing:a'] .writing p`)].map((p) => p.textContent).join('|')")
                 == "My King, the almanac|It counts the days by the moon")
         #expect(try await page.text("#thread-rows [data-row='writing:a'] .writing b") == "by the moon")
+        // The chronicle tells it as being written too, not as a finished message.
+        try await page.run("ACTIONS.showView('chronicle'); draw()")
+        #expect(try await page.bool("$('#card-chronicle [data-row=\"writing:a\"]').classList.contains('is-writing')"))
+        #expect(try await page.text("#card-chronicle [data-row='writing:a'] time") == "writing")
+        try await page.run("ACTIONS.showView('card'); draw()")
 
         // The whole message takes its place.
         try await page.say(
