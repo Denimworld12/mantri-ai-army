@@ -1,0 +1,42 @@
+/* Settings > Keyboard (keys.js), and the lists the arrow keys move along (regions.js). */
+
+/* ---------- One command and its keys ---------- */
+.key-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.key-row .keys {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-width: 96px;
+  justify-content: flex-end;
+}
+.key-row .key-tools {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+/* Waiting for the new keys: the place where they will go is lit, and breathes unless the court is held still. */
+.key-row .recording {
+  font: 11px var(--mono);
+  color: var(--cyan);
+  border: 1px dashed var(--cyan);
+  border-radius: 5px;
+  padding: 2px 8px;
+  animation: listening 1.4s ease-in-out infinite;
+}
+@keyframes listening {
+  50% {
+    opacity: 0.55;
+  }
+}
+.still .key-row .recording {
+  animation: none;
+}
+
+/* ---------- Lists ---------- */
+/* The Orders page's rows sit in a list of their own for the arrow keys, laid out as if they were not. */
+.group > [data-list] {
+  display: contents;
+}

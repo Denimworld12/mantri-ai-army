@@ -368,13 +368,13 @@ function rowWords(row) {
     shows the newest line and how many there are, and opens it again. */
 function threadHead(rows, title) {
   if (!ui.foldsThread) {
-    return `<span class="caps" id="thread-title">${title}</span><span class="spacer"></span>${iconButton("toggleThread", "", "Fold the proceedings (⌥⌘3)", "down", 'aria-expanded="true" aria-controls="thread-rows"')}`;
+    return `<span class="caps" id="thread-title">${title}</span><span class="spacer"></span>${iconButton("toggleThread", "", withKeys("Fold the proceedings", "toggleThread"), "down", 'aria-expanded="true" aria-controls="thread-rows"')}`;
   }
   const newest = rows.at(-1);
   const count = plural(rows.filter(isSettled).length, "entry", "entries");
   const words = newest ? rowWords(newest) : "";
   const label = `<span class="caps" id="thread-title">${title}</span><span class="mono count">${count}</span>${newest ? `<span class="mono who">${escape(newest.who)}</span><span class="clip">${escape(words)}</span>` : ""}${ICONS.up}`;
-  const name = `Open the proceedings (⌥⌘3): ${count}${newest ? `. The newest, ${newest.who}: ${words}` : ""}`;
+  const name = `${withKeys("Open the proceedings", "toggleThread")}: ${count}${newest ? `. The newest, ${newest.who}: ${words}` : ""}`;
   return button("toggleThread", "", label, { look: "thread-fold", name, more: 'aria-expanded="false" aria-controls="thread-rows"' });
 }
 

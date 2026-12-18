@@ -11,6 +11,7 @@ const PAGES = {
   tools: { title: "Tools", icon: "tools", draw: toolsPage },
   accounts: { title: "Accounts", icon: "person", draw: accountsPage },
   integrations: { title: "Integrations", icon: "plug", draw: integrationsPage },
+  keyboard: { title: "Keyboard", icon: "keyboard", draw: keyboardPage },
   kept: { title: "Kept folders", icon: "tray", draw: keptPage },
   saved: { title: "Saved orders", icon: "bookmark", draw: savedOrdersPage },
   orders: { title: "Orders", icon: "list", draw: ordersPage },
@@ -41,6 +42,8 @@ const SETTINGS = [
   { page: "integrations", id: "github", name: "GitHub sign-in", words: "gh github cli repository clone login integrations" },
   { page: "integrations", id: "signIns", name: "Sign in to the tools", words: "sign in login claude code codex copilot integrations" },
   { page: "accounts", id: "addAccount", name: "Add another account", words: "new account configuration config folder sign in" },
+  { page: "keyboard", id: "keys", name: "Keyboard shortcuts", words: "keys shortcut hotkey command record change remove restore conflict f6" },
+  { page: "keyboard", id: "resetKeys", name: "Reset all keys", words: "keyboard shortcuts restore defaults back as they came" },
   { page: "kept", id: "kept", name: "Kept folders", words: "worktrees branches task folders remove show in finder" },
   { page: "orders", id: "orders", name: "Orders", words: "history past orders by day delete" },
 ];
@@ -389,7 +392,7 @@ function ordersPage() {
   return group(
     "Orders",
     `<span class="mono">${waiting} waiting · ${runningRecords().length - waiting} working · ${rows.length} in all</span>`,
-    rows.join("") || '<p class="note">No orders yet.</p>',
+    rows.length ? `<div data-list>${rows.join("")}</div>` : '<p class="note">No orders yet.</p>',
     "orders",
   );
 }
@@ -430,6 +433,9 @@ function dialogWords({ kind, id }) {
       text: `Later work of this order was built on this work, so ${one ? "its branch holds" : "their branches hold"} it too: ${named}. Merging ${one ? "it" : "any of them"} would bring this work in, so ${one ? "it is" : "they are"} discarded with it and not merged. All of it stays on its branches, under Kept folders.`,
       yes: one ? "Discard both" : "Discard all",
     };
+  }
+  if (kind === "resetKeys") {
+    return { title: "Reset every key?", text: "Every command goes back to the key it came with, and the keys you changed are forgotten.", yes: "Reset all" };
   }
   if (kind === "removeKept") {
     const branch = court.keptWorktrees.find((k) => k.delegationID === id)?.branch || "";
