@@ -29,6 +29,24 @@ public struct OrderAttachment: Codable, Sendable, Hashable {
     }
 }
 
+/// What a client is told of one file kept with an order: everything but
+/// its bytes, which it asks for with `loadAttachment` when it shows them.
+public struct AttachmentInfo: Codable, Sendable, Hashable {
+    /// The file's own name, or "Pasted text" for a paste.
+    public var name: String
+    /// As the court checked it: only a real picture is a `picture`.
+    public var kind: AttachmentKind
+    public var mimeType: String
+    public var byteCount: Int
+
+    public init(name: String, kind: AttachmentKind, mimeType: String, byteCount: Int) {
+        self.name = name
+        self.kind = kind
+        self.mimeType = mimeType
+        self.byteCount = byteCount
+    }
+}
+
 /// How much may go with one order. The window holds to the same numbers
 /// (`attach.js`), and says so before anything is sent; the core checks
 /// again, because another client may not.

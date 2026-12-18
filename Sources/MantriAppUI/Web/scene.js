@@ -33,6 +33,7 @@ const Scene = (() => {
     ripple: { seconds: 2.4, rings: 3, gap: 0.3 }, // rings out from the centre when work is first handed out
     pulse: 1.6, // seconds the centre takes to cool after an order fails or is stopped
     depth: 0.18, // near figures are this much larger, far ones this much smaller
+    asks: 1.96, // a figure that waits on the King breathes: one breath in about 3.2 s, as its row's dot does
   };
   /** Pictures a second, by mood. Every other mood draws none. */
   const PICTURES = { busy: 60, calm: 30 };
@@ -41,6 +42,7 @@ const Scene = (() => {
     idle: { colour: COLOUR.dim, alpha: 0.95, turn: 0.35 },
     work: { colour: COLOUR.warm, alpha: 1, turn: 1.5, halo: 0.5, beats: true },
     wait: { colour: COLOUR.cyan, alpha: 0.95, turn: 0.3, ring: "arc", halo: 0.16 },
+    ask: { colour: COLOUR.cyan, alpha: 1, turn: 0.2, ring: "breath", halo: 0.22 },
     done: { colour: COLOUR.cyan, alpha: 1, turn: 0.12, ring: "whole", halo: 0.3 },
     fail: { colour: COLOUR.red, alpha: 1, turn: 0, ring: "broken", halo: 0.42 },
     stop: { colour: COLOUR.grey, alpha: 0.85, turn: 0, ring: "dashed" },
@@ -280,6 +282,13 @@ const Scene = (() => {
     pen.lineWidth = 1.2;
     pen.strokeStyle = rgba(colour, alpha);
     if (kind === "whole") return arc(x, y, r, 0, TAU);
+    if (kind === "breath") {
+      // Swells and fades, slowly, while the King is waited on; held still, it rests at half a breath.
+      const k = still ? 0.5 : 0.5 + 0.5 * Math.sin(time * MOTION.asks);
+      pen.strokeStyle = rgba(colour, alpha * (0.4 + 0.55 * k));
+      pen.lineWidth = 1.2 + k;
+      return arc(x, y, r * (0.92 + 0.16 * k), 0, TAU);
+    }
     if (kind === "broken") {
       for (const i of [0, 1, 2]) arc(x, y, r, (i * TAU) / 3 + 0.25, ((i + 1) * TAU) / 3 - 0.25);
       return;

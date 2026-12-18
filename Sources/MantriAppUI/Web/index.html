@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; media-src blob:">
 <title>MANTRI AI Army</title>
 <link rel="stylesheet" href="window.css">
 <link rel="stylesheet" href="thread.css">
@@ -16,9 +16,11 @@
 <link rel="stylesheet" href="record.css">
 <link rel="stylesheet" href="allowance.css">
 <link rel="stylesheet" href="attach.css">
+<link rel="stylesheet" href="viewer.css">
 <link rel="stylesheet" href="search.css">
 <link rel="stylesheet" href="access.css">
 <link rel="stylesheet" href="standing.css">
+<link rel="stylesheet" href="notify.css">
 </head>
 <body>
 <!-- The window's fixed parts. draw.js, settings.js and finder.js fill them. -->
@@ -55,6 +57,7 @@
   <div id="finder" tabindex="-1" hidden></div>
   <div id="scrim" hidden></div>
   <div id="attach-view" hidden></div>
+  <div id="file-view" hidden></div>
   <dialog id="search" aria-label="Find a command">
     <div class="search-box">
       <input id="search-text" type="text" role="combobox" aria-expanded="true" aria-controls="search-list" aria-autocomplete="list" aria-label="Find a command, a setting or an order" placeholder="Find a command, a setting or an order" autocomplete="off" spellcheck="false">
@@ -83,6 +86,7 @@
 <script src="draw.js"></script>
 <script src="github.js"></script>
 <script src="attach.js"></script>
+<script src="viewer.js"></script>
 <script src="standing.js"></script>
 <script src="settings.js"></script>
 <script src="thread.js"></script>
@@ -92,6 +96,7 @@
 <script src="states.js"></script>
 <script src="allowance.js"></script>
 <script src="search.js"></script>
+<script src="notify.js"></script>
 <script src="window.js"></script>
 <script src="xterm/xterm.js"></script>
 <script src="xterm/addon-fit.js"></script>

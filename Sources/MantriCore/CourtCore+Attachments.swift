@@ -26,6 +26,31 @@ extension CourtCore {
         }
     }
 
+    /// What a client is told of the files kept with `orderID`, in the order given.
+    func attachmentInfos(for orderID: String) -> [AttachmentInfo] {
+        attachments.kept(for: orderID).map {
+            AttachmentInfo(name: $0.name, kind: $0.kind, mimeType: $0.mimeType, byteCount: $0.byteCount)
+        }
+    }
+
+    /// `records`, each with the files kept with its order. Only the orders
+    /// that came with files are looked up.
+    func withAttachments(_ records: [OrderRecord]) -> [OrderRecord] {
+        let withFiles = attachments.ordersWithFiles()
+        guard !withFiles.isEmpty else { return records }
+        return records.map { record in
+            guard withFiles.contains(AttachmentStore.safeName(record.id)) else { return record }
+            var record = record
+            record.attachments = attachmentInfos(for: record.id)
+            return record
+        }
+    }
+
+    /// Sends one file of an order whole, for the window to show; or `nil` in its place when it is not kept.
+    func loadAttachment(orderID: String, index: Int) {
+        emit(.attachmentLoaded(orderID: orderID, index: index, attachment: attachments.attachment(for: orderID, at: index)))
+    }
+
     /// One line for the order's activity naming what came with it.
     static func attachmentsLine(_ kept: [SessionAttachment]) -> String {
         let names = kept.map { "\($0.name) (\(readableSize($0.byteCount)))" }.joined(separator: ", ")

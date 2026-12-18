@@ -555,7 +555,7 @@ struct FakeClaude {
         #expect(sessions[1].message.hasSuffix("Plan the thing."))
         // DOOT notes the delivery once the notification is posted.
         try await fixture.delivered(log)
-        #expect(fixture.notifier.posted.map(\.title) == ["Report from MANTRI"])
+        #expect(fixture.notifier.posted.map(\.title) == ["Report to read · \(fixture.workspace.lastPathComponent)"])
     }
 
     @Test func aTaskWhoseSignInEndsWithNoOtherAccountFailsItsOrderWithTheWayToSignIn() async throws {

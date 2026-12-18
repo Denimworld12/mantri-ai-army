@@ -20,6 +20,12 @@ import Foundation
 /// (`StepMode.autoForSafeSteps`), a step `GitHubRequest.whyItWaits` finds
 /// safe runs at once instead, the same way, and is written in the task's
 /// activity with its exact command. The app still runs it; no model does.
+///
+/// The King also has a switch for each kind of step in each folder
+/// (`StepRule`): off, which refuses it outright; asks, the default; or runs,
+/// for a step that only reads, in a trusted folder. A click on a reading
+/// step can reach further than the one step (`ApprovalScope`): for the rest
+/// of its task, or as a standing word for the folder, which sets its switch.
 extension CourtCore {
     /// One member's call that waits on the King's click.
     struct GitHubWait {
@@ -62,6 +68,13 @@ extension CourtCore {
         case .success(let made):
             request = made
         }
+        if stepRule(request.kind, in: order.workspacePath) == .off {
+            let refusal =
+                "Refused: the King has switched off \(request.kind.rawValue) in this folder. Do not try to reach GitHub "
+                + "another way. Carry on without it, and say in your report what was not done."
+            record(delegation.persona, .refused, "github: \(refusal)", orderID: order.id, delegationID: id)
+            return answer(refusal, true)
+        }
         // A member that cannot change files may only read from GitHub.
         if !persona.abilities.contains(.edit), [.cloneRepo, .createRepo].contains(request.kind) {
             let refusal =
@@ -72,13 +85,14 @@ extension CourtCore {
         }
         let reason = (arguments["reason"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let actionID = newGitHubActionID()
-        let waits = whyStepWaits(request, in: order)
+        let lets = whatLetsStepRun(request.kind, task: id, in: order.workspacePath)
+        let waits = lets == nil ? whyStepWaits(request, in: order) : nil
         let action = GitHubAction(
             id: actionID, orderID: order.id, delegationID: id, persona: delegation.persona, kind: request.kind,
             command: request.command, summary: request.summary,
             reason: reason.isEmpty ? "\(persona.info.name) gave no reason." : ClaudeStreamParser.shorten(reason, to: 500),
-            folder: request.folder, ranByItself: waits == nil, whyItWaits: waits.flatMap { $0.shown ? $0.words : nil },
-            createdAt: now())
+            folder: request.folder, ranByItself: waits == nil, ranBecause: waits == nil ? (lets ?? "Auto for safe steps") : nil,
+            whyItWaits: waits.flatMap { $0.shown ? $0.words : nil }, createdAt: now())
         githubActions[actionID] = action
         githubWaits[actionID] = GitHubWait(request: request, delegationID: id, session: session.token, callID: callID)
         supervisor.waitStarted(key: id, id: actionID)
@@ -94,6 +108,24 @@ extension CourtCore {
         latestLine[id] = "Waiting for your click: \(request.summary)"
         emit(.githubActionChanged(action))
         refreshCourt()
+    }
+
+    /// What the King said that lets a step of `kind` run without a click in
+    /// task `id`, in the folder at `folder`, in a few words; `nil` when
+    /// nothing the King said for the task or the folder lets it. Only a
+    /// step that reads can be let, and a standing word only in a trusted folder.
+    func whatLetsStepRun(_ kind: GitHubAction.Kind, task id: String, in folder: String) -> String? {
+        guard kind.onlyReads else { return nil }
+        if taskApprovals[id]?.contains(kind) == true { return "you let it run for this task" }
+        if stepRule(kind, in: folder) == .runs, givesFolderRules(in: folder) { return "your standing word for this folder" }
+        return nil
+    }
+
+    /// The folder at `path`'s switch for one kind of step.
+    func stepRule(_ kind: GitHubAction.Kind, in path: String) -> StepRule {
+        var rules: [String: StepRule] = [:]
+        persist { rules = try store.stepRules(in: path) }
+        return rules[kind.rawValue] ?? .asks
     }
 
     /// Why a step waits for the King's click in the order's folder, or `nil`
@@ -140,10 +172,51 @@ extension CourtCore {
 
     // MARK: - The King answers
 
-    /// Runs a waiting action, exactly as its card shows it.
-    func runGitHubAction(actionID: String) async {
+    /// Runs a waiting action, exactly as its card shows it. With a `scope`
+    /// wider than `once`, later steps of the same kind run without a click:
+    /// in the same task, or, as a standing word, in the order's folder.
+    func runGitHubAction(actionID: String, scope: ApprovalScope = .once) async {
+        guard let action = githubActions[actionID], action.status == .waiting, githubWaits[actionID] != nil else {
+            emit(.notice("That GitHub action is no longer waiting, so nothing was run."))
+            return
+        }
+        if scope != .once, takesUpWork { widen(scope, from: action) }
         guard let wait = beginRun(actionID) else { return }
         await finishRun(actionID, wait: wait)
+    }
+
+    /// Lets later steps of `action`'s kind run without a click, as far as
+    /// `scope` reaches, and writes it in the task's activity. A step that
+    /// does more than read, or a standing word in a folder the King has not
+    /// trusted, is refused with a notice: the step itself still runs, once.
+    private func widen(_ scope: ApprovalScope, from action: GitHubAction) {
+        guard action.kind.onlyReads else {
+            return emit(.notice("Only a step that reads from GitHub can run without your click, so this one ran once."))
+        }
+        let what = action.kind == .listRepos ? "listing repositories" : "showing a repository"
+        switch scope {
+        case .once:
+            return
+        case .thisTask:
+            taskApprovals[action.delegationID, default: []].insert(action.kind)
+            note(
+                .sarathi, "The King let \(what) run without a click for the rest of this task.",
+                orderID: action.orderID, delegationID: action.delegationID)
+        case .thisFolder:
+            guard let folder = orders[action.orderID]?.workspacePath else { return }
+            if let refusal = stepRuleRefusal(.runs, for: action.kind, in: folder) {
+                return emit(.notice("\(refusal) This step ran once."))
+            }
+            guard persist({ try store.setStepRule(.runs, for: action.kind, in: folder) }) else {
+                return emit(.notice("The standing word could not be written to the court's records, so this step ran once."))
+            }
+            note(
+                .sarathi,
+                "The King made it a standing word: \(what) runs without a click in this folder from now on. "
+                    + "Settings, Working folder takes it back.",
+                orderID: action.orderID, delegationID: action.delegationID)
+            if folder == workspace?.path { emitStanding() }
+        }
     }
 
     /// Marks a waiting action running, and writes who ran it in the task's
@@ -163,7 +236,8 @@ extension CourtCore {
         note(
             .sarathi,
             action.ranByItself
-                ? "Ran by itself, without a click (Auto for safe steps): \(action.command)" : "The King ran: \(action.command)",
+                ? "Ran by itself, without a click (\(action.ranBecause ?? "Auto for safe steps")): \(action.command)"
+                : "The King ran: \(action.command)",
             orderID: action.orderID, delegationID: action.delegationID)
         latestLine[action.delegationID] = "Running on GitHub: \(action.summary)"
         refreshCourt()
