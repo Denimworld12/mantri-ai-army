@@ -198,9 +198,18 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
         {
             return text
         }
+        if let flag = value as? Bool, type(of: value) == Bool.self { return flag ? "true" : "false" }
         if let number = value as? NSNumber {
             // A JSON true or false comes as an NSNumber; keep it as JSON writes it.
+            #if canImport(Darwin)
             return CFGetTypeID(number) == CFBooleanGetTypeID() ? (number.boolValue ? "true" : "false") : number.stringValue
+            #else
+            // Linux's Foundation has no CFBoolean to compare with, but its
+            // JSON true and false are the one shared NSNumber for each.
+            if number === NSNumber(value: true) { return "true" }
+            if number === NSNumber(value: false) { return "false" }
+            return number.stringValue
+            #endif
         }
         return "\(value)"
     }

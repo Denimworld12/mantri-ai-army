@@ -209,7 +209,7 @@ func answer(_ question: CourtQuestion, from names: [PersonaID: String]) -> Court
         print("\(number + 1). \(step.title)" + (step.detail.map { " - \($0)" } ?? ""))
     }
     let away = "The King cannot answer from here: the court runs in a terminal with nobody to ask."
-    guard isatty(fileno(stdin)) != 0 else {
+    guard isatty(STDIN_FILENO) != 0 else {
         line("ANSWER", "no terminal to answer in; \(who) is told so")
         if question.kind == .plan {
             return .answerQuestion(
