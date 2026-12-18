@@ -17,9 +17,11 @@ public enum CourtContract {
     /// (`Report.asks`); 16 how a task's work was delivered
     /// (`Delegation.delivery`) and held work's changes read line by line
     /// (`readHeldChanges`); 17 a folder's directions, rules and trust, and safe steps that run by
-    /// themselves (`CourtState.standing`, `GitHubAction.ranByItself`); 18 replies shown as they
-    /// are written (`CourtEvent.replyWriting`, `BackendAbilities.streamsReplies`).
-    public static let version = 18
+    /// themselves (`CourtState.standing`, `GitHubAction.ranByItself`); 18 plan steps only the
+    /// King can do, what each waits for, and those to look at closely (`PlanStep.byKing`,
+    /// `after`, `careful`); 19 replies shown as they are written (`CourtEvent.replyWriting`,
+    /// `BackendAbilities.streamsReplies`).
+    public static let version = 19
 }
 
 // MARK: - The court
@@ -498,10 +500,35 @@ public struct QuestionItem: Codable, Sendable, Hashable {
 public struct PlanStep: Codable, Sendable, Hashable {
     public var title: String
     public var detail: String?
+    /// Only the King can do it (a sign-in, a secret, a payment, a word with
+    /// someone): the member leaves it for the King, who is asked to do it
+    /// once the work is merged.
+    public var byKing: Bool
+    /// The steps it waits for, by number from 1, all before it. `nil` when
+    /// the member said nothing: it follows the step before it. Empty: it
+    /// starts at once.
+    public var after: [Int]?
+    /// The member asks for a careful look at this step's work before it is merged.
+    public var careful: Bool
 
-    public init(title: String, detail: String? = nil) {
+    public init(title: String, detail: String? = nil, byKing: Bool = false, after: [Int]? = nil, careful: Bool = false) {
         self.title = title
         self.detail = detail
+        self.byKing = byKing
+        self.after = after
+        self.careful = careful
+    }
+
+    private enum CodingKeys: String, CodingKey { case title, detail, byKing, after, careful }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decode(String.self, forKey: .title)
+        detail = try container.decodeIfPresent(String.self, forKey: .detail)
+        // Steps recorded before these were kept read as the plain, in-order steps they were.
+        byKing = try container.decodeIfPresent(Bool.self, forKey: .byKing) ?? false
+        after = try container.decodeIfPresent([Int].self, forKey: .after)
+        careful = try container.decodeIfPresent(Bool.self, forKey: .careful) ?? false
     }
 }
 

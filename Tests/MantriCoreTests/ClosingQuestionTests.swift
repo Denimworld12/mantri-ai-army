@@ -16,7 +16,7 @@ let reportEndingOnAGoAhead = """
     cd /Users/me/Projects && rm -rf leads && mv leads-repo leads
     ```
 
-    **Please confirm this is the right repo.** GitHub describes it as an "internal org/lead-gen tool: team tasks, schedules, and opt-in lead outreach". The Denimworld12 account was not checked.
+    **Please confirm this is the right repo.** GitHub describes it as an "sample app: notes, lists and reminders". The Denimworld12 account was not checked.
 
     **Next step:** tell me to go ahead and ACHARYA will review this code as planned.
     """
@@ -30,7 +30,7 @@ let answerEndingOnSayGo = """
        ```
        mv leads-repo leads
        ```
-    2. **The code review.** I'm waiting for your go-ahead. GitHub describes this repo as "team tasks", so please confirm it's the lead finder you meant.
+    2. **The code review.** I'm waiting for your go-ahead. GitHub describes this repo as "notes", so please confirm it's the finder you meant.
 
     Say "go" and ACHARYA will start reviewing the code.
     """
