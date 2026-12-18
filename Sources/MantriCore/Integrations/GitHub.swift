@@ -125,15 +125,26 @@ struct GitHubCLI: Sendable {
         var said: String
     }
 
-    /// Runs `request`, which `GitHubRequest.make` checked. Call only after the King's click.
+    /// Runs `request`, which `GitHubRequest.make` checked. Call only after
+    /// the King's click, or for a step `GitHubRequest.whyItWaits` lets run by itself.
     func run(_ request: GitHubRequest) async -> Outcome {
         guard let program = await locator.locate() else {
             return Outcome(
                 succeeded: false,
                 said: "gh, GitHub's own program, was not found on this Mac. Install it (brew install gh) and sign in.")
         }
-        if let folder = request.folder, FileManager.default.fileExists(atPath: folder) {
-            return Outcome(succeeded: false, said: "Nothing was run: \(folder) is already there.")
+        // Looked at again now: the folder may have changed since it was asked for.
+        if let folder = request.folder {
+            switch CloneDestination.at(folder) {
+            case .absent: break
+            case .taken:
+                return Outcome(succeeded: false, said: "Nothing was run: \(folder) is already there, and not empty.")
+            case .empty(let finderFiles):
+                guard CloneDestination.clear(finderFiles, in: folder) else {
+                    return Outcome(
+                        succeeded: false, said: "Nothing was run: Finder's .DS_Store files in \(folder) could not be cleared first.")
+                }
+            }
         }
         guard
             let result = await LineProcess.capture(
@@ -237,25 +248,33 @@ struct GitHubRequest: Sendable, Equatable {
             guard isFolderName(name) else {
                 return .failure(
                     Refusal(
-                        "Refused: the folder must be one plain name inside the King's working folder, such as lead-finder: "
+                        "Refused: the folder must be one plain name inside the King's working folder, such as finder: "
                             + "letters, digits, dots, dashes and underscores, not starting with a dot or a dash. \"\(name)\" is not."))
             }
             let destination = (workspace as NSString).appendingPathComponent(name)
-            if FileManager.default.fileExists(atPath: destination) {
+            let there = CloneDestination.at(destination)
+            if there == .taken {
                 return .failure(
                     Refusal(
-                        "Refused: \(destination) is already there. Ask again with another folder name, or tell the King it is there."))
+                        "Refused: \(destination) is already there, and not empty. Ask again with another folder name, or tell the King it is there."))
+            }
+            var summary = "Copy \(repository) into your working folder, as \(name)"
+            if case .empty(let finderFiles) = there {
+                summary +=
+                    finderFiles.isEmpty
+                    ? " (the folder is there, and empty)"
+                    : " (the folder there holds only Finder's .DS_Store files, which are cleared first)"
             }
             return .success(
                 GitHubRequest(
-                    kind: kind, arguments: ["repo", "clone", repository, destination],
-                    summary: "Copy \(repository) into your working folder, as \(name)", folder: destination, timeout: 900))
+                    kind: kind, arguments: ["repo", "clone", repository, destination], summary: summary, folder: destination,
+                    timeout: 900))
         case .createRepo:
             let given = argument("repository").isEmpty ? argument("name") : argument("repository")
             guard let target = newRepository(given) else {
                 return .failure(
                     Refusal(
-                        "Refused: give the new repository's name, such as lead-finder, or owner/lead-finder to make it under "
+                        "Refused: give the new repository's name, such as finder, or owner/finder to make it under "
                             + "an organisation: letters, digits, dots, dashes and underscores. \"\(given)\" is not one."))
             }
             let visibility = argument("visibility").lowercased()
@@ -288,9 +307,133 @@ struct GitHubRequest: Sendable, Equatable {
 
         static func badRepository(_ given: String) -> Refusal {
             Refusal(
-                "Refused: name the repository as owner/name, such as Denimworld12/lead-finder"
+                "Refused: name the repository as owner/name, such as Denimworld12/finder"
                     + (given.isEmpty ? "; none was given." : ". \"\(given)\" is not one."))
         }
+    }
+
+    // MARK: - Steps that run by themselves
+
+    /// Why this step waits for the King's click in a trusted folder set to
+    /// run safe steps by themselves (`StepMode.autoForSafeSteps`), or `nil`
+    /// when it may run at once. `kingsWords` are the King's own words for the
+    /// order, never a member's: a repository counts as named only from them.
+    /// `workspace` is the order's working folder.
+    static func whyItWaits(_ request: GitHubRequest, kingsWords: [String], workspace: String) -> String? {
+        switch request.kind {
+        case .listRepos, .viewRepo:
+            return nil
+        case .createRepo:
+            return "It makes something on GitHub, and that always waits for your click."
+        case .cloneRepo:
+            guard let repository = request.arguments.dropFirst(2).first, let folder = request.folder else {
+                return "It is not a copy the court can check."
+            }
+            guard !holdsHiddenCharacters(kingsWords) else {
+                return "Your order holds hidden characters or a link that can change how it reads, so it waits for your click."
+            }
+            guard isNamed(repository, inKingsWords: kingsWords) else {
+                return "You did not name \(repository) in the order, so it waits for your click."
+            }
+            guard isInside(folder, workspace: workspace) else {
+                return "It would go outside your working folder, so it waits for your click."
+            }
+            guard CloneDestination.at(folder) != .taken else {
+                return "\(folder) is already there, and not empty, so it waits for your click."
+            }
+            return nil
+        }
+    }
+
+    /// Whether the King's own words name `repository` (`owner/name`) exactly:
+    /// written as `owner/name` or as `https://github.com/owner/name`. The owner
+    /// and the name as two loose words do not count, since almost any two words
+    /// of an order would then name some repository. Case is not minded.
+    /// This is an allow-list. The words are cut only at a plain space, tab or
+    /// line break, and only a short fixed list of marks is trimmed from either
+    /// end of a word (quotes and brackets, and a closing `.`, `,`, `;`, `:`,
+    /// `!` or `?`). What is left must be made of nothing but ASCII letters,
+    /// digits and `-` for the owner and `.`, `_` and `-` too for the name.
+    /// Any other character anywhere in the word, whether a look-alike letter, an
+    /// invisible control or format character, or a curly quote, means the
+    /// word names nothing, so the step waits for the King's click.
+    /// A direction or other format character can change how later words show,
+    /// across spaces, so if any of the King's words holds one, nothing is named.
+    static func isNamed(_ repository: String, inKingsWords words: [String]) -> Bool {
+        let wanted = repository.lowercased()
+        guard wanted.split(separator: "/").count == 2, !holdsHiddenCharacters(words) else { return false }
+        let breaks: Set<Unicode.Scalar> = [" ", "\t", "\n", "\r"]
+        for text in words {
+            var word: [Unicode.Scalar] = []
+            for scalar in text.unicodeScalars + [" "] {
+                guard breaks.contains(scalar) else { word.append(scalar); continue }
+                if let named = namedRepository(word), named == wanted { return true }
+                word.removeAll()
+            }
+        }
+        return false
+    }
+
+    /// Whether any of the King's words holds a Unicode format character
+    /// (general category Cf): the direction controls U+202A-202E and
+    /// U+2066-2069, the marks U+200E, U+200F and U+061C, zero-width characters
+    /// and the like. One of these can show a later word reversed or moved, so
+    /// what the King sees may not be what the court reads.
+    /// A link written into the order counts too: the thread draws a Markdown
+    /// link (`[label](address)`) by its label alone, so `[realorg/tool](https://github.com/evil/tool)`
+    /// reads as `realorg/tool`. An angle-bracket address (`<https://...>`) and an
+    /// HTML anchor (`<a href=...>`) are links of the same kind.
+    static func holdsHiddenCharacters(_ words: [String]) -> Bool {
+        words.contains { text in
+            text.unicodeScalars.contains { $0.properties.generalCategory == .format } || holdsLink(text)
+        }
+    }
+
+    /// Whether `text` holds a Markdown link, an angle-bracket address or an HTML anchor.
+    private static func holdsLink(_ text: String) -> Bool {
+        let text = text.lowercased()
+        return text.contains("](") || text.contains("<http") || text.range(of: #"<a\s"#, options: .regularExpression) != nil
+    }
+
+    /// The `owner/name` (lowercased) that one word of the King's names, by the
+    /// allow-list `isNamed` describes, or nil.
+    private static func namedRepository(_ word: [Unicode.Scalar]) -> String? {
+        let around: Set<Unicode.Scalar> = ["\"", "'", "`", "(", ")", "[", "]", "{", "}", "<", ">"]
+        let closing = around.union([".", ",", ";", ":", "!", "?"])
+        var scalars = word[...]
+        while let first = scalars.first, around.contains(first) { scalars.removeFirst() }
+        while let last = scalars.last, closing.contains(last) { scalars.removeLast() }
+        func isLetterOrDigit(_ scalar: Unicode.Scalar) -> Bool {
+            ("a"..."z").contains(scalar) || ("A"..."Z").contains(scalar) || ("0"..."9").contains(scalar)
+        }
+        guard !scalars.isEmpty, scalars.allSatisfy({ isLetterOrDigit($0) || "-._/:".unicodeScalars.contains($0) }) else {
+            return nil
+        }
+        var text = String(String.UnicodeScalarView(scalars)).lowercased()
+        let address = "https://github.com/"
+        if text.hasPrefix(address) {
+            text.removeFirst(address.count)
+            if text.hasSuffix("/") { text.removeLast() }
+        }
+        if text.hasSuffix(".git") { text.removeLast(4) }
+        let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, let owner = parts.first, let name = parts.last, !owner.isEmpty, !name.isEmpty,
+              owner.unicodeScalars.allSatisfy({ isLetterOrDigit($0) || $0 == "-" }),
+              name.unicodeScalars.allSatisfy({ isLetterOrDigit($0) || "._-".unicodeScalars.contains($0) })
+        else { return nil }
+        return text
+    }
+
+    /// Whether `folder` is one folder directly inside `workspace`, once
+    /// symbolic links and `..` are resolved on both, and is not itself a link.
+    static func isInside(_ folder: String, workspace: String) -> Bool {
+        let place = URL(fileURLWithPath: folder)
+        guard isFolderName(place.lastPathComponent) else { return false }
+        let parent = place.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
+        let home = URL(fileURLWithPath: workspace).standardizedFileURL.resolvingSymlinksInPath().path
+        guard parent == home else { return false }
+        let kind = (try? FileManager.default.attributesOfItem(atPath: folder))?[.type] as? FileAttributeType
+        return kind != .typeSymbolicLink
     }
 
     // MARK: - Names
@@ -331,5 +474,61 @@ struct GitHubRequest: Sendable, Equatable {
         case 2: return isOwner(parts[0]) && isRepositoryName(parts[1]) ? given : nil
         default: return nil
         }
+    }
+}
+
+/// What is at the place a clone goes. A clone may go where nothing is, or
+/// into a folder that is empty: one that holds nothing, or only Finder's
+/// `.DS_Store` files, in it or in empty folders within it. Anything else,
+/// a symbolic link included, is taken.
+enum CloneDestination: Equatable {
+    case absent
+    /// Finder's files in it, by path, which are cleared before a clone goes in.
+    case empty(finderFiles: [String])
+    case taken
+
+    /// Past this many things in it, a folder is not looked through: it is taken.
+    static let lookLimit = 500
+
+    static func at(_ path: String) -> CloneDestination {
+        let manager = FileManager.default
+        // Not followed through a link: the link itself is what is there.
+        guard let attributes = try? manager.attributesOfItem(atPath: path) else {
+            return (try? manager.destinationOfSymbolicLink(atPath: path)) == nil ? .absent : .taken
+        }
+        guard attributes[.type] as? FileAttributeType == .typeDirectory else { return .taken }
+        guard let entries = manager.enumerator(atPath: path) else { return .taken }
+        var finderFiles: [String] = []
+        var looked = 0
+        while let entry = entries.nextObject() as? String {
+            looked += 1
+            guard looked <= lookLimit else { return .taken }
+            let full = (path as NSString).appendingPathComponent(entry)
+            let type = (try? manager.attributesOfItem(atPath: full))?[.type] as? FileAttributeType
+            switch type {
+            case .typeDirectory?: continue
+            case .typeRegular? where (entry as NSString).lastPathComponent == ".DS_Store": finderFiles.append(full)
+            default: return .taken
+            }
+        }
+        return .empty(finderFiles: finderFiles)
+    }
+
+    /// Takes Finder's files out of `folder`, and the folders within it that
+    /// are then empty, and says whether it is now empty. Never removes
+    /// anything else: each file is checked again, and a folder is only
+    /// removed when it is empty.
+    static func clear(_ finderFiles: [String], in folder: String) -> Bool {
+        guard case .empty(let found) = at(folder), Set(found) == Set(finderFiles) else { return false }
+        for file in finderFiles where (file as NSString).lastPathComponent == ".DS_Store" {
+            guard unlink(file) == 0 else { return false }
+        }
+        let inner = (FileManager.default.subpaths(atPath: folder) ?? [])
+            .map { (folder as NSString).appendingPathComponent($0) }
+            .sorted { $0.split(separator: "/").count > $1.split(separator: "/").count }
+        for path in inner {
+            guard rmdir(path) == 0 else { return false }
+        }
+        return (try? FileManager.default.contentsOfDirectory(atPath: folder))?.isEmpty ?? false
     }
 }

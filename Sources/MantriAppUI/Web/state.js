@@ -2,7 +2,7 @@
 /* What the window knows of the court.
 
    Everything here comes from CourtEvents and nothing else, and keeps the shapes
-   of the Court Contract (version 12), so a field has the same name on both sides.
+   of the Court Contract (CourtContract.version), so a field has the same name on both sides.
    Dates arrive as Swift's JSONEncoder writes them: seconds since 2001. */
 
 const court = {
@@ -24,18 +24,25 @@ const court = {
   asksBeforeMerging: false,
   /** Finished work held on its branch for the King to merge or discard, oldest first. */
   waitingMerges: [],
+  /** What held work changes, line by line, as the court read it when asked: HeldChanges, by task id. */
+  heldChanges: {},
   /** Who is signed in to GitHub's own program, gh: {state, version, path, logins, problem}. */
   github: { state: "unknown", logins: [] },
   /** The GitHub actions court members asked for in this launch, oldest first. */
   githubActions: [],
   /** The sign-ins the King started from the window, by account id ("github" for gh). */
   signIns: {},
+  /** The working folder's directions with their history and its own rules, and the King's saved orders (standing.js). */
+  standing: { directions: [], history: [], folderRules: null, templates: [], stepMode: "askEveryTime" },
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
   loadedOrderID: null,
   /** Orders whose activity has been asked for and has not yet come. */
   askedFor: new Set(),
+  /** The messages members are part-way through writing, whole so far, by writingKey. Never kept:
+      each is gone once its message is said in full, or its order or task ends. */
+  writing: {},
 };
 
 /** How many refused folders are told of at once. An older one gives way to a newer. */
@@ -48,20 +55,41 @@ const toDate = (seconds) => (seconds == null ? null : new Date(seconds * 1000 + 
 /* ---------- Questions ---------- */
 
 const recordOf = (orderID) => court.records.find((r) => r.order.id === orderID) || null;
+const writingKey = (orderID, delegationID) => `${orderID}|${delegationID || ""}`;
+/** What is written so far of the message MANTRI (no task) or a task's member is writing; "" when none is. */
+const writingOf = (orderID, delegationID) => court.writing[writingKey(orderID, delegationID)] || "";
+/** Lets go of the words being written for an order, or for one task of it. */
+function stopWriting(orderID, delegationID) {
+  for (const key of Object.keys(court.writing)) {
+    if (delegationID === undefined ? key.startsWith(`${orderID}|`) : key === writingKey(orderID, delegationID)) delete court.writing[key];
+  }
+}
 const runningRecords = () => court.records.filter((r) => r.order.status === "running");
 /** Running, but not taken up yet: MANTRI hears one order at a time. */
 const isWaiting = (record) => court.waitingOrderIDs.includes(record.order.id);
 const personaState = (id) => court.personas[id] || { persona: id, status: "idle", detail: "", since: null };
+/** Whether MANTRI's turn is on the order, as the court says: only then is MANTRI's live line about it. */
+const isMantrisTurnOn = (order) => personaState("mantri").orderID === order.id;
 const member = (id) => court.members.find((m) => m.id === id) || { id, name: id.toUpperCase(), title: "", kind: "agent" };
 const nameOf = (id) => member(id).name;
 const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === delegationID) || null;
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
 const mergeOf = (delegationID) => court.waitingMerges.find((m) => m.delegationID === delegationID) || null;
+/** A task of any order on record, by its id. */
+const taskOf = (id) => court.records.flatMap((r) => r.delegations).find((t) => t.id === id) || null;
 /** GitHub actions that wait for the King's click, oldest first; of one order, when it is given. */
 const waitingActions = (orderID) => court.githubActions.filter((a) => a.status === "waiting" && (!orderID || a.orderID === orderID));
 const actionsOfTask = (delegationID) => court.githubActions.filter((a) => a.delegationID === delegationID);
 /** The gh sign-in used for github.com, if one works. */
 const githubLogin = () => court.github.logins.find((l) => l.host === "github.com" && l.isActive && l.works) || null;
+/** The held work `merge` was built on, and what that was built on, nearest first: merging it brings them in. */
+function mergesUnder(merge) {
+  const below = [];
+  for (let next = mergeOf(merge.builtOn); next && !below.includes(next); next = mergeOf(next.builtOn)) below.push(next);
+  return below;
+}
+/** The held work built on this task's, directly or on work built on it: discarding it discards them too. */
+const mergesOver = (delegationID) => court.waitingMerges.filter((m) => mergesUnder(m).some((u) => u.delegationID === delegationID));
 
 /** The court is on show, not the setup screen: once MANTRI's tool is found ready, and while it is
     first looked for, so the King can begin typing at once. A later check leaves it there unless it
@@ -104,7 +132,8 @@ function orderBlocker() {
 }
 
 /** The "Tools used" part of an order's report: for each member, in the order it first worked,
-    the tools it ran on and any switch the court made. Empty for an order from before tools were
+    each change of the tool it ran on, in sequence (a switch back to its own tool is listed again),
+    and any switch the court made. Empty for an order from before tools were
     recorded. The same lines as ToolsUsed.lines in the Court Contract. */
 function toolsUsed(record) {
   const lines = [];
@@ -112,7 +141,7 @@ function toolsUsed(record) {
     let line = lines.find((l) => l.persona === use.persona);
     if (!line) lines.push((line = { persona: use.persona, tools: [], switches: [] }));
     const tool = toolName(use.backend) + (use.model ? ` (${use.model})` : "");
-    if (!line.tools.includes(tool)) line.tools.push(tool);
+    if (line.tools[line.tools.length - 1] !== tool) line.tools.push(tool);
     if (use.switchedFrom && use.switchReason) {
       const from = toolName(use.switchedFrom);
       const to = toolName(use.backend);
@@ -162,12 +191,29 @@ function setBackends(backends, choice) {
   court.backendChoice = { courtDefault: choice.courtDefault, overrides, switchesTools: choice.switchesTools !== false };
 }
 
+/** The court's Standing as the window holds it: every part there, even from a court that sends none. */
+const standingOf = (s) => ({
+  directions: s?.directions ?? [],
+  history: s?.history ?? [],
+  folderRules: s?.folderRules ?? null,
+  templates: s?.templates ?? [],
+  stepMode: s?.stepMode ?? "askEveryTime",
+});
+
 const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [], questions: [], attachments: [] });
 
-/** Lets go of one order's activity and takes on another's. */
+/** Whether an order's activity is held: the loaded order's, or a follow-up's that began on the open card. */
+const holdsActivity = (record) => court.loadedOrderID === record.order.id || !!record.isHeldInThread;
+
+/** Lets go of one order's activity, and of its follow-ups', and takes on another's. */
 function holdActivity(record) {
   const left = recordOf(court.loadedOrderID);
   if (left && left.order.id !== record.order.id) left.activity = [];
+  for (const r of court.records) {
+    if (!r.isHeldInThread || isInThreadOf(record.order.id, r.order.id)) continue;
+    r.activity = [];
+    delete r.isHeldInThread;
+  }
   court.loadedOrderID = record.order.id;
 }
 
@@ -185,10 +231,13 @@ const TAKE = {
       keptWorktrees: s.keptWorktrees,
       asksBeforeMerging: !!s.asksBeforeMerging,
       waitingMerges: s.waitingMerges ?? [],
+      heldChanges: {},
       github: s.github ?? { state: "unknown", logins: [] },
       githubActions: s.githubActions ?? [],
       signIns: Object.fromEntries((s.signIns ?? []).map((p) => [p.id, p])),
+      standing: standingOf(s.standing),
       loadedOrderID: null,
+      writing: {},
     });
     court.askedFor.clear();
     setReadiness(s.readiness);
@@ -212,8 +261,12 @@ const TAKE = {
     if (!record) {
       const added = newRecord(order);
       court.records.push(added);
-      // A follow-up written on the open card is seen in its thread, and the card stays.
-      if (order.followUpOf && ui.card && isInThreadOf(ui.card, order.id)) return;
+      // A follow-up written on the open card is seen in its thread, and the card stays. It is new,
+      // so it has no activity yet: what it gets from now on is all of it, and the thread shows it.
+      if (order.followUpOf && ui.card && isInThreadOf(ui.card, order.id)) {
+        added.isHeldInThread = true;
+        return;
+      }
       // A new order has no activity yet, so it is all here.
       holdActivity(added);
       filesSent(order.id, attachmentsGiven(order.text));
@@ -222,6 +275,7 @@ const TAKE = {
     }
     const before = record.order.status;
     record.order = order;
+    if (order.status !== "running") stopWriting(order.id);
     if (order.status === "running" || order.status === before) return;
     court.waitingOrderIDs = court.waitingOrderIDs.filter((id) => id !== order.id);
     court.stalls = court.stalls.filter((s) => s.orderID !== order.id);
@@ -232,13 +286,28 @@ const TAKE = {
     if (!record) return;
     const i = record.delegations.findIndex((t) => t.id === task.id);
     const before = record.delegations[i]?.status;
+    const wasDelivered = !!record.delegations[i]?.delivery;
     if (i < 0) record.delegations.push(task);
     else record.delegations[i] = task;
+    if (task.status !== "running") stopWriting(task.orderID, task.id);
     if (task.status !== before) taskChanged(task);
+    if (task.delivery && !wasDelivered) delivered(task);
   },
   activity({ _0: line }) {
+    // The message being written has come whole.
+    if (line.kind === "said") stopWriting(line.orderID, line.delegationID ?? null);
     // An order whose activity is not held gets it all when it is loaded.
-    if (line.orderID === court.loadedOrderID) recordOf(line.orderID)?.activity.push(line);
+    const record = recordOf(line.orderID);
+    if (record && holdsActivity(record)) record.activity.push(line);
+  },
+  replyWriting({ _0: draft }) {
+    const key = writingKey(draft.orderID, draft.delegationID);
+    const record = recordOf(draft.orderID);
+    const task = draft.delegationID && record?.delegations.find((t) => t.id === draft.delegationID);
+    // Only words of work still going on are shown; a draft that comes late for work that ended is not.
+    const isLive = record?.order.status === "running" && (!draft.delegationID || task?.status === "running");
+    if (draft.text && isLive) court.writing[key] = draft.text;
+    else delete court.writing[key];
   },
   reportArrived({ _0: report }) {
     const record = recordOf(report.orderID);
@@ -257,10 +326,15 @@ const TAKE = {
   orderLoaded({ _0: record }) {
     const i = court.records.findIndex((r) => r.order.id === record.order.id);
     court.askedFor.delete(record.order.id);
-    // Only the order on show holds its activity; the King may have moved on.
-    if (i < 0 || orderOnShow() !== court.records[i]) return;
-    court.records[i] = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [], questions: record.questions ?? [], attachments: record.attachments ?? [] };
-    holdActivity(court.records[i]);
+    if (i < 0) return;
+    const loaded = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [], questions: record.questions ?? [], attachments: record.attachments ?? [] };
+    // Only the order on show holds its activity, with the follow-ups in its card's thread; the King may have moved on.
+    if (orderOnShow() === court.records[i]) {
+      court.records[i] = loaded;
+      holdActivity(loaded);
+    } else if (ui.card && ui.card !== record.order.id && isInThreadOf(ui.card, record.order.id)) {
+      court.records[i] = Object.assign(loaded, { isHeldInThread: true });
+    }
   },
   toolUsed({ _0: use }) {
     recordOf(use.orderID)?.toolUses.push(use);
@@ -293,7 +367,19 @@ const TAKE = {
   waitingMergesChanged({ _0: merges }) {
     const before = court.waitingMerges;
     court.waitingMerges = merges;
+    // Changes read before the work was merged, discarded or told again are of what is no longer held.
+    const same = (a, b) => a.commit === b.commit && JSON.stringify(a.files) === JSON.stringify(b.files);
+    for (const id of Object.keys(court.heldChanges)) {
+      const was = before.find((m) => m.delegationID === id);
+      const now = mergeOf(id);
+      if (!now || !was || !same(was, now)) delete court.heldChanges[id];
+    }
     mergesChanged(before);
+  },
+  heldChangesRead({ _0: changes }) {
+    // Only of work still held at that commit: what was merged or told again since is read again if it is on show.
+    if (mergeOf(changes.delegationID)?.commit === changes.commit) court.heldChanges[changes.delegationID] = changes;
+    changesRead(changes.delegationID);
   },
   githubChanged({ _0: status }) {
     court.github = status;
@@ -335,6 +421,10 @@ const TAKE = {
   },
   answerRefused(refusal) {
     answerRefused(refusal);
+  },
+  standingChanged({ _0: standing }) {
+    court.standing = standingOf(standing);
+    settingsAnswered();
   },
   orderRefused({ text, reason }) {
     addNotice(reason);

@@ -26,6 +26,14 @@ private func pdf(pages: Int) -> Data {
         #expect(AttachmentLimits.refusal(of: five + [picture("6.png", size: 1)]) == "The pictures are too big: together they may be up to 25 MB.")
     }
 
+    @Test func upToTwentyPicturesGoWithOneOrder() {
+        let twenty = (1...20).map { picture("\($0).png") }
+        #expect(AttachmentLimits.refusal(of: twenty) == nil)
+        #expect(AttachmentLimits.refusal(of: twenty + [picture("21.png")]) == "Too many pictures: up to 20 go with one order.")
+        // Other files do not count toward it.
+        #expect(AttachmentLimits.refusal(of: twenty + [text("a.txt", "words")]) == nil)
+    }
+
     @Test func upToFourTextFilesGoAndOtherFilesShareTwentyFiveMegabytes() {
         let texts = (1...4).map { text("\($0).txt", "words") }
         #expect(AttachmentLimits.refusal(of: texts) == nil)
@@ -189,6 +197,22 @@ private func pdf(pages: Int) -> Data {
         #expect(AttachmentInput.grouped(100_000) == "100,000" && AttachmentInput.grouped(999) == "999")
     }
 
+    @Test func noToolIsShownMoreThanTwentyPicturesInOneMessage() throws {
+        let pictures = try (1...22).map { try file("p\($0).png", png(), kind: .picture, type: "image/png") }
+        for reading in [AttachmentReading.claude, .codex, .copilot] {
+            let parts = AttachmentInput.parts(message: "Look", attachments: pictures, policy: .task, reading: reading)
+            let shown = parts.compactMap { part -> URL? in
+                if case .picture(let file, _) = part { return file }
+                return nil
+            }
+            #expect(shown == pictures.prefix(20).map(\.file))
+            #expect(
+                parts.suffix(2) == pictures.suffix(2).map {
+                    .text("Attached picture “\($0.name)” (64 bytes) is one more than can be shown here; it is kept at \($0.file.path).")
+                })
+        }
+    }
+
     @Test func aFileThatIsGoneIsSaidToBeUnreadable() {
         let gone = SessionAttachment(name: "x.txt", kind: .text, mimeType: "", byteCount: 3, file: folder.appendingPathComponent("gone"))
         let parts = AttachmentInput.parts(message: "m", attachments: [gone], policy: .task, reading: .codex)
@@ -268,6 +292,34 @@ private func pdf(pages: Int) -> Data {
             return nil
         }
         #expect(!FileManager.default.fileExists(atPath: kept.path))
+    }
+
+    @Test func aTaskTakenUpAgainIsNotHandedTheFilesTwiceButAFreshStartIs() async throws {
+        let files = [picture("shot.png"), text("notes.txt", "Look here")]
+        do {
+            let (core, log) = try await fixture.readyCore()
+            backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "My King, asking."))
+            backend.script(.acharya, [fixture.starts(.acharya, session: "a-1"), .toolUsed(.orchestrator, tool: "Read", detail: "x")])
+            await core.send(.issueOrder(text: "Plan from these", attachments: files))
+            _ = try await log.first { event -> Bool? in
+                if case .activity(let activity) = event, activity.text == "Read: x" { return true }
+                return nil
+            }
+            #expect(await core.shutdown())
+        }
+        // Reopened: the task is taken up again in its own conversation, which
+        // is gone, so it starts afresh in a new one.
+        backend.script(.acharya, [.conversationLost, .ended(exitCode: 1, errorOutput: "No conversation found with session ID: a-1")])
+        backend.script(.acharya, fixture.work(.acharya, session: "a-2", reporting: "The plan."))
+        backend.script(.mantri, fixture.turn(saying: "My King, the plan."))
+        let (_, log) = try await fixture.readyCore()
+        _ = try await log.order(.reported)
+
+        let sessions = backend.sessions(of: .acharya).map(\.request)
+        #expect(sessions.map(\.resumeSessionID) == [nil, "a-1", nil])
+        let names = files.map(\.name)
+        // The conversation taken up again was handed them already; the new one was not.
+        #expect(sessions.map { $0.attachments.map(\.name) } == [names, [], names])
     }
 
     @Test func anOrderWithTooMuchIsRefusedWithItsWordsAndNothingIsKept() async throws {

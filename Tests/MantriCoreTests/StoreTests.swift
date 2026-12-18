@@ -281,6 +281,70 @@ import Testing
         #expect(try store.waitingMerges().isEmpty)
     }
 
+    @Test func recordsFromVersionTenHaveNothingBuiltOnHeldWorkAndCanRecordIt() throws {
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
+            try store.save(
+                Delegation(
+                    id: "t1", orderID: "o", persona: .senapati, summary: "s", brief: "b", status: .completed, result: "Done.",
+                    folder: "/trees/t1", branch: "mantri/task-t1", startedAt: date(2)),
+                worktreeRoot: "/trees/t1", startedFrom: "abc refs/heads/main")
+        }
+        do {
+            // As version 10 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in ["ALTER TABLE delegations DROP COLUMN built_on", "PRAGMA user_version = 10"] { try old.execute(sql) }
+        }
+        let store = try CourtStore(url: databaseURL)
+        #expect(try store.tasksOfRunningOrders().map(\.builtOn) == [nil])
+        try store.save(
+            Delegation(
+                id: "t2", orderID: "o", persona: .senapati, summary: "s2", brief: "b", status: .completed, result: "Done.",
+                folder: "/trees/t2", branch: "mantri/task-t2", startedAt: date(3)),
+            worktreeRoot: "/trees/t2", startedFrom: "abc refs/heads/main", builtOn: "def t1")
+        #expect(try store.tasksOfRunningOrders().map(\.builtOn) == [nil, "def t1"])
+        for id in ["t1", "t2"] {
+            try store.saveWaitingMerge(delegationID: id, orderID: "o", commit: "c", files: [], checked: [], notChecked: [], at: date(4))
+        }
+        #expect(try store.waitingMerges().map(\.builtOn) == [nil, "def t1"])
+        try store.setWaitingMergeFiles([ChangedFile(path: "two.txt", added: 1, removed: 0)], forDelegation: "t2")
+        #expect(try store.waitingMerges().last?.merge.files.map(\.path) == ["two.txt"])
+    }
+
+    @Test func recordsFromVersionElevenHaveNoDeliveryAndOneOnceRecordedStaysAcrossReopening() throws {
+        let delegation = Delegation(
+            id: "t1", orderID: "o", persona: .senapati, summary: "s", brief: "b", status: .completed, result: "Done.",
+            folder: "/trees/t1", branch: "mantri/task-t1", startedAt: date(2))
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(Order(id: "o", text: "a", workspacePath: "/work", status: .running, createdAt: date(1)))
+            try store.save(delegation, worktreeRoot: "/trees/t1")
+        }
+        do {
+            // As version 11 left them.
+            let old = try SQLiteDatabase(url: databaseURL)
+            for sql in ["ALTER TABLE delegations DROP COLUMN delivery", "PRAGMA user_version = 11"] { try old.execute(sql) }
+        }
+        let delivery = Delivery(
+            way: .merged, byKing: false, workspacePath: "/work", branch: "mantri/task-t1", commit: "abc1234",
+            files: [ChangedFile(path: "a.txt", added: 2, removed: 1)], checked: ["ran the tests"], notChecked: ["the phone"],
+            at: date(5))
+        do {
+            let store = try CourtStore(url: databaseURL)
+            #expect(try store.delegation(id: "t1")?.delivery == nil)
+            var delivered = delegation
+            delivered.delivery = delivery
+            try store.save(delivered)
+            // A later save that does not know of it does not forget it.
+            try store.save(delegation)
+        }
+        let reopened = try CourtStore(url: databaseURL)
+        #expect(try reopened.delegation(id: "t1")?.delivery == delivery)
+        #expect(try reopened.loadRecords(activity: false).first?.delegations.first?.delivery == delivery)
+        #expect(try reopened.tasksOfRunningOrders().map(\.worktreeRoot) == ["/trees/t1"])
+    }
+
     @Test func tasksFromVersionFiveAreBroughtForwardAsNotHandedBack() throws {
         do {
             let store = try CourtStore(url: databaseURL)

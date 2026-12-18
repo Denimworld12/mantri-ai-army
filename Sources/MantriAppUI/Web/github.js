@@ -20,7 +20,11 @@ const ACTION_WORDS = {
 /** What the window makes of an action changing. */
 function githubActionChanged(action) {
   const who = nameOf(action.persona);
-  if (action.status === "waiting") {
+  if (action.ranByItself) {
+    if (action.status === "running") tell(`Running by itself, as Auto for safe steps lets it: ${action.summary}`);
+    else if (action.status === "done") tell(`Ran by itself: ${action.summary}`);
+    else if (action.status === "failed") tell(`Ran by itself and did not succeed: ${action.summary}`);
+  } else if (action.status === "waiting") {
     fly(action.delegationID, "box");
     tell(`${who} asks you to run a GitHub action: ${action.summary}. Nothing is run before your click.`);
   } else if (action.status === "done") tell(`GitHub action done: ${action.summary}`);
@@ -60,22 +64,26 @@ function askBlock(action, { inCard = false } = {}) {
   });
   const decline = button("declineGitHubAction", action.id, "Don't run", { look: "button small ghost", name: `Don't run: ${action.command}` });
   const open = inCard ? "" : button("openCard", action.orderID, "Open order", { look: "button small", name: `Open the order ${who} is working on` });
-  const choices = isRunning ? `<span class="note">Running…</span>` : `${open}<span class="spacer"></span>${decline}${run}`;
+  // While it runs there is nothing to choose, but there is always somewhere to go: its order, or its task's work.
+  const watch = inCard
+    ? button("openTask", `${action.orderID}|${action.delegationID}`, "See its work", { look: "button small", name: `See the work of ${who}'s task` })
+    : open;
+  const choices = isRunning ? `${watch}<span class="spacer"></span><span class="note" role="status">Running…</span>` : `${open}<span class="spacer"></span>${decline}${run}`;
   return `<section class="ask ${writes ? "writes" : ""}" aria-label="${escape(`${who} asks you to run a GitHub action`)}" data-key="ask:${escape(action.id)}">
     <div class="ask-top">${emblem(action.persona, 0.08)}<b>${escape(who)}</b> <span class="note">asks you to run, on GitHub</span><span class="spacer"></span><span class="mono mute">${clock(asked)}</span></div>
     <p class="ask-what">${escape(action.summary)}</p>
     <p class="note ask-why">${escape(action.reason)}</p>
     <p class="label">${writes ? "Your click changes GitHub, once" : "Your click runs this, once"}</p>
     <code class="command">${escapeCommand(action.command)}</code>
-    <p class="note">${runsAsWords()}</p>${githubTrouble()}
+    <p class="note">${runsAsWords()}</p>${action.whyItWaits ? `<p class="note">Auto for safe steps is on here. ${escape(action.whyItWaits)}</p>` : ""}${githubTrouble()}
     <div class="actions">${choices}</div></section>`;
 }
 
 /** The actions above the order box: the King answers them without opening anything. */
 const SHOWN_ASKS = 2;
 function askRows() {
-  const asks = court.githubActions.filter((a) => a.status === "waiting" || a.status === "running");
-  const rows = asks.slice(0, SHOWN_ASKS).map((a) => askBlock(a));
+  const asks = court.githubActions.filter(isAsking);
+  const rows = asks.slice(0, SHOWN_ASKS).map((a) => askingPart(() => askBlock(a)));
   if (asks.length > SHOWN_ASKS) {
     const next = asks[SHOWN_ASKS];
     rows.push(`<div class="asked">${button("openCard", next.orderID, `${asks.length - SHOWN_ASKS} more GitHub actions wait for you`, { look: "text-button" })}</div>`);
@@ -85,16 +93,19 @@ function askRows() {
 
 /** At the top of an order's card: what its tasks wait on the King for. */
 function cardAsks(record) {
-  const asks = court.githubActions.filter((a) => a.orderID === record.order.id && (a.status === "waiting" || a.status === "running"));
+  const asks = court.githubActions.filter((a) => a.orderID === record.order.id && isAsking(a));
   return asks.map((a) => askBlock(a, { inCard: true })).join("");
 }
 
-/** Under a task: every GitHub action it asked for that has ended, with what gh said. */
+/** Whether an action is on a card for the King to answer: waiting for the click, or running after it. */
+const isAsking = (a) => !a.ranByItself && (a.status === "waiting" || a.status === "running");
+
+/** Under a task: every GitHub action it asked for that has ended, or runs by itself, with what gh said. */
 function taskActions(task) {
   return actionsOfTask(task.id)
-    .filter((a) => a.status !== "waiting" && a.status !== "running")
+    .filter((a) => !isAsking(a) && a.status !== "waiting")
     .map((a) => {
-      const state = ACTION_WORDS[a.status];
+      const state = a.ranByItself && a.status !== "failed" ? { ...ACTION_WORDS[a.status], word: `${ACTION_WORDS[a.status].word}, by itself` } : ACTION_WORDS[a.status];
       const said = a.result ? `<details><summary class="note">What happened</summary><pre class="said">${escape(a.result)}</pre></details>` : "";
       return `<div class="fact ${a.status === "failed" ? "bad" : ""}">${a.status === "failed" ? ICONS.warning : ICONS.info}<span><b>GitHub</b> · ${escape(a.summary)} <span class="mono ${state.colour}">${state.word.toLowerCase()}</span><code class="command">${escapeCommand(a.command)}</code>${said}</span></div>`;
     })
@@ -159,7 +170,7 @@ function githubGroup() {
   return group(
     "GitHub",
     `<span class="spacer"></span>${check}`,
-    `<p>The court's own commands cannot reach GitHub. When a task needs it (to list, show or copy a repository, or to make one), it asks, and a card shows you the exact command. The app runs it with this sign-in only after your click. No token is given to any model.</p>
+    `<p>The court's own commands cannot reach GitHub. When a task needs it (to list, show or copy a repository, or to make one), it asks, and a card shows you the exact command. The app runs it with this sign-in only after your click, or by itself in a trusted folder set to Auto for safe steps (Settings &gt; Working folder). No token is given to any model.</p>
     ${item(
       `<div class="item-row"><div class="words"><span>GitHub CLI (gh)${version}</span><span class="note">${escape(gh.path || "GitHub's own program, on this Mac")}</span></div><span class="chip ${state.colour}">${state.word}</span>${signIn}</div>${logins ? `<ul class="logins">${logins}</ul>` : ""}${install}${problem}
       <p class="note">Sign in opens the Terminal with <code>gh auth login</code>; finish there, then choose Check again.</p>${signInNote("github")}`,

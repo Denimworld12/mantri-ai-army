@@ -56,6 +56,9 @@ public enum AttachmentLimits {
     public static let picture = 5 * megabyte
     /// Every picture of one order together.
     public static let pictures = 25 * megabyte
+    /// Pictures with one order. Claude takes at most 20 in a request before
+    /// it holds each to 2000 by 2000 pixels, which a Retina screenshot is not.
+    public static let pictureCount = 20
     /// One text file. A bigger one goes as a plain file.
     public static let textFile = 5 * megabyte
     /// Text files (and long pastes) with one order.
@@ -68,6 +71,7 @@ public enum AttachmentLimits {
     /// Why `attachments` may not go with one order, or `nil` when they may.
     public static func refusal(of attachments: [OrderAttachment]) -> String? {
         var pictures = 0
+        var pictureCount = 0
         var texts = 0
         var files = 0
         for attachment in attachments {
@@ -78,6 +82,8 @@ public enum AttachmentLimits {
                 guard size <= picture else { return "\(name) is too big: a picture may be up to 5 MB." }
                 pictures += size
                 guard pictures <= self.pictures else { return "The pictures are too big: together they may be up to 25 MB." }
+                pictureCount += 1
+                guard pictureCount <= self.pictureCount else { return "Too many pictures: up to 20 go with one order." }
             case .text:
                 guard size <= textFile else { return "\(name) is too big: a text file may be up to 5 MB." }
                 texts += 1

@@ -200,6 +200,11 @@ public actor CourtCore: CourtClient {
     var worktreeRoots: [String: String] = [:]
     /// What was checked out in the King's folder when a task began, by task id.
     var startPoints: [String: CheckedOut] = [:]
+    /// The held work a task's copy was made from, by task id, when it builds
+    /// on an earlier task of its order (see `CourtCore+Merges`).
+    var builtOns: [String: BuiltOn] = [:]
+    /// Commits of the King's folder that a copy built on held work lacks, by task id.
+    var commitsNotInCopy: [String: Int] = [:]
     /// Folders a task's copy has no files for, because each is a repository of its own, by task id.
     var repositoriesLeftEmpty: [String: [String]] = [:]
     /// The installed dependencies in a task's copy, by task id.
@@ -228,6 +233,9 @@ public actor CourtCore: CourtClient {
     var endings: [String: Ending] = [:]
     /// What each running task is doing right now, by task id.
     var latestLine: [String: String] = [:]
+    /// The message each session is part-way through writing, as last told
+    /// to the clients, by session key: the orchestrator's, or a task id.
+    var drafts: [String: ReplyDraft] = [:]
     /// The task each court member was last seen working on.
     var lastActiveTask: [PersonaID: String] = [:]
     /// Work left by the last launch has been taken up again.
@@ -384,24 +392,10 @@ public actor CourtCore: CourtClient {
         // unfinished is not also being carried out by another.
         let lock = configuration.takesUpWork ? try CourtLock(beside: configuration.databaseURL) : nil
         let locator = ClaudeLocator(explicitPath: configuration.claudePath)
-        let dataFolder = configuration.databaseURL.deletingLastPathComponent()
         try self.init(
             court: CourtDefinition.load(from: CourtDefinition.bundledDirectory()),
             store: CourtStore(url: configuration.databaseURL),
-            registry: BackendRegistry([
-                ClaudeCLIBackend(
-                    locator: locator, modelOverride: configuration.modelOverride,
-                    contextMode: ContextModeLocator(choice: .init(setting: configuration.contextMode))),
-                CodexAppServerBackend(
-                    locator: ProgramLocator(program: "codex", explicitPath: configuration.codexPath),
-                    homesFolder: dataFolder.appendingPathComponent("codex-homes"),
-                    modelOverride: configuration.codexModelOverride),
-                // Last in the switching order: after Claude Code and Codex.
-                CopilotACPBackend(
-                    locator: ProgramLocator(program: "copilot", explicitPath: configuration.copilotPath),
-                    homesFolder: dataFolder.appendingPathComponent("copilot-homes"),
-                    modelOverride: configuration.copilotModelOverride),
-            ]),
+            registry: BackendRegistry(Self.standardBackends(configuration, claude: locator)),
             backendOverride: configuration.backendOverride.map(BackendID.init(rawValue:)),
             notifier: notifier,
             gitHubCLI: GitHubCLI(locator: ProgramLocator(program: "gh", explicitPath: configuration.ghPath)),
@@ -415,6 +409,27 @@ public actor CourtCore: CourtClient {
             lock: lock,
             // An app started from the Dock has a bare PATH; look where the locator looks.
             git: Git(searchPath: locator.searchPath(for: URL(fileURLWithPath: "/usr/bin/git"))))
+    }
+
+    /// The tools the app's court runs on. Their order is the switching
+    /// order: Claude Code, then Codex, then GitHub Copilot. Making them
+    /// starts nothing and makes no folder.
+    static func standardBackends(_ configuration: Configuration, claude locator: ClaudeLocator) -> [any SessionBackend] {
+        let dataFolder = configuration.databaseURL.deletingLastPathComponent()
+        return [
+            ClaudeCLIBackend(
+                locator: locator, modelOverride: configuration.modelOverride,
+                contextMode: ContextModeLocator(choice: .init(setting: configuration.contextMode))),
+            CodexAppServerBackend(
+                locator: ProgramLocator(program: "codex", explicitPath: configuration.codexPath),
+                homesFolder: dataFolder.appendingPathComponent("codex-homes"),
+                modelOverride: configuration.codexModelOverride),
+            // Last in the switching order: after Claude Code and Codex.
+            CopilotACPBackend(
+                locator: ProgramLocator(program: "copilot", explicitPath: configuration.copilotPath),
+                homesFolder: dataFolder.appendingPathComponent("copilot-homes"),
+                modelOverride: configuration.copilotModelOverride),
+        ]
     }
 
     /// A court over one backend, as the tests run it. Unlike the app's,
@@ -485,6 +500,7 @@ public actor CourtCore: CourtClient {
             delegations[record.delegation.id] = record.delegation
             worktreeRoots[record.delegation.id] = record.worktreeRoot
             startPoints[record.delegation.id] = record.startedFrom.map(CheckedOut.init(recorded:))
+            builtOns[record.delegation.id] = record.builtOn.flatMap(BuiltOn.init(recorded:))
             resumable[record.delegation.id] = ResumePoint(
                 sessionID: record.sessionID, backend: record.backend, accountID: record.accountID)
             if record.delegation.status == .running, let result = record.handedBack {
@@ -581,6 +597,8 @@ public actor CourtCore: CourtClient {
             await mergeWork(delegationID: delegationID)
         case .discardWork(let delegationID):
             discardWork(delegationID: delegationID)
+        case .readHeldChanges(let delegationID):
+            await readHeldChanges(delegationID: delegationID)
         case .checkGitHub:
             await checkGitHub()
         case .signIn(let accountID):
@@ -591,6 +609,24 @@ public actor CourtCore: CourtClient {
             await runGitHubAction(actionID: actionID)
         case .declineGitHubAction(let actionID):
             declineGitHubAction(actionID: actionID)
+        case .addDirection(let text):
+            addDirection(text)
+        case .changeDirection(let id, let text):
+            changeDirection(id: id, to: text)
+        case .removeDirection(let id):
+            removeDirection(id: id)
+        case .checkFolderRules:
+            emitStanding()
+        case .giveFolderRules(let gives):
+            giveFolderRules(gives)
+        case .setStepMode(let mode):
+            setStepMode(mode)
+        case .saveTemplate(let name, let text):
+            saveTemplate(name: name, text: text)
+        case .changeTemplate(let id, let name, let text):
+            changeTemplate(id: id, name: name, text: text)
+        case .removeTemplate(let id):
+            removeTemplate(id: id)
         }
     }
 
@@ -677,7 +713,8 @@ public actor CourtCore: CourtClient {
             waitingMerges: waitingMerges(),
             github: github,
             githubActions: githubActionList(),
-            signIns: signIns.values.sorted { $0.id < $1.id })
+            signIns: signIns.values.sorted { $0.id < $1.id },
+            standing: standing())
     }
 
     // MARK: - Commands
@@ -703,6 +740,7 @@ public actor CourtCore: CourtClient {
             persist { try store.setWorkspacePath(chosen.path) }
             emit(.workspaceChanged(path: chosen.path))
             emit(.askBeforeMergingChanged(asks: asksBeforeMerging(in: chosen.path)))
+            emitStanding()
         } catch {
             emit(.folderRefused("\(error)"))
         }
@@ -871,6 +909,8 @@ public actor CourtCore: CourtClient {
             delegations[id] = nil
             worktreeRoots[id] = nil
             startPoints[id] = nil
+            builtOns[id] = nil
+            commitsNotInCopy[id] = nil
             repositoriesLeftEmpty[id] = nil
             dependencies[id] = nil
             resumable[id] = nil
@@ -1055,6 +1095,12 @@ public actor CourtCore: CourtClient {
     /// Why a session whose commands would not be confined to its folder was stopped.
     static let unconfinedFailure = "Stopped for safety: commands could not be confined to the working folder."
 
+    /// The same, for a tool that refused to start for that reason, with its
+    /// own words, which may say how to set its sandbox up.
+    static func unconfinedFailure(said: String) -> String {
+        said.isEmpty ? unconfinedFailure : "\(unconfinedFailure) Claude Code said: \(said)"
+    }
+
     // MARK: - What the court panel shows
 
     /// Works out each persona's line from what is running now.
@@ -1072,7 +1118,7 @@ public actor CourtCore: CourtClient {
                 if betweenTries.contains(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Retrying: the last session ended with an error")
                 } else if let waiting = parked.first(where: { $0.persona == persona }) {
-                    set(persona, .waiting, "Waiting on you: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
+                    set(persona, .waiting, "Awaits your word: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
                 } else {
                     set(persona, .idle, "")
                 }
@@ -1162,10 +1208,12 @@ public actor CourtCore: CourtClient {
         court.persona(persona)?.info.name ?? persona.rawValue.uppercased()
     }
 
-    func set(_ persona: PersonaID, _ status: PersonaStatus, _ detail: String) {
-        guard let current = personas[persona], current.status != status || current.detail != detail else { return }
+    func set(_ persona: PersonaID, _ status: PersonaStatus, _ detail: String, orderID: String? = nil) {
+        guard let current = personas[persona],
+            current.status != status || current.detail != detail || current.orderID != orderID
+        else { return }
         let since = current.status == status ? current.since : now()
-        let state = PersonaState(persona: persona, status: status, detail: detail, since: since)
+        let state = PersonaState(persona: persona, status: status, detail: detail, since: since, orderID: orderID)
         personas[persona] = state
         emit(.personaChanged(state))
     }
@@ -1179,6 +1227,23 @@ public actor CourtCore: CourtClient {
             text: text, at: now())
         persist { try store.save(activity) }
         emit(.activity(activity))
+    }
+
+    /// Tells the clients what a session has written so far of the message
+    /// it is writing. Kept nowhere: only the finished message is recorded.
+    func showDraft(_ text: String, key: String, persona: PersonaID, orderID: String, delegationID: String? = nil) {
+        let draft = ReplyDraft(orderID: orderID, persona: persona, delegationID: delegationID, text: text)
+        guard !text.isEmpty, drafts[key] != draft else { return }
+        drafts[key] = draft
+        emit(.replyWriting(draft))
+    }
+
+    /// The session's message being written is over: it was said in full,
+    /// or the session ended first. Clients drop what they showed of it.
+    func endDraft(key: String) {
+        guard var draft = drafts.removeValue(forKey: key) else { return }
+        draft.text = ""
+        emit(.replyWriting(draft))
     }
 
     func note(_ persona: PersonaID, _ text: String, orderID: String, delegationID: String? = nil) {
