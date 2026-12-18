@@ -173,7 +173,8 @@ function groupedRow(record, group) {
     "openCard",
     order.id,
     `${groupMark(mark)}<span class="what"><span class="clip">${escape(order.text)}</span>${why}</span><span class="spoken">, ${state.word}, </span><span class="mono">${end}</span><span class="spoken">. ${given}</span>`,
-    { look: `row${why ? " has-why" : ""}`, tip: `${order.text}\n${given}`, more: `aria-current="${ui.card === order.id}"` },
+    // Its whole text, when it was given, and how each of its tasks stands are in its summary (record.js).
+    { look: `row${why ? " has-why" : ""}`, more: `aria-current="${ui.card === order.id}" aria-describedby="row-facts"` },
   );
   const ways = rowWays(record);
   return ways ? `<div class="order-entry">${row}${ways}</div>` : row;
@@ -190,10 +191,10 @@ function rowWays(record) {
       const asking = questionOf(task.id);
       const look = `task-chip${asking ? " is-asking" : stallOf(task.id) ? " is-quiet" : ""}`;
       chips.push(
-        button("openTask", `${order.id}|${task.id}`, `${escape(who)}<span class="clip">${escape(task.summary)}</span>`, {
+        button("openTask", `${order.id}|${task.id}`, `${escape(who)}<span class="key mono">${escape(taskKey(task))}</span><span class="clip">${escape(task.summary)}</span>`, {
           look,
-          name: `Open ${who}'s work and talk to it${asking ? ", waiting on your answer" : ""}: ${task.summary}`,
-          tip: `Open ${who}'s work and talk to it`,
+          name: `Open ${who}'s work and talk to it${asking ? ", waiting on your answer" : ""}: ${taskKey(task)}, ${task.summary}`,
+          more: 'aria-describedby="row-facts"',
         }),
       );
     }

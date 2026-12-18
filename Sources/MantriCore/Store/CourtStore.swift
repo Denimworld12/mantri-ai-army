@@ -29,6 +29,40 @@ final class CourtStore {
         try migrate()
         try addAllowanceWindows()
         try addStanding()
+        try addTaskKeys()
+    }
+
+    /// Each task's key (`Delegation.key`), and the last number each working
+    /// folder gave out, in the settings. Made when missing rather than by a
+    /// numbered migration, as `addAllowanceWindows` is. The tasks recorded
+    /// before are named then, in the order they were given out.
+    private func addTaskKeys() throws {
+        let columns = try database.query("PRAGMA table_info(delegations)").compactMap { $0[1].string }
+        guard !columns.contains("task_key") else { return }
+        try database.transaction {
+            try database.execute("ALTER TABLE delegations ADD COLUMN task_key TEXT")
+            let unnamed = try database.query(
+                """
+                SELECT delegations.id, orders.workspace_path FROM delegations JOIN orders ON orders.id = delegations.order_id
+                WHERE delegations.task_key IS NULL ORDER BY delegations.started_at, delegations.rowid
+                """)
+            for row in unnamed {
+                guard let id = row[0].string, let folder = row[1].string else { continue }
+                let key = try takeTaskKey(in: folder)
+                try database.execute("UPDATE delegations SET task_key = ? WHERE id = ?", [.text(key), .text(id)])
+            }
+        }
+    }
+
+    private static func lastTaskNumberKey(_ path: String) -> String { "task.number:\(path)" }
+
+    /// The key of the next task given out in the working folder at `path`,
+    /// counted on from the last one that folder gave. Written at once, so a
+    /// number is never given twice, even to a task that is then not started.
+    func takeTaskKey(in path: String) throws -> String {
+        let number = (try setting(Self.lastTaskNumberKey(path)).flatMap { Int($0) } ?? 0) + 1
+        try setSetting(Self.lastTaskNumberKey(path), String(number))
+        return TaskKey.key(forFolder: path, number: number)
     }
 
     /// Each account's allowance windows, beside `account_usage`. Made when
@@ -520,8 +554,8 @@ final class CourtStore {
             """
             INSERT INTO delegations
                 (id, order_id, persona, summary, brief, status, result, started_at, ended_at, folder, branch, outcome, worktree_root,
-                started_from, built_on, delivery)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                started_from, built_on, delivery, task_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 status = excluded.status, result = excluded.result, ended_at = excluded.ended_at,
                 outcome = excluded.outcome, delivery = COALESCE(excluded.delivery, delivery)
@@ -532,7 +566,7 @@ final class CourtStore {
                 Self.value(delegation.result), .real(delegation.startedAt.timeIntervalSinceReferenceDate),
                 Self.value(delegation.endedAt), Self.value(delegation.folder), Self.value(delegation.branch),
                 Self.value(delegation.outcome), Self.value(worktreeRoot), Self.value(startedFrom), Self.value(builtOn),
-                Self.value(delegation.delivery.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }),
+                Self.value(delegation.delivery.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }), Self.value(delegation.key),
             ])
     }
 
@@ -693,10 +727,10 @@ final class CourtStore {
         ).compactMap { row in
             Self.delegation(from: row).map {
                 TaskRecord(
-                    delegation: $0, sessionID: row[13].string, worktreeRoot: row[14].string,
-                    backend: row[15].string.map(BackendID.init(rawValue:)), accountID: row[16].string,
-                    startedFrom: row[17].string, handedBack: row[18].string, broughtIn: row[19].string,
-                    builtOn: row[20].string)
+                    delegation: $0, sessionID: row[14].string, worktreeRoot: row[15].string,
+                    backend: row[16].string.map(BackendID.init(rawValue:)), accountID: row[17].string,
+                    startedFrom: row[18].string, handedBack: row[19].string, broughtIn: row[20].string,
+                    builtOn: row[21].string)
             }
         }
     }
@@ -883,7 +917,7 @@ final class CourtStore {
             ORDER BY delegations.ended_at, delegations.rowid
             """
         ).compactMap { row in
-            guard let delegation = Self.delegation(from: row), let root = row[13].string, let workspace = row[14].string
+            guard let delegation = Self.delegation(from: row), let root = row[14].string, let workspace = row[15].string
             else { return nil }
             return EndedTaskFolder(delegation: delegation, worktreeRoot: root, workspacePath: workspace)
         }
@@ -978,17 +1012,17 @@ final class CourtStore {
             """
         ).compactMap { row in
             guard let delegation = Self.delegation(from: row), let branch = delegation.branch, let folder = delegation.folder,
-                let root = row[13].string, let workspace = row[15].string, let orderText = row[16].string,
-                let commit = row[17].string, let created = row[22].double
+                let root = row[14].string, let workspace = row[16].string, let orderText = row[17].string,
+                let commit = row[18].string, let created = row[23].double
             else { return nil }
             return WaitingMergeRecord(
                 merge: WaitingMerge(
                     delegationID: delegation.id, orderID: delegation.orderID, persona: delegation.persona,
                     summary: delegation.summary, orderText: orderText, why: delegation.result ?? "", workspacePath: workspace,
-                    branch: branch, commit: commit, files: decoded(row[18], as: [ChangedFile].self) ?? [],
-                    checked: decoded(row[19], as: [String].self) ?? [], notChecked: decoded(row[20], as: [String].self) ?? [],
-                    problem: row[21].string, createdAt: Date(timeIntervalSinceReferenceDate: created)),
-                folder: folder, worktreeRoot: root, startedFrom: row[14].string, builtOn: row[23].string)
+                    branch: branch, commit: commit, files: decoded(row[19], as: [ChangedFile].self) ?? [],
+                    checked: decoded(row[20], as: [String].self) ?? [], notChecked: decoded(row[21], as: [String].self) ?? [],
+                    problem: row[22].string, createdAt: Date(timeIntervalSinceReferenceDate: created)),
+                folder: folder, worktreeRoot: root, startedFrom: row[15].string, builtOn: row[24].string)
         }
     }
 
@@ -1228,7 +1262,7 @@ final class CourtStore {
     /// The columns `delegation(from:)` reads, in the order it reads them.
     private static let delegationColumns = [
         "id", "order_id", "persona", "summary", "brief", "status", "result", "started_at", "ended_at",
-        "folder", "branch", "outcome", "delivery",
+        "folder", "branch", "outcome", "delivery", "task_key",
     ].map { "delegations.\($0)" }.joined(separator: ", ")
 
     private static func delegation(from row: [SQLiteValue]) -> Delegation? {
@@ -1243,6 +1277,7 @@ final class CourtStore {
             result: row[6].string, folder: row[9].string, branch: row[10].string, outcome: row[11].string,
             startedAt: Date(timeIntervalSinceReferenceDate: startedAt),
             endedAt: row[8].double.map(Date.init(timeIntervalSinceReferenceDate:)),
+            key: row[13].string,
             delivery: row[12].string.flatMap { try? JSONDecoder().decode(Delivery.self, from: Data($0.utf8)) })
     }
 

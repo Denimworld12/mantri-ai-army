@@ -24,8 +24,9 @@ public enum CourtContract {
     /// questions are answered (`Standing.stepRules`, `Standing.decisionMode`, `ApprovalScope`,
     /// `GitHubAction.ranBecause`, `QuestionAnswer.byItself`); 21 the files sent with an order
     /// (`OrderRecord.attachments`, `AttachmentInfo`, `loadAttachment`, `attachmentsKept`, `attachmentLoaded`);
-    /// 22 an order set aside and taken up again (`OrderStatus.setAside`, `setOrderAside`, `takeUpOrder`).
-    public static let version = 22
+    /// 22 an order set aside and taken up again (`OrderStatus.setAside`, `setOrderAside`, `takeUpOrder`);
+    /// 23 task keys and the task's record actions (`Delegation.key`, `closeTaskAsDone`, `retryTask`).
+    public static let version = 23
 }
 
 // MARK: - The court
@@ -170,6 +171,11 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
     public var outcome: String?
     public var startedAt: Date
     public var endedAt: Date?
+    /// The task's short name for the King, such as `ALM-12`: its working
+    /// folder's letters and how many tasks that folder has been given, this
+    /// one included. Given once and never given again, even when its order
+    /// is deleted. See `TaskKey`. `nil` for a task the court has not named.
+    public var key: String?
     /// How its finished work was delivered, once it was merged or kept
     /// aside. `nil` while it is at work or waits for the King's word, for a
     /// task that changed nothing, and for one from before this was recorded.
@@ -178,7 +184,8 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
     public init(
         id: String, orderID: String, persona: PersonaID, summary: String, brief: String,
         status: DelegationStatus, result: String? = nil, folder: String? = nil, branch: String? = nil,
-        outcome: String? = nil, startedAt: Date, endedAt: Date? = nil, delivery: Delivery? = nil
+        outcome: String? = nil, startedAt: Date, endedAt: Date? = nil, key: String? = nil,
+        delivery: Delivery? = nil
     ) {
         self.id = id
         self.orderID = orderID
@@ -192,7 +199,45 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
         self.outcome = outcome
         self.startedAt = startedAt
         self.endedAt = endedAt
+        self.key = key
         self.delivery = delivery
+    }
+}
+
+/// How a task's key is made: the working folder's letters, a dash, and the
+/// task's number in that folder, counted from 1.
+public enum TaskKey {
+    /// The letters for a working folder, from its name: the first letter of
+    /// each word for a name of several words (`mantri-ai-army` is `MAA`), or
+    /// the first three letters of a name of one (`almanac` is `ALM`). Only
+    /// the letters A to Z are used; a name with none gives `TASK`.
+    public static func prefix(forFolder path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        // Words are split at anything but a letter or a digit, and where a small letter meets a capital.
+        var words: [String] = []
+        var word = ""
+        var last: Character?
+        for character in name {
+            let isWordPart = character.isASCII && (character.isLetter || character.isNumber)
+            if !isWordPart || (character.isUppercase && last?.isLowercase == true) {
+                if !word.isEmpty { words.append(word) }
+                word = ""
+            }
+            if isWordPart { word.append(character) }
+            last = character
+        }
+        if !word.isEmpty { words.append(word) }
+        let lettered = words.map { String($0.filter(\.isLetter)).uppercased() }.filter { !$0.isEmpty }
+        let letters =
+            lettered.count > 1
+            ? String(lettered.prefix(4).compactMap(\.first))
+            : String((lettered.first ?? "").prefix(3))
+        return letters.isEmpty ? "TASK" : letters
+    }
+
+    /// The key of a folder's `number`th task.
+    public static func key(forFolder path: String, number: Int) -> String {
+        "\(prefix(forFolder: path))-\(number)"
     }
 }
 
@@ -1435,6 +1480,17 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Stop one running task and leave the rest of its order at work.
     /// MANTRI is told the task did not finish.
     case stopTask(delegationID: String)
+    /// End one running task as done at the King's word, before its member
+    /// has handed the work back: its session is stopped, and what it wrote
+    /// is brought into the King's folder (or held for a Merge card) as if it
+    /// had handed it back. MANTRI is told the King closed it. The rest of
+    /// its order goes on.
+    case closeTaskAsDone(delegationID: String)
+    /// Start a task of a running order again that failed or that the King
+    /// stopped: its member takes it up again in the same folder, carrying on
+    /// its conversation where it can, and MANTRI hears of it when it ends.
+    /// Refused with a `notice` when it cannot start again now.
+    case retryTask(delegationID: String)
     /// Say something to one running task, from its card: it goes straight
     /// into the task's session, without waiting for MANTRI, who hears of it
     /// with the task's result. Other tasks are not told. Refused with

@@ -39,6 +39,92 @@ extension CourtCore {
         session.run.stop()
     }
 
+    /// What a task is told when the King has it tried again after it failed or was stopped.
+    static let kingRetryMessage =
+        "The King asked for this task to be tried again. What you had done before still stands in your folder. Carry "
+        + "on from where you stopped, or begin again where that is better. When the work is done, hand it back with the "
+        + "report tool."
+
+    /// What MANTRI is told a task handed back when the King closed it as
+    /// done before its member did. `lastWords` is what the member last
+    /// said, when it said anything.
+    static func closedAsDoneResult(lastWords: String?) -> String {
+        let closed =
+            "The King closed this task as done before it was handed back. Whatever it had written is brought in as it stands."
+        guard let lastWords, !lastWords.isEmpty else { return closed }
+        return closed + " Its last words were:\n\n" + lastWords
+    }
+
+    /// Ends one running task as done at the King's word. Its session is
+    /// stopped, and once it is gone what it wrote is brought in as if it had
+    /// handed the work back; MANTRI is told the King closed it. A task with
+    /// no session now (between tries, or waiting for the King's answer after
+    /// a relaunch) is brought in at once.
+    func closeTaskAsDone(delegationID id: String) {
+        guard takesUpWork, let delegation = delegations[id], delegation.status == .running,
+            let order = orders[delegation.orderID], endings[delegation.orderID] == nil, !landing.contains(id)
+        else { return }
+        guard var session = tasks[id] else {
+            note(.sarathi, "Closing the task as done, at the King's word.", orderID: order.id, delegationID: id)
+            // At once, so that a try that was due cannot start it again while its work is brought in.
+            landing.insert(id)
+            taskRetryWaits.removeValue(forKey: id)?.cancel()
+            let result = Self.closedAsDoneResult(lastWords: nil)
+            persist { try store.saveHandedBack(result, forDelegation: id) }
+            Task { await bringInAndClose(delegation, of: order, result: result) }
+            return
+        }
+        guard !session.stoppedByKing, !session.closedByKing else { return }
+        note(.sarathi, "Closing the task as done, at the King's word.", orderID: order.id, delegationID: id)
+        session.closedByKing = true
+        tasks[id] = session
+        session.run.stop()
+    }
+
+    /// Starts a task of a running order again that failed or that the King
+    /// stopped, in the folder it worked in, at the King's word. It carries
+    /// on the conversation it was in where it can. Says why not, as a
+    /// notice, when it cannot.
+    func retryTask(delegationID id: String) {
+        guard takesUpWork else { return }
+        // An order that has ended keeps its tasks only in the records.
+        guard let delegation = delegations[id], let order = orders[delegation.orderID], endings[order.id] == nil else {
+            emit(.notice("That task's order has ended, so the task cannot start again. Follow the order up instead."))
+            return
+        }
+        guard delegation.status == .failed || delegation.status == .stopped, tasks[id] == nil, !landing.contains(id) else {
+            return
+        }
+        if let gone = folderGone(for: delegation) {
+            emit(.notice("\(name(delegation.persona)) cannot try \"\(delegation.summary)\" again: \(gone)"))
+            return
+        }
+        let atWork = tasks.count + preparing.count + taskRetryWaits.count
+        guard atWork < taskLimits.atOnce else {
+            emit(
+                .notice(
+                    "\(atWork) tasks are at work at once, the limit, so \"\(delegation.summary)\" cannot start again now. "
+                        + "Try again once one of them has ended."))
+            return
+        }
+        var again = delegation
+        again.status = .running
+        again.result = nil
+        again.endedAt = nil
+        again.outcome = nil
+        guard persist({ try store.save(again) }) else { return }
+        delegations[id] = again
+        retriedByKing.insert(id)
+        emit(.delegationChanged(again))
+        // Its folder is in use again, so it is no longer one kept aside.
+        if worktreeRoots[id] != nil { announceKeptWorktrees() }
+        note(
+            again.persona,
+            delegation.status == .failed ? "Trying the task again, at the King's word." : "Starting the task again, at the King's word.",
+            orderID: order.id, delegationID: id)
+        carryOn(again, after: resumable[id], resuming: Self.kingRetryMessage)
+    }
+
     /// Starts a session on `delegation`. Returns why it could not, if it could not.
     ///
     /// `previous` is where the task's last session ran, for a task taken up
@@ -350,6 +436,14 @@ extension CourtCore {
         // finish, as of a task that failed, and the order goes on.
         if session.stoppedByKing, session.reported == nil {
             closeDelegation(delegation, as: .stopped, result: Self.stoppedByKingReason, tellMantri: true)
+            return
+        }
+        // The King closed it as done: what it wrote is brought in as if it had handed the work back.
+        if session.closedByKing, session.reported == nil {
+            let spoken = session.lastResult.flatMap { $0.isError ? nil : $0.text }
+            let result = Self.closedAsDoneResult(lastWords: spoken)
+            persist { try store.saveHandedBack(result, forDelegation: id) }
+            await bringInAndClose(delegation, of: order, result: result)
             return
         }
         // Quitting before the work was handed back: the task stays recorded
@@ -744,6 +838,9 @@ extension CourtCore {
         }
         if let outcome = delegation.outcome {
             parts.append("What became of the files: \(outcome)")
+        }
+        if retriedByKing.remove(delegation.id) != nil {
+            parts.append("The King had \(who) try this task again after it had ended without finishing, so this is how the new try ended.")
         }
         if let told = toldWords(for: delegation) { parts.append(told) }
         if let asked = askedWords(for: delegation) { parts.append(asked) }
