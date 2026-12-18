@@ -287,13 +287,10 @@ function delivered(task) {
   const { way, byKing } = task.delivery;
   if (way !== "merged") return;
   const yours = kingsStepsOf(task).length;
-  if (yours) {
-    ui.kingsSteps.push(task.id);
-    tell(`Merged: ${task.summary}. ${yours === 1 ? "One step is" : `${yours} steps are`} left for you to do.`);
-  }
-  if (byKing) return;
-  ui.deliveryNotes.push(task.id);
-  tell(`Merged on its own: ${task.summary}`);
+  const left = yours ? ` ${yours === 1 ? "One step is" : `${yours} steps are`} left for you to do.` : "";
+  if (yours) ui.kingsSteps.push(task.id);
+  if (!byKing) ui.deliveryNotes.push(task.id);
+  if (!byKing || yours) tell(`${byKing ? "Merged" : "Merged on its own"}: ${task.summary}.${left}`);
 }
 
 function orderForgotten(orderID) {

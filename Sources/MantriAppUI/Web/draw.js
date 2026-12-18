@@ -418,7 +418,7 @@ function kingsStepsRow(task) {
     task.id,
     "See them",
     { look: "button small main", name: `See the steps left for you: ${task.summary}` },
-  )}${iconButton("doneKingsSteps", task.id, "Done them; they stay listed on the task", "remove")}</div>`;
+  )}${iconButton("doneKingsSteps", task.id, "Mark them done; they stay listed on the task", "remove")}</div>`;
 }
 
 /** The steps of a task's approved plan that only the King can do, each with its number in the plan. Its last approved plan counts. */
