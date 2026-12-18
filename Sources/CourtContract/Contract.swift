@@ -20,9 +20,9 @@ public enum CourtContract {
     /// themselves (`CourtState.standing`, `GitHubAction.ranByItself`); 18 plan steps only the
     /// King can do, what each waits for, and those to look at closely (`PlanStep.byKing`,
     /// `after`, `careful`); 19 replies shown as they are written (`CourtEvent.replyWriting`,
-    /// `BackendAbilities.streamsReplies`); 20 interrupting a task's turn
+    /// `BackendAbilities.streamsReplies`); 22 interrupting a task's turn
     /// (`CourtCommand.interruptTask`, `Delegation.interruptedAt`).
-    public static let version = 20
+    public static let version = 22
 }
 
 // MARK: - The court
