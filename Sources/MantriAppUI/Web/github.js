@@ -26,7 +26,7 @@ function githubActionChanged(action) {
     else if (action.status === "failed") tell(`Ran by itself and did not succeed: ${action.summary}`);
   } else if (action.status === "waiting") {
     fly(action.delegationID, "box");
-    tell(`${who} asks you to run a GitHub action: ${action.summary}. Nothing is run before your click.`);
+    tell(`${who} needs your click for a GitHub action: ${action.summary}. Nothing is run before your click.`);
   } else if (action.status === "done") tell(`GitHub action done: ${action.summary}`);
   else if (action.status === "failed") tell(`GitHub action did not succeed: ${action.summary}`);
   else if (action.status === "withdrawn") tell(`${who}'s task ended, so its GitHub action was not run.`);
@@ -69,8 +69,8 @@ function askBlock(action, { inCard = false } = {}) {
     ? button("openTask", `${action.orderID}|${action.delegationID}`, "See its work", { look: "button small", name: `See the work of ${who}'s task` })
     : open;
   const choices = isRunning ? `${watch}<span class="spacer"></span><span class="note" role="status">Running…</span>` : `${open}<span class="spacer"></span>${decline}${run}`;
-  return `<section class="ask ${writes ? "writes" : ""}" aria-label="${escape(`${who} asks you to run a GitHub action`)}" data-key="ask:${escape(action.id)}">
-    <div class="ask-top">${emblem(action.persona, 0.08)}<b>${escape(who)}</b> <span class="note">asks you to run, on GitHub</span><span class="spacer"></span><span class="mono mute">${clock(asked)}</span></div>
+  return `<section class="ask ${writes ? "writes" : ""}" aria-label="${escape(`${who} needs your click for a GitHub action`)}" data-key="ask:${escape(action.id)}">
+    <div class="ask-top">${emblem(action.persona, 0.08)}<b>${escape(who)}</b> <span class="note">needs your click, on GitHub</span><span class="spacer"></span><span class="mono mute">${clock(asked)}</span></div>
     <p class="ask-what">${escape(action.summary)}</p>
     <p class="note ask-why">${escape(action.reason)}</p>
     <p class="label">${writes ? "Your click changes GitHub, once" : "Your click runs this, once"}</p>

@@ -16,7 +16,7 @@ struct Dispatch: Sendable {
         guard let poster else { return false }
         if let asks = report.asks {
             return await poster.post(
-                title: "\(orchestrator.name) asks you", body: "“\(Self.body(for: asks))” Open it to answer.",
+                title: "\(orchestrator.name) has a question", body: "“\(Self.body(for: asks))” Open it to answer.",
                 identifier: report.id, orderID: order.id)
         }
         return await poster.post(
@@ -40,7 +40,7 @@ struct Dispatch: Sendable {
     func deliverQuestion(_ question: CourtQuestion, from asker: String) async -> Bool {
         guard let poster else { return false }
         return await poster.post(
-            title: question.kind == .plan ? "\(asker) proposes a plan" : "\(asker) asks you",
+            title: question.kind == .plan ? "\(asker) proposes a plan" : "\(asker) has a question",
             body: "“\(Self.body(for: question.title))”. Answer it on its card.",
             identifier: question.id,
             orderID: question.orderID)

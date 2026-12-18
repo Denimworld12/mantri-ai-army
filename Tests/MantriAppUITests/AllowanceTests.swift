@@ -236,8 +236,8 @@ private func task(_ id: String, of orderID: String, _ status: DelegationStatus =
         try await page.say(.orderChanged(order("a", "Ship the release", .failed)))
         #expect(try await page.text("#allowance-out p").contains("Add the flag"))
 
-        #expect(try await page.text("#allowance-out [data-action=recheckAllowance]") == "Look again")
-        try await page.press("#allowance-out [data-action=recheckAllowance]")
+        #expect(try await page.text("#allowance-out [data-action=lookAgainAtAllowance]") == "Look again")
+        try await page.press("#allowance-out [data-action=lookAgainAtAllowance]")
         try await page.waitForCommand(.checkBackendsAgain)
         try await page.press("#allowance-out [data-action=moveToTool]")
         try await page.waitForCommand(.chooseBackend(persona: .senapati, backend: .codex))
@@ -257,7 +257,7 @@ private func task(_ id: String, of orderID: String, _ status: DelegationStatus =
 
         // A check that finds room again says so.
         try await page.say(.readinessChanged(.checking))
-        #expect(try await page.bool("$('#allowance-out [data-action=recheckAllowance]').disabled"))
+        #expect(try await page.bool("$('#allowance-out [data-action=lookAgainAtAllowance]').disabled"))
         try await page.say(.readinessChanged(ready), .backendsChanged([tool(.claude, "Claude Code", accounts: [account(.claude)])], BackendChoice()))
         #expect(try await page.text("#allowance-out p.note") == "Claude Code has room again. Give the order again to carry on.")
         try await page.press("#allowance-out [data-action=closeAllowanceOut]")

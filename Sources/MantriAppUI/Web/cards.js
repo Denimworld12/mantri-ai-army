@@ -153,7 +153,7 @@ function questionChanged(q, wasOpen) {
   }
   if (wasOpen) return;
   fly(q.delegationID, "mid");
-  tell(`${nameOf(q.persona)} ${q.kind === "plan" ? "proposes a plan" : "asks you"}: ${q.title}`);
+  tell(`${nameOf(q.persona)} ${q.kind === "plan" ? "proposes a plan" : "has a question"}: ${q.title}`);
   // Opened in front, unless the King is in the middle of something; then it waits in the list.
   const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member;
   if (!isBusy) Object.assign(ui, { card: q.orderID, cardOpener: null, cardTask: null });
@@ -328,7 +328,7 @@ function askCards(record, task) {
 }
 
 function askTop(q) {
-  const verb = q.kind === "plan" ? "proposes a plan" : "asks you";
+  const verb = q.kind === "plan" ? "proposes a plan" : "has a question";
   return `<div class="decision-top"><span class="kind for-decision">${kindWord(q)}</span> <span class="emblem cyan">${emblem(q.persona, 0.1)}</span><b>${escape(nameOf(q.persona))}</b> <span class="mute">${verb}</span><span class="spacer"></span> <span class="mono mute">${clock(toDate(q.askedAt))}</span></div>
   <h3 id="ask-${escape(q.id)}">${escape(q.title)}</h3>${q.context ? `<div class="prose context">${markdown(q.context)}</div>` : ""}`;
 }
@@ -443,8 +443,8 @@ function closingAskBlock(ask, { inCard }) {
     look: "button small main",
     name: inCard ? "Type a reply to MANTRI in the box below" : "Type a reply to MANTRI in the order box",
   });
-  return `<section class="ask closing" aria-label="MANTRI asks you" data-key="closing:${escape(ask.reportID)}" data-report="${escape(ask.reportID)}">
-    <div class="ask-top">${emblem("mantri", 0.08)}<b>MANTRI</b> <span class="note">asks you</span></div>
+  return `<section class="ask closing" aria-label="MANTRI has a question" data-key="closing:${escape(ask.reportID)}" data-report="${escape(ask.reportID)}">
+    <div class="ask-top">${emblem("mantri", 0.08)}<b>MANTRI</b> <span class="note">has a question</span></div>
     <p class="ask-what">${escape(ask.words)}</p>
     <div class="actions"><span class="spacer"></span>${type}</div></section>`;
 }

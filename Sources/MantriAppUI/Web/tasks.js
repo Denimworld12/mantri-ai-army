@@ -192,7 +192,7 @@ function rowWays(record) {
       chips.push(
         button("openTask", `${order.id}|${task.id}`, `${escape(who)}<span class="clip">${escape(task.summary)}</span>`, {
           look,
-          name: `Open ${who}'s work and talk to it${asking ? ", waiting on your answer" : ""}: ${task.summary}`,
+          name: `Open ${who}'s work and talk to it${asking ? ", waiting for your answer" : ""}: ${task.summary}`,
           tip: `Open ${who}'s work and talk to it`,
         }),
       );
