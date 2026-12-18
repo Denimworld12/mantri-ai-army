@@ -445,7 +445,12 @@ extension CourtCore {
         let orderEnding = endings[order.id] != nil
         closeDelegation(delegation, as: .completed, result: result, outcome: outcome, delivery: delivery, tellMantri: !orderEnding)
         // Once the task is on record as ended, with what it handed back.
-        if held { announceWaitingMerges() }
+        if held {
+            announceWaitingMerges()
+            if let merge = waitingMerges().first(where: { $0.delegationID == delegation.id }) {
+                Task { await deliverMerge(merge) }
+            }
+        }
         if orderEnding { settleEnding(of: order.id) }
     }
 

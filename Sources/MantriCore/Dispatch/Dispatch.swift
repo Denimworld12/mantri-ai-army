@@ -1,13 +1,21 @@
 import CourtContract
 import Foundation
 
-/// DOOT's engine: carries MANTRI's report, or word that an order failed, to
-/// the King outside the window.
+/// DOOT's engine: carries word of what waits on the King to the King outside
+/// the window. Each notification's title says what its card asks of the King,
+/// and for which folder ("Ready to merge · almanac"); its body says what about.
 struct Dispatch: Sendable {
     /// Supplied by the shell. `nil` means there is nowhere to post to.
     var poster: (any NotificationPosting)?
 
     static let bodyLimit = 180
+
+    /// What a card asks of the King, and the folder it is for: a notification's title.
+    static func title(_ ask: String, in folder: String) -> String {
+        guard !folder.isEmpty else { return ask }
+        let name = URL(fileURLWithPath: folder).lastPathComponent
+        return name.isEmpty || name == "/" ? ask : "\(ask) · \(name)"
+    }
 
     /// Posts a notification for `report`. Returns `true` if the system took it.
     /// A report that ends on a question says that question, so the King reads
@@ -16,12 +24,12 @@ struct Dispatch: Sendable {
         guard let poster else { return false }
         if let asks = report.asks {
             return await poster.post(
-                title: "\(orchestrator.name) asks you", body: "“\(Self.body(for: asks))” Open it to answer.",
+                title: Self.title("\(orchestrator.name) asks you", in: order.workspacePath), body: "“\(Self.body(for: asks))” Open it to answer.",
                 identifier: report.id, orderID: order.id)
         }
         return await poster.post(
-            title: "Report from \(orchestrator.name)",
-            body: Self.body(for: report.text),
+            title: Self.title("Report to read", in: order.workspacePath),
+            body: "\(orchestrator.name): \(Self.body(for: report.text))",
             identifier: report.id,
             orderID: order.id)
     }
@@ -30,20 +38,36 @@ struct Dispatch: Sendable {
     func deliverFailure(of order: Order, reason: String) async -> Bool {
         guard let poster else { return false }
         return await poster.post(
-            title: "An order failed",
+            title: Self.title("Order failed", in: order.workspacePath),
             body: "“\(ClaudeStreamParser.shorten(order.text, to: 80))”: \(Self.body(for: reason))",
             identifier: order.id,
             orderID: order.id)
     }
 
     /// Posts a notification that a member waits on the King's answer. Returns `true` if the system took it.
-    func deliverQuestion(_ question: CourtQuestion, from asker: String) async -> Bool {
+    func deliverQuestion(_ question: CourtQuestion, from asker: String, in folder: String) async -> Bool {
         guard let poster else { return false }
+        let isPlan = question.kind == .plan
+        let picks = question.items.count > 1 ? "\(question.items.count) questions to answer" : "choose an answer"
         return await poster.post(
-            title: question.kind == .plan ? "\(asker) proposes a plan" : "\(asker) asks you",
-            body: "“\(Self.body(for: question.title))”. Answer it on its card.",
+            title: Self.title(isPlan ? "Plan to approve" : "Decision needed", in: folder),
+            body: isPlan
+                ? "\(asker) proposes “\(Self.body(for: question.title))”. Approve it, send it back or let it go on its card."
+                : "\(asker) asks “\(Self.body(for: question.title))”: \(picks) on its card.",
             identifier: question.id,
             orderID: question.orderID)
+    }
+
+    /// Posts a notification that a task's finished work waits for the King
+    /// to merge or discard it. Returns `true` if the system took it.
+    func deliverMerge(_ merge: WaitingMerge, from member: String) async -> Bool {
+        guard let poster else { return false }
+        let files = merge.files.count == 1 ? "1 file" : "\(merge.files.count) files"
+        return await poster.post(
+            title: Self.title("Ready to merge", in: merge.workspacePath),
+            body: "\(member)'s work on “\(Self.body(for: merge.summary))” changes \(files). Merge or discard it on its card.",
+            identifier: "merge:\(merge.delegationID)",
+            orderID: merge.orderID)
     }
 
     /// A text cut down to notification size: plain sentences, one paragraph.

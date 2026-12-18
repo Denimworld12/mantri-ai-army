@@ -103,7 +103,10 @@ import Testing
         #expect(snapshot.orders.first?.questions.map(\.id) == [asked.id])
         #expect(snapshot.personas.first { $0.persona == .senapati }?.detail == "Awaits your word: How to install")
         try await TestSupport.eventually {
-            fixture.notifier.posted.contains(.init(title: "SENAPATI asks you", body: "“How to install”. Answer it on its card."))
+            fixture.notifier.posted.contains(
+                .init(
+                    title: "Decision needed · \(fixture.workspace.lastPathComponent)",
+                    body: "SENAPATI asks “How to install”: 2 questions to answer on its card."))
         }
 
         // The rest of the court goes on: ACHARYA hands back meanwhile, and MANTRI hears it.
