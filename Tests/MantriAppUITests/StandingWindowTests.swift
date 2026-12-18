@@ -149,6 +149,37 @@ extension OpenPage {
         #expect(try await page.text("#page-list") == "The folder's own rulesWorking folder")
     }
 
+    /// The folder's switch for steps the app runs for the court: Ask every time, or Auto for safe steps,
+    /// which can be chosen only in a folder the King trusts.
+    @Test func theWorkingFolderPageOffersAutoForSafeStepsOnlyInATrustedFolder() async throws {
+        let page = try await OpenPage()
+        var untrusted = rules
+        untrusted.given = false
+        try await page.say(snapshot(standing: Standing(folderRules: untrusted)))
+        try await page.openPage("folder")
+        #expect(try await page.text("[data-setting=steps] .item-row .note") == "Every step waits for your click")
+        #expect(try await page.value(of: "steps") == "askEveryTime")
+        #expect(try await page.bool("$('[data-setting=steps] option[value=autoForSafeSteps]').disabled"))
+        #expect(try await page.text("#page").contains("Auto for safe steps works only in a folder you trust."))
+
+        try await page.say(.standingChanged(Standing(folderRules: rules)))
+        #expect(try await !page.bool("$('[data-setting=steps] option[value=autoForSafeSteps]').disabled"))
+        try await page.run(
+            "const s = withKey('steps'); s.value = 'autoForSafeSteps'; s.dispatchEvent(new Event('change', {bubbles: true}))")
+        try await page.waitForCommand(.setStepMode(mode: .autoForSafeSteps))
+        try await page.say(.standingChanged(Standing(folderRules: rules, stepMode: .autoForSafeSteps)))
+        #expect(
+            try await page.text("[data-setting=steps] .item-row .note") == "Safe steps run without a click; each one is written in the task's activity")
+        // Trust taken back: still set, but it says nothing runs by itself.
+        try await page.say(.standingChanged(Standing(folderRules: untrusted, stepMode: .autoForSafeSteps)))
+        #expect(try await page.text("[data-setting=steps] .item-row .note") == "Set to Auto, but nothing runs by itself until you trust this folder")
+        // A refusal is said beside the switch.
+        try await page.run("const s = withKey('steps'); s.value = 'askEveryTime'; s.dispatchEvent(new Event('change', {bubbles: true}))")
+        try await page.waitForCommand(.setStepMode(mode: .askEveryTime))
+        try await page.say(.settingRefused("The choice could not be written to the court's records."))
+        #expect(try await page.text("[data-setting=steps] .refusal") == "The choice could not be written to the court's records.")
+    }
+
     @Test func aFolderWithRulesAsksOnceWhetherToTrustThem() async throws {
         let page = try await OpenPage()
         var unasked = rules

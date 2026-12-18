@@ -145,6 +145,18 @@ extension CourtStore {
         try setSetting(Self.folderRulesKey(path), gives ? "on" : "off")
     }
 
+    private static func stepModeKey(_ path: String) -> String { "steps.mode:\(path)" }
+
+    /// Whether the folder at `path` asks before every step, or runs the safe
+    /// ones by itself. Asks every time unless the King chose otherwise there.
+    func stepMode(in path: String) throws -> StepMode {
+        try setting(Self.stepModeKey(path)).flatMap(StepMode.init(rawValue:)) ?? .askEveryTime
+    }
+
+    func setStepMode(_ mode: StepMode, in path: String) throws {
+        try setSetting(Self.stepModeKey(path), mode == .askEveryTime ? nil : mode.rawValue)
+    }
+
     // MARK: Saved orders
 
     /// Every saved order, by name.

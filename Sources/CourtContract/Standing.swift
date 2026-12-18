@@ -16,16 +16,41 @@ public struct Standing: Codable, Sendable, Hashable {
     public var folderRules: FolderRules?
     /// The King's saved orders, in every folder, by name.
     public var templates: [OrderTemplate]
+    /// Whether the working folder asks before every step the app runs for a
+    /// member, or lets the safe ones run by themselves. `.askEveryTime` until
+    /// the King chooses otherwise for the folder; Auto runs nothing in a
+    /// folder the King has not trusted (`FolderRules.given`).
+    public var stepMode: StepMode
 
     public init(
         directions: [Direction] = [], history: [DirectionChange] = [], folderRules: FolderRules? = nil,
-        templates: [OrderTemplate] = []
+        templates: [OrderTemplate] = [], stepMode: StepMode = .askEveryTime
     ) {
         self.directions = directions
         self.history = history
         self.folderRules = folderRules
         self.templates = templates
+        self.stepMode = stepMode
     }
+}
+
+// MARK: - Steps that run by themselves
+
+/// How a working folder treats a step the app runs for a member outside the
+/// court's sandbox (today, a GitHub action), chosen per folder.
+///
+/// - `askEveryTime`: every step waits on the King's click. The default.
+/// - `autoForSafeSteps`: in a folder the King trusts, a step runs at once,
+///   without a click, when it only reads, or copies a repository the King
+///   named in the order into a new or empty folder inside the working folder.
+///   Each one is written in the task's activity with the exact command.
+///   Every other step still waits on the click: making anything on GitHub,
+///   a repository the King did not name, and every step in a folder the King
+///   has not trusted. What cannot be asked for at all (pushing, merging,
+///   deleting) stays refused in both modes.
+public enum StepMode: String, Codable, Sendable, Hashable, CaseIterable {
+    case askEveryTime
+    case autoForSafeSteps
 }
 
 // MARK: - Directions

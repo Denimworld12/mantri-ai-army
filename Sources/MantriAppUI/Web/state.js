@@ -31,7 +31,7 @@ const court = {
   /** The sign-ins the King started from the window, by account id ("github" for gh). */
   signIns: {},
   /** The working folder's directions with their history and its own rules, and the King's saved orders (standing.js). */
-  standing: { directions: [], history: [], folderRules: null, templates: [] },
+  standing: { directions: [], history: [], folderRules: null, templates: [], stepMode: "askEveryTime" },
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -170,6 +170,7 @@ const standingOf = (s) => ({
   history: s?.history ?? [],
   folderRules: s?.folderRules ?? null,
   templates: s?.templates ?? [],
+  stepMode: s?.stepMode ?? "askEveryTime",
 });
 
 const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [], questions: [] });
