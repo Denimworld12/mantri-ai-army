@@ -371,6 +371,8 @@ import Testing
             (".agents/skills", "deploy", "---\ndescription: 'Ship it.'\n---\n"),
             (".claude/skills", "lint", "No front matter."),
             (".claude/skills", "deploy-copy", "---\nname: deploy\ndescription: Another.\n---\n"),
+            // Saved on Windows, with CRLF line endings.
+            (".claude/skills", "release", "---\r\nname: release\r\ndescription: Cut it.\r\n---\r\n"),
         ] {
             let folder = workspace.appendingPathComponent("\(place)/\(name)")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -382,6 +384,7 @@ import Testing
             FolderRulesReader(folder: workspace).skills() == [
                 FolderSkill(name: "deploy", summary: "Another.", path: ".claude/skills/deploy-copy/SKILL.md"),
                 FolderSkill(name: "lint", summary: "", path: ".claude/skills/lint/SKILL.md"),
+                FolderSkill(name: "release", summary: "Cut it.", path: ".claude/skills/release/SKILL.md"),
             ])
     }
 

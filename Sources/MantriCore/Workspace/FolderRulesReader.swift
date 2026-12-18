@@ -71,7 +71,7 @@ struct FolderRulesReader {
 
     /// The `key: value` lines between a leading pair of `---` lines.
     static func frontMatter(of text: String) -> [String: String] {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map {
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map {
             $0.trimmingCharacters(in: .whitespaces)
         }
         guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return [:] }
