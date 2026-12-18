@@ -30,3 +30,6 @@ next question
 # The unseen-cards pill and the answer echo, quoted in the feature-gap report.
 =NEW
 =Chose
+# The button that leaves MANTRI's question for later (feature-gap report
+# row C2, "Decline / Not now"), added by PR 122.
+Not now

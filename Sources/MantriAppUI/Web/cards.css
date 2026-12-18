@@ -380,3 +380,20 @@
   color: var(--text);
   font-weight: 500;
 }
+
+/* ---------- MANTRI's closing question, and an ask that could not show its buttons ---------- */
+#card-ask > .ask.closing {
+  margin-bottom: 16px;
+}
+.ask.closing .ask-what {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.ask.broken {
+  border-color: color-mix(in srgb, var(--red) 55%, transparent);
+}
+.ask.broken svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+}
