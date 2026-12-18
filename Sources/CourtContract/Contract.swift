@@ -405,7 +405,7 @@ public struct Tradeoff: Codable, Sendable, Hashable {
 /// One numbered question of a choice card.
 public struct QuestionItem: Codable, Sendable, Hashable {
     public var prompt: String
-    /// Two or more. The King may also answer with words of their own ("Something else").
+    /// Two or more. The King may also answer with words of their own (the "Your own answer" tile).
     public var options: [QuestionOption]
     public var tradeoff: Tradeoff?
 

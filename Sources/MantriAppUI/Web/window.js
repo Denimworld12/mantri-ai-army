@@ -29,7 +29,7 @@ const ui = {
   isHeld: false, // the King has asked the court to hold still
   draft: "", // what is in the order box; typing.js keeps it through a restart
   waitsToGo: false, // the draft was given while the court was starting, and goes once it can
-  unread: [], // orders that ended while the King was busy with something else
+  unread: [], // orders that ended while the King was busy elsewhere
   lastEnded: null,
   opened: {}, // tasks, lines and forms whose details are open, by id
   cardTask: null, // the task whose own work the card shows, in place of the report
@@ -46,9 +46,9 @@ const ui = {
   sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
   answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
   activeQuestion: null, // the question the card's keys act on, when the card shows more than one
-  aside: {}, // what was put aside, by its key in the stack: the stamp it had then (see waitingItems)
+  aside: {}, // what was kept for later, by its key in the stack: the stamp it had then (see waitingItems)
   seen: {}, // what the King has seen on a card, the same way
-  showsAside: false, // the fold of what was put aside is open
+  showsAside: false, // the fold of what was kept for later is open
   front: null, // the key, in the stack, of the card in front
   slide: null, // "next" or "previous": the card in front came by paging, and slides in from that side
 };
