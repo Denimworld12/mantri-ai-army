@@ -46,6 +46,15 @@ extension CourtCore {
             session.run.answer(callID, "This order has been stopped. Hand back what you have with the report tool.", true)
             return
         }
+        // Asked as the interrupted session winds down: nothing is put to the
+        // King from a turn the King has stopped. The task waits for the
+        // King's word instead.
+        guard !session.interruptedByKing else {
+            session.run.answer(
+                callID, "The King has interrupted your work on this task, so this was not put to the King. Stop here: the King "
+                    + "will say how to go on.", true)
+            return
+        }
         // One question at a time for a task. One its session is still
         // waiting on stands; one its runtime gave up on gives way to this one.
         if let waiting = openQuestion(of: id) {

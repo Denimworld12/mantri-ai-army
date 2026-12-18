@@ -128,6 +128,15 @@ extension CourtCore {
             delegationID: delegation.id, run: run, backend: place.backend.id, accountID: place.account.id,
             handoffID: handoff?.id, resumed: sessionID != nil)
         tasks[delegation.id] = session
+        // A task with a session at work is no longer interrupted, however
+        // that session came to start: taken up at the King's word, or with
+        // the King's answer to a question.
+        if var current = delegations[delegation.id], current.interruptedAt != nil {
+            current.interruptedAt = nil
+            delegations[delegation.id] = current
+            persist { try store.save(current) }
+            emit(.delegationChanged(current))
+        }
         supervisor.begin(
             key: delegation.id, orderID: delegation.orderID, delegationID: delegation.id, persona: delegation.persona,
             at: moment())
@@ -652,6 +661,7 @@ extension CourtCore {
         }
         delegations[delegation.id] = delegation
         withdrawQuestions(of: delegation)
+        returnWordsNotGiven(to: delegation)
         handedBack[delegation.id] = nil
         taskRetries[delegation.id] = nil
         taskRetryWaits.removeValue(forKey: delegation.id)?.cancel()

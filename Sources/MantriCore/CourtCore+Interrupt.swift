@@ -83,13 +83,34 @@ extension CourtCore {
 
     /// Gives an interrupted task the King's words and takes it up again with them.
     func tellInterrupted(_ delegation: Delegation, text: String) {
-        let id = delegation.id
-        let words = Self.kingsWords(text, interrupted: true, mantri: name(.mantri))
-        // Told with the opening message of its next session, whether that
-        // session continues the conversation or starts afresh.
-        pendingAnswers[id] = pendingAnswers[id].map { $0 + "\n\n" + words } ?? words
-        record(delegation.persona, .told, text, orderID: delegation.orderID, delegationID: id)
+        // They wait for the task's next session. The interrupted one may
+        // still hand its work back as it winds down, and then they are never
+        // given: see `returnWordsNotGiven(to:)`.
+        wordsForInterrupted[delegation.id, default: []].append(text)
         takeUp(delegation, resuming: Self.interruptedMessage)
+    }
+
+    /// A task has ended before the King's words to it after interrupting it
+    /// reached a session. They were never given, so they are not on record
+    /// as told: they go back to the King, with why.
+    func returnWordsNotGiven(to delegation: Delegation) {
+        guard let texts = wordsForInterrupted.removeValue(forKey: delegation.id), !texts.isEmpty else { return }
+        let who = name(delegation.persona)
+        let why =
+            switch delegation.status {
+            case .completed: "\(who) had already handed its work back"
+            case .stopped: "\(who)'s task was stopped"
+            case .failed, .running: "\(who)'s task ended before it could be told"
+            }
+        note(
+            delegation.persona, "The King's words after the interruption were not given: \(why).", orderID: delegation.orderID,
+            delegationID: delegation.id)
+        let reason =
+            "\(why), so your words were not given to it."
+            + (delegation.status == .completed ? " Follow the order up instead." : "")
+        for text in texts {
+            emit(.replyRefused(orderID: delegation.orderID, delegationID: delegation.id, text: text, reason: reason))
+        }
     }
 
     /// A task the King interrupted whose session is gone, waiting for the King's word.
@@ -117,13 +138,23 @@ extension CourtCore {
             tasks[id] = session
             return
         }
-        var delegation = delegation
-        delegation.interruptedAt = nil
-        delegations[id] = delegation
-        persist { try store.save(delegation) }
-        emit(.delegationChanged(delegation))
+        // The King's words are told with the opening message of its next
+        // session, whether that session continues the conversation or
+        // starts afresh. Starting it clears the interruption (`startTask`).
+        let told = wordsForInterrupted[id] ?? []
+        for text in told {
+            let words = Self.kingsWords(text, interrupted: true, mantri: name(.mantri))
+            pendingAnswers[id] = pendingAnswers[id].map { $0 + "\n\n" + words } ?? words
+        }
         if let failure = startTask(delegation, after: resumable[id], resuming: resuming) {
+            // Ending it gives back the words it was not told.
             closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
+            return
+        }
+        // Given now, so on record as told.
+        wordsForInterrupted[id] = nil
+        for text in told {
+            record(delegation.persona, .told, text, orderID: delegation.orderID, delegationID: id)
         }
     }
 

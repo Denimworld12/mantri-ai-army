@@ -272,6 +272,10 @@ public actor CourtCore: CourtClient {
     /// The King's answers that could not reach a task's session and are told
     /// to its next one, by task id.
     var pendingAnswers: [String: String] = [:]
+    /// The King's words to an interrupted task that wait for its next
+    /// session, by task id, oldest first. They are on record as told only
+    /// once a session starts with them. See `CourtCore+Interrupt`.
+    var wordsForInterrupted: [String: [String]] = [:]
     /// Orders being deleted, and tasks whose kept folder is being removed.
     var deleting: Set<String> = []
     var discarding: Set<String> = []

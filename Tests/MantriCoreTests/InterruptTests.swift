@@ -152,9 +152,112 @@ import Testing
         let resumed = backend.sessions(of: .senapati)[1]
         #expect(resumed.request.resumeSessionID == "s-1")
         #expect(resumed.request.message.hasSuffix("\n\nUse a list."))
+        // On record as told once the session that is told them has started.
+        try await TestSupport.eventually { await log.activity.contains { $0.kind == .told } }
         #expect(await log.activity.filter { $0.kind == .told }.map(\.text) == ["Use a list."])
         #expect(await log.activity.filter { $0.kind == .interrupted }.count == 1)
         #expect(first.stopCount == 1)
+    }
+
+    @Test func wordsGivenAsTheInterruptedSessionHandsItsWorkBackGoBackToTheKingUntold() async throws {
+        let (core, log) = try await fixture.readyCore()
+        let task = try await taskAtWork(core, log)
+        backend.stopDelay = nil
+        backend.script(.mantri, fixture.turn(saying: "My King, it is built."))
+        await core.send(.interruptTask(delegationID: task.id))
+        _ = try await interrupted(log, task.id)
+        // The King's words while it winds down, and then its work is handed back after all.
+        await core.send(.tellTask(delegationID: task.id, text: "Use a list."))
+        _ = try await log.settled(core)
+        let first = backend.sessions(of: .senapati)[0]
+        first.push(fixture.reports("Built app.py."))
+        _ = try await log.delegation(.completed, persona: .senapati)
+        // Never given, so they come back to the King with why, and are not on record as told.
+        let (text, reason) = try await log.first { event -> (String, String)? in
+            if case .replyRefused(_, let id, let text, let reason) = event, id == task.id { return (text, reason) }
+            return nil
+        }
+        #expect(text == "Use a list.")
+        #expect(reason == "SENAPATI had already handed its work back, so your words were not given to it. Follow the order up instead.")
+        _ = try await log.order(.reported)
+        #expect(first.sent.isEmpty)
+        #expect(backend.sessions(of: .senapati).count == 1)
+        let record = try await log.record(of: task.orderID, from: core)
+        #expect(record.activity.filter { $0.kind == .told }.isEmpty)
+        #expect(record.activity.contains { $0.text == "The King's words after the interruption were not given: SENAPATI had already handed its work back." })
+        // MANTRI is not told the King said something that never reached the member.
+        let heard = backend.sessions(of: .mantri).last?.request.message ?? ""
+        #expect(!heard.contains("the King told SENAPATI"))
+    }
+
+    @Test func aQuestionAskedAsTheInterruptedSessionWindsDownIsNotPutToTheKing() async throws {
+        let (core, log) = try await fixture.readyCore()
+        let task = try await taskAtWork(core, log)
+        backend.stopDelay = nil
+        await core.send(.interruptTask(delegationID: task.id))
+        _ = try await interrupted(log, task.id)
+        let first = backend.sessions(of: .senapati)[0]
+        first.push([
+            .toolCalled(callID: "ask", tool: .ask, arguments: ["title": "Which file?", "questions": #"[{"question": "Which?", "options": ["A", "B"]}]"#])
+        ])
+        try await TestSupport.eventually { first.answer(to: "ask") != nil }
+        #expect(first.answer(to: "ask")?.isError == true)
+        #expect(first.answer(to: "ask")?.text.hasPrefix("The King has interrupted your work on this task, so this was not put to the King.") == true)
+        _ = try await log.settled(core)
+        #expect(await log.activity.filter { $0.kind == .asked }.isEmpty)
+        var snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.orders.first?.questions.isEmpty == true)
+
+        // It waits for the King's word, as any interrupted task does, and the King's words take it up.
+        first.push([.ended(exitCode: 15, errorOutput: "")])
+        try await TestSupport.eventually { first.hasEnded }
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        await core.send(.tellTask(delegationID: task.id, text: "Use B."))
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 2 }
+        #expect(backend.sessions(of: .senapati)[1].request.message.hasSuffix("\n\nUse B."))
+        _ = try await log.settled(core)
+        snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.orders.first?.delegations.first?.interruptedAt == nil)
+    }
+
+    @Test func answeringAQuestionLeftOnAnInterruptedTaskTakesItUpAsATaskAtWork() async throws {
+        do {
+            let (core, log) = try await fixture.readyCore()
+            let task = try await taskAtWork(core, log)
+            await core.send(.interruptTask(delegationID: task.id))
+            _ = try await interrupted(log, task.id)
+            try await TestSupport.eventually { backend.sessions(of: .senapati)[0].hasEnded }
+            #expect(await core.shutdown())
+            // A question on record for it, as one asked in the moment before the interruption took hold.
+            let item = QuestionItem(prompt: "Which?", options: [QuestionOption(label: "A"), QuestionOption(label: "B")])
+            try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")).save(
+                CourtQuestion(
+                    id: "q1", orderID: task.orderID, delegationID: task.id, persona: .senapati, kind: .choice, title: "Which file?",
+                    items: [item], askedAt: Date()))
+        }
+        let (core, log) = try await fixture.core()
+        await core.send(.checkBackends)
+        _ = try await log.settled(core)
+        let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
+        #expect(task.interruptedAt != nil)
+
+        // Answered, it starts a session: the task is at work again, no longer interrupted.
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        await core.send(.answerQuestion(questionID: "q1", choices: [QuestionChoice(option: 1)], verdict: nil, note: nil))
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 2 }
+        _ = try await log.first { event -> Bool? in
+            if case .delegationChanged(let changed) = event, changed.id == task.id, changed.interruptedAt == nil { return true }
+            return nil
+        }
+        _ = try await log.settled(core)
+        #expect(try await log.snapshot(from: core).orders.first?.delegations.first?.interruptedAt == nil)
+        let stored = try CourtStore(url: fixture.records.appendingPathComponent("court.sqlite")).loadRecords().first?.delegations.first
+        #expect(stored?.interruptedAt == nil)
+        // So the King's next words go straight into that session.
+        await core.send(.tellTask(delegationID: task.id, text: "Use B."))
+        try await TestSupport.eventually { backend.sessions(of: .senapati)[1].sent.count == 1 }
+        #expect(backend.sessions(of: .senapati)[1].sent.first?.hasSuffix("\n\nUse B.") == true)
+        #expect(backend.sessions(of: .senapati).count == 2)
     }
 
     @Test func workHandedBackAsTheInterruptionArrivesIsBroughtInAndNotLost() async throws {
