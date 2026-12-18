@@ -688,6 +688,8 @@ function numberKey(n) {
 function cardKey({ code, key, metaKey, shiftKey, altKey, ctrlKey }) {
   if (!metaKey || altKey || ctrlKey || shiftKey || ui.dialog || ui.page || !showsCourt()) return false;
   const record = recordOf(ui.card);
+  // A past card is read, never answered: no key answers the question it covers (reading.js).
+  if (record && pastCardOnShow(record)) return false;
   const q = record && activeQuestion(record);
   if (/^Digit[1-4]$/.test(code)) return numberKey(Number(code.slice(5)));
   if (key === "Enter" && q?.kind === "choice") {

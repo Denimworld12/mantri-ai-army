@@ -277,7 +277,9 @@ function drawFind() {
   }
   const input = $("#card-find-text");
   if (input && input.value !== find.query) input.value = find.query;
-  const ranges = findRanges($("#card-scroll"), find.query);
+  // What the card shows: its report and work, or its chronicle while that is read in its place (thread.js).
+  const scroll = readsChronicle() ? $("#card-chronicle") : $("#card-scroll");
+  const ranges = findRanges(scroll, find.query);
   find.count = ranges.length;
   if (find.at >= ranges.length) find.at = ranges.length ? ranges.length - 1 : 0;
   const now = ranges[find.at];
@@ -295,7 +297,6 @@ function drawFind() {
     const summary = fold.querySelector(":scope > summary");
     if (!fold.open && !summary?.contains(now.startContainer)) fold.open = true;
   }
-  const scroll = $("#card-scroll");
   const at = now.getBoundingClientRect();
   const box = scroll.getBoundingClientRect();
   if (at.top < box.top + 8 || at.bottom > box.bottom - 8) scroll.scrollTop += at.top - box.top - box.height / 3;
@@ -402,7 +403,8 @@ const READING_ACTIONS = {
   },
   closeFind,
   openPastCard(id) {
-    Object.assign(ui, { pastCard: id, cardTask: null });
+    // A past card is read on the card, so the chronicle gives way to it.
+    Object.assign(ui, { pastCard: id, cardTask: null, reads: false });
   },
   closePastCard() {
     ui.pastCard = null;
@@ -410,6 +412,7 @@ const READING_ACTIONS = {
   showPastCards() {
     ui.pastCard = null;
     ui.cardTask = null;
+    ui.reads = false;
     ui.toPastCards = true;
   },
   /** Brings the next part that changed into view, and on round again. */

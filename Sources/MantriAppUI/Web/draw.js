@@ -774,7 +774,8 @@ function cardFoot(record) {
   const isEnded = order.status !== "running";
   const asks = isEnded && !!closingAsk(record);
   const copy = report ? button("copyReport", order.id, `Copy report${keyCap("copyReport")}`, { look: isEnded ? "button" : "button main", name: "Copy report" }) : "";
-  const gotIt = !isEnded
+  // A past card being read is put away first, with Back to the card or Escape.
+  const gotIt = !isEnded || pastCardOnShow(record)
     ? ""
     : asks
       ? button("gotIt", order.id, "Answer later <kbd>⌘1</kbd>", { look: "button", name: "Answer later, above the order box or on this card" })

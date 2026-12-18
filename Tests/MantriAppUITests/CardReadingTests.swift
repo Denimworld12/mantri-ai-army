@@ -183,6 +183,10 @@ extension OpenPage {
         try await page.run("ACTIONS.openCard('a'); draw()")
         try await page.press("#card-head [data-action=openFind]")
         #expect(try await page.bool("$('#card-find-text')"))
+        // In the chronicle, find looks in what the chronicle shows, not in the card it stands in for.
+        try await page.run("ACTIONS.showView('chronicle'); draw()")
+        try await page.find("flag")
+        #expect(try await page.bool("ui.cardFind.count > 0 && ui.cardFind.count === findRanges($('#card-chronicle'), 'flag').length"))
     }
 
     // MARK: C11, the card's head
@@ -249,7 +253,7 @@ extension OpenPage {
         // The list at the foot of the card: the answered question, then the first version of the report.
         let rows = "[...document.querySelectorAll('#past-cards li')].map((l) => l.querySelector('.kind').textContent + ': ' + l.querySelector('b').textContent).join(' | ')"
         #expect(try await page.string(rows) == "Decision: Which database? | Report: Version 1 of 2")
-        #expect(try await page.text("#past-cards li .clip") == "Chose “Postgres”")
+        #expect(try await page.text("#past-cards li .clip") == "Picked “Postgres”")
         #expect(try await page.bool("$('#card-head [data-action=showPastCards]')"))
 
         // A past decision card: every option as it was, the King's choice marked, and nothing to press.
@@ -258,7 +262,9 @@ extension OpenPage {
         #expect(try await page.text("#card-body .tile.picked") == "Postgres Your choice A server")
         #expect(try await page.number("document.querySelectorAll('#card-body .decision.past .tile').length") == 2)
         #expect(try await page.number("document.querySelectorAll('#card-body .decision.past button').length") == 0)
-        #expect(try await page.text("#card-body .your-answer").hasPrefix("Your answer Chose “Postgres”"))
+        #expect(try await page.text("#card-body .your-answer").hasPrefix("Your answer Picked “Postgres”"))
+        // It is read, never answered: ⌘1 to ⌘4 answer nothing while it is shown.
+        #expect(try await !page.bool("cardKey({ code: 'Digit1', key: '1', metaKey: true })"))
         // The court's work and the list step aside while it is read.
         #expect(try await page.string("$('#card-tasks').innerHTML + $('#card-past').innerHTML") == "")
         // Escape goes back to the card as it is now, and leaves it open.
@@ -280,6 +286,12 @@ extension OpenPage {
         // The thread's row for the question opens its past card too.
         try await page.press("#thread-rows [data-action=openPastCard]")
         #expect(try await page.string("ui.pastCard") == "ask:q1")
+        // From the chronicle, the past card is read on the card, which takes the chronicle's place.
+        try await page.run("ui.pastCard = null; ACTIONS.showView('chronicle'); draw()")
+        #expect(try await page.bool("readsChronicle()"))
+        try await page.run("ACTIONS.openPastCard('ask:q1'); draw()")
+        #expect(try await !page.bool("readsChronicle()"))
+        #expect(try await page.bool("$('#card-body .decision.past')"))
         // Past cards in the head brings the list into view, with the focus on its first.
         try await page.press("#card-head [data-action=showPastCards]")
         #expect(try await page.string("ui.pastCard") == "null")
