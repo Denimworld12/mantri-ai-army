@@ -20,7 +20,7 @@ const ui = {
   general: null, // the Mac's own settings, as the app last said: see MacSettings.swift
   refusals: {}, // what the court said of a setting just changed, by the key of its control
   saving: null, // {key, until}: the setting whose answer from the court is awaited
-  dialog: null, // {kind: "deleteOrder", "removeKept" or "discardWork", id}
+  dialog: null, // {kind: "deleteOrder", "removeKept", "discardWork", "closeTask" or "resetKeys", id}
   dialogOpener: null,
   search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
@@ -39,7 +39,7 @@ const ui = {
   replyError: null, // {key, reason}: why the court refused the last reply
   replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
   echoes: [], // the King's last words on cards, newest last (see echoRow)
-  foldsThread: false, // the King has folded the proceedings beside a card into its head (⌥⌘3)
+  foldsThread: false, // the King has folded the proceedings beside a card into its head (⌥⌘3, or the key the King gave it: keys.js)
   reads: false, // the open card is read as its chronicle: the whole exchange, in full, by day (⌃⌘3; thread.js); drawCard ends it once no card is open
   decisionsOnly: false, // the chronicle shows only what the King was asked to decide
   givenAgain: new Set(), // orders that came to nothing and were given to MANTRI again, until the follow-up comes
@@ -632,6 +632,7 @@ const ACTIONS = {
   confirm() {
     const { kind, id } = ui.dialog;
     ui.dialog = null;
+    if (kind === "resetKeys") return resetKeys();
     if (kind === "discardWork") return ACTIONS.discardWork(id);
     if (kind === "closeTask") send({ closeTaskAsDone: { delegationID: id } });
     else send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
@@ -676,7 +677,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS, KEY_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -922,25 +923,52 @@ function turnInDialog(isBackwards) {
   buttons.at(next % buttons.length).focus();
 }
 
-/** The keys the menu bar does not have. Its own commands come through `runCommand`. */
+/** Runs the command whose keys were pressed (keys.js). False when it cannot run now, so the key goes on its way. */
+function runKeys(command) {
+  if (ui.dialog) return command === "nextRegion" || command === "previousRegion";
+  if (KEY_COMMAND[command].menu) {
+    if (!usableCommands().includes(command)) return false;
+    runCommand(command);
+    return true;
+  }
+  if (command === "nextRegion" || command === "previousRegion") moveRegion(command === "nextRegion" ? 1 : -1);
+  else if (command === "toggleActivity" || command === "toggleOrders") {
+    if (!showsCourt()) return false;
+    ACTIONS[command]();
+  } else if (command === "copyReport") {
+    if (ui.page || !recordOf(ui.card)?.report) return false;
+    ACTIONS.copyReport(ui.card);
+  } else if (command === "toggleThread") {
+    if (!canFoldThread()) return false;
+    ACTIONS.toggleThread();
+  } else if (command === "hold") ACTIONS.hold();
+  else return cardCommand(command);
+  return true;
+}
+
+const LIST_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"]);
+
+/** The window's keys. The menu bar's commands have keys there too, which come through `runCommand`
+    when the page leaves a key alone. */
 document.addEventListener("keydown", (event) => {
   usesKeys = true;
-  const { key, code, metaKey, altKey, shiftKey } = event;
+  const { key, code, metaKey, altKey, ctrlKey, shiftKey } = event;
+  const command = boundCommand(event);
+  const isPlain = !metaKey && !altKey && !ctrlKey && !shiftKey;
   let isHandled = true;
   if (key === "Escape") isHandled = escapeKey();
-  else if (metaKey && !altKey && !shiftKey && code === "KeyK") isHandled = toggleSearch();
+  else if (command === "commandSearch") isHandled = toggleSearch();
   else if (ui.search) isHandled = false;
   else if (key === "Tab" && ui.dialog) turnInDialog(shiftKey);
-  else if (ui.page && !ui.dialog && !metaKey && !altKey && !event.ctrlKey && !shiftKey && key.startsWith("Arrow")) isHandled = arrowInPage(key);
+  else if (command) isHandled = runKeys(command);
+  else if (ui.page && !ui.dialog && isPlain && key.startsWith("Arrow")) isHandled = arrowInPage(key) || moveInList(key);
   else if (ui.page && !ui.dialog && key === "Enter" && event.target.id === "find-setting") {
     const first = findSettings(ui.findQuery)[0];
     if (first) ACTIONS.goToSetting(`${first.page}/${first.id}`);
   } else if (ui.page && !ui.dialog && metaKey && code === "KeyF") $("#find-setting").focus();
-  else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
-  else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();
-  else if (metaKey && altKey && code === "Digit3" && canFoldThread()) ACTIONS.toggleThread();
-  else if (metaKey && event.ctrlKey && !altKey && !shiftKey && /^Digit[1-3]$/.test(code)) ACTIONS.showView(VIEWS[Number(code.slice(5)) - 1].id);
-  else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && recordOf(ui.card)?.report) ACTIONS.copyReport(ui.card);
+  else if (metaKey && ctrlKey && !altKey && !shiftKey && /^Digit[1-3]$/.test(code)) ACTIONS.showView(VIEWS[Number(code.slice(5)) - 1].id);
+  else if (isPlain && LIST_KEYS.has(key)) isHandled = moveInList(key);
+  else if (isPlain && (key === "PageUp" || key === "PageDown")) isHandled = pageTheCard(key);
   else isHandled = cardKey(event);
   if (!isHandled) return;
   event.preventDefault();
@@ -968,6 +996,7 @@ new ResizeObserver(() => {
 }).observe($("#app"));
 // The म at the centre is drawn with a font that may come after the first picture.
 document.fonts.ready.then(() => court.isLoaded && draw());
+if (keysLetGo) post("setKeys", { keys: { ...keyChanges } });
 // Only once the files after this one have run too: the Mac starts sending the court's news on "ready",
 // and until typing.js has run the order box has neither its words nor the keyboard.
 document.addEventListener("DOMContentLoaded", () => post("ready"), { once: true });
