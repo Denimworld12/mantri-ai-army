@@ -120,7 +120,7 @@ extension WebCourtTests {
         #expect(try await page.string("[...document.querySelectorAll('#page-body h2')].map((h) => h.textContent).join('|')") == "Keyboard|Keys that stay as they are")
         // Every command whose keys can change has a row, with the keys it came with, or none.
         let names = try await page.string("[...document.querySelectorAll('#page-body [data-setting^=key-] .words')].map((w) => w.textContent).join('|')")
-        #expect(names.components(separatedBy: "|").count == 19)
+        #expect(names.components(separatedBy: "|").count == 20)
         for (id, keys) in [("commandSearch", "⌘K"), ("newOrder", "⌘N"), ("terminal", "⌃`"), ("nextRegion", "F6"), ("previousRegion", "⇧F6"),
             ("toggleActivity", "⌥⌘1"), ("copyReport", "⇧⌘C"), ("nextCard", "⇧⌘]"), ("hold", "No key")]
         {
@@ -375,6 +375,19 @@ extension WebCourtTests {
             visited.append(try await keys.whereFocus())
         }
         #expect(visited == ["thread/reply-text", "activity/activity", "orders/openCard:a", "bar/hold:", "card/card-scroll"])
+        // Read as its chronicle, the card is still a part F6 reaches, where the chronicle is.
+        try await page.run("ACTIONS.showView('chronicle'); draw(); withKey('openCard:a', $('#orders')).focus()")
+        visited = []
+        for _ in 0..<5 {
+            try await keys.f6()
+            visited.append(try await keys.whereFocus())
+        }
+        #expect(visited.contains("card/card-chronicle"))
+        // With the proceedings folded, F6 still reaches them, at the button that opens them.
+        try await page.run("ACTIONS.showView('card'); draw(); if (!ui.foldsThread) ACTIONS.toggleThread(); draw(); $('#card-scroll').focus()")
+        try await keys.f6()
+        #expect(try await keys.whereFocus() == "thread/toggleThread:")
+        try await page.run("if (ui.foldsThread) ACTIONS.toggleThread(); draw()")
 
         // In the settings: the list on the left and the page.
         try await page.run("ACTIONS.closeCard(); ACTIONS.openPage('tools'); draw(); $('#page-list [aria-current=true]').focus()")
@@ -444,7 +457,7 @@ extension WebCourtTests {
         try await page.press(key: "ArrowUp")
         #expect(try await focused() == "openCard:w")
         try await page.press(key: "ArrowLeft")
-        #expect(try await page.string("ui.page") == "kept")
+        #expect(try await page.string("ui.page") == "saved")
     }
 
     @Test func pageUpAndPageDownScrollTheCardWhileTheKingWrites() async throws {

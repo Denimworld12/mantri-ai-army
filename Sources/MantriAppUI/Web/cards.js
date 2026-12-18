@@ -696,7 +696,7 @@ function cardKey({ code, key, metaKey, shiftKey, altKey, ctrlKey }) {
 }
 
 /** The card commands whose keys the King can change (keys.js): the previous and next card, set the card aside for later,
-    and the next question on it. Returns whether it did anything. */
+    and moving the › on to its following question. Returns whether it did anything. */
 function cardCommand(command) {
   if (ui.dialog || ui.page || !showsCourt()) return false;
   const record = recordOf(ui.card);

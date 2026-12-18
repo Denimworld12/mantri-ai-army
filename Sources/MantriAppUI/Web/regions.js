@@ -34,10 +34,10 @@ const REGIONS = [
   {
     id: "card",
     area: () => $("#card-room .card"),
-    entry: () => $("#card-scroll"),
+    entry: () => (readsChronicle() ? $("#card-chronicle") : $("#card-scroll")),
     holds: (el) => $("#card-room .card")?.contains(el) && !$("#card-thread")?.contains(el),
   },
-  { id: "thread", area: () => $("#card-thread"), entry: () => (isUsable($("#reply-text")) ? $("#reply-text") : $("#thread-rows")) },
+  { id: "thread", area: () => $("#card-thread"), entry: () => [$("#reply-text"), $("#thread-rows"), firstStop($("#card-thread"))].find(isUsable) },
   { id: "box", area: () => $("#talk"), entry: () => (isUsable($("#order-text")) ? $("#order-text") : firstStop($("#talk"))) },
   { id: "activity", area: () => $("#activity"), entry: () => (isUsable($("#log")) ? $("#log") : firstStop($("#activity"))) },
   {

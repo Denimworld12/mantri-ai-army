@@ -34,7 +34,7 @@ const KEY_COMMANDS = [
   { id: "previousCard", name: "Previous card", keys: "⇧⌘[", group: "card" },
   { id: "nextCard", name: "Next card", keys: "⇧⌘]", group: "card" },
   { id: "putAside", name: "Set the card aside for later", keys: "⇧⌘M", group: "card" },
-  { id: "nextQuestion", name: "Next question on the card", keys: "⌘J", group: "card" },
+  { id: "nextQuestion", name: "Move the › on to the following question", keys: "⌘J", group: "card" },
 ];
 const KEY_COMMAND = Object.fromEntries(KEY_COMMANDS.map((c) => [c.id, c]));
 
