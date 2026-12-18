@@ -737,6 +737,81 @@ import Testing
         #expect(few.isCut && few.files[0].lines != nil && few.files[2].lines == nil && few.files[3].lines == nil)
     }
 
+    @Test func filesThatFitTheLineBudgetAloneButNotTogetherShowOnlyTheFirst() throws {
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        let six = (1...6).map { "line \($0)\n" }.joined()
+        try write(six, to: "a.txt", in: worktree.url)
+        try write(six, to: "b.txt", in: worktree.url)
+        _ = try workspace.hold(worktree, message: "Edit", git: git)
+
+        let cut = try workspace.heldChanges(of: worktree, git: git, lineLimit: 10)
+        #expect(cut.isCut)
+        #expect(cut.files.map(\.path) == ["a.txt", "b.txt"])
+        #expect(cut.files[0].lines?.hasSuffix("+line 6") == true)
+        #expect(cut.files[1] == FileChanges(path: "b.txt", lines: nil))
+        #expect(try !workspace.heldChanges(of: worktree, git: git, lineLimit: 12).isCut)
+    }
+
+    @Test func aFileThatBecameALinkIsToldAsOneFileWithBothItsParts() throws {
+        try write("one\ntwo\n", to: "a.txt", in: folder)
+        try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("l").path, withDestinationPath: "a.txt")
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        let a = worktree.url.appendingPathComponent("a.txt")
+        try FileManager.default.removeItem(at: a)
+        try FileManager.default.createSymbolicLink(atPath: a.path, withDestinationPath: "target")
+        let l = worktree.url.appendingPathComponent("l")
+        try FileManager.default.removeItem(at: l)
+        try write("now a file\n", to: "l", in: worktree.url)
+        try write("b\n", to: "b.txt", in: worktree.url)
+        _ = try workspace.hold(worktree, message: "Links", git: git)
+
+        let toLink = "@@ -1,2 +0,0 @@\n-one\n-two\n@@ -0,0 +1 @@\n+target\n\\ No newline at end of file"
+        let toFile = "@@ -1 +0,0 @@\n-a.txt\n\\ No newline at end of file\n@@ -0,0 +1 @@\n+now a file"
+        let all = try workspace.heldChanges(of: worktree, git: git)
+        #expect(all.files.map(\.path) == ["a.txt", "b.txt", "l"])
+        #expect(all.files.map(\.lines) == [toLink, "@@ -0,0 +1 @@\n+b", toFile])
+        // Asked for by name, when not every file is shown, it is told the same.
+        let few = try workspace.heldChanges(of: worktree, git: git, fileLimit: 1)
+        #expect(few.files.map(\.lines) == [toLink, nil, nil])
+    }
+
+    @Test func aMovedSubmoduleIsToldWhateverTheKingsSettingsSay() throws {
+        try write("one\n", to: "a.txt", in: folder)
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("b\n", to: "b.txt", in: worktree.url)
+        _ = try workspace.hold(worktree, message: "Edit", git: git)
+        let commit = try git.run(["rev-parse", "HEAD"], in: folder)
+        try git.run(["update-index", "--add", "--cacheinfo", "160000,\(commit),subm"], in: worktree.url)
+        try git.run(["-c", "user.name=Task", "-c", "user.email=task@example.com", "commit", "-q", "-m", "Pin"], in: worktree.url)
+
+        for setting in ["log", "diff", "short"] {
+            try git.run(["config", "diff.submodule", setting], in: folder)
+            let all = try workspace.heldChanges(of: worktree, git: git)
+            #expect(all.files.map(\.path) == ["b.txt", "subm"], "diff.submodule=\(setting)")
+            #expect(all.files.map(\.lines) == ["@@ -0,0 +1 @@\n+b", "@@ -0,0 +1 @@\n+Subproject commit \(commit)"], "diff.submodule=\(setting)")
+        }
+    }
+
+    @Test func whatIsTooManyBytesIsOnlyNamedThoughItIsFewLines() throws {
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write(String(repeating: "x", count: 300_000) + "\n", to: "a.min.js", in: worktree.url)
+        try write("b\n", to: "b.txt", in: worktree.url)
+        try write("c\n", to: "c.txt", in: worktree.url)
+        _ = try workspace.hold(worktree, message: "Edit", git: git)
+
+        // One line, too long by itself: named only, and the rest still shown.
+        let all = try workspace.heldChanges(of: worktree, git: git)
+        #expect(all.isCut)
+        #expect(all.files.map(\.lines) == [nil, "@@ -0,0 +1 @@\n+b", "@@ -0,0 +1 @@\n+c"])
+        #expect(all.files[0] == FileChanges(path: "a.min.js", lines: nil))
+        // Files that fit the bytes alone but not together: only the first is shown.
+        let cut = try workspace.heldChanges(of: worktree, git: git, byteLimit: 20)
+        #expect(cut.isCut)
+        #expect(cut.files.map(\.lines) == [nil, "@@ -0,0 +1 @@\n+b", nil])
+        let roomy = try workspace.heldChanges(of: worktree, git: git, fileByteLimit: 400_000)
+        #expect(!roomy.isCut && roomy.files[0].lines?.count == 300_015)
+    }
+
     @Test func aTaskThatChangedNothingHasNothingToHold() throws {
         let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
         #expect(try workspace.hold(worktree, message: "Nothing", git: git) == .unchanged)

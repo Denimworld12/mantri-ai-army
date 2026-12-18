@@ -558,7 +558,12 @@ extension Workspace {
     /// The options every diff of a task's work is read with. Only git's own
     /// diff runs: no outside diff program and no conversion the King's
     /// settings name, and paths are always from the top of the repository.
-    private static let diffOptions = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative"]
+    /// A moved submodule is told as its two commits, under its own
+    /// "diff --git" line, whatever the King's `diff.submodule` says: told
+    /// another way it would have no such line, and git would read inside it.
+    private static let diffOptions = [
+        "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative", "--submodule=short",
+    ]
 
     private func changes(from base: String, to tip: String, git: Git) throws -> [ChangedFile] {
         // "<added>\t<removed>\t<path>" for each, with "-" for both for a file not counted in lines.
@@ -582,12 +587,14 @@ extension Workspace {
     /// Git only reads here; nothing the task wrote is run (`diffOptions`).
     ///
     /// Files are shown whole, in `changes(of:)`'s order, while they fit in
-    /// `lineLimit` changed lines and `fileLimit` files; the rest are named
-    /// without their lines, and `isCut` says so. A file git does not tell in
-    /// lines is named as such.
-    func heldChanges(of worktree: TaskWorktree, git: Git, lineLimit: Int = 20_000, fileLimit: Int = 300) throws
-        -> (files: [FileChanges], isCut: Bool)
-    {
+    /// `lineLimit` changed lines and `fileLimit` files, and in `byteLimit`
+    /// bytes, none over `fileByteLimit` on its own: a line can be of any
+    /// length. The rest are named without their lines, and `isCut` says so. A
+    /// file git does not tell in lines is named as such.
+    func heldChanges(
+        of worktree: TaskWorktree, git: Git, lineLimit: Int = 20_000, fileLimit: Int = 300,
+        byteLimit: Int = 2_000_000, fileByteLimit: Int = 256_000
+    ) throws -> (files: [FileChanges], isCut: Bool) {
         let base = try changeBase(of: worktree, git: git)
         let files = try changes(from: base, to: worktree.branch, git: git)
         var budget = lineLimit
@@ -615,6 +622,16 @@ extension Workspace {
                 throw Git.Failure(command: "diff", output: "it told \(parts.count) files where \(asked.count) were asked for")
             }
             patches = Dictionary(zip(asked, parts), uniquingKeysWith: { first, _ in first })
+            var bytes = byteLimit
+            for path in shown {
+                let size = patches[path]?.utf8.count ?? 0
+                if size <= fileByteLimit, size <= bytes {
+                    bytes -= size
+                } else {
+                    patches[path] = nil
+                    isCut = true
+                }
+            }
         }
         let told = files.map { file in
             file.added == nil
@@ -626,20 +643,33 @@ extension Workspace {
 
     /// Each file's part of a unified diff, from its first "@@" on. A file
     /// with no lines changed (only its mode, say) has an empty part.
+    ///
+    /// A file that became a link, or a link that became a file, is told by
+    /// git as two in a row under the same "diff --git" line, one removed and
+    /// one added, but counted once: its part holds both.
     static func filePatches(_ patch: String) -> [String] {
-        var parts: [[Substring]] = []
+        // Each file's blocks, each block the lines under one "diff --git" line.
+        var parts: [[[Substring]]] = []
+        var header: Substring?
         for line in patch.split(separator: "\n", omittingEmptySubsequences: false) {
             if line.hasPrefix("diff --git ") {
-                parts.append([])
+                if line == header {
+                    parts[parts.count - 1].append([])
+                } else {
+                    parts.append([[]])
+                }
+                header = line
             } else if !parts.isEmpty {
-                parts[parts.count - 1].append(line)
+                parts[parts.count - 1][parts[parts.count - 1].count - 1].append(line)
             }
         }
-        return parts.map { lines in
-            guard let first = lines.firstIndex(where: { $0.hasPrefix("@@") }) else { return "" }
-            var hunks = lines[first...]
-            while hunks.last?.isEmpty == true { hunks = hunks.dropLast() }
-            return hunks.joined(separator: "\n")
+        return parts.map { blocks in
+            blocks.compactMap { lines -> String? in
+                guard let first = lines.firstIndex(where: { $0.hasPrefix("@@") }) else { return nil }
+                var hunks = lines[first...]
+                while hunks.last?.isEmpty == true { hunks = hunks.dropLast() }
+                return hunks.joined(separator: "\n")
+            }.joined(separator: "\n")
         }
     }
 
