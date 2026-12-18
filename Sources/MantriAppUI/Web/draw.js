@@ -82,6 +82,37 @@ function button(action, value, label, { look = "button", name, tip, more = "" } 
   const shown = tip ? ` data-tip="${escape(tip)}"` : "";
   return `<button class="${look}" data-action="${action}" data-value="${v}" data-key="${action}:${v}"${spoken}${shown} ${more}>${label}</button>`;
 }
+/* ---------- What asks something of the King always has a way to answer ---------- */
+
+/** Whether a control in `el` can be used now. */
+const hasEnabledControl = (el) => !!el.querySelector("button:not([disabled]), input:not([disabled]), textarea:not([disabled])");
+
+/** What is said in place of an ask that has nothing to press, with a way on. */
+function brokenAsk(why) {
+  const way = ui.card ? button("closeCard", "", "Close this card", { look: "button small" }) : button("toggleOrders", "", "Open the orders", { look: "button small" });
+  return `<section class="ask broken" role="alert" data-key="broken-ask"><p class="red">${ICONS.warning} This could not show its buttons: ${escape(why)}</p><p class="note">Answer in your own words${ui.card ? " in the box below" : " in the order box"}, or put it down.</p><div class="actions"><span class="spacer"></span>${way}</div></section>`;
+}
+
+/** Draws a part that asks something of the King. If it cannot be drawn, it says so and offers
+    a way on, so the King never faces an empty card. */
+function askingPart(make) {
+  try {
+    return make();
+  } catch (error) {
+    console.error(error);
+    return brokenAsk(String(error?.message || error));
+  }
+}
+
+/** Every ask in `el` (a member's question, a GitHub action, MANTRI's own question) has something
+    to press; one that has none is said to be broken, with a way on, instead of being shown empty. */
+function markUnanswerable(el) {
+  for (const ask of el?.querySelectorAll(".decision, .ask:not(.broken)") || []) {
+    if (hasEnabledControl(ask) || ask.nextElementSibling?.classList.contains("broken")) continue;
+    ask.insertAdjacentHTML("afterend", brokenAsk("nothing on it can be pressed now"));
+  }
+}
+
 const iconButton = (action, value, name, icon, more) => button(action, value, ICONS[icon], { look: "icon-button", name, tip: name, more });
 /** A coloured dot with no shape of its own. A state is shown with statusMark (access.js) instead, which has one. */
 const dot = (colour = "") => `<span class="dot ${colour}"></span>`;
@@ -310,7 +341,8 @@ function drawTalk() {
   drawNews(isCovered ? ready : []);
   // Held work waiting on the King comes first, then GitHub actions waiting for a click (an open card
   // shows its own), then word of reports, then the last exchange.
-  const merges = court.waitingMerges;
+  // Work held on other held work is reviewed from the top of its stack.
+  const merges = court.waitingMerges.filter((m) => !mergesOver(m.delegationID).length);
   const rows = merges.slice(0, SHOWN_MERGES).map(mergeRow);
   if (merges.length > SHOWN_MERGES) {
     const next = merges[SHOWN_MERGES];
@@ -325,6 +357,7 @@ function drawTalk() {
   rows.push(echoRow(exchange.rounds));
   rows.push(mantriRow());
   put("#lines", rows.join(""));
+  markUnanswerable($("#lines"));
   drawOrderBox();
 }
 
@@ -568,10 +601,13 @@ function drawCard() {
   if (scroll.view !== (task?.id || "")) scroll.scrollTop = 0;
   scroll.view = task?.id || "";
   put("#card-head", cardHead(record));
-  put("#card-ask", askCards(record, task));
+  // What the card asks of the King comes first: a member's question, then MANTRI's own (cards.js).
+  const ask = !task && closingAsk(record);
+  put("#card-ask", askingPart(() => askCards(record, task) + (ask ? closingAskBlock(ask, { inCard: true }) : "")));
   fillAskInputs();
   // GitHub actions waiting for the King's click on this order (see github.js).
-  put("#card-asks", cardAsks(record));
+  put("#card-asks", askingPart(() => cardAsks(record)));
+  for (const part of ["#card-ask", "#card-asks"]) markUnanswerable($(part));
   $(".card").classList.toggle("stacked", cardStackParts(record).isStacked);
   put("#card-body", task ? sessionView(record, task) : cardBody(record));
   put("#card-tools", task ? "" : cardTools(record));
@@ -643,10 +679,16 @@ function cardFoot(record) {
       ? button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
       : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
   const activity = ui.showsActivity ? "" : button("toggleActivity", "", "Activity", { name: "Activity: show what happened, line by line", tip: "Show what happened, line by line" });
-  // A report read from the stack is a Note: Got it is its one main button, at the right.
-  const isNote = !!report && order.status !== "running" && ui.front === `order:${order.id}`;
-  const copy = report ? button("copyReport", order.id, "Copy report <kbd>⇧⌘C</kbd>", { look: isNote ? "button" : "button main", name: "Copy report" }) : "";
-  const gotIt = isNote ? button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" }) : "";
+  // Every ended order's card can be put down: Got it, at the right. It is the one main button, unless
+  // MANTRI's report asks something, when the answers are, and it only leaves the question for later.
+  const isEnded = order.status !== "running";
+  const asks = isEnded && !!closingAsk(record);
+  const copy = report ? button("copyReport", order.id, "Copy report <kbd>⇧⌘C</kbd>", { look: isEnded ? "button" : "button main", name: "Copy report" }) : "";
+  const gotIt = !isEnded
+    ? ""
+    : asks
+      ? button("gotIt", order.id, "Not now <kbd>⌘1</kbd>", { look: "button", name: "Not now: answer it later, above the order box or on this card" })
+      : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" });
   return `<span class="outcome">${orderMark(record)}<span>${state.ending}${count}</span></span>${end}${reuseButtons(record)}${activity}${copy}${gotIt}`;
 }
 
@@ -685,6 +727,15 @@ const lineCounts = (added, removed) => `<span class="plus">+${added}</span> <spa
 
 function mergeBody(merge) {
   const who = nameOf(merge.persona);
+  const under = mergesUnder(merge);
+  const over = mergesOver(merge.delegationID);
+  const others = (merges) => `<ul class="merge-list">${merges.map((m) => `<li>${button("openMerge", m.delegationID, escape(m.summary), { look: "text-button" })}</li>`).join("")}</ul>`;
+  const builtOn = under.length
+    ? `<section class="merge-part"><h3 class="label">Built on</h3><p class="note">This task started from earlier work of the same order that waits too, so merging it brings that in as well:</p>${others(under)}</section>`
+    : "";
+  const builtOver = over.length
+    ? `<div class="fact">${ICONS.tray}<span>Later work of this order was built on this, so it holds this work too. Merging here brings in only this, and that work stays waiting. Discarding this discards that too.</span></div>${others(over)}`
+    : "";
   const counted = merge.files.filter((f) => f.added != null);
   const added = counted.reduce((sum, f) => sum + f.added, 0);
   const removed = counted.reduce((sum, f) => sum + f.removed, 0);
@@ -693,10 +744,10 @@ function mergeBody(merge) {
     .join("");
   const list = (items, none) => (items.length ? `<ul class="merge-list">${items.map((i) => `<li>${inline(i)}</li>`).join("")}</ul>` : `<p class="note">${none}</p>`);
   const problem = merge.problem ? `<div class="fact bad">${ICONS.warning}<span>It could not be merged, and your folder was left as it was: ${escape(merge.problem)}</span></div>` : "";
-  return `${problem}
-  <div class="you-asked"><p class="label">You asked</p><p>${escape(merge.orderText)}</p></div>
+  return `${problem}${builtOver}
+  <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${builtOn}
   <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${markdown(merge.why) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
-  <section class="merge-part"><h3 class="label">What changed <span class="mono">${plural(merge.files.length, "file")} · ${lineCounts(added, removed)}</span></h3>${files ? `<ul class="merge-files">${files}</ul>` : '<p class="note">No file is changed against what the task started from.</p>'}</section>
+  <section class="merge-part"><h3 class="label">What changed${under.length ? ", with the work it was built on" : ""} <span class="mono">${plural(merge.files.length, "file")} · ${lineCounts(added, removed)}</span></h3>${files ? `<ul class="merge-files">${files}</ul>` : '<p class="note">No file is changed against what the task started from.</p>'}</section>
   <section class="merge-part"><h3 class="label">Checked</h3>${list(merge.checked, `${escape(who)} did not say what it checked.`)}</section>
   <section class="merge-part"><h3 class="label">Not checked</h3>${list(merge.notChecked, `${escape(who)} did not say what it left unchecked.`)}</section>
   <p class="path">Commit ${escape(merge.commit)} on branch ${escape(merge.branch)}. Nothing is merged into your folder before you choose.</p>`;
@@ -707,10 +758,13 @@ function mergeFoot(merge) {
   const isAnswered = ui.answered.has(id);
   const busy = isAnswered ? "disabled" : "";
   const mergeWords = ui.answered.get(id) === "merge" ? "Merging…" : merge.problem ? "Try merging again" : "Merge the branch";
-  return `<span class="outcome">${dot(merge.problem ? "red" : "cyan")}<span>Merging brings it into ${escape(lastFolder(merge.workspacePath))}</span></span>${button("discardWork", id, "Discard", {
+  const under = mergesUnder(merge).length;
+  const what = under ? `it and the ${plural(under, "earlier task")} it was built on` : "it";
+  const over = mergesOver(id).length;
+  return `<span class="outcome">${dot(merge.problem ? "red" : "cyan")}<span>Merging brings ${what} into ${escape(lastFolder(merge.workspacePath))}</span></span>${button(over ? "askToDiscard" : "discardWork", id, "Discard", {
     look: "button ghost",
     name: "Discard: do not merge; keep the work under Kept folders",
-    tip: "Do not merge. The work stays on its branch, under Kept folders.",
+    tip: over ? "Do not merge this, nor the later work built on it. It all stays on its branches, under Kept folders." : "Do not merge. The work stays on its branch, under Kept folders.",
     more: busy,
   })}${button("mergeWork", id, mergeWords, { look: "button main", more: busy })}`;
 }

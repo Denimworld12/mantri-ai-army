@@ -64,7 +64,11 @@ function askBlock(action, { inCard = false } = {}) {
   });
   const decline = button("declineGitHubAction", action.id, "Don't run", { look: "button small ghost", name: `Don't run: ${action.command}` });
   const open = inCard ? "" : button("openCard", action.orderID, "Open order", { look: "button small", name: `Open the order ${who} is working on` });
-  const choices = isRunning ? `<span class="note">Running…</span>` : `${open}<span class="spacer"></span>${decline}${run}`;
+  // While it runs there is nothing to choose, but there is always somewhere to go: its order, or its task's work.
+  const watch = inCard
+    ? button("openTask", `${action.orderID}|${action.delegationID}`, "See its work", { look: "button small", name: `See the work of ${who}'s task` })
+    : open;
+  const choices = isRunning ? `${watch}<span class="spacer"></span><span class="note" role="status">Running…</span>` : `${open}<span class="spacer"></span>${decline}${run}`;
   return `<section class="ask ${writes ? "writes" : ""}" aria-label="${escape(`${who} asks you to run a GitHub action`)}" data-key="ask:${escape(action.id)}">
     <div class="ask-top">${emblem(action.persona, 0.08)}<b>${escape(who)}</b> <span class="note">asks you to run, on GitHub</span><span class="spacer"></span><span class="mono mute">${clock(asked)}</span></div>
     <p class="ask-what">${escape(action.summary)}</p>
@@ -79,7 +83,7 @@ function askBlock(action, { inCard = false } = {}) {
 const SHOWN_ASKS = 2;
 function askRows() {
   const asks = court.githubActions.filter(isAsking);
-  const rows = asks.slice(0, SHOWN_ASKS).map((a) => askBlock(a));
+  const rows = asks.slice(0, SHOWN_ASKS).map((a) => askingPart(() => askBlock(a)));
   if (asks.length > SHOWN_ASKS) {
     const next = asks[SHOWN_ASKS];
     rows.push(`<div class="asked">${button("openCard", next.orderID, `${asks.length - SHOWN_ASKS} more GitHub actions wait for you`, { look: "text-button" })}</div>`);

@@ -181,6 +181,12 @@ private let start = Date(timeIntervalSince1970: 1_790_000_000)
         // What can go still goes.
         try await box.add(#"[new File([new Uint8Array(20 * 1024 * 1024)], "a.zip"), new File([\#(pngScript)], "p.png", {type: "image/png"})]"#)
         #expect(try await box.chips() == "file:big.log, picture:p.png")
+
+        // Up to 20 pictures go with one order.
+        try await box.run("attached.items = []; attachmentsChanged()")
+        try await box.add("Array.from({length: 21}, (_, n) => new File([\(pngScript)], 'p' + (n + 1) + '.png', {type: 'image/png'}))")
+        #expect(try await box.string("attached.items.length") == "20")
+        #expect(try await box.text("#attached .attach-note") == "“p21.png” was not added: up to 20 pictures go with one order.")
     }
 
     @Test func aLongPasteWaitsAsAChipAndAPastedPictureIsAdded() async throws {

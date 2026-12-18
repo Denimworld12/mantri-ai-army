@@ -273,6 +273,199 @@ import Testing
         #expect(!folderHas(file: "hello.txt"))
     }
 
+    // MARK: - Later tasks of the same order
+
+    /// An order given out in two steps: SENAPATI's first task writes
+    /// one.txt and is handed back; on hearing it MANTRI gives a second task
+    /// of the same order, which writes two.txt and is handed back too.
+    /// `between` runs once the first is handed back, before the second is
+    /// given out, and `whileSecondWorks` before the second hands back. Returns both tasks, and whether the second task's copy had
+    /// the first one's file in it.
+    private func twoSteps(
+        _ core: CourtCore, _ log: EventLog, between: () async throws -> Void = {},
+        whileSecondWorks: () async throws -> Void = {}
+    ) async throws -> (first: Delegation, second: Delegation, sawFirst: Bool) {
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Write one.txt"), saying: "My King, at work."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-one")])
+        let seen = await log.events.count
+        await core.send(.issueOrder(text: "Two steps"))
+        let first = try await log.delegation(.running, persona: .senapati, after: seen)
+        _ = try await log.settled(core)
+        try fixture.write("one\n", to: "one.txt", in: URL(fileURLWithPath: try #require(first.folder)))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).last?.hasEnded == true }
+
+        // MANTRI's next turn is held open once it has heard the first task, until `between` has run.
+        backend.script(.mantri, [fixture.mantriStarts])
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-two")])
+        let handedBack = await log.events.count
+        try #require(backend.sessions(of: .senapati).first).push(fixture.reports(Self.report))
+        _ = try await log.delegation(.completed, persona: .senapati, after: handedBack)
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 2 }
+        try await between()
+        let next = fixture.turn(fixture.delegates("c2", to: "senapati", "Write two.txt"), saying: "My King, the next step.")
+        try #require(backend.sessions(of: .mantri).last).push(Array(next.dropFirst()))
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 2 }
+        _ = try await log.settled(core)
+        let second = try #require(await log.tasksGivenOut.last { $0.persona == .senapati && $0.id != first.id })
+        let copy = URL(fileURLWithPath: try #require(second.folder))
+        let sawFirst = fixture.read("one.txt", in: copy) == "one\n"
+        try fixture.write("two\n", to: "two.txt", in: copy)
+        try await whileSecondWorks()
+
+        backend.script(.mantri, fixture.turn(saying: "My King, both steps are done."))
+        let secondBack = await log.events.count
+        try #require(backend.sessions(of: .senapati).last).push(fixture.reports(Self.report))
+        _ = try await log.delegation(.completed, persona: .senapati, after: secondBack)
+        _ = try await log.first(after: seen) { event -> Bool? in
+            if case .orderChanged(let order) = event, order.text == "Two steps", order.status == .reported { return true }
+            return nil
+        }
+        _ = try await log.settled(core)
+        return (first, second, sawFirst)
+    }
+
+    @Test func aLaterTaskOfTheSameOrderBuildsOnItsWaitingWorkAndMergingItBringsBothIn() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let (first, second, sawFirst) = try await twoSteps(core, log)
+
+        // The second task started from the first one's held work, and was told so.
+        #expect(sawFirst)
+        let opening = try #require(backend.sessions(of: .senapati).last).request.message
+        #expect(opening.contains("Your copy starts from the work of an earlier task of this order"))
+        // MANTRI was told how later tasks start, before it gave out the second.
+        let told = backend.sessions(of: .mantri)[1].request.message
+        #expect(told.contains("the next task you give out for this order starts from the newest work of this order"))
+
+        let waiting = await latestWaiting(log)
+        #expect(waiting.map(\.delegationID) == [first.id, second.id])
+        #expect(waiting.map(\.builtOn) == [nil, first.id])
+        // The second's card counts the work it brings in with it.
+        #expect(waiting.last?.files.map(\.path) == ["one.txt", "two.txt"])
+        let ended = try #require(try await log.snapshot(from: core).orders.first?.delegations.last)
+        #expect(ended.outcome?.contains("It was built on the work of task \(first.id)") == true)
+        #expect(!folderHas(file: "one.txt") && !folderHas(file: "two.txt"))
+
+        // Merging the newest brings the whole stack into the folder.
+        try await send(.mergeWork(delegationID: second.id), to: core, log)
+        #expect(await latestWaiting(log).isEmpty)
+        #expect(fixture.read("one.txt", in: workspace) == "one\n")
+        #expect(fixture.read("two.txt", in: workspace) == "two\n")
+        #expect(try git.run(["status", "--porcelain"], in: workspace).isEmpty)
+        #expect(!branchExists("mantri/task-\(first.id)") && !branchExists("mantri/task-\(second.id)"))
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.keptWorktrees.isEmpty)
+        #expect(snapshot.orders.first?.delegations.allSatisfy { $0.outcome?.contains("is now in the King's working folder") == true } == true)
+        #expect(await log.activity.contains { $0.delegationID == first.id && $0.text.hasPrefix("The King merged the work of task \(second.id)") })
+    }
+
+    @Test func aTaskBuiltOnHeldWorkIsToldOfTheKingsCommitsItsCopyLacks() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let (first, _, sawFirst) = try await twoSteps(core, log, between: {
+            try fixture.write("king\n", to: "king.txt", in: workspace)
+            try git.run(["add", "king.txt"], in: workspace)
+            try git.run(["-c", "user.name=King", "-c", "user.email=king@example.com", "commit", "-q", "-m", "King"], in: workspace)
+        })
+
+        #expect(sawFirst)
+        let sentence = "The King's folder has 1 commit made since that work began that is not in this copy"
+        let opening = try #require(backend.sessions(of: .senapati).last).request.message
+        #expect(opening.contains(sentence))
+        let answer = try #require(backend.sessions(of: .mantri)[1].answer(to: "c2"))
+        #expect(answer.text.contains("Its copy starts from task \(first.id)'s work, which waits for the King. \(sentence)"))
+    }
+
+    @Test func mantriIsToldWhenHeldWorkCouldNotBeBuiltOn() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let (first, _, sawFirst) = try await twoSteps(core, log, between: {
+            try git.run(["checkout", "--quiet", "-b", "elsewhere"], in: workspace)
+        })
+
+        #expect(!sawFirst)
+        let answer = try #require(backend.sessions(of: .mantri)[1].answer(to: "c2"))
+        #expect(answer.text.contains("Task \(first.id)'s work, which waits for the King, is not in this task's copy"))
+    }
+
+    @Test func aTaskOfAnotherOrderStartsFromTheKingsFolderWithoutTheWaitingWork() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let held = try #require(try await order(core, log).first)
+        let other = try #require(try await order(core, log, text: "Other", files: [("other.txt", "other\n")]).first)
+
+        #expect(fixture.read("hello.txt", in: URL(fileURLWithPath: try #require(other.folder))) == nil)
+        let waiting = await latestWaiting(log)
+        #expect(waiting.map(\.delegationID) == [held.id, other.id])
+        #expect(waiting.map(\.builtOn) == [nil, nil])
+        #expect(waiting.last?.files.map(\.path) == ["other.txt"])
+    }
+
+    @Test func discardingWorkDiscardsTheWorkBuiltOnIt() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let (first, second, _) = try await twoSteps(core, log)
+        let before = try git.run(["rev-parse", "HEAD"], in: workspace)
+
+        try await send(.discardWork(delegationID: first.id), to: core, log)
+
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.waitingMerges.isEmpty)
+        #expect(Set(snapshot.keptWorktrees.map(\.delegationID)) == [first.id, second.id])
+        #expect(try git.run(["rev-parse", "HEAD"], in: workspace) == before)
+        let outcome = snapshot.orders.first?.delegations.first { $0.id == second.id }?.outcome
+        #expect(outcome?.hasPrefix("The King chose not to merge the work of task \(first.id)") == true)
+    }
+
+    @Test func mergingTheEarlierWorkAloneLeavesTheLaterWaitingWithOnlyItsOwnChanges() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let (first, second, _) = try await twoSteps(core, log)
+
+        try await send(.mergeWork(delegationID: first.id), to: core, log)
+        #expect(fixture.read("one.txt", in: workspace) == "one\n")
+        #expect(!folderHas(file: "two.txt"))
+        let waiting = await latestWaiting(log)
+        #expect(waiting.map(\.delegationID) == [second.id])
+        #expect(waiting.first?.builtOn == nil)
+        #expect(waiting.first?.files.map(\.path) == ["two.txt"])
+
+        try await send(.mergeWork(delegationID: second.id), to: core, log)
+        #expect(fixture.read("two.txt", in: workspace) == "two\n")
+        #expect(await latestWaiting(log).isEmpty)
+    }
+
+    @Test func aFolderThatNoLongerAsksStartsLaterTasksFromTheFolderAndMergesNothingHeld() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let (first, _, sawFirst) = try await twoSteps(core, log) {
+            try await send(.setAskBeforeMerging(asks: false), to: core, log)
+        }
+        // The second task did not build on the held work, so merging it did not bring that in unasked.
+        #expect(!sawFirst)
+        #expect(fixture.read("two.txt", in: workspace) == "two\n")
+        #expect(!folderHas(file: "one.txt"))
+        #expect(await latestWaiting(log).map(\.delegationID) == [first.id])
+    }
+
+    @Test func workBuiltOnWaitingWorkStaysHeldWhenTheFolderStopsAskingMeanwhile() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let (first, second, sawFirst) = try await twoSteps(core, log, whileSecondWorks: {
+            try await send(.setAskBeforeMerging(asks: false), to: core, log)
+        })
+        #expect(sawFirst)
+        // Merged by itself, it would have brought the first task's work in without the King's word.
+        #expect(!folderHas(file: "one.txt") && !folderHas(file: "two.txt"))
+        #expect(await latestWaiting(log).map(\.delegationID) == [first.id, second.id])
+        let ended = try #require(try await log.snapshot(from: core).orders.first?.delegations.last)
+        #expect(ended.outcome?.contains("held all the same") == true)
+    }
+
+    @Test func discardingWorkThatARunningTaskIsBuiltOnSaysWhatBecomesOfIt() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let (first, second, _) = try await twoSteps(core, log, whileSecondWorks: {
+            try await send(.discardWork(delegationID: try #require(await latestWaiting(log).first).delegationID), to: core, log)
+        })
+        #expect(await log.notices.contains { $0.hasPrefix("Task \(second.id) (Write two.txt), still at work, was built on work") })
+        // It is held, and its outcome says it would bring the discarded work in.
+        #expect(await latestWaiting(log).map(\.delegationID) == [second.id])
+        let ended = try #require(try await log.snapshot(from: core).orders.first?.delegations.last)
+        #expect(ended.outcome?.contains("It was built on the work of task \(first.id), which was not merged") == true)
+    }
+
     // MARK: - The setting
 
     @Test func aFolderAlreadyInUseGoesOnMergingByItself() async throws {
@@ -418,6 +611,38 @@ import Testing
             Issue.record("expected work already in to be told as brought in")
             return
         }
+    }
+
+    @Test func aCopyMadeOnHeldWorkHasItAndHoldsOnlyWhatItAddsAsItsOwn() throws {
+        try write("start\n", to: "a.txt", in: folder)
+        let first = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("one\n", to: "one.txt", in: first.url)
+        guard case .held(let commit) = try workspace.hold(first, message: "One", git: git) else {
+            Issue.record("expected the first task's work to be held")
+            return
+        }
+        let base = HeldBase(branch: first.branch, startedFrom: first.startedFrom)
+
+        let second = try workspace.prepareWorktree(taskID: "t2", under: worktrees, git: git, buildingOn: base)
+        #expect(try second.builtOn.map { try git.run(["rev-parse", "--short", $0], in: folder) } == commit)
+        #expect(second.startedFrom == first.startedFrom)
+        #expect(FileManager.default.fileExists(atPath: second.url.appendingPathComponent("one.txt").path))
+        // What it was built on is not its own: alone, that is no change.
+        #expect(try workspace.hold(second, message: "Nothing", git: git) == .unchanged)
+
+        let third = try workspace.prepareWorktree(taskID: "t3", under: worktrees, git: git, buildingOn: base)
+        try write("three\n", to: "three.txt", in: third.url)
+        guard case .held = try workspace.hold(third, message: "Three", git: git) else {
+            Issue.record("expected the third task's work to be held")
+            return
+        }
+        #expect(try workspace.changes(of: third, git: git).map(\.path) == ["one.txt", "three.txt"])
+
+        // On another branch the held work is not built on: merged there, it would bring the wrong start along.
+        try git.run(["checkout", "--quiet", "-b", "elsewhere"], in: folder)
+        let fourth = try workspace.prepareWorktree(taskID: "t4", under: worktrees, git: git, buildingOn: base)
+        #expect(fourth.builtOn == nil)
+        #expect(!FileManager.default.fileExists(atPath: fourth.url.appendingPathComponent("one.txt").path))
     }
 
     @Test func aTaskThatChangedNothingHasNothingToHold() throws {

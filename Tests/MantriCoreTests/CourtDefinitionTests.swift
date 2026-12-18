@@ -55,6 +55,22 @@ import Testing
         #expect(court.persona(.sarathi)?.courtTools.isEmpty == true)
     }
 
+    /// The owner's report: a go-ahead asked in a report's words has no button to press, so the court is told to ask
+    /// for one with `ask` and its options, which become buttons the King picks from and sends.
+    @Test func theCourtIsToldToAskForAGoAheadWithOptionsNotInAReport() throws {
+        let court = try TestSupport.court()
+        for member in court.agents {
+            let prompt = try #require(member.prompt)
+            #expect(prompt.contains("When you need the King's go-ahead or a choice, ask with the `ask` tool and its options"), "\(member.info.name)")
+            // A step MANTRI hands down to be asked about first must wait for the King's go-ahead.
+            #expect(prompt.contains("When MANTRI's brief says to ask the King first, call `ask` before you change anything, and if the answer is not a go-ahead, do not do that step: report what you found."), "\(member.info.name)")
+        }
+        let mantri = try #require(court.orchestrator.prompt)
+        #expect(mantri.contains("tell them in the brief to ask the King first with their `ask` tool, with options"))
+        #expect(CourtTool.ask.summary.hasPrefix("When you need the King's go-ahead or a choice, ask it here, with options"))
+        #expect(CourtTool.report.summary.contains("When you need the King's go-ahead or a choice, ask with the `ask` tool, with options"))
+    }
+
     @Test func onlyThePersonaThatChangesFilesWorksInItsOwnCopy() throws {
         let court = try TestSupport.court()
         #expect(court.persona(.senapati)?.worksInOwnCopy == true)
@@ -314,6 +330,28 @@ import Testing
         #expect(!(try ClaudeCLIBackend.arguments(for: request())).contains("--resume"))
         let arguments = try ClaudeCLIBackend.arguments(for: request(resume: "abc-123"))
         #expect(value(after: "--resume", in: arguments) == "abc-123")
+    }
+
+    @Test func theModelRecordedForAStepIsTheOneTheSessionIsGiven() throws {
+        func given(_ request: SessionRequest, override: String? = nil) throws -> String? {
+            let model = try agents(in: ClaudeCLIBackend.arguments(for: request, modelOverride: override)).values.first?["model"] as? String
+            return model?.isEmpty == true ? nil : model
+        }
+        for persona in [PersonaID.mantri, .acharya, .senapati] {
+            var tiered = try request(persona)
+            tiered.persona.models[.claude] = nil
+            tiered.persona.tier = .fast
+            var named = tiered
+            named.persona.models[.claude] = "claude-haiku-5-5"
+            var untiered = tiered
+            untiered.persona.tier = nil
+            for request in [try self.request(persona), tiered, named, untiered] {
+                #expect(ClaudeCLIBackend().modelInUse(for: request) == (try given(request)))
+                #expect(ClaudeCLIBackend(modelOverride: "haiku").modelInUse(for: request) == (try given(request, override: "haiku")))
+            }
+            #expect(ClaudeCLIBackend().modelInUse(for: tiered) == "claude-sonnet-5-5")
+            #expect(ClaudeCLIBackend().modelInUse(for: named) == "claude-haiku-5-5")
+        }
     }
 
     @Test func aModelOverrideAppliesToWhicheverPersonaRuns() throws {

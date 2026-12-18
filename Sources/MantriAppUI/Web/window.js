@@ -20,7 +20,7 @@ const ui = {
   general: null, // the Mac's own settings, as the app last said: see MacSettings.swift
   refusals: {}, // what the court said of a setting just changed, by the key of its control
   saving: null, // {key, until}: the setting whose answer from the court is awaited
-  dialog: null, // {kind: "deleteOrder" or "removeKept", id}
+  dialog: null, // {kind: "deleteOrder", "removeKept" or "discardWork", id}
   dialogOpener: null,
   search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
@@ -36,6 +36,7 @@ const ui = {
   cardTaskIsInner: false, // it was opened from inside the card, so Escape goes back to the order, not out
   replies: {}, // what is written in a card's reply box and not yet sent, by where it goes (see replyTarget)
   replyError: null, // {key, reason}: why the court refused the last reply
+  replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
   echoes: [], // the King's last words on cards, newest last (see echoRow)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
@@ -127,11 +128,14 @@ function runCommand(name) {
   if (toBox) $("#order-text").focus();
 }
 
-/** Opens an order's card, as a click on its notification asks. A question being asked is left to be answered first. */
+/** Opens an order's card, as a click on its notification asks. A question being asked is left to be answered first.
+    The finder is closed, so the card is in front rather than behind it, and the focus stays with the card. */
 function showOrder(id) {
   if (!court.isLoaded) return false;
   if (!recordOf(id) || ui.dialog) return true;
   if (ui.search) closeSearch(false);
+  closeFinder();
+  finder.opener = null;
   ACTIONS.openCard(id);
   draw();
   return true;
@@ -200,10 +204,35 @@ function orderEnded(record) {
   if (status === "failed") bringCard(id);
 }
 
-/** The card was brought by the court, not opened from a button. */
+/** The card was brought by the court, not opened from a button. MANTRI's own answer to what the King
+    asked, with no work given out, is not: it is part of the talk above the order box (see isTalk). */
 function reportCarried(record) {
   fly("mid", "doot", true);
-  bringCard(record.order.id);
+  if (isTalk(record)) keepInTalk(record);
+  else bringCard(record.order.id);
+}
+
+/** Whether an order is talk: the King said something in the order box and MANTRI answered it
+    without giving out any work. Its answer belongs in the talk, never on a card that rises by itself.
+    A reply given on talk (an answer pressed or typed under MANTRI's word there) is talk too, while it
+    gives out no work. */
+function isTalk(record) {
+  const seen = new Set();
+  for (let r = record; r && !seen.has(r.order.id); r = recordOf(r.order.followUpOf)) {
+    if (r.delegations.length) return false;
+    if (!r.order.followUpOf) return true;
+    seen.add(r.order.id);
+  }
+  return false;
+}
+
+/** MANTRI's answer stays in the talk above the order box. Only while something covers the talk is
+    it also said to be ready, over what covers it, so that it is not missed. */
+function keepInTalk(record) {
+  const { id } = record.order;
+  const isCovered = ui.card || ui.page || ui.dialog || finder.isOpen || ui.search;
+  if (isCovered && ui.card !== id && !isInThreadOf(ui.card, id)) ui.unread = [...ui.unread.filter((u) => u !== id), id];
+  draw();
 }
 
 function stallFlagged() {
@@ -250,12 +279,20 @@ function bringCard(orderID) {
 
 /* ---------- Drawing ---------- */
 
-/** Asks for the activity of the order on show when it is not held. */
+/** Asks for the activity of the order on show when it is not held, and for that of each
+    follow-up in the open card's thread, so what was said on them is there when the card is reopened. */
 function loadActivity() {
-  const id = orderOnShow()?.order.id;
-  if (!id || id === court.loadedOrderID || court.askedFor.has(id)) return;
-  court.askedFor.add(id);
-  send({ loadOrder: { orderID: id } });
+  const record = orderOnShow();
+  if (!record) return;
+  const ask = (id) => {
+    if (court.askedFor.has(id)) return;
+    court.askedFor.add(id);
+    send({ loadOrder: { orderID: id } });
+  };
+  // The order on show is loaded even if a thread holds it, so that it is the loaded order.
+  if (record.order.id !== court.loadedOrderID) ask(record.order.id);
+  const card = recordOf(ui.card);
+  for (const r of card ? followUpsOf(card.order.id) : []) if (!holdsActivity(r)) ask(r.order.id);
 }
 
 let drawnBlocker = null;
@@ -452,6 +489,7 @@ const ACTIONS = {
     ui.front = null;
     ui.cardTask = null;
     ui.replyError = null;
+    ui.replyMoved = null;
     ui.isCardFull = false;
   },
   resizeCard() {
@@ -495,12 +533,16 @@ const ACTIONS = {
   askToRemove(delegationID) {
     ui.dialog = { kind: "removeKept", id: delegationID };
   },
+  askToDiscard(delegationID) {
+    ui.dialog = { kind: "discardWork", id: delegationID };
+  },
   cancel() {
     ui.dialog = null;
   },
   confirm() {
     const { kind, id } = ui.dialog;
     ui.dialog = null;
+    if (kind === "discardWork") return ACTIONS.discardWork(id);
     send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
   },
   dismiss(index) {
@@ -811,4 +853,6 @@ new ResizeObserver(() => {
 }).observe($("#app"));
 // The म at the centre is drawn with a font that may come after the first picture.
 document.fonts.ready.then(() => court.isLoaded && draw());
-post("ready");
+// Only once the files after this one have run too: the Mac starts sending the court's news on "ready",
+// and until typing.js has run the order box has neither its words nor the keyboard.
+document.addEventListener("DOMContentLoaded", () => post("ready"), { once: true });

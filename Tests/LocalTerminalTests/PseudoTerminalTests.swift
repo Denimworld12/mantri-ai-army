@@ -63,6 +63,13 @@ private func isGone(_ pid: pid_t) -> Bool {
     kill(pid, 0) == -1 && errno == ESRCH
 }
 
+/// The name of the program the process runs, as `ps` shows it.
+private func programName(_ pid: pid_t) -> String {
+    var name = [UInt8](repeating: 0, count: 256)
+    let length = proc_name(pid, &name, UInt32(name.count))
+    return String(decoding: name.prefix(Int(max(length, 0))), as: UTF8.self)
+}
+
 // Each command prints a marker made by arithmetic, so what the terminal
 // echoes of the typed line never matches it.
 @Suite struct PseudoTerminalTests {
@@ -77,8 +84,8 @@ private func isGone(_ pid: pid_t) -> Bool {
 
         // It leads a group of its own, the terminal is its controlling terminal,
         // and it runs a pipeline as a job of its own in front of it: job control works.
-        type("ps -o pgid=,tpgid= -p $$ | awk -v me=$$ '{ print ($1 == me && $2 > 0 && $2 != me ? \"leads-\" 6*7 : \"follows\") }'", into: terminal)
-        try await waitUntil("the shell to say where it stands") { heard.text.contains("leads-42") || heard.text.contains("follows") }
+        type("ps -o pgid=,tpgid= -p $$ | awk -v me=$$ '{ print ($1 == me && $2 > 0 && $2 != me ? \"leads-\" 6*7 : \"follows-\" 5*7) }'", into: terminal)
+        try await waitUntil("the shell to say where it stands") { heard.text.contains("leads-42") || heard.text.contains("follows-35") }
         #expect(heard.text.contains("leads-42"))
     }
 
@@ -108,9 +115,15 @@ private func isGone(_ pid: pid_t) -> Bool {
         // Without history expansion, which would take `$!` for an event.
         type("set +H", into: terminal)
         type("sleep 300 & echo \"job-$((1+1)) $!\"", into: terminal)
-        try await waitUntil("the job to start") { heard.text.contains("job-2 ") }
+        // The whole line: output can come in pieces.
+        try await waitUntil("the job to start") {
+            heard.text.components(separatedBy: "job-2 ").dropFirst().first?.contains(where: \.isNewline) == true
+        }
         let line = heard.text.components(separatedBy: "job-2 ")[1]
         let job = try #require(pid_t(line.prefix { $0.isNumber }))
+        // The shell names the job as soon as it has made it, while it is still a copy of
+        // the shell. A hang-up that comes before it has become `sleep` can be lost.
+        try await waitUntil("the job to run sleep") { programName(job) == "sleep" }
         #expect(!isGone(job))
 
         terminal.close()

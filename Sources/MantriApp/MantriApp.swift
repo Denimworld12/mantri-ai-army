@@ -10,18 +10,11 @@ import SwiftUI
 @main
 struct MantriApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @AppStorage(CourtWindow.settingKey) private var usesFallbackWindow = false
+    @AppStorage(CourtWindow.settingKey) private var usesFallbackWindow = CourtWindow.isOnByDefault
 
     var body: some Scene {
         Window("MANTRI AI Army", id: CourtCommands.windowID) {
-            switch delegate.launch {
-            case .ready(let model, _) where usesFallbackWindow:
-                CourtWindow(model: model)
-            case .ready(_, let webCourt):
-                WebCourtWindow(court: webCourt)
-            case .failed(let reason):
-                LaunchFailureView(reason: reason)
-            }
+            MainWindow(launch: delegate.launch, usesFallbackWindow: usesFallbackWindow)
         }
         .defaultSize(width: 1180, height: 760)
         // One window, always there at launch: without these, quitting with the
@@ -38,21 +31,7 @@ struct MantriApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    enum Launch {
-        /// Either window can be shown; each starts listening to the court when it first is.
-        case ready(CourtViewModel, WebCourt)
-        case failed(String)
-
-        var model: CourtViewModel? {
-            if case .ready(let model, _) = self { model } else { nil }
-        }
-
-        var webCourt: WebCourt? {
-            if case .ready(_, let webCourt) = self { webCourt } else { nil }
-        }
-    }
-
-    let launch: Launch
+    let launch: CourtLaunch
     private let core: CourtCore?
     private let notifier = MacNotifier()
 
@@ -105,20 +84,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
-    }
-}
-
-struct LaunchFailureView: View {
-    var reason: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("The court could not open")
-                .font(.title2.weight(.semibold))
-            Text(reason)
-                .textSelection(.enabled)
-        }
-        .padding(32)
-        .frame(minWidth: 520, minHeight: 240)
     }
 }

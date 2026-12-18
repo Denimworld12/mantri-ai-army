@@ -8,6 +8,8 @@ import SwiftUI
 public struct CourtWindow: View {
     /// The hidden setting that shows this window in place of `WebCourtWindow`.
     public static let settingKey = "usesFallbackWindow"
+    /// The setting's value while it has not been set: off, so the app's window is shown.
+    public static let isOnByDefault = false
 
     @Bindable private var model: CourtViewModel
 

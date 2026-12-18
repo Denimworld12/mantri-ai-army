@@ -6,6 +6,12 @@ import Foundation
 /// `WaitingMerge`, until the King merges it or discards it. The records
 /// keep it across relaunches. A folder that does not ask has work merged
 /// as soon as it is handed back, as before.
+///
+/// While an order's work waits, a later task of the same order starts from
+/// the newest of it, so that it builds on it, and its branch holds that work
+/// too: held work stacks. Merging work brings in the work it was built on;
+/// discarding work discards the work built on it, which holds it. Tasks of
+/// other orders start from the King's folder and do not see it.
 extension CourtCore {
     /// Whether the folder at `path` asks before merging. A folder this was
     /// never decided for is decided now, once: it asks if the court has had
@@ -48,10 +54,46 @@ extension CourtCore {
 
     // MARK: - Held work
 
+    /// Every piece of held work, oldest first, each with the held work it
+    /// was built on, while that is held too.
     func waitingMergeRecords() -> [CourtStore.WaitingMergeRecord] {
         var records: [CourtStore.WaitingMergeRecord] = []
         persist { records = try store.waitingMerges() }
+        let held = Set(records.map(\.merge.delegationID))
+        for index in records.indices {
+            records[index].merge.builtOn = records[index].builtOn.flatMap(BuiltOn.init(recorded:))
+                .map(\.delegationID).flatMap { held.contains($0) ? $0 : nil }
+        }
         return records
+    }
+
+    /// The held work a new task of `order` is to start from: the newest of
+    /// the order's, while its folder asks before merging. `nil` when there is
+    /// none, and the task starts from the King's folder.
+    func heldWorkToBuildOn(for order: Order) -> CourtStore.WaitingMergeRecord? {
+        guard asksBeforeMerging(in: order.workspacePath) else { return nil }
+        return waitingMergeRecords().last { $0.merge.orderID == order.id && $0.merge.workspacePath == order.workspacePath }
+    }
+
+    /// The held work `record` was built on, and what that was built on in
+    /// turn, nearest first. Merging `record` brings all of it in.
+    static func held(under record: CourtStore.WaitingMergeRecord, in records: [CourtStore.WaitingMergeRecord])
+        -> [CourtStore.WaitingMergeRecord]
+    {
+        var below: [CourtStore.WaitingMergeRecord] = []
+        var next = record.merge.builtOn
+        while let id = next, let lower = records.first(where: { $0.merge.delegationID == id }),
+            !below.contains(where: { $0.merge.delegationID == id })
+        {
+            below.append(lower)
+            next = lower.merge.builtOn
+        }
+        return below
+    }
+
+    /// The held work built on `id`, directly or on work built on it.
+    static func held(over id: String, in records: [CourtStore.WaitingMergeRecord]) -> [CourtStore.WaitingMergeRecord] {
+        records.filter { record in held(under: record, in: records).contains { $0.merge.delegationID == id } }
     }
 
     func waitingMerges() -> [WaitingMerge] {
@@ -79,6 +121,10 @@ extension CourtCore {
     /// it started from, and only if git merges it cleanly. Otherwise the
     /// folder is left as it is and the work stays held, saying why.
     ///
+    /// The held work it was built on comes in with it, being on its branch,
+    /// and is then taken as merged too. Held work built on it stays held,
+    /// and is then told against the folder with this work in it.
+    ///
     /// Work that is already in the folder (merged by hand, or by a merge the
     /// app was killed in the middle of) is taken as merged.
     func mergeWork(delegationID id: String) async {
@@ -86,23 +132,38 @@ extension CourtCore {
             emit(.notice("This court is only looking at the records, so it cannot merge anything."))
             return
         }
-        guard let record = waitingMergeRecords().first(where: { $0.merge.delegationID == id }) else {
+        let records = waitingMergeRecords()
+        guard let record = records.first(where: { $0.merge.delegationID == id }) else {
             announceWaitingMerges()
             return
         }
-        guard !merging.contains(id) else { return }
-        merging.insert(id)
-        defer { merging.remove(id) }
+        let below = Self.held(under: record, in: records)
+        let ids = [id] + below.map(\.merge.delegationID)
+        guard merging.isDisjoint(with: ids) else { return }
+        merging.formUnion(ids)
+        defer { merging.subtract(ids) }
+        guard await merge(record, carriedBy: nil) else { return }
+        for lower in below {
+            guard await merge(lower, carriedBy: record.merge) else { break }
+        }
+        await retell(Self.held(over: id, in: records).filter { !ids.contains($0.merge.delegationID) })
+        announceWaitingMerges()
+        announceKeptWorktrees()
+    }
+
+    /// Merges one piece of held work, as `mergeWork` says. `carriedBy` is
+    /// the work built on it, already merged, that brought it in. Whether it
+    /// was merged.
+    private func merge(_ record: CourtStore.WaitingMergeRecord, carriedBy above: WaitingMerge?) async -> Bool {
         let merge = record.merge
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: merge.workspacePath, isDirectory: &isFolder), isFolder.boolValue else {
             keepWaiting(merge, problem: "The working folder is no longer at \(merge.workspacePath).")
-            return
+            return false
         }
+        let id = merge.delegationID
         let workspace = Workspace(url: URL(fileURLWithPath: merge.workspacePath))
-        let worktree = TaskWorktree(
-            url: URL(fileURLWithPath: record.folder), root: URL(fileURLWithPath: record.worktreeRoot), branch: merge.branch,
-            leftUncommittedChangesBehind: false, startedFrom: record.startedFrom.map(CheckedOut.init(recorded:)))
+        let worktree = worktree(of: record)
         let message = Self.commitMessage(summary: merge.summary, taskID: id, by: name(merge.persona), order: merge.orderText)
         let git = git
         let landed = await offActor { Result { try workspace.landAgain(worktree, message: message, git: git) } }
@@ -111,11 +172,11 @@ extension CourtCore {
             landing = try landed.get()
         } catch {
             keepWaiting(merge, problem: "\(error)")
-            return
+            return false
         }
         if let reason = landing.keptReason {
             keepWaiting(merge, problem: reason)
-            return
+            return false
         }
         let outcome = Self.describe(landing, of: worktree, leftOut: [])
         persist { try store.removeWaitingMerge(delegationID: id) }
@@ -123,35 +184,91 @@ extension CourtCore {
             await offActor { workspace.remove(worktree, git: git) }
         }
         setOutcome(outcome, ofTask: id)
-        note(merge.persona, "The King merged the work. \(outcome)", orderID: merge.orderID, delegationID: id)
-        announceWaitingMerges()
-        announceKeptWorktrees()
+        let how =
+            above.map { "The King merged the work of task \($0.delegationID) (\($0.summary)), which was built on this, and so this. " }
+            ?? "The King merged the work. "
+        note(merge.persona, how + outcome, orderID: merge.orderID, delegationID: id)
+        return true
+    }
+
+    /// Tells held work again what it changes, against the folder as it is now:
+    /// what it was built on may have been merged since.
+    private func retell(_ records: [CourtStore.WaitingMergeRecord]) async {
+        guard !records.isEmpty else { return }
+        let git = git
+        let told = await offActor {
+            records.map { record in
+                let workspace = Workspace(url: URL(fileURLWithPath: record.merge.workspacePath))
+                let worktree = Self.worktree(of: record)
+                return (record.merge.delegationID, try? workspace.changes(of: worktree, git: git))
+            }
+        }
+        for case (let id, let files?) in told {
+            persist { try store.setWaitingMergeFiles(files, forDelegation: id) }
+        }
+    }
+
+    private func worktree(of record: CourtStore.WaitingMergeRecord) -> TaskWorktree {
+        Self.worktree(of: record)
+    }
+
+    /// The task's copy, as its records say it was made.
+    private static func worktree(of record: CourtStore.WaitingMergeRecord) -> TaskWorktree {
+        TaskWorktree(
+            url: URL(fileURLWithPath: record.folder), root: URL(fileURLWithPath: record.worktreeRoot), branch: record.merge.branch,
+            leftUncommittedChangesBehind: false, startedFrom: record.startedFrom.map(CheckedOut.init(recorded:)),
+            builtOn: record.builtOn.flatMap(BuiltOn.init(recorded:))?.commit)
     }
 
     /// Leaves held work unmerged at the King's word. Its folder and branch
     /// stay, with the folders other tasks kept aside, until they are removed.
+    ///
+    /// Held work built on it holds it too, so it is not merged either: a
+    /// merge of it would bring this work in all the same.
     func discardWork(delegationID id: String) {
         guard takesUpWork else {
             emit(.notice("This court is only looking at the records, so it cannot change anything."))
             return
         }
-        guard let record = waitingMergeRecords().first(where: { $0.merge.delegationID == id }) else {
+        let records = waitingMergeRecords()
+        guard let record = records.first(where: { $0.merge.delegationID == id }) else {
             announceWaitingMerges()
             return
         }
-        guard !merging.contains(id) else {
+        let over = Self.held(over: id, in: records)
+        guard merging.isDisjoint(with: [id] + over.map(\.merge.delegationID)) else {
             emit(.notice("That work is being merged, so it cannot be discarded."))
             return
         }
-        let merge = record.merge
-        persist { try store.removeWaitingMerge(delegationID: id) }
-        let outcome =
-            "The King chose not to merge this work. It is kept as commit \(merge.commit) on branch \(merge.branch), in "
-            + "\(record.worktreeRoot), with the kept folders, until it is removed."
-        setOutcome(outcome, ofTask: id)
-        note(merge.persona, outcome, orderID: merge.orderID, delegationID: id)
+        discard(record, because: nil)
+        for higher in over { discard(higher, because: record.merge) }
+        // Tasks still at work on what was discarded hold it too, and their cards will count it.
+        let gone = Set([id] + over.map(\.merge.delegationID))
+        let atWork = builtOns.filter { gone.contains($0.value.delegationID) && delegations[$0.key]?.status == .running }.keys.sorted()
+        for task in atWork.compactMap({ delegations[$0] }) {
+            let warning =
+                "Task \(task.id) (\(task.summary)), still at work, was built on work the King chose not to merge, so its branch "
+                + "holds that work too. It waits on a Merge card when it is handed back, and merging it would bring that work in."
+            emit(.notice(warning))
+            note(task.persona, warning, orderID: task.orderID, delegationID: task.id)
+        }
         announceWaitingMerges()
         announceKeptWorktrees()
+    }
+
+    private func discard(_ record: CourtStore.WaitingMergeRecord, because below: WaitingMerge?) {
+        let merge = record.merge
+        persist { try store.removeWaitingMerge(delegationID: merge.delegationID) }
+        let why =
+            below.map {
+                "The King chose not to merge the work of task \($0.delegationID) (\($0.summary)), and this work was built on it, "
+                    + "so it was not merged either."
+            } ?? "The King chose not to merge this work."
+        let outcome =
+            why + " It is kept as commit \(merge.commit) on branch \(merge.branch), in \(record.worktreeRoot), with the kept "
+            + "folders, until it is removed."
+        setOutcome(outcome, ofTask: merge.delegationID)
+        note(merge.persona, outcome, orderID: merge.orderID, delegationID: merge.delegationID)
     }
 
     /// The work is still held: says why it did not go through.
@@ -177,6 +294,27 @@ extension CourtCore {
     /// The message a task's work is committed with.
     static func commitMessage(summary: String, taskID: String, by member: String, order: String) -> String {
         "\(summary)\n\nTask \(taskID), carried out by \(member) for the order:\n\(order)"
+    }
+}
+
+/// The held work of an earlier task that a task's copy was made from.
+struct BuiltOn: Sendable, Equatable {
+    var delegationID: String
+    /// The tip of that work's branch when the copy was made.
+    var commit: String
+
+    init(delegationID: String, commit: String) {
+        self.delegationID = delegationID
+        self.commit = commit
+    }
+
+    /// As it is kept in the records: the commit, a space, then the task's id.
+    var recorded: String { "\(commit) \(delegationID)" }
+
+    init?(recorded: String) {
+        let parts = recorded.split(separator: " ", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return nil }
+        self.init(delegationID: parts[1], commit: parts[0])
     }
 }
 
