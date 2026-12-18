@@ -787,14 +787,14 @@ private let kept = KeptWorktree(
         // control the focus leaves the page, and comes back in at the top.
         try await page.run("$('#order-text').focus()")
         var round: [String] = []
-        for _ in 0..<21 {
+        for _ in 0..<24 {
             try await press(tab.0, tab.1)
             round.append(try await focused())
         }
         #expect(
             round == [
                 "order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:",
-                "bar-right/findCommand:", "bar-right/findPastWork:", "bar-right/hold:", "bar-right/toggleTerminal:",
+                "bar-right/showView:list", "bar-right/showView:card", "bar-right/showView:chronicle", "bar-right/findCommand:", "bar-right/findPastWork:", "bar-right/hold:", "bar-right/toggleTerminal:",
                 "bar-right/openPage:general", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
                 "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "lines/answer:a", "order-box/order-text",
                 "order-box/clip",
@@ -2348,13 +2348,16 @@ extension WebCourtTests {
         #expect(try await page.string("document.activeElement.id") == "search-text")
         let rows = try await foundRows(page)
         #expect(
-            Array(rows.prefix(12)) == [
+            Array(rows.prefix(15)) == [
                 "New order | ⌘N | ",
                 "Go to the order box | ⌘L | ",
                 "Find past work… | ⇧⌘F | ",
                 "Open your terminal | ⌃` | ",
                 "Stop order | ⌘. | ",
                 "Copy report | ⇧⌘C | No card is open. Open an order's card first.",
+                "Show the list | ⌃⌘1 | ",
+                "Show the card | ⌃⌘2 | ",
+                "Read the chronicle | ⌃⌘3 | ",
                 "Choose folder… | ⌘O | The working folder cannot change while an order is running.",
                 "Kept folders… | ⇧⌘K | No task folder is kept aside.",
                 "Show the Activity panel | ⌥⌘1 | ",
