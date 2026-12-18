@@ -20,8 +20,10 @@ public enum CourtContract {
     /// themselves (`CourtState.standing`, `GitHubAction.ranByItself`); 18 plan steps only the
     /// King can do, what each waits for, and those to look at closely (`PlanStep.byKing`,
     /// `after`, `careful`); 19 replies shown as they are written (`CourtEvent.replyWriting`,
-    /// `BackendAbilities.streamsReplies`).
-    public static let version = 19
+    /// `BackendAbilities.streamsReplies`); 20 a switch per step, how far a click reaches, and how
+    /// questions are answered (`Standing.stepRules`, `Standing.decisionMode`, `ApprovalScope`,
+    /// `GitHubAction.ranBecause`, `QuestionAnswer.byItself`).
+    public static let version = 20
 }
 
 // MARK: - The court
