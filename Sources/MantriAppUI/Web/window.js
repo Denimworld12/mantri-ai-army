@@ -57,6 +57,9 @@ const ui = {
   showsAside: false, // the fold of what was kept for later is open
   front: null, // the key, in the stack, of the card in front
   slide: null, // "next" or "previous": the card in front came by paging, and slides in from that side
+  freshCard: null, // the card in front came there with something new on it, and says New (notify.js)
+  cameUnread: null, // the order whose card was just opened from a report not yet read: it comes to the front New
+  isAway: false, // the app is in the background or its window in the Dock: nothing is seen meanwhile (notify.js)
 };
 
 /** What `ui.card` holds, before a task's id, while that task's held work is on show. */
@@ -97,7 +100,8 @@ document.addEventListener("visibilitychange", () => {
 
 /** The menu bar's commands that can be used now: each exactly when its button can. */
 function usableCommands() {
-  if (!court.isLoaded || ui.dialog) return [];
+  // A dialog, or a file open in the viewer, stands in front of everything.
+  if (!court.isLoaded || ui.dialog || sent.view) return [];
   // The search stands in front of everything; its own key closes it.
   if (ui.search) return ["commandSearch"];
   if (!showsCourt()) return ["tools", "commandSearch", "terminal"];
@@ -194,6 +198,7 @@ function orderGiven() {
   ui.card = null;
   ui.lastEnded = null;
   fly("box", "mid");
+  caption("Order received");
 }
 
 function taskChanged(task) {
@@ -203,6 +208,7 @@ function taskChanged(task) {
   if (task.status === "running" && recordOf(task.orderID)?.delegations.length === 1) Scene.ripple();
   const words = { running: "is at work", completed: "handed the work back", failed: "did not finish", stopped: "was stopped" };
   tell(`${nameOf(task.persona)} ${words[task.status]}: ${task.summary}`);
+  taskCaption(task);
   if (task.status === "failed") workFailed(recordOf(task.orderID), task);
 }
 
@@ -211,6 +217,9 @@ function orderEnded(record) {
   ui.lastEnded = id;
   Scene.pulse({ failed: "fail", stopped: "stop" }[status]);
   tell(`${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped" }[status]}: ${text}`);
+  caption({ reported: "Report ready", failed: "The order failed", stopped: "Order stopped" }[status]);
+  // A report or a failure waits on the King; an order the King stopped does not.
+  if (status !== "stopped") chime("waiting");
   if (status === "failed") workFailed(record, null);
   if (status === "failed") bringCard(id);
 }
@@ -249,6 +258,8 @@ function keepInTalk(record) {
 function stallFlagged() {
   fly("sarathi", "mid");
   tell(stallWords(court.stalls));
+  const quiet = court.stalls.at(-1);
+  if (quiet) caption(`${nameOf(quiet.persona)} has gone quiet`);
 }
 
 /** Held work the King answered is gone from the list once the court has done what was asked; work still
@@ -260,9 +271,16 @@ function mergesChanged(before) {
       continue;
     }
     ui.answered.delete(id);
-    if (before.some((m) => m.delegationID === id)) toast(answer === "merge" ? "Merged into your folder" : "Not merged; kept under Kept folders");
+    if (!before.some((m) => m.delegationID === id)) continue;
+    toast(answer === "merge" ? "Merged into your folder" : "Not merged; kept under Kept folders");
+    caption(answer === "merge" ? "Merged" : "Kept aside, not merged");
+    if (answer === "merge") chime("merged");
   }
-  if (court.waitingMerges.length > before.length) tell(`Work is ready to merge: ${court.waitingMerges.at(-1).summary}`);
+  if (court.waitingMerges.length > before.length) {
+    const merge = court.waitingMerges.at(-1);
+    tell(`Work is ready to merge: ${merge.summary}`);
+    caption(`${nameOf(merge.persona)}'s work is ready to merge`);
+  }
   // Changes on show that were of work told again are read again.
   for (const id of Object.keys(ui.showsChanges)) {
     if (!mergeOf(id)) delete ui.showsChanges[id];
@@ -310,7 +328,8 @@ function bringCard(orderID) {
   const bring = () => {
     // An order whose card is open, or that follows it up, is seen in that card.
     if (!recordOf(orderID) || ui.card === orderID || isInThreadOf(ui.card, orderID)) return;
-    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member || finder.isOpen || ui.search;
+    // A report that comes while the King is away waits with the rest, new, until the King is back (notify.js).
+    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member || finder.isOpen || ui.search || ui.isAway;
     if (isBusy) ui.unread = [...ui.unread.filter((id) => id !== orderID), orderID];
     else Object.assign(ui, { card: orderID, cardOpener: null });
     draw();
@@ -363,6 +382,7 @@ function draw() {
   drawSearch();
   for (const flight of flights) Scene.spark(...flight);
   flights = [];
+  ringIfDue();
   keepFocus();
   tellMenu();
 }
@@ -439,6 +459,7 @@ document.addEventListener("focusin", ({ target }) => {
 /** Every `data-action` in the window. The window is drawn again after each. */
 const ACTIONS = {
   ...ALLOWANCE_ACTIONS,
+  ...VIEWER_ACTIONS,
   toggleActivity() {
     ui.showsActivity = !ui.showsActivity;
     if (isNarrow() && ui.showsActivity) ui.showsOrders = false;
@@ -512,6 +533,7 @@ const ACTIONS = {
     if (ui.card !== orderID) ui.cardOpener = placeOf(pressed);
     if (ui.card !== orderID) Object.assign(ui, { cardTask: null, replyError: null });
     Object.assign(ui, { card: orderID, task: null, page: null, member: null });
+    ui.cameUnread = ui.unread.includes(orderID) ? orderID : null;
     ui.unread = ui.unread.filter((id) => id !== orderID);
   },
   openMerge(delegationID) {
@@ -633,12 +655,18 @@ const ACTIONS = {
   runGitHubAction(actionID) {
     send({ runGitHubAction: { actionID } });
   },
+  runGitHubActionForTask(actionID) {
+    send({ runGitHubAction: { actionID, scope: "thisTask" } });
+  },
+  runGitHubActionStanding(actionID) {
+    send({ runGitHubAction: { actionID, scope: "thisFolder" } });
+  },
   declineGitHubAction(actionID) {
     send({ declineGitHubAction: { actionID } });
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -680,6 +708,12 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("change", (event) => {
+  // The window's own choice, kept by the app: the court has no say in it.
+  if (event.target.dataset.figureLabel !== undefined) {
+    chooseFigureLabel(event.target.value);
+    draw();
+    return;
+  }
   if (event.target.dataset.merging !== undefined) {
     send({ setAskBeforeMerging: { asks: event.target.value === "on" } });
     return;
@@ -688,6 +722,14 @@ document.addEventListener("change", (event) => {
   if (event.target.matches("#page select[data-key]")) awaitAnswer(event.target.dataset.key);
   if (event.target.dataset.steps !== undefined) {
     send({ setStepMode: { mode: event.target.value } });
+    return;
+  }
+  if (event.target.dataset.stepRule !== undefined) {
+    send({ setStepRule: { kind: event.target.dataset.stepRule, rule: event.target.value } });
+    return;
+  }
+  if (event.target.dataset.decisions !== undefined) {
+    send({ setDecisionMode: { mode: event.target.value } });
     return;
   }
   if (event.target.dataset.switching !== undefined) {
@@ -902,6 +944,8 @@ function setStillness() {
   const isStill = ui.isHeld || prefersStillness.matches;
   $("#app").classList.toggle("still", isStill);
   Scene.still(isStill);
+  // The top bar says when it is the Mac that asks for it (motion.js).
+  if (court.isLoaded) drawBar();
 }
 prefersStillness.addEventListener("change", setStillness);
 

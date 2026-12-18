@@ -73,6 +73,20 @@ struct AttachmentStore: Sendable {
         }
     }
 
+    /// One file kept for `orderID`, whole, by its place in the list. `nil` when it is not kept.
+    func attachment(for orderID: String, at index: Int) -> OrderAttachment? {
+        let kept = kept(for: orderID)
+        guard kept.indices.contains(index) else { return nil }
+        let file = kept[index]
+        guard let data = try? Data(contentsOf: folder(of: orderID).appendingPathComponent(file.fileName)) else { return nil }
+        return OrderAttachment(name: file.name, kind: file.kind, mimeType: file.mimeType, data: data)
+    }
+
+    /// The names of the folders kept, one per order that came with files.
+    func ordersWithFiles() -> Set<String> {
+        Set((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+    }
+
     func remove(for orderID: String) {
         try? FileManager.default.removeItem(at: folder(of: orderID))
     }

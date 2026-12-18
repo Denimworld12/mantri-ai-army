@@ -138,7 +138,8 @@ function drawBar() {
   );
   put(
     "#bar-right",
-    (showsCourt() ? viewSwitch() : "") +
+    stillBadge() +
+      (showsCourt() ? viewSwitch() : "") +
       iconButton("findCommand", "", "Find a command (⌘K)", "search") +
       iconButton("findPastWork", "", "Find past work (⇧⌘F)", "findPast") +
       iconButton("hold", "", ui.isHeld ? "Let the court move" : "Hold the court still", ui.isHeld ? "play" : "pause") +
@@ -192,7 +193,7 @@ function present() {
         persona,
         record,
         task,
-        state: isQuiet ? "flag" : asking ? "wait" : state.look,
+        state: isQuiet ? "flag" : asking ? "ask" : state.look,
         word: isQuiet ? "Gone quiet" : asking ? "Awaits your word" : state.word,
         since: task.status === "running" ? toDate(task.startedAt) : null,
         about: task.summary,
@@ -238,9 +239,8 @@ function drawCourt() {
     button(
       "showDetails",
       x.id,
-      `<span class="who">${escape(nameOf(x.persona))}</span>` +
-        (x.word ? `<span class="state">${x.word} ${running(x.since)}</span>` : "") +
-        (x.about ? `<span class="about">${escape(x.about)}</span>` : ""),
+      // Under the name, what the King chose to see there (motion.js).
+      `<span class="who">${escape(nameOf(x.persona))}</span>${underFigure(x)}`,
       {
         look: `body is-${x.state}`,
         name: `${nameOf(x.persona)}, ${member(x.persona).title}. ${x.word || "Idle"}${x.about ? ": " + x.about : ""}. Show details`,
@@ -255,6 +255,7 @@ function drawCourt() {
   $("#court").inert = !!(ui.page || ui.dialog || !showsCourt());
   for (const id of ["#bodies", "#talk", "#notices"]) $(id).inert = !!ui.card;
   Scene.cover(isCovered);
+  if (isCovered) Caption.clear();
   Scene.set(centreState(), cast.map(({ id, persona, state }) => ({ id, persona, state })));
   if (isRedrawn) Scene.placeLabels();
   placeOverlay();
@@ -276,7 +277,7 @@ function drawDetails() {
   const record = x.record || (persona === "mantri" ? runningRecords().find((r) => !isWaiting(r)) : null);
   const state = personaState(persona);
   const word = x.word || { idle: "Idle", working: "Working", waiting: "Waiting", flagged: "Flagged" }[state.status];
-  const colour = { work: "warm", fail: "red", flag: "red", wait: "cyan", done: "cyan" }[x.state] || "mute";
+  const colour = { work: "warm", fail: "red", flag: "red", wait: "cyan", ask: "cyan", done: "cyan" }[x.state] || "mute";
   const mark = lookMark(x.state, colour);
   const row = (name, html, isStrong) => (html ? `<dt>${name}</dt><dd class="${isStrong ? "strong" : ""}">${html}</dd>` : "");
   const now = !task
@@ -317,6 +318,7 @@ function placeOverlay() {
     const size = r * 1.9;
     centre.style.cssText = `opacity:1;width:${size}px;height:${size}px;left:${-size / 2}px;top:${-size / 2}px;transform:translate(${x}px,${y}px)`;
   }
+  placeCaption();
   const el = $("#details");
   if (!ui.member || el.hidden) return;
   const isCentre = ui.member.id === "mantri";
@@ -640,6 +642,8 @@ function drawCard() {
     // A card that had the focus hands it back to the button it was opened from.
     const hadFocus = room.contains(document.activeElement);
     ui.card = null;
+    // It drops away as it goes (motion.js).
+    if (room.orderID) cardLeaves(room);
     // However the card went (closed, the list, its order deleted), the next card opens as a card.
     ui.reads = false;
     put(room, "");
@@ -648,6 +652,8 @@ function drawCard() {
     return;
   }
   const isNew = room.orderID !== record.order.id;
+  // The height of the card this one takes the place of, if any, to ease from once it is drawn.
+  const heightBefore = isNew ? room.querySelector(".card")?.offsetHeight || 0 : 0;
   if (isNew) {
     room.drawnHTML = null;
     put(
@@ -659,6 +665,9 @@ function drawCard() {
     room.orderID = record.order.id;
   }
   ui.slide = null;
+  // A card that comes to the front is marked New afresh: if it was a report not yet read, or has anything new on it (notify.js).
+  if (isNew) ui.freshCard = ui.cameUnread === record.order.id ? record.order.id : null;
+  ui.cameUnread = null;
   markSeen();
   if (ui.task) ui.opened[ui.task] = true;
   // A task's own work stands in for the report while it is open.
@@ -683,6 +692,7 @@ function drawCard() {
   put("#card-foot", cardFoot(record));
   drawThread(record);
   drawChronicle(record);
+  if (isNew) cardHeightEases($(".card"), heightBefore);
   if (isNew) $(".card").focus({ preventScroll: true });
   if (ui.task) {
     const scroll = $("#card-scroll");
@@ -700,8 +710,8 @@ function cardHead(record) {
   const { kind, pager } = cardStackParts(record);
   // When and where, to the second and in full, for the keyboard as for the pointer.
   const when = `Given ${exactTime(created)}\nin ${order.workspacePath}`;
-  return `<div class="card-top"><span class="chip ${state.colour}">${orderMark(record, "")}${state.word}</span>${kind ? ` ${kind} ` : ""}<span class="mono clip" tabindex="0" role="note" data-key="card-when" aria-label="${escape(when)}" data-tip="${escape(when)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${pager}${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
-  <h2 id="card-title"><span class="spoken">Your order: </span>${escape(order.text)}</h2>${askedOn(record)}`;
+  return `<div class="card-top"><span class="chip ${state.colour}">${orderMark(record, "")}${state.word}</span>${kind ? ` ${kind} ` : ""}${newTag(record)}<span class="mono clip" tabindex="0" role="note" data-key="card-when" aria-label="${escape(when)}" data-tip="${escape(when)}">${dayName(created)} · ${escape(lastFolder(order.workspacePath))}</span><span class="spacer"></span>${pager}${size}${iconButton("closeCard", "", "Close this order (Esc)", "close")}</div>
+  <h2 id="card-title"><span class="spoken">Your order: </span>${escape(order.text)}</h2>${askedOn(record)}${sentStrip(record, { where: "card" })}`;
 }
 
 function cardBody(record) {

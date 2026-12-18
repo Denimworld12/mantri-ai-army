@@ -142,7 +142,7 @@ function roundRow(record, { isOlder, asking }) {
     escape(order.text),
     // When it was given, to the second, for the keyboard as for the pointer (access.js).
     { look: "bubble clip", name: `${order.text} (your order, given ${exactTime(created)}; open it)`, tip: `${order.text}\ngiven ${exactTime(created)}` },
-  )}</div>${said}${asks}</div>`;
+  )}</div>${sentStrip(record, { limit: SENT.SHOWN_ABOVE_BOX, where: "round" })}${said}${asks}</div>`;
 }
 
 const EXCHANGE_ACTIONS = {

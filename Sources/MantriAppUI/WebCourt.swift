@@ -33,6 +33,12 @@ public final class WebCourt: NSObject {
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
     @ObservationIgnored private let settings: any MacSettings
+    /// Plays one of the window's sounds; only asked while the King's Sounds switch is on.
+    @ObservationIgnored private let ring: @MainActor (Chime) -> Void
+    /// Downloads and the clipboard, for the file viewer.
+    @ObservationIgnored let files: FileHands
+    /// The PDF whose pages the file viewer shows, while it shows one.
+    @ObservationIgnored var heldPDF: HeldPDF?
     /// Why the last change to a Mac setting did not take, by the setting's name.
     @ObservationIgnored private var refusals: [String: String] = [:]
     @ObservationIgnored private var listening: Task<Void, Never>?
@@ -42,6 +48,14 @@ public final class WebCourt: NSObject {
     @ObservationIgnored private var commands: AsyncStream<CourtCommand>.Continuation
     /// The King's own shells, shown in the page's terminal pane. Never the court's.
     @ObservationIgnored let terminals: TerminalRoom
+    /// Room on the disks the court writes to, and memory: told to the page when either runs short.
+    @ObservationIgnored let machine: MachineWatch?
+    /// The King is away from the window: the app is in the background, or its window is in the Dock.
+    /// What comes meanwhile stays new until the King is back (see `setAway` in notify.js).
+    @ObservationIgnored private var isAppActive = true
+    @ObservationIgnored private var isMinimized = false
+    /// Written only on the main actor, in `watchAway`; read once more as the window goes, in `deinit`.
+    @ObservationIgnored nonisolated(unsafe) private var watchers: [any NSObjectProtocol] = []
     @ObservationIgnored private(set) lazy var webView = makeWebView()
 
     private static let log = Logger(subsystem: "MantriAppUI", category: "WebCourt")
@@ -59,14 +73,18 @@ public final class WebCourt: NSObject {
                 NSPasteboard.general.setString(text, forType: .string)
             },
             openURL: { NSWorkspace.shared.open($0) },
-            settings: SystemMacSettings())
+            settings: SystemMacSettings(),
+            // Task copies are kept beside the records, as the window's memory is.
+            machine: MachineWatch(tasksFolder: memoryFile?.deletingLastPathComponent()), ring: { Chime.play($0) })
     }
 
-    /// Tests put copied text, opened links and the Mac's settings elsewhere, and may give the terminal pane shells of their own.
+    /// Tests put copied text, opened links, saved files, sounds and the Mac's settings elsewhere, and may give the terminal pane shells of their own.
+    /// Unless a test asks for them, its sounds go nowhere, so a run of the tests is silent.
     init(
         client: any CourtClient, memoryFile: URL? = nil, copyText: @escaping @MainActor (String) -> Void,
         openURL: @escaping @MainActor (URL) -> Void, settings: any MacSettings = SystemMacSettings(),
-        terminals: TerminalRoom = TerminalRoom()
+        terminals: TerminalRoom = TerminalRoom(), files: FileHands = .mac, machine: MachineWatch? = nil,
+        ring: @escaping @MainActor (Chime) -> Void = { _ in }
     ) {
         self.client = client
         self.memoryFile = memoryFile
@@ -77,8 +95,13 @@ public final class WebCourt: NSObject {
         self.openURL = openURL
         self.settings = settings
         self.terminals = terminals
+        self.ring = ring
+        self.files = files
+        self.machine = machine
         commands = Self.commandLine(to: client)
         super.init()
+        machine?.changed = { [weak self] strain in self?.tellMachine(strain) }
+        watchAway()
         terminals.callPage = { [weak self] script, arguments in
             guard let self else { return }
             _ = try await webView.callAsyncJavaScript(script, arguments: arguments, contentWorld: .page)
@@ -100,6 +123,7 @@ public final class WebCourt: NSObject {
 
     deinit {
         commands.finish()
+        for watcher in watchers { NotificationCenter.default.removeObserver(watcher) }
     }
 
     // MARK: To the page
@@ -107,6 +131,12 @@ public final class WebCourt: NSObject {
     /// The page has loaded: for the first time, or again after its process ended.
     private func pageIsReady() {
         failure = nil
+        // A page loaded again knows nothing of the Mac until it is told.
+        tellAway()
+        if let machine {
+            machine.start()
+            if machine.strain != MachineStrain() { tellMachine(machine.strain) }
+        }
         // A page that loaded again has no terminal open: the shells it showed go.
         terminals.closeAll()
         if let lostAt {
@@ -160,6 +190,11 @@ public final class WebCourt: NSObject {
     }
 
     private func deliver(_ event: CourtEvent) async {
+        switch event {
+        case .snapshot(let snapshot): machine?.workingFolder = snapshot.workspacePath
+        case .workspaceChanged(let path): machine?.workingFolder = path
+        default: break
+        }
         do {
             let json = String(decoding: try JSONEncoder().encode(event), as: UTF8.self)
             _ = try await webView.callAsyncJavaScript("receive(json)", arguments: ["json": json], contentWorld: .page)
@@ -204,6 +239,9 @@ public final class WebCourt: NSObject {
         case .reloadWindow: tryAgain()
         case .keepDraft(let box, let text): keepDraft(text, in: box)
         case .changePageSize(let change): changePageSize(change)
+        case .setSounds(let isOn): keepLooks { $0.sounds = isOn }
+        case .setFigureLabel(let label): keepLooks { $0.figureLabel = label }
+        case .chime(let chime): if memory.sounds { ring(chime) }
         case .loadGeneral:
             refusals["opensAtLogin"] = nil
             Task { await tellGeneral() }
@@ -213,7 +251,64 @@ public final class WebCourt: NSObject {
             settings.notifies = isOn
             Task { await tellGeneral() }
         case .openSystemSettings(let pane): settings.open(pane)
+        case .openPDF(let id, let data): openPDF(id: id, base64: data)
+        case .drawPDFPage(let id, let page, let width): drawPDFPage(id: id, page: page, width: width)
+        case .closePDF(let id): closePDF(id: id)
+        case .saveToDownloads(let name, let data): saveToDownloads(name: name, base64: data)
+        case .copyPicture(let data): copyPicture(base64: data)
         }
+    }
+
+    // MARK: Away, and what the Mac is short of
+
+    /// Follows the app into the background and back, and its window into the Dock and back.
+    private func watchAway() {
+        let center = NotificationCenter.default
+        let app: [(Notification.Name, Bool)] = [
+            (NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false),
+        ]
+        for (name, isActive) in app {
+            watchers.append(
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.appActivityChanged(isActive: isActive) }
+                })
+        }
+        let window: [(Notification.Name, Bool)] = [
+            (NSWindow.didMiniaturizeNotification, true), (NSWindow.didDeminiaturizeNotification, false),
+        ]
+        for (name, isMinimized) in window {
+            watchers.append(
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                    let window = note.object as? NSWindow
+                    MainActor.assumeIsolated {
+                        guard let self, let window, window === self.webView.window else { return }
+                        self.windowMinimized(isMinimized)
+                    }
+                })
+        }
+    }
+
+    func appActivityChanged(isActive: Bool) {
+        guard isAppActive != isActive else { return }
+        isAppActive = isActive
+        tellAway()
+    }
+
+    func windowMinimized(_ isMinimized: Bool) {
+        guard self.isMinimized != isMinimized else { return }
+        self.isMinimized = isMinimized
+        tellAway()
+    }
+
+    var isAway: Bool { !isAppActive || isMinimized }
+
+    private func tellAway() {
+        webView.callAsyncJavaScript("setAway(isAway)", arguments: ["isAway": isAway], in: nil, in: .page)
+    }
+
+    private func tellMachine(_ strain: MachineStrain) {
+        let json = String(decoding: (try? JSONEncoder().encode(strain)) ?? Data("{}".utf8), as: UTF8.self)
+        webView.callAsyncJavaScript("machineChanged(json)", arguments: ["json": json], in: nil, in: .page)
     }
 
     // MARK: The Mac's own settings
@@ -351,11 +446,27 @@ enum PageMessage: Decodable {
     case keepDraft(box: String, text: String)
     /// A key for the page size that the menu bar does not hold.
     case changePageSize(PageSize.Change)
+    /// The King turned the window's sounds on or off.
+    case setSounds(isOn: Bool)
+    /// The King chose what shows under each figure.
+    case setFigureLabel(FigureLabel)
+    /// Something happened that has a sound: played if sounds are on.
+    case chime(Chime)
     /// The General settings are on show, or have been looked at again: say what they are.
     case loadGeneral
     case setOpensAtLogin(isOn: Bool)
     case setNotifies(isOn: Bool)
     case openSystemSettings(pane: SystemPane)
+    /// Hold a PDF sent with an order, to draw its pages: `data` is its bytes as base64.
+    case openPDF(id: String, data: String)
+    /// Draw one page of it, counted from 0, `width` pixels wide.
+    case drawPDFPage(id: String, page: Int, width: Int)
+    /// The viewer has let it go.
+    case closePDF(id: String)
+    /// Save a file sent with an order into Downloads, under its own name.
+    case saveToDownloads(name: String, data: String)
+    /// Put a picture sent with an order on the clipboard.
+    case copyPicture(data: String)
 }
 
 extension WebCourt: WKScriptMessageHandler {

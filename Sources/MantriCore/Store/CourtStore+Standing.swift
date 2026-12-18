@@ -157,6 +157,34 @@ extension CourtStore {
         try setSetting(Self.stepModeKey(path), mode == .askEveryTime ? nil : mode.rawValue)
     }
 
+    private static func stepRuleKey(_ kind: GitHubAction.Kind, _ path: String) -> String { "steps.rule:\(kind.rawValue):\(path)" }
+
+    /// The folder at `path`'s switch for each kind of step that is not `.asks`, by kind.
+    func stepRules(in path: String) throws -> [String: StepRule] {
+        var rules: [String: StepRule] = [:]
+        for kind in GitHubAction.Kind.allCases {
+            if let rule = try setting(Self.stepRuleKey(kind, path)).flatMap(StepRule.init(rawValue:)), rule != .asks {
+                rules[kind.rawValue] = rule
+            }
+        }
+        return rules
+    }
+
+    func setStepRule(_ rule: StepRule, for kind: GitHubAction.Kind, in path: String) throws {
+        try setSetting(Self.stepRuleKey(kind, path), rule == .asks ? nil : rule.rawValue)
+    }
+
+    private static func decisionModeKey(_ path: String) -> String { "decisions.mode:\(path)" }
+
+    /// How the folder at `path` answers its court members' questions. Asks the King unless the King chose otherwise there.
+    func decisionMode(in path: String) throws -> DecisionMode {
+        try setting(Self.decisionModeKey(path)).flatMap(DecisionMode.init(rawValue:)) ?? .bringToKing
+    }
+
+    func setDecisionMode(_ mode: DecisionMode, in path: String) throws {
+        try setSetting(Self.decisionModeKey(path), mode == .bringToKing ? nil : mode.rawValue)
+    }
+
     // MARK: Saved orders
 
     /// Every saved order, by name.
