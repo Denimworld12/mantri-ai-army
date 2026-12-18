@@ -61,14 +61,20 @@ final class OpenPage {
     let web: WebCourt
     private(set) var copied: [String] = []
     private(set) var opened: [URL] = []
+    /// The sounds the app played, oldest first.
+    private(set) var rung: [Chime] = []
 
     /// `machine` measures the Mac's disks and memory in place of the Mac itself.
-    init(machine: MachineWatch? = nil) async throws {
+    init(memoryFile: URL? = nil, machine: MachineWatch? = nil) async throws {
         var copy: (String) -> Void = { _ in }
         var open: (URL) -> Void = { _ in }
-        web = WebCourt(client: court, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, machine: machine)
+        var ring: (Chime) -> Void = { _ in }
+        web = WebCourt(
+            client: court, memoryFile: memoryFile, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, machine: machine,
+            ring: { ring($0) })
         copy = { [unowned self] in copied.append($0) }
         open = { [unowned self] in opened.append($0) }
+        ring = { [unowned self] in rung.append($0) }
         web.webView.frame = NSRect(x: 0, y: 0, width: 1180, height: 760)
         try await waitUntil("the page to ask for the court") { await self.court.commands.contains(.refresh) }
     }
@@ -112,6 +118,26 @@ final class OpenPage {
 
     func waitForCommand(_ command: CourtCommand) async throws {
         try await waitUntil("\(command)") { await self.court.commands.contains(command) }
+    }
+
+    /// Runs `body` with the page's clock, `performance.now`, standing still.
+    ///
+    /// The page says the court's answer to a setting just changed beside that setting only when the answer
+    /// comes within `ANSWER_WAIT` (8 seconds, window.js) of the change. On a loaded test machine the round
+    /// trip from the test's change, through the pretend court, to the answer the test gives for it has taken
+    /// longer than that, and the answer then went to the notices instead. With the clock still, the answer
+    /// comes at once as far as the page can tell, whatever the machine is doing. Nothing else is held:
+    /// the page still has to take the change, send the command and place the answer itself.
+    func withTheClockStill(_ body: () async throws -> Void) async throws {
+        try await run("window.stillAt = performance.now(); Object.defineProperty(performance, 'now', { configurable: true, value: () => stillAt })")
+        do {
+            try await body()
+        } catch {
+            _ = try? await run("delete performance.now")
+            throw error
+        }
+        // The page's own clock again: the property set above shadowed the one every page has.
+        try await run("delete performance.now")
     }
 }
 
@@ -814,19 +840,24 @@ private let kept = KeptWorktree(
         // Once round the window with Tab, from the order box. Past the last
         // control the focus leaves the page, and comes back in at the top.
         try await page.run("$('#order-text').focus()")
-        var round: [String] = []
-        for _ in 0..<24 {
-            try await press(tab.0, tab.1)
-            round.append(try await focused())
-        }
-        #expect(
-            round == [
-                "order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:",
+        // A Mac that asks for reduced motion, as some test machines do, shows a badge in the top bar
+        // that the keyboard reaches too.
+        let badge = try await page.bool("!!$('.still-badge')") ? ["bar-right/still-badge"] : []
+        let expected =
+            ["order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:"]
+            + badge
+            + [
                 "bar-right/showView:list", "bar-right/showView:card", "bar-right/showView:chronicle", "bar-right/findCommand:", "bar-right/findPastWork:", "bar-right/hold:", "bar-right/toggleTerminal:",
                 "bar-right/openPage:general", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
                 "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "lines/answer:a", "order-box/order-text",
                 "order-box/clip",
-            ])
+            ]
+        var round: [String] = []
+        for _ in expected.indices {
+            try await press(tab.0, tab.1)
+            round.append(try await focused())
+        }
+        #expect(round == expected)
         // Shift-Tab goes back the same way.
         try await press(tab.0, tab.1, .shift)
         #expect(try await focused() == "order-box/order-text")
@@ -2885,9 +2916,11 @@ extension WebCourtTests {
         }
 
         // The court refuses a member's tool: why is said under that member, not behind the settings.
-        try await choose("select[data-persona=senapati]", "codex")
-        try await page.waitForCommand(.chooseBackend(persona: .senapati, backend: .codex))
-        try await page.say(.settingRefused("Codex cannot confine SENAPATI's changes to the working folder."))
+        try await page.withTheClockStill {
+            try await choose("select[data-persona=senapati]", "codex")
+            try await page.waitForCommand(.chooseBackend(persona: .senapati, backend: .codex))
+            try await page.say(.settingRefused("Codex cannot confine SENAPATI's changes to the working folder."))
+        }
         #expect(
             try await page.text(".item:has([data-key='tool:senapati']) .refusal") == "Codex cannot confine SENAPATI's changes to the working folder.")
         #expect(try await page.string("court.notices.length") == "0")
@@ -2948,9 +2981,11 @@ extension WebCourtTests {
         }
 
         // The court default's menu is not MANTRI's: its refusal is said under it, and only there.
-        try await choose("select[data-persona='']", "codex")
-        try await page.waitForCommand(.chooseBackend(persona: nil, backend: .codex))
-        try await page.say(.settingRefused("MANTRI_BACKEND is set, so every persona runs on claude until it is removed."))
+        try await page.withTheClockStill {
+            try await choose("select[data-persona='']", "codex")
+            try await page.waitForCommand(.chooseBackend(persona: nil, backend: .codex))
+            try await page.say(.settingRefused("MANTRI_BACKEND is set, so every persona runs on claude until it is removed."))
+        }
         #expect(
             try await page.text(".item:has([data-key='tool:']) .refusal")
                 == "MANTRI_BACKEND is set, so every persona runs on claude until it is removed.")
@@ -2959,9 +2994,11 @@ extension WebCourtTests {
 
         // MANTRI's own tool is refused under MANTRI's row alone.
         try await page.say(.backendsChanged([tool(), tool(.codex, name: "Codex")], BackendChoice()))
-        try await choose("select[data-persona=mantri]", "codex")
-        try await page.waitForCommand(.chooseBackend(persona: .mantri, backend: .codex))
-        try await page.say(.settingRefused("Codex cannot run MANTRI."))
+        try await page.withTheClockStill {
+            try await choose("select[data-persona=mantri]", "codex")
+            try await page.waitForCommand(.chooseBackend(persona: .mantri, backend: .codex))
+            try await page.say(.settingRefused("Codex cannot run MANTRI."))
+        }
         // The court default's refusal stays until its own menu changes again, so the page now says two things, one under each row.
         #expect(try await page.text(".item:has([data-key='tool:mantri']) .refusal") == "Codex cannot run MANTRI.")
         #expect(try await page.number("document.querySelectorAll('.item:has([data-key=\"tool:mantri\"]) .refusal').length") == 1)

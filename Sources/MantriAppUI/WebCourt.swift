@@ -33,6 +33,8 @@ public final class WebCourt: NSObject {
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
     @ObservationIgnored private let settings: any MacSettings
+    /// Plays one of the window's sounds; only asked while the King's Sounds switch is on.
+    @ObservationIgnored private let ring: @MainActor (Chime) -> Void
     /// Downloads and the clipboard, for the file viewer.
     @ObservationIgnored let files: FileHands
     /// The PDF whose pages the file viewer shows, while it shows one.
@@ -73,14 +75,16 @@ public final class WebCourt: NSObject {
             openURL: { NSWorkspace.shared.open($0) },
             settings: SystemMacSettings(),
             // Task copies are kept beside the records, as the window's memory is.
-            machine: MachineWatch(tasksFolder: memoryFile?.deletingLastPathComponent()))
+            machine: MachineWatch(tasksFolder: memoryFile?.deletingLastPathComponent()), ring: { Chime.play($0) })
     }
 
-    /// Tests put copied text, opened links, saved files and the Mac's settings elsewhere, and may give the terminal pane shells of their own.
+    /// Tests put copied text, opened links, saved files, sounds and the Mac's settings elsewhere, and may give the terminal pane shells of their own.
+    /// Unless a test asks for them, its sounds go nowhere, so a run of the tests is silent.
     init(
         client: any CourtClient, memoryFile: URL? = nil, copyText: @escaping @MainActor (String) -> Void,
         openURL: @escaping @MainActor (URL) -> Void, settings: any MacSettings = SystemMacSettings(),
-        terminals: TerminalRoom = TerminalRoom(), files: FileHands = .mac, machine: MachineWatch? = nil
+        terminals: TerminalRoom = TerminalRoom(), files: FileHands = .mac, machine: MachineWatch? = nil,
+        ring: @escaping @MainActor (Chime) -> Void = { _ in }
     ) {
         self.client = client
         self.memoryFile = memoryFile
@@ -91,6 +95,7 @@ public final class WebCourt: NSObject {
         self.openURL = openURL
         self.settings = settings
         self.terminals = terminals
+        self.ring = ring
         self.files = files
         self.machine = machine
         commands = Self.commandLine(to: client)
@@ -234,6 +239,9 @@ public final class WebCourt: NSObject {
         case .reloadWindow: tryAgain()
         case .keepDraft(let box, let text): keepDraft(text, in: box)
         case .changePageSize(let change): changePageSize(change)
+        case .setSounds(let isOn): keepLooks { $0.sounds = isOn }
+        case .setFigureLabel(let label): keepLooks { $0.figureLabel = label }
+        case .chime(let chime): if memory.sounds { ring(chime) }
         case .loadGeneral:
             refusals["opensAtLogin"] = nil
             Task { await tellGeneral() }
@@ -438,6 +446,12 @@ enum PageMessage: Decodable {
     case keepDraft(box: String, text: String)
     /// A key for the page size that the menu bar does not hold.
     case changePageSize(PageSize.Change)
+    /// The King turned the window's sounds on or off.
+    case setSounds(isOn: Bool)
+    /// The King chose what shows under each figure.
+    case setFigureLabel(FigureLabel)
+    /// Something happened that has a sound: played if sounds are on.
+    case chime(Chime)
     /// The General settings are on show, or have been looked at again: say what they are.
     case loadGeneral
     case setOpensAtLogin(isOn: Bool)
