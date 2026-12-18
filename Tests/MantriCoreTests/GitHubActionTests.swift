@@ -24,8 +24,8 @@ struct StandInGitHub {
             case "$1 $2" in
               "--version "*) echo 'gh version 2.96.0 (2026-07-02)'; echo 'https://github.com/cli/cli/releases/tag/v2.96.0' ;;
               "auth status") echo '\(status)' ;;
-              "repo list") printf '%s\\tA lead finder\\tprivate\\t2026-12-01\\n' "$3/finder" ;;
-              "repo view") echo "name: $3"; echo 'description: A lead finder' ;;
+              "repo list") printf '%s\\tA sample finder\\tprivate\\t2026-12-01\\n' "$3/finder" ;;
+              "repo view") echo "name: $3"; echo 'description: A sample finder' ;;
               "repo clone")
                 echo "Cloning into '$4'..." >&2
                 case "$3" in
@@ -637,7 +637,7 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         #expect(list.command == "gh repo list acme --limit 200")
         await core.send(.runGitHubAction(actionID: list.id))
         try await TestSupport.eventually { acharya.answer(to: "c3") != nil }
-        #expect(acharya.answer(to: "c3")?.text.contains("acme/finder\tA lead finder") == true)
+        #expect(acharya.answer(to: "c3")?.text.contains("acme/finder\tA sample finder") == true)
         #expect(gh.calls == ["repo list acme --limit 200"])
         await core.shutdown()
     }

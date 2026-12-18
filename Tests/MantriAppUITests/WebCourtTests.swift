@@ -3224,7 +3224,7 @@ extension WebCourtTests {
 private let goAheadReport = """
     My King, `leads` is now on your machine, but it's in the folder **`leads-repo/`**.
 
-    **Please confirm this is the right repo.** GitHub describes it as team tasks and outreach.
+    **Please confirm this is the right repo.** GitHub describes it as notes and lists.
 
     **Next step:** tell me to go ahead and ACHARYA will review this code as planned.
     """
@@ -3440,7 +3440,7 @@ extension WebCourtTests {
         let asking = OrderRecord(order: order("a", "Put leads in local"), delegations: [task("t1", of: "a", by: .acharya, "Review it")])
         let items = [
             QuestionItem(
-                prompt: "Is acme/leads the repo you meant? GitHub calls it a team-tasks tool.",
+                prompt: "Is acme/leads the repo you meant? GitHub calls it a notes tool.",
                 options: [QuestionOption(label: "Go ahead", isRecommended: true), QuestionOption(label: "Not this repo")])
         ]
         try await page.say(snapshot(orders: [asking]), .questionChanged(choice("q1", of: "a", task: "t1", by: .acharya, "The right repo?", items: items)))
