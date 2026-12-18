@@ -137,6 +137,8 @@ private func acharyaWrites(_ text: String) -> CourtEvent {
         try await page.run("ACTIONS.openCard('a'); draw()")
         #expect(try await page.text("#thread-rows [data-row='writing:a'] .who") == "MANTRI")
         #expect(try await page.text("#thread-rows [data-row='writing:a'] time") == "writing")
+        // The row is marked as being written, which gives it its caret and its warm time (thread.css).
+        #expect(try await page.bool("$('#thread-rows [data-row=\"writing:a\"]').classList.contains('is-writing')"))
         // In the card, all of it so far, never cut short.
         #expect(
             try await page.string("[...document.querySelectorAll(`#thread-rows [data-row='writing:a'] .writing p`)].map((p) => p.textContent).join('|')")
