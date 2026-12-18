@@ -8,7 +8,8 @@ import Foundation
 /// Labels are read as `MergeNotes` reads its own: at the start of a line,
 /// in any case, after a list mark or bold marks. A finding is one item to a
 /// line, so it may hold semicolons. When several `Verdict:` lines are given,
-/// the last one stands.
+/// they stand only if every one of them names the same verdict: lines that
+/// differ, or one that is no clear word, leave no clear word, never sound.
 struct ReviewNotes: Equatable, Sendable {
     var verdict: MergeReview.Verdict?
     var findings: [String] = []
@@ -23,17 +24,19 @@ struct ReviewNotes: Equatable, Sendable {
 
     init(reading report: String) {
         var rest: [Substring] = []
+        var verdicts: [MergeReview.Verdict?] = []
         for raw in report.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if let finding = Self.after("finding", in: line) {
                 if !finding.isEmpty { findings.append(finding) }
             } else if let words = Self.after("verdict", in: line) {
-                verdict = Self.verdict(in: words)
+                verdicts.append(Self.verdict(in: words))
             } else {
                 rest.append(raw)
             }
         }
         note = rest.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let first = verdicts.first, verdicts.allSatisfy({ $0 == first }) { verdict = first }
     }
 
     /// The words after `label:` at the start of `line`, if it starts so.
@@ -61,10 +64,11 @@ struct ReviewNotes: Equatable, Sendable {
     /// Anything else, a paraphrase such as "unfit to merge" or "it isn't fit
     /// to merge" among them, is no clear word, and so never taken as sound.
     ///
-    /// "Sound" passes work, so it is read the strictest: alone, or followed by
-    /// a full stop or "!" and words that name no other verdict and hold no
-    /// negation or hedge ("sound. Nothing to put right."). "Sound - but do not
-    /// merge", "sound (not really)" or "sound if it is tested" is no clear word.
+    /// "Sound" passes work, so it is read the strictest: alone on its line,
+    /// with at most a full stop or "!", or with the very words the brief gives
+    /// for it ("sound (fit to merge as it is)"). Anything more on the line,
+    /// "sound - but do not merge", "sound. Hold off" or "sound. Nothing to put
+    /// right." alike, is no clear word: what follows "sound" is not weighed.
     private static func verdict(in words: String) -> MergeReview.Verdict? {
         let said = words.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
         let named: [(String, MergeReview.Verdict)] = [
@@ -82,15 +86,14 @@ struct ReviewNotes: Equatable, Sendable {
         return nil
     }
 
-    /// Words after "sound" that leave it sound: a full stop or "!", then
-    /// nothing that names another verdict, negates or hedges.
+    /// What may follow "sound" on its line and leave it sound: a stop, or the
+    /// brief's own gloss for it, and nothing else.
     private static func soundStandsAlone(_ rest: Substring) -> Bool {
-        guard let stop = rest.first, stop == "." || stop == "!" else { return false }
-        let after = rest.dropFirst()
-        for phrase in ["do not merge", "don't merge", "needs changes", "need changes", "n't"] where after.contains(phrase) {
-            return false
-        }
-        let words = after.split { !$0.isLetter }
-        return !words.contains { ["not", "no", "never", "but", "unless", "if", "unfit", "unsound"].contains($0) }
+        var after = rest.trimmingCharacters(in: .whitespaces)
+        if after.hasSuffix(".") || after.hasSuffix("!") { after.removeLast() }
+        return after.isEmpty || after == "." || after == "!" || after == "(\(soundGloss))"
     }
+
+    /// The words the brief gives for "sound", which a reviewer may copy.
+    static let soundGloss = "fit to merge as it is"
 }

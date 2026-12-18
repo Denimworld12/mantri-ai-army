@@ -282,9 +282,11 @@ import Testing
         #expect(ReviewNotes(reading: "**Verdict:** Sound").verdict == .sound)
         #expect(ReviewNotes(reading: "Verdict: do not merge").verdict == .doNotMerge)
         #expect(ReviewNotes(reading: "Verdict: needs changes: the path is wrong").verdict == .needsChanges)
-        #expect(ReviewNotes(reading: "Verdict: sound. Nothing to put right.").verdict == .sound)
+        #expect(ReviewNotes(reading: "Verdict: sound.").verdict == .sound)
         #expect(ReviewNotes(reading: "Verdict: Sound!").verdict == .sound)
-        #expect(ReviewNotes(reading: "Verdict: sound. Fit to merge as it is.").verdict == .sound)
+        // The brief's own words for it, copied by a careful reviewer.
+        #expect(ReviewNotes(reading: "Verdict: sound (fit to merge as it is)").verdict == .sound)
+        #expect(ReviewNotes(reading: "Verdict: **sound (fit to merge as it is).**").verdict == .sound)
         #expect(ReviewNotes(reading: "Verdict: maybe").verdict == nil)
         // Only the asked-for words are taken: a paraphrase or a negation is no clear word, never sound.
         for unclear in [
@@ -292,10 +294,18 @@ import Testing
             "not sound", "unsound", "soundness is doubtful", "sound if the tests pass, which they do not",
             "sound - but do not merge", "sound: no, it needs changes", "sound (not really)", "sound; do not merge",
             "sound. But nothing tests it", "sound! Unless the build breaks", "sound. Needs changes first",
+            "sound. Dont merge", "sound. Needs a fix first", "sound. Needs change", "sound. Hold off",
+            "sound. Nothing to put right.", "sound. Fit to merge as it is.", "sound (fit to merge)",
         ] {
             #expect(ReviewNotes(reading: "Verdict: \(unclear)").verdict == nil, "\(unclear)")
         }
-        #expect(ReviewNotes(reading: "Verdict: sound\nVerdict: do not merge").verdict == .doNotMerge)
+        // Several Verdict lines stand only when they agree: any that differ, or are unclear, leave no clear word.
+        #expect(ReviewNotes(reading: "Verdict: do not merge\nOn second thought it is fine.\nVerdict: sound.").verdict == nil)
+        #expect(ReviewNotes(reading: "Verdict: sound\nVerdict: do not merge").verdict == nil)
+        #expect(ReviewNotes(reading: "Verdict: sound\nVerdict: needs changes").verdict == nil)
+        #expect(ReviewNotes(reading: "Verdict: maybe\nVerdict: sound").verdict == nil)
+        #expect(ReviewNotes(reading: "Verdict: sound\n- **Verdict:** sound.").verdict == .sound)
+        #expect(ReviewNotes(reading: "Verdict: needs changes\nVerdict: needs changes").verdict == .needsChanges)
         #expect(ReviewNotes(reading: "1. Finding: a; b").findings == ["a; b"])
         // A line that only speaks of findings is the reviewer's words, not a finding.
         #expect(ReviewNotes(reading: "My findings follow.").findings.isEmpty)

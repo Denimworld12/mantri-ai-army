@@ -362,9 +362,10 @@ extension CourtCore {
             Would merging it break something in the King's folder? Hand back your word once, with the report tool. Put \
             each problem on a line of its own that starts "Finding:", most serious first, naming the file and saying what \
             is wrong and why it matters. Then a few plain sentences, if they help. End with one line that starts \
-            "Verdict:" followed by exactly one of: sound (fit to merge as it is), needs changes (fit once the findings are \
-            put right), do not merge. Write those words as they stand here: a verdict in other words is taken as no clear \
-            word, and the work is not taken as sound.
+            "Verdict:" followed by exactly one of the words sound, needs changes or do not merge, and nothing else on that \
+            line (sound: \(ReviewNotes.soundGloss); needs changes: fit once the findings are put right; do not merge: not \
+            fit to merge). Give one Verdict line only. A verdict in other words, more on the line, or lines that disagree are \
+            taken as no clear word, and the work is not taken as sound.
             """
     }
 }
