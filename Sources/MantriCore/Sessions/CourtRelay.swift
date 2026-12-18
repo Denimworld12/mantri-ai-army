@@ -1,5 +1,37 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
+
+// The few calls whose names or types differ between macOS and Linux. The
+// relay's own `close()`, `listen()` and `send(_:on:)` hide the C calls of
+// the same names, so these reach the C library by its module's name.
+#if canImport(Darwin)
+private let streamSocket = SOCK_STREAM
+private let shutBoth = SHUT_RDWR
+private func closeDescriptor(_ descriptor: Int32) { _ = Darwin.close(descriptor) }
+private func listenOn(_ descriptor: Int32, backlog: Int32) -> Int32 { Darwin.listen(descriptor, backlog) }
+/// Writes without a SIGPIPE: on macOS the socket itself is set `SO_NOSIGPIPE` when it is taken.
+private func writeNoSignal(_ descriptor: Int32, _ pointer: UnsafeRawPointer, _ count: Int) -> Int {
+    Darwin.write(descriptor, pointer, count)
+}
+private func refuseSignalOnWrite(_ descriptor: Int32) {
+    var noSignal: Int32 = 1
+    setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+}
+#elseif canImport(Glibc)
+private let streamSocket = Int32(SOCK_STREAM.rawValue)
+private let shutBoth = Int32(SHUT_RDWR)
+private func closeDescriptor(_ descriptor: Int32) { _ = Glibc.close(descriptor) }
+private func listenOn(_ descriptor: Int32, backlog: Int32) -> Int32 { Glibc.listen(descriptor, backlog) }
+/// Writes without a SIGPIPE: Linux has no `SO_NOSIGPIPE`, so each write says `MSG_NOSIGNAL`.
+private func writeNoSignal(_ descriptor: Int32, _ pointer: UnsafeRawPointer, _ count: Int) -> Int {
+    Glibc.send(descriptor, pointer, count, Int32(MSG_NOSIGNAL))
+}
+private func refuseSignalOnWrite(_ descriptor: Int32) {}
+#endif
 
 /// The court's tools for a GitHub Copilot session: a small tool server (MCP)
 /// that the app runs on a Unix socket of its own, one per session.
@@ -119,9 +151,9 @@ final class CourtRelay: @unchecked Sendable {
         closed = true
         // A connection's own thread closes it once its read ends; the
         // listener is closed by the thread taking connections, if one started.
-        for connection in connections { shutdown(connection, SHUT_RDWR) }
+        for connection in connections { shutdown(connection, shutBoth) }
         openCalls = [:]
-        if !started, listener >= 0 { Darwin.close(listener) }
+        if !started, listener >= 0 { closeDescriptor(listener) }
         lock.unlock()
         unlink(socketPath)
         if let ownFolder { rmdir(ownFolder) }
@@ -133,7 +165,7 @@ final class CourtRelay: @unchecked Sendable {
 
     private func listen() throws {
         unlink(socketPath)
-        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        let descriptor = socket(AF_UNIX, streamSocket, 0)
         guard descriptor >= 0 else { throw RelayError.socket("socket", errno) }
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -148,13 +180,13 @@ final class CourtRelay: @unchecked Sendable {
         }
         guard bound == 0 else {
             let error = errno
-            Darwin.close(descriptor)
+            closeDescriptor(descriptor)
             throw RelayError.socket("bind", error)
         }
         chmod(socketPath, 0o600)
-        guard Darwin.listen(descriptor, 4) == 0 else {
+        guard listenOn(descriptor, backlog: 4) == 0 else {
             let error = errno
-            Darwin.close(descriptor)
+            closeDescriptor(descriptor)
             unlink(socketPath)
             throw RelayError.socket("listen", error)
         }
@@ -164,7 +196,7 @@ final class CourtRelay: @unchecked Sendable {
     private var isClosed: Bool { lock.withLock { closed } }
 
     private func acceptLoop(_ listener: Int32) {
-        defer { Darwin.close(listener) }
+        defer { closeDescriptor(listener) }
         while !isClosed {
             var waiting = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
             let ready = poll(&waiting, 1, 200)
@@ -177,15 +209,14 @@ final class CourtRelay: @unchecked Sendable {
                 if errno == EINTR || errno == EAGAIN { continue }
                 return
             }
-            var noSignal: Int32 = 1
-            setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+            refuseSignalOnWrite(connection)
             let accepted = lock.withLock { () -> Bool in
                 guard !closed else { return false }
                 connections.append(connection)
                 return true
             }
             guard accepted else {
-                Darwin.close(connection)
+                closeDescriptor(connection)
                 return
             }
             let thread = Thread { [self] in serve(connection) }
@@ -200,7 +231,7 @@ final class CourtRelay: @unchecked Sendable {
                 connections.removeAll { $0 == connection }
                 openCalls = openCalls.filter { $0.value.connection != connection }
             }
-            Darwin.close(connection)
+            closeDescriptor(connection)
         }
         var buffer = Data()
         var keyed = false
@@ -276,7 +307,7 @@ final class CourtRelay: @unchecked Sendable {
             guard var pointer = raw.baseAddress else { return }
             var left = raw.count
             while left > 0 {
-                let written = write(connection, pointer, left)
+                let written = writeNoSignal(connection, pointer, left)
                 if written < 0 {
                     if errno == EINTR { continue }
                     return

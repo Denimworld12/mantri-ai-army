@@ -96,10 +96,11 @@ const Tip = (() => {
     box.style.transform = `translate(${Math.round(left)}px,${Math.round(top)}px)`;
   }
 
-  /** Escape: the tip goes, and stays away while the focus stays where it is. */
+  /** Escape: the tip goes, and stays away while the focus stays where it is.
+      A tip a pointer brought out is not kept away from the keyboard's focus later. */
   function dismiss() {
     if (!anchor) return false;
-    dismissed = keyOf(anchor);
+    if (anchor === document.activeElement) dismissed = keyOf(anchor);
     return hide();
   }
 
@@ -157,7 +158,8 @@ function showWholeRing(el) {
   }
 }
 document.addEventListener("focusin", ({ target }) => {
-  if (!usesKeys || target === document.body) return;
+  // Putting the focus back after a redraw (draw.js refocus) moves nothing.
+  if (!usesKeys || isRefocusing || target === document.body) return;
   showWholeRing(target);
   // Once more after the page's own scrolling to the focus, which may come after this.
   setTimeout(() => document.activeElement === target && showWholeRing(target), 0);

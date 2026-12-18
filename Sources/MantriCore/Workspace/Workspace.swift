@@ -121,6 +121,21 @@ struct TaskWorktree: Sendable, Equatable {
     var startedFrom: CheckedOut?
     /// The King's installed dependencies in the task's copy.
     var dependencies = CopiedDependencies()
+    /// The commit the copy was made from, when that is the tip of an earlier
+    /// task's work held for the King's merge rather than what is checked out
+    /// (`startedFrom`). Its commits are not this task's own.
+    var builtOn: String? = nil
+    /// With `builtOn`, the commits the King's folder has gained since that
+    /// held work began, which are not in the copy.
+    var commitsNotInCopy = 0
+}
+
+/// An earlier task's work held on its branch, that a later task of the same
+/// order is to start from: see `Workspace.prepareWorktree`.
+struct HeldBase: Sendable, Equatable {
+    var branch: String
+    /// What was checked out in the King's folder when the earlier task began.
+    var startedFrom: CheckedOut?
 }
 
 /// What is checked out in a folder.
@@ -215,8 +230,15 @@ extension Workspace {
     /// `stop` can call all of it off at any point, and then nothing of the
     /// task's copy is left. `tell` hears of the first commit, and of the copy
     /// that follows it; see `makeFirstCommit`.
+    ///
+    /// With `base`, the copy starts from that held work instead of from what
+    /// is checked out, so the task builds on it, if the held work began from
+    /// the branch checked out now and from a commit it still holds: merged
+    /// then, the task's work brings only that held work along. Otherwise it
+    /// starts from what is checked out, as any task does.
     func prepareWorktree(
-        taskID: String, under folder: URL, git: Git, stop: GitStop? = nil, tell: (FirstCommitNews) -> Void = { _ in }
+        taskID: String, under folder: URL, git: Git, stop: GitStop? = nil, buildingOn base: HeldBase? = nil,
+        tell: (FirstCommitNews) -> Void = { _ in }
     ) throws -> TaskWorktree {
         let stoppable = git.stoppable(by: stop)
         let isRepository = try isRepository(git: stoppable)
@@ -233,12 +255,13 @@ extension Workspace {
         }
 
         let startedFrom = try checkedOut(git: git)
+        let builtOn = base.flatMap { heldTip($0, startedFrom: startedFrom, git: stoppable) }
         let prefix = try prefixInRepository(git: stoppable)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let root = folder.appendingPathComponent(taskID)
         let branch = Self.branch(forTask: taskID)
         do {
-            try stoppable.run(["worktree", "add", "-b", branch, root.path, startedFrom.commit], in: url)
+            try stoppable.run(["worktree", "add", "-b", branch, root.path, builtOn ?? startedFrom.commit], in: url)
             try stop?.check()
         } catch let stopped as GitStop.Stopped {
             abandon(root, branch: branch, git: git)
@@ -252,7 +275,12 @@ extension Workspace {
             ((try? links(in: workFolder, git: git)) ?? []) + ((try? repositoriesNotRecorded(in: url, git: git)) ?? []))
         var worktree = TaskWorktree(
             url: workFolder, root: root, branch: branch, leftUncommittedChangesBehind: uncommitted,
-            repositoriesLeftEmpty: empty.sorted(), startedFrom: startedFrom)
+            repositoriesLeftEmpty: empty.sorted(), startedFrom: startedFrom, builtOn: builtOn)
+        if let builtOn {
+            // Only for telling: a task can start without it.
+            let count = try? git.output(of: ["rev-list", "--count", "\(builtOn)..\(startedFrom.commit)"], in: url)
+            worktree.commitsNotInCopy = count.flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
+        }
         do {
             worktree.dependencies = try copyDependencies(into: worktree, git: git, stop: stop)
         } catch {
@@ -260,6 +288,15 @@ extension Workspace {
             throw error
         }
         return worktree
+    }
+
+    /// The tip of held work a new task may start from, as `prepareWorktree`
+    /// says; `nil` when it may not.
+    private func heldTip(_ base: HeldBase, startedFrom now: CheckedOut, git: Git) -> String? {
+        guard let start = base.startedFrom, start.operation == nil, now.operation == nil, start.branch == now.branch,
+            git.succeeds(["merge-base", "--is-ancestor", start.commit, now.commit], in: url)
+        else { return nil }
+        return try? git.run(["rev-parse", "--verify", "--quiet", "refs/heads/\(base.branch)^{commit}"], in: url)
     }
 
     /// The working folder's path from the top of its repository, with a slash
@@ -496,20 +533,143 @@ extension Workspace {
             }
         }
         let left = try commitWork(of: worktree, message: message, git: git)
-        let own = try ownCommits(of: worktree, besidesOtherBranches: worktree.startedFrom == nil, git: git)
+        // The held work it was built on is not this task's: on its own, that is no change.
+        let own = try ownCommits(of: worktree, besidesOtherBranches: worktree.startedFrom == nil, besides: worktree.builtOn, git: git)
         let held: Landing = own.isEmpty ? .unchanged : .held(commit: try git.run(["rev-parse", "--short", worktree.branch], in: url))
         return left.isEmpty ? held : .leftInCopy(folders: left.map { Self.name($0, in: worktree) }, rest: held)
     }
 
     /// What the task's own commits change, file by file, against what it
     /// started from. Renames are told as a file removed and a file added.
+    ///
+    /// A task built on held work is told with that work, as merging it would
+    /// bring both: against where the held work and the King's folder part.
     func changes(of worktree: TaskWorktree, git: Git) throws -> [ChangedFile] {
-        let base = try worktree.startedFrom?.commit ?? git.run(["merge-base", "HEAD", worktree.branch], in: url)
+        try changes(from: changeBase(of: worktree, git: git), to: worktree.branch, git: git)
+    }
+
+    /// Where what held work changes is told from: what the task started
+    /// from, or for work built on held work, where it and the King's folder part.
+    private func changeBase(of worktree: TaskWorktree, git: Git) throws -> String {
+        let start = worktree.builtOn == nil ? worktree.startedFrom?.commit : nil
+        return try start ?? git.run(["merge-base", "HEAD", worktree.branch], in: url)
+    }
+
+    /// The options every diff of a task's work is read with. Only git's own
+    /// diff runs: no outside diff program and no conversion the King's
+    /// settings name, and paths are always from the top of the repository.
+    /// A moved submodule is told as its two commits, under its own
+    /// "diff --git" line, whatever the King's `diff.submodule` says: told
+    /// another way it would have no such line, and git would read inside it.
+    private static let diffOptions = [
+        "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative", "--submodule=short",
+    ]
+
+    private func changes(from base: String, to tip: String, git: Git) throws -> [ChangedFile] {
         // "<added>\t<removed>\t<path>" for each, with "-" for both for a file not counted in lines.
-        return try git.list(["diff", "--numstat", "--no-renames", "-z", base, worktree.branch, "--"], in: url).compactMap { entry in
+        try git.list(["diff", "--numstat", "-z"] + Self.diffOptions + [base, tip, "--"], in: url).compactMap { entry in
             let parts = entry.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
             guard parts.count == 3 else { return nil }
             return ChangedFile(path: String(parts[2]), added: Int(parts[0]), removed: Int(parts[1]))
+        }
+    }
+
+    /// What a task's own commits changed, file by file, once its work is
+    /// merged or kept: against the held work it was built on, or what it
+    /// started from. Empty for a task recorded before its start was.
+    func delivered(_ worktree: TaskWorktree, git: Git) throws -> [ChangedFile] {
+        guard let base = worktree.builtOn ?? worktree.startedFrom?.commit else { return [] }
+        return try changes(from: base, to: worktree.branch, git: git)
+    }
+
+    /// What held work changes, line by line, against what `changes(of:)`
+    /// counts it from: what merging it would bring into the King's folder.
+    /// Git only reads here; nothing the task wrote is run (`diffOptions`).
+    ///
+    /// Files are shown whole, in `changes(of:)`'s order, while they fit in
+    /// `lineLimit` changed lines and `fileLimit` files, and in `byteLimit`
+    /// bytes, none over `fileByteLimit` on its own: a line can be of any
+    /// length. The rest are named without their lines, and `isCut` says so. A
+    /// file git does not tell in lines is named as such.
+    func heldChanges(
+        of worktree: TaskWorktree, git: Git, lineLimit: Int = 20_000, fileLimit: Int = 300,
+        byteLimit: Int = 2_000_000, fileByteLimit: Int = 256_000
+    ) throws -> (files: [FileChanges], isCut: Bool) {
+        let base = try changeBase(of: worktree, git: git)
+        let files = try changes(from: base, to: worktree.branch, git: git)
+        var budget = lineLimit
+        var shown: [String] = []
+        var isCut = false
+        for (index, file) in files.enumerated() {
+            guard let added = file.added, let removed = file.removed else { continue }
+            if index < fileLimit, added + removed <= budget {
+                budget -= added + removed
+                shown.append(file.path)
+            } else {
+                isCut = true
+            }
+        }
+        var patches: [String: String] = [:]
+        if !shown.isEmpty {
+            // Every file is asked for, those not told in lines too, unless some are left out.
+            let every = shown.count == files.filter { $0.added != nil }.count
+            let asked = every ? files.map(\.path) : shown
+            let paths = every ? [] : shown.map { ":(top,literal)\($0)" }
+            let patch = try git.output(of: ["diff", "-U3"] + Self.diffOptions + [base, worktree.branch, "--"] + paths, in: url)
+            let parts = Self.filePatches(patch)
+            // Git tells the files in the same order as it counted them.
+            guard parts.count == asked.count else {
+                throw Git.Failure(command: "diff", output: "it told \(parts.count) files where \(asked.count) were asked for")
+            }
+            patches = Dictionary(zip(asked, parts), uniquingKeysWith: { first, _ in first })
+            var bytes = byteLimit
+            for path in shown {
+                let size = patches[path]?.utf8.count ?? 0
+                if size <= fileByteLimit, size <= bytes {
+                    bytes -= size
+                } else {
+                    patches[path] = nil
+                    isCut = true
+                }
+            }
+        }
+        let told = files.map { file in
+            file.added == nil
+                ? FileChanges(path: file.path, lines: nil, isBinary: true)
+                : FileChanges(path: file.path, lines: patches[file.path])
+        }
+        return (told, isCut)
+    }
+
+    /// Each file's part of a unified diff, from its first "@@" on. A file
+    /// with no lines changed (only its mode, say) has an empty part.
+    ///
+    /// A file that became a link, or a link that became a file, is told by
+    /// git as two in a row under the same "diff --git" line, one removed and
+    /// one added, but counted once: its part holds both.
+    static func filePatches(_ patch: String) -> [String] {
+        // Each file's blocks, each block the lines under one "diff --git" line.
+        var parts: [[[Substring]]] = []
+        var header: Substring?
+        for line in patch.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("diff --git ") {
+                if line == header {
+                    parts[parts.count - 1].append([])
+                } else {
+                    parts.append([[]])
+                }
+                header = line
+            } else if !parts.isEmpty {
+                parts[parts.count - 1][parts[parts.count - 1].count - 1].append(line)
+            }
+        }
+        return parts.map { blocks in
+            blocks.compactMap { lines -> String? in
+                guard let first = lines.firstIndex(where: { $0.hasPrefix("@@") }) else { return nil }
+                var hunks = lines[first...]
+                while hunks.last?.isEmpty == true { hunks = hunks.dropLast() }
+                return hunks.joined(separator: "\n")
+            }.joined(separator: "\n")
         }
     }
 
@@ -586,6 +746,11 @@ extension Workspace {
         let own = try git.run(["rev-list", "--max-count=1", worktree.branch, "--not", start.commit], in: url)
         guard !own.isEmpty, git.succeeds(["merge-base", "--is-ancestor", worktree.branch, "HEAD"], in: url) else { return nil }
         return try git.run(["rev-parse", "--short", worktree.branch], in: url)
+    }
+
+    /// Whether what is checked out in the King's folder holds `commit`.
+    func holds(_ commit: String, git: Git) -> Bool {
+        git.succeeds(["merge-base", "--is-ancestor", commit, "HEAD"], in: url)
     }
 
     private func branchExists(_ worktree: TaskWorktree, git: Git) -> Bool {
@@ -703,10 +868,12 @@ extension Workspace {
     /// The commits on the task's branch that are the task's own, oldest
     /// first: not the one it was given to start from, nor any in the King's
     /// folder or, if so asked, on another branch.
-    private func ownCommits(of worktree: TaskWorktree, besidesOtherBranches: Bool, git: Git) throws -> [String] {
+    private func ownCommits(
+        of worktree: TaskWorktree, besidesOtherBranches: Bool, besides other: String? = nil, git: Git
+    ) throws -> [String] {
         try git.run(
             ["rev-list", "--reverse", "--abbrev-commit", worktree.branch, "--not", "HEAD"]
-                + (worktree.startedFrom.map { [$0.commit] } ?? [])
+                + (worktree.startedFrom.map { [$0.commit] } ?? []) + (other.map { [$0] } ?? [])
                 + (besidesOtherBranches ? ["--exclude=\(worktree.branch)", "--branches"] : []),
             in: url
         ).split(whereSeparator: \.isNewline).map(String.init)

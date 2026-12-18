@@ -99,6 +99,10 @@ extension CourtCore {
                 + "given out for it still stands, and its results will be brought to you. Do not give it out again.\n\n"
                 + message
         }
+        // The King's directions come with each order the King gives, not with what the court hands back.
+        if items.contains(where: { $0.delegationID == nil }), let directions = directionsForMantri(in: order.workspacePath) {
+            message = directions + "\n\n" + message
+        }
         let attached = attachmentsForMantri(of: order, items: items)
         if let attached { message = attached.words + "\n\n" + message }
         if let handoff { message = handoff.text + "\n\n" + message }
@@ -124,7 +128,9 @@ extension CourtCore {
         supervisor.begin(
             key: Supervisor.orchestratorKey, orderID: order.id, delegationID: nil, persona: .mantri, at: moment())
         let hearsResults = items.contains { $0.delegationID != nil }
-        set(.mantri, .working, hearsResults ? "Reading what the court handed back" : "Considering the order")
+        set(
+            .mantri, .working, hearsResults ? "Reading what the court handed back" : "Considering the order",
+            orderID: order.id)
         refreshCourt()
 
         let token = started.token
@@ -164,9 +170,13 @@ extension CourtCore {
                 persist { try store.markHandoffConsumed(id: handoffID, at: now()) }
             }
 
+        case .saying(.orchestrator, let text):
+            showDraft(text, key: Supervisor.orchestratorKey, persona: .mantri, orderID: orderID)
+
         case .said(.orchestrator, let text):
             current.lastWords = text
             record(.mantri, .said, text, orderID: orderID)
+            endDraft(key: Supervisor.orchestratorKey)
 
         case .toolCalled(let callID, let tool, let arguments):
             let run = current.run
@@ -199,8 +209,8 @@ extension CourtCore {
         case .signedOut:
             current.signedOut = true
 
-        case .sandboxUnavailable:
-            current.guardFailure = Self.unconfinedFailure
+        case .sandboxUnavailable(let said):
+            current.guardFailure = Self.unconfinedFailure(said: said)
 
         case .roomObserved(let room):
             observeRoom(room, accountID: current.accountID)
@@ -208,9 +218,12 @@ extension CourtCore {
 
         case .turnResult(let text, let isError):
             current.lastResult = (text, isError)
+            // A stretch that ended part-way through a message never finishes it.
+            endDraft(key: Supervisor.orchestratorKey)
 
         case .ended(let exitCode, let errorOutput):
             turn = current
+            endDraft(key: Supervisor.orchestratorKey)
             // A tool the turn called is carried out in full before the
             // turn's end is acted on: a task whose folder git is still
             // making belongs to this turn until it is started or given up.
@@ -220,8 +233,8 @@ extension CourtCore {
             await finishTurn(exitCode: exitCode, errorOutput: errorOutput)
             return
 
-        case .said(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat, .inputAcknowledged,
-            .toolStarted, .toolReturned, .launched:
+        case .said(.delegate, _), .saying(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat,
+            .inputAcknowledged, .toolStarted, .toolReturned, .launched:
             break
         }
         turn = current
@@ -519,12 +532,15 @@ extension CourtCore {
         let (id, orderID) = (delegation.id, delegation.orderID)
         let workspace = Workspace(url: URL(fileURLWithPath: order.workspacePath))
         let (folder, git) = (worktreesFolder, git)
+        // A later task of an order whose earlier work waits for the King builds on it.
+        let held = heldWorkToBuildOn(for: order)
+        let base = held.map { HeldBase(branch: $0.merge.branch, startedFrom: $0.startedFrom.map(CheckedOut.init(recorded:))) }
         // Told as it happens, and in order: the first commit of a large folder takes long.
         let (news, teller) = AsyncStream<Workspace.FirstCommitNews>.makeStream()
         async let making = offActor {
             defer { teller.finish() }
             return Result {
-                try workspace.prepareWorktree(taskID: id, under: folder, git: git, stop: stop) { teller.yield($0) }
+                try workspace.prepareWorktree(taskID: id, under: folder, git: git, stop: stop, buildingOn: base) { teller.yield($0) }
             }
         }
         for await item in news { note(.sarathi, Self.words(for: item), orderID: orderID) }
@@ -555,7 +571,12 @@ extension CourtCore {
         var delegation = delegation
         delegation.folder = worktree.url.path
         delegation.branch = worktree.branch
-        let (text, isError) = begin(delegation, in: worktree, with: persona)
+        let builtOn = held.flatMap { held in
+            worktree.builtOn.map { BuiltOn(delegationID: held.merge.delegationID, commit: $0) }
+        }
+        // Held work it could not start from, so MANTRI does not take it for there.
+        let missed = held.flatMap { worktree.builtOn == nil ? $0.merge.delegationID : nil }
+        let (text, isError) = begin(delegation, in: worktree, builtOn: builtOn, notBuiltOn: missed, with: persona)
         answer(text, isError)
     }
 
@@ -603,15 +624,24 @@ extension CourtCore {
 
     /// Puts a task on record and starts its session. Returns what MANTRI is told.
     private func begin(
-        _ delegation: Delegation, in worktree: TaskWorktree?, with persona: CourtDefinition.Persona
+        _ delegation: Delegation, in worktree: TaskWorktree?, builtOn: BuiltOn? = nil, notBuiltOn missed: String? = nil,
+        with persona: CourtDefinition.Persona
     ) -> (String, isError: Bool) {
         let (id, orderID, personaID) = (delegation.id, delegation.orderID, delegation.persona)
-        guard persist({ try store.save(delegation, worktreeRoot: worktree?.root.path, startedFrom: worktree?.startedFrom?.recorded) }) else {
+        guard
+            persist({
+                try store.save(
+                    delegation, worktreeRoot: worktree?.root.path, startedFrom: worktree?.startedFrom?.recorded,
+                    builtOn: builtOn?.recorded)
+            })
+        else {
             return ("The task could not be written to the court's records, so it was not started.", true)
         }
         delegations[id] = delegation
         worktreeRoots[id] = worktree?.root.path
         startPoints[id] = worktree?.startedFrom
+        builtOns[id] = builtOn
+        if builtOn != nil, let count = worktree?.commitsNotInCopy, count > 0 { commitsNotInCopy[id] = count }
         if let empty = worktree?.repositoriesLeftEmpty, !empty.isEmpty { repositoriesLeftEmpty[id] = empty }
         dependencies[id] = worktree?.dependencies
         emit(.delegationChanged(delegation))
@@ -625,6 +655,14 @@ extension CourtCore {
         var answer =
             "Task \(id) is with \(persona.info.name), who works on it alone from here. "
             + "The result will be brought to you as a message when it is ready; there is no need to wait or to check."
+        if let count = commitsNotInCopy[id], let below = builtOn?.delegationID {
+            answer += " Its copy starts from task \(below)'s work, which waits for the King. " + Self.commitsNotInCopySentence(count)
+        }
+        if let missed {
+            answer +=
+                " Task \(missed)'s work, which waits for the King, is not in this task's copy: what is checked out in the "
+                + "King's folder is no longer what it started from."
+        }
         if worktree?.leftUncommittedChangesBehind == true {
             let warning =
                 "The working folder has changes that are not committed. This task starts from the last commit and does not see them."

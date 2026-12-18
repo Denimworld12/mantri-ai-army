@@ -287,6 +287,7 @@ extension BackendAbilities {
         case .none: parts.append("file changes not kept to the folder")
         }
         if resumes { parts.append("continues earlier conversations") }
+        parts.append(streamsReplies ? "replies appear as they are written" : "replies appear only once finished")
         return parts.joined(separator: "; ").prefix(1).uppercased() + parts.joined(separator: "; ").dropFirst() + "."
     }
 }

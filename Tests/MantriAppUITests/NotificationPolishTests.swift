@@ -101,7 +101,7 @@ private func disk(_ free: Int64, name: String = "Macintosh HD", volume: String =
         #expect(try await page.text(".card-top .new-tag") == "New")
         // Another waits behind it, new as well.
         try await page.say(.questionChanged(question("q2", of: "b", task: "t2", by: .acharya, "Which sources")))
-        #expect(try await page.text(".card-top .new-pill") == "1 NEW")
+        #expect(try await page.text(".card-top .new-pill") == "1 unseen")
 
         // Back: told how many came meanwhile. The card in front is seen now, and still says New while it stays.
         page.web.appActivityChanged(isActive: true)
@@ -109,9 +109,9 @@ private func disk(_ free: Int64, name: String = "Macintosh HD", volume: String =
         #expect(try await page.string("$('#toast').textContent") == "2 new while you were away")
         #expect(try await page.string("ui.seen['task:t1']") == "q1")
         #expect(try await page.text(".card-top .new-tag") == "New")
-        #expect(try await page.text(".card-top .new-pill") == "1 NEW")
+        #expect(try await page.text(".card-top .new-pill") == "1 unseen")
 
-        // The N NEW pill shows the next new card, once.
+        // The N unseen pill shows the next new card, once.
         try await page.press(".card-top .new-pill")
         try await page.run("draw()")
         #expect(try await page.string("ui.card") == "b")
@@ -177,11 +177,11 @@ private func disk(_ free: Int64, name: String = "Macintosh HD", volume: String =
 
         // SENAPATI waits on the King: its own look, a breathing ring; ACHARYA works on.
         #expect(try await page.string("cast.find((x) => x.id === 't1').state") == "ask")
-        #expect(try await page.string("cast.find((x) => x.id === 't1').word") == "Waiting on you")
+        #expect(try await page.string("cast.find((x) => x.id === 't1').word") == "Awaits your word")
         #expect(try await page.lookOf(body: "t1") == "ask")
         #expect(try await page.lookOf(body: "t2") == "work")
         #expect(try await page.string("LOOK_MARKS.ask") == "ring")
-        // Its row in Waiting on you breathes in the same colour.
+        // Its row in the list of what awaits your word breathes in the same colour.
         #expect(try await page.bool("$('#lines .wait-row .dot').classList.contains('breathes')"))
         #expect(try await page.bool("$('#lines .wait-row .dot').classList.contains('cyan')"))
         #expect(try await page.string("getComputedStyle($('#lines .wait-row .dot')).animationName") == "asks-breath")

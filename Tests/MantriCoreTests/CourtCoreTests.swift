@@ -246,6 +246,23 @@ struct CourtFixture {
         #expect(backend.sessions.count == 1)
     }
 
+    @Test func mantrisLineMovesToAnotherOrderEvenWhenItsWordsAreTheSame() async throws {
+        let (core, log) = try await fixture.readyCore()
+        // A turn on the next order may start with the same words as the last one:
+        // the page still has to hear that the line is now on that order.
+        await core.set(.mantri, .working, "Considering the order", orderID: "first")
+        await core.set(.mantri, .working, "Considering the order", orderID: "second")
+        await core.set(.mantri, .working, "Considering the order", orderID: "second")
+
+        // The snapshot comes after the three calls' events, so they have all been heard by then.
+        let snapshot = try await log.snapshot(from: core)
+        let lines = await log.events.compactMap { event -> PersonaState? in
+            if case .personaChanged(let state) = event, state.persona == .mantri, state.status == .working { state } else { nil }
+        }
+        #expect(lines.map(\.orderID) == ["first", "second"])
+        #expect(snapshot.personas.first { $0.persona == .mantri }?.orderID == "second")
+    }
+
     @Test func twoTasksRunAtOnceEachInItsOwnFolderAndBothAreBroughtIn() async throws {
         let (core, log) = try await fixture.readyCore()
         backend.script(
@@ -304,6 +321,12 @@ struct CourtFixture {
         #expect(state(.sarathi)?.detail == "Watching: SENAPATI ×2 at work")
         #expect(state(.mantri)?.detail == "Waiting for SENAPATI")
         #expect(snapshot.runningOrderIDs.count == 1)
+        // MANTRI's line names the order its turn is on, and no order between turns.
+        #expect(state(.mantri)?.orderID == nil)
+        let turnLines = await log.events.compactMap { event -> PersonaState? in
+            if case .personaChanged(let state) = event, state.persona == .mantri, state.status == .working { state } else { nil }
+        }
+        #expect(!turnLines.isEmpty && turnLines.allSatisfy { $0.orderID == snapshot.runningOrderIDs.first })
 
         // The client finishes first. MANTRI starts hearing of it while the server is still at work.
         client.push(fixture.reports("The client is built."))
@@ -346,6 +369,8 @@ struct CourtFixture {
                 "message": ["content": [["type": "tool_use", "id": "t", "name": "Bash", "input": ["command": command]]]],
             ])
         }
+        // The task is said to be at work in the same step as its session starts, which may still be under way.
+        try await TestSupport.eventually { backend.sessions(of: .senapati).first != nil }
         try #require(backend.sessions(of: .senapati).first).push(used + fixture.reports("Built."))
 
         let order = try await log.order(.reported)
@@ -572,6 +597,7 @@ struct CourtFixture {
         // Meanwhile the King changes the same file.
         try fixture.write("the King's version", to: "a.txt", in: workspace)
         try git.run(["-c", "user.name=King", "-c", "user.email=king@example.com", "commit", "-am", "Mine"], in: workspace)
+        try await TestSupport.eventually { backend.sessions(of: .senapati).first != nil }
         try #require(backend.sessions(of: .senapati).first).push(fixture.reports("Edited a.txt."))
 
         _ = try await log.order(.reported)
@@ -977,8 +1003,9 @@ struct CourtFixture {
             return nil
         }
         #expect(left.first?.delegationID == tasks.first { $0.persona == .senapati }?.id)
-        #expect(await log.activity.contains { $0.persona == .sarathi && $0.text == "ACHARYA is moving again." })
+        // The note comes after the flags, in the same step; the snapshot comes after both.
         snapshot = try await log.snapshot(from: core)
+        #expect(await log.activity.contains { $0.persona == .sarathi && $0.text == "ACHARYA is moving again." })
         #expect(snapshot.personas.first { $0.persona == .sarathi }?.detail.hasPrefix("No word from SENAPATI for") == true)
 
         // A flagged session that ends takes its flag with it.

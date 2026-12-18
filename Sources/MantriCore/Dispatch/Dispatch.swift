@@ -18,8 +18,15 @@ struct Dispatch: Sendable {
     }
 
     /// Posts a notification for `report`. Returns `true` if the system took it.
+    /// A report that ends on a question says that question, so the King reads
+    /// what is asked, and not the report's first lines.
     func deliver(_ report: Report, for order: Order, from orchestrator: PersonaInfo) async -> Bool {
         guard let poster else { return false }
+        if let asks = report.asks {
+            return await poster.post(
+                title: Self.title("\(orchestrator.name) asks you", in: order.workspacePath), body: "“\(Self.body(for: asks))” Open it to answer.",
+                identifier: report.id, orderID: order.id)
+        }
         return await poster.post(
             title: Self.title("Report to read", in: order.workspacePath),
             body: "\(orchestrator.name): \(Self.body(for: report.text))",
@@ -45,7 +52,7 @@ struct Dispatch: Sendable {
         return await poster.post(
             title: Self.title(isPlan ? "Plan to approve" : "Decision needed", in: folder),
             body: isPlan
-                ? "\(asker) proposes “\(Self.body(for: question.title))”. Approve, critique or abandon it on its card."
+                ? "\(asker) proposes “\(Self.body(for: question.title))”. Approve it, send it back or let it go on its card."
                 : "\(asker) asks “\(Self.body(for: question.title))”: \(picks) on its card.",
             identifier: question.id,
             orderID: question.orderID)

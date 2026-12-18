@@ -88,6 +88,27 @@ const COMMANDS = [
     run: () => ACTIONS.resizeCard(),
   },
   {
+    id: "toggleThread",
+    name: () => (ui.foldsThread ? "Open the proceedings" : "Fold the proceedings"),
+    keys: "⌥⌘3",
+    words: "thread talk collapse hide show card",
+    isShown: canFoldThread,
+    why: () => null,
+    run: () => ACTIONS.toggleThread(),
+  },
+  ...VIEWS.map((v) => ({
+    id: `view-${v.id}`,
+    name: () => ({ list: "Show the list", card: "Show the card", chronicle: "Read the chronicle" })[v.id],
+    keys: v.keys,
+    words: { list: "view close awaits", card: "view stack open order", chronicle: "view whole exchange conversation history read full day decisions" }[v.id],
+    why: () => {
+      if (!showsCourt()) return NOT_READY;
+      if (ui.page) return "Settings is open. Go back to the court first.";
+      return v.id === "list" || viewOrder() ? null : "There is no order to show yet.";
+    },
+    run: () => ACTIONS.showView(v.id),
+  })),
+  {
     id: "chooseFolder",
     name: () => "Choose folder…",
     keys: "⌘O",
@@ -236,9 +257,11 @@ function found(typed) {
     };
   });
   const isTyped = !!typed.trim();
+  const saved = savedFound();
   return [
     ...byMatch(commands),
     ...byMatch(pages),
+    ...(isTyped ? byMatch(saved) : saved.slice(0, RECENT_FOUND)),
     ...(isTyped ? byMatch(orders).slice(0, MOST_FOUND) : orders.slice(0, RECENT_FOUND)),
   ];
 }
@@ -280,7 +303,7 @@ function drawSearch() {
   const things = found(ui.search.typed);
   if (!things.some((t) => t.id === ui.search.chosen)) ui.search.chosen = things[0]?.id ?? null;
   let index = 0;
-  const groups = ["Commands", "Settings", "Orders"]
+  const groups = ["Commands", "Settings", "Saved orders", "Orders"]
     .map((group) => {
       const rows = things.filter((t) => t.group === group).map((t) => foundRow(t, index++));
       const title = group === "Orders" && !ui.search.typed.trim() ? "Recent orders" : group;

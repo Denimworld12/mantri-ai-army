@@ -425,4 +425,38 @@ private func snapshot(readiness: BackendReadiness = ready, folder: String? = "/w
         try await waitFor("the words for the deleted order to go") { folder.kept.drafts["reply:order:gone"] == nil }
         #expect(folder.kept.drafts["reply:order:o1"] == "And the changelog")
     }
+
+    /// Words written for a task that ends are kept under it until a follow-up can take them (the card
+    /// thread). A restart in between keeps them, and once the follow-up box has them they are kept there alone.
+    @Test func wordsForAnEndedTaskOutlastARestartAndAreKeptOnceInTheFollowUp() async throws {
+        let folder = try MemoryFolder()
+        func record(_ orderStatus: OrderStatus, _ task: DelegationStatus) -> OrderRecord {
+            var record = order("o1", "Write the README", orderStatus)
+            record.delegations = [
+                Delegation(
+                    id: "t1", orderID: "o1", persona: .senapati, summary: "Write it", brief: "Write the README.", status: task,
+                    result: task == .running ? nil : "Written.", startedAt: start, endedAt: task == .running ? nil : start + 60)
+            ]
+            return record
+        }
+        do {
+            let page = try await TypingPage(memory: folder.file)
+            try await page.say(snapshot(orders: [record(.running, .running)]))
+            try await page.run("ACTIONS.openCard('o1'); draw()")
+            #expect(try await page.string("$('#reply-text').placeholder") == "Your command to SENAPATI")
+            try await page.run("const box = $('#reply-text'); box.value = 'Use pnpm.'; box.dispatchEvent(new Event('input', {bubbles: true}))")
+            try await waitFor("the words to be kept") { folder.kept.drafts["reply:task:t1"] == "Use pnpm." }
+        }
+        // The task handed its work back while the app was closed; the order is still at work.
+        let page = try await TypingPage(memory: folder.file)
+        try await page.say(snapshot(orders: [record(.running, .completed)]))
+        try await page.run("ACTIONS.openCard('o1'); draw()")
+        #expect(try await page.text("#reply-note").contains("“Use pnpm.”"))
+        #expect(folder.kept.drafts["reply:task:t1"] == "Use pnpm.")
+        // The order reports: the follow-up box takes them, and they are kept there and nowhere else.
+        try await page.say(.orderChanged(Order(id: "o1", text: "Write the README", workspacePath: "/work/almanac", status: .reported, createdAt: start)))
+        #expect(try await page.string("$('#reply-text').value") == "Use pnpm.")
+        try await waitFor("the words to move") { folder.kept.drafts["reply:order:o1"] == "Use pnpm." }
+        try await waitFor("the task's copy to go") { folder.kept.drafts["reply:task:t1"] == nil }
+    }
 }

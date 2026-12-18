@@ -25,15 +25,18 @@ struct AttachmentPolicy: Sendable, Equatable {
     static let task = AttachmentPolicy(textLimit: 100_000, showsDocuments: true)
 }
 
-/// What one tool can be shown in a message: whether it reads a PDF, and how
-/// big a picture, and all that is shown together, may be. What is over is
-/// named with the place it is kept instead.
+/// What one tool can be shown in a message: whether it reads a PDF, how big
+/// a picture, and all that is shown together, may be, and how many pictures.
+/// What is over is named with the place it is kept instead.
 struct AttachmentReading: Sendable, Equatable {
     var documents: Bool
     /// The biggest picture shown, in bytes.
     var picture: Int
     /// Every picture and PDF shown in one message together, in bytes.
     var shown: Int
+    /// The most pictures shown in one message. Claude holds every picture of
+    /// a request with more than 20 to 2000 by 2000 pixels, and takes 100 at most.
+    var pictures = 20
 
     /// Claude takes a picture of up to 5 MB as sent, which is base64, and a
     /// request of up to 32 MB in all.
@@ -68,6 +71,7 @@ enum AttachmentInput {
     ) -> [AttachmentPart] {
         var parts: [AttachmentPart] = [.text(message)]
         var shown = 0
+        var pictures = 0
         func fits(_ bytes: Int) -> Bool { shown + bytes <= reading.shown }
         for attachment in attachments {
             let name = "“\(attachment.name)”"
@@ -75,12 +79,18 @@ enum AttachmentInput {
             let readable = FileManager.default.isReadableFile(atPath: attachment.file.path)
             switch attachment.kind {
             case .picture where AttachmentLimits.pictureTypes.contains(attachment.mimeType) && readable:
+                guard pictures < reading.pictures else {
+                    parts.append(
+                        .text("Attached picture \(name) (\(size)) is one more than can be shown here; it is kept at \(attachment.file.path)."))
+                    continue
+                }
                 guard attachment.byteCount <= reading.picture, fits(attachment.byteCount) else {
                     parts.append(
                         .text("Attached picture \(name) (\(size)) is too big to be shown here with the rest; it is kept at \(attachment.file.path)."))
                     continue
                 }
                 shown += attachment.byteCount
+                pictures += 1
                 parts.append(.text("Attached picture \(name) (\(size)):"))
                 parts.append(.picture(file: attachment.file, mimeType: attachment.mimeType))
             case .text:

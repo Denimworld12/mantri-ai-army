@@ -45,7 +45,7 @@ struct NotificationWordsTests {
                 .init(title: "Decision needed · almanac", body: "SENAPATI asks “Setup”: 3 questions to answer on its card."),
                 .init(
                     title: "Plan to approve · almanac",
-                    body: "ACHARYA proposes “Rename the module”. Approve, critique or abandon it on its card."),
+                    body: "ACHARYA proposes “Rename the module”. Approve it, send it back or let it go on its card."),
                 .init(
                     title: "Ready to merge · almanac",
                     body: "SENAPATI's work on “Add the flag” changes 2 files. Merge or discard it on its card."),

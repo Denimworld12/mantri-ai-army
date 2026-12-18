@@ -20,7 +20,7 @@ const ui = {
   general: null, // the Mac's own settings, as the app last said: see MacSettings.swift
   refusals: {}, // what the court said of a setting just changed, by the key of its control
   saving: null, // {key, until}: the setting whose answer from the court is awaited
-  dialog: null, // {kind: "deleteOrder" or "removeKept", id}
+  dialog: null, // {kind: "deleteOrder", "removeKept" or "discardWork", id}
   dialogOpener: null,
   search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
@@ -29,22 +29,32 @@ const ui = {
   isHeld: false, // the King has asked the court to hold still
   draft: "", // what is in the order box; typing.js keeps it through a restart
   waitsToGo: false, // the draft was given while the court was starting, and goes once it can
-  unread: [], // orders that ended while the King was busy with something else
+  unread: [], // orders that ended while the King was busy elsewhere
   lastEnded: null,
   opened: {}, // tasks, lines and forms whose details are open, by id
   cardTask: null, // the task whose own work the card shows, in place of the report
   cardTaskIsInner: false, // it was opened from inside the card, so Escape goes back to the order, not out
   replies: {}, // what is written in a card's reply box and not yet sent, by where it goes (see replyTarget)
   replyError: null, // {key, reason}: why the court refused the last reply
+  replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
   echoes: [], // the King's last words on cards, newest last (see echoRow)
+  foldsThread: false, // the King has folded the proceedings beside a card into its head (⌥⌘3)
+  reads: false, // the open card is read as its chronicle: the whole exchange, in full, by day (⌃⌘3; thread.js); drawCard ends it once no card is open
+  decisionsOnly: false, // the chronicle shows only what the King was asked to decide
+  givenAgain: new Set(), // orders that came to nothing and were given to MANTRI again, until the follow-up comes
+  readsWhole: null, // the order whose whole word from MANTRI is open above the order box (exchange.js)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
+  showsChanges: {}, // held work whose changes are open, line by line, on its Merge card, by task id
+  askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
+  deliveryNotes: [], // tasks whose work the court merged on its own in this launch, not yet read, oldest first
+  kingsSteps: [], // tasks merged in this launch whose approved plan left steps only the King can do, not yet marked done, oldest first
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
   sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
   answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
   activeQuestion: null, // the question the card's keys act on, when the card shows more than one
-  aside: {}, // what was put aside, by its key in the stack: the stamp it had then (see waitingItems)
+  aside: {}, // what was kept for later, by its key in the stack: the stamp it had then (see waitingItems)
   seen: {}, // what the King has seen on a card, the same way
-  showsAside: false, // the fold of what was put aside is open
+  showsAside: false, // the fold of what was kept for later is open
   front: null, // the key, in the stack, of the card in front
   slide: null, // "next" or "previous": the card in front came by paging, and slides in from that side
   freshCard: null, // the card in front came there with something new on it, and says New (notify.js)
@@ -54,6 +64,8 @@ const ui = {
 
 /** What `ui.card` holds, before a task's id, while that task's held work is on show. */
 const MERGE_CARD = "merge:";
+/** The same, while what was delivered of a task's work is on show. */
+const DELIVERY_CARD = "delivered:";
 
 /* ---------- To and from the app ---------- */
 
@@ -130,11 +142,14 @@ function runCommand(name) {
   if (toBox) $("#order-text").focus();
 }
 
-/** Opens an order's card, as a click on its notification asks. A question being asked is left to be answered first. */
+/** Opens an order's card, as a click on its notification asks. A question being asked is left to be answered first.
+    The finder is closed, so the card is in front rather than behind it, and the focus stays with the card. */
 function showOrder(id) {
   if (!court.isLoaded) return false;
   if (!recordOf(id) || ui.dialog) return true;
   if (ui.search) closeSearch(false);
+  closeFinder();
+  finder.opener = null;
   ACTIONS.openCard(id);
   draw();
   return true;
@@ -203,10 +218,35 @@ function orderEnded(record) {
   if (status === "failed") bringCard(id);
 }
 
-/** The card was brought by the court, not opened from a button. */
+/** The card was brought by the court, not opened from a button. MANTRI's own answer to what the King
+    asked, with no work given out, is not: it is part of the talk above the order box (see isTalk). */
 function reportCarried(record) {
   fly("mid", "doot", true);
-  bringCard(record.order.id);
+  if (isTalk(record)) keepInTalk(record);
+  else bringCard(record.order.id);
+}
+
+/** Whether an order is talk: the King said something in the order box and MANTRI answered it
+    without giving out any work. Its answer belongs in the talk, never on a card that rises by itself.
+    A reply given on talk (an answer pressed or typed under MANTRI's word there) is talk too, while it
+    gives out no work. */
+function isTalk(record) {
+  const seen = new Set();
+  for (let r = record; r && !seen.has(r.order.id); r = recordOf(r.order.followUpOf)) {
+    if (r.delegations.length) return false;
+    if (!r.order.followUpOf) return true;
+    seen.add(r.order.id);
+  }
+  return false;
+}
+
+/** MANTRI's answer stays in the talk above the order box. Only while something covers the talk is
+    it also said to be ready, over what covers it, so that it is not missed. */
+function keepInTalk(record) {
+  const { id } = record.order;
+  const isCovered = ui.card || ui.page || ui.dialog || finder.isOpen || ui.search;
+  if (isCovered && ui.card !== id && !isInThreadOf(ui.card, id)) ui.unread = [...ui.unread.filter((u) => u !== id), id];
+  draw();
 }
 
 function stallFlagged() {
@@ -226,6 +266,36 @@ function mergesChanged(before) {
     if (before.some((m) => m.delegationID === id)) toast(answer === "merge" ? "Merged into your folder" : "Not merged; kept under Kept folders");
   }
   if (court.waitingMerges.length > before.length) tell(`Work is ready to merge: ${court.waitingMerges.at(-1).summary}`);
+  // Changes on show that were of work told again are read again.
+  for (const id of Object.keys(ui.showsChanges)) {
+    if (!mergeOf(id)) delete ui.showsChanges[id];
+    else if (ui.showsChanges[id]) readChanges(id);
+  }
+}
+
+/** Asks the court for what held work changes, line by line, unless it is here or on its way. */
+function readChanges(id) {
+  if (court.heldChanges[id] || ui.askedChanges.has(id)) return;
+  ui.askedChanges.add(id);
+  send({ readHeldChanges: { delegationID: id } });
+}
+
+/** The court's answer came. One read before the work was told again is asked for again. */
+function changesRead(id) {
+  ui.askedChanges.delete(id);
+  if (ui.showsChanges[id] && mergeOf(id)) readChanges(id);
+}
+
+/** A task's work was delivered. Work the court merged on its own, with no Merge card, is told of
+    with a note of the same facts, for the King to read. */
+function delivered(task) {
+  const { way, byKing } = task.delivery;
+  if (way !== "merged") return;
+  const yours = kingsStepsOf(task).length;
+  const left = yours ? ` ${yours === 1 ? "One step is" : `${yours} steps are`} left for you to do.` : "";
+  if (yours) ui.kingsSteps.push(task.id);
+  if (!byKing) ui.deliveryNotes.push(task.id);
+  if (!byKing || yours) tell(`${byKing ? "Merged" : "Merged on its own"}: ${task.summary}.${left}`);
 }
 
 function orderForgotten(orderID) {
@@ -234,6 +304,8 @@ function orderForgotten(orderID) {
   if (ui.lastEnded === orderID) ui.lastEnded = null;
   ui.unread = ui.unread.filter((id) => id !== orderID);
   ui.echoes = ui.echoes.filter((e) => e.orderID !== orderID);
+  ui.deliveryNotes = ui.deliveryNotes.filter(taskOf);
+  ui.kingsSteps = ui.kingsSteps.filter(taskOf);
 }
 
 /** Opens the card of an order that has ended, or says so quietly if the King is in the middle of something. */
@@ -254,12 +326,20 @@ function bringCard(orderID) {
 
 /* ---------- Drawing ---------- */
 
-/** Asks for the activity of the order on show when it is not held. */
+/** Asks for the activity of the order on show when it is not held, and for that of each
+    follow-up in the open card's thread, so what was said on them is there when the card is reopened. */
 function loadActivity() {
-  const id = orderOnShow()?.order.id;
-  if (!id || id === court.loadedOrderID || court.askedFor.has(id)) return;
-  court.askedFor.add(id);
-  send({ loadOrder: { orderID: id } });
+  const record = orderOnShow();
+  if (!record) return;
+  const ask = (id) => {
+    if (court.askedFor.has(id)) return;
+    court.askedFor.add(id);
+    send({ loadOrder: { orderID: id } });
+  };
+  // The order on show is loaded even if a thread holds it, so that it is the loaded order.
+  if (record.order.id !== court.loadedOrderID) ask(record.order.id);
+  const card = recordOf(ui.card);
+  for (const r of card ? followUpsOf(card.order.id) : []) if (!holdsActivity(r)) ask(r.order.id);
 }
 
 let drawnBlocker = null;
@@ -335,7 +415,7 @@ function keepFocus() {
 function mainPlace() {
   if (finder.isOpen) return $("#finder-text");
   if (ui.page) return $("#page nav [aria-current=true]");
-  if (ui.card) return $("#card-scroll");
+  if (ui.card) return readsChronicle() ? $("#card-chronicle") : $("#card-scroll");
   if (!showsCourt()) return $("#setup .button.main:not([disabled])");
   return court.workspacePath ? $("#order-text") : $("#lines .button");
 }
@@ -442,6 +522,22 @@ const ACTIONS = {
   openMerge(delegationID) {
     ACTIONS.openCard(MERGE_CARD + delegationID);
   },
+  openDelivery(delegationID) {
+    ACTIONS.openCard(DELIVERY_CARD + delegationID);
+    ui.deliveryNotes = ui.deliveryNotes.filter((id) => id !== delegationID);
+  },
+  dropDeliveryNote(delegationID) {
+    ui.deliveryNotes = ui.deliveryNotes.filter((id) => id !== delegationID);
+  },
+  doneKingsSteps(delegationID) {
+    ui.kingsSteps = ui.kingsSteps.filter((id) => id !== delegationID);
+    if (ui.card === DELIVERY_CARD + delegationID) ACTIONS.closeCard();
+    tell("Marked done. The steps stay listed on the task.");
+  },
+  toggleChanges(delegationID) {
+    ui.showsChanges[delegationID] = !ui.showsChanges[delegationID];
+    if (ui.showsChanges[delegationID]) readChanges(delegationID);
+  },
   mergeWork(delegationID) {
     ui.answered.set(delegationID, "merge");
     send({ mergeWork: { delegationID } });
@@ -457,6 +553,7 @@ const ACTIONS = {
     ui.front = null;
     ui.cardTask = null;
     ui.replyError = null;
+    ui.replyMoved = null;
     ui.isCardFull = false;
   },
   resizeCard() {
@@ -500,12 +597,16 @@ const ACTIONS = {
   askToRemove(delegationID) {
     ui.dialog = { kind: "removeKept", id: delegationID };
   },
+  askToDiscard(delegationID) {
+    ui.dialog = { kind: "discardWork", id: delegationID };
+  },
   cancel() {
     ui.dialog = null;
   },
   confirm() {
     const { kind, id } = ui.dialog;
     ui.dialog = null;
+    if (kind === "discardWork") return ACTIONS.discardWork(id);
     send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
   },
   dismiss(index) {
@@ -542,7 +643,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, CARD_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -590,6 +691,10 @@ document.addEventListener("change", (event) => {
   }
   // A menu's choice is sent at once; what is typed in a field is not, until its form is.
   if (event.target.matches("#page select[data-key]")) awaitAnswer(event.target.dataset.key);
+  if (event.target.dataset.steps !== undefined) {
+    send({ setStepMode: { mode: event.target.value } });
+    return;
+  }
   if (event.target.dataset.switching !== undefined) {
     send({ allowToolSwitching: { allowed: event.target.value === "on" } });
     return;
@@ -611,6 +716,7 @@ document.addEventListener("change", (event) => {
 document.addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.target;
+  if (form.dataset.form) return submitStanding(form);
   const { backend } = form.dataset;
   const configPath = form.folder.value.trim();
   if (!configPath) return form.folder.focus();
@@ -785,6 +891,8 @@ document.addEventListener("keydown", (event) => {
   } else if (ui.page && !ui.dialog && metaKey && code === "KeyF") $("#find-setting").focus();
   else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
   else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();
+  else if (metaKey && altKey && code === "Digit3" && canFoldThread()) ACTIONS.toggleThread();
+  else if (metaKey && event.ctrlKey && !altKey && !shiftKey && /^Digit[1-3]$/.test(code)) ACTIONS.showView(VIEWS[Number(code.slice(5)) - 1].id);
   else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && recordOf(ui.card)?.report) ACTIONS.copyReport(ui.card);
   else isHandled = cardKey(event);
   if (!isHandled) return;
@@ -811,4 +919,6 @@ new ResizeObserver(() => {
 }).observe($("#app"));
 // The म at the centre is drawn with a font that may come after the first picture.
 document.fonts.ready.then(() => court.isLoaded && draw());
-post("ready");
+// Only once the files after this one have run too: the Mac starts sending the court's news on "ready",
+// and until typing.js has run the order box has neither its words nor the keyboard.
+document.addEventListener("DOMContentLoaded", () => post("ready"), { once: true });

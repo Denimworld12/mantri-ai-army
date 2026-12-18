@@ -57,6 +57,12 @@ enum SessionEvent: Sendable, Equatable {
     /// asked for, and says so in `BackendAbilities`.
     case started(sessionID: String, tools: [String], sandboxed: Bool)
     case said(SessionActor, text: String)
+    /// The actor is part-way through a message: `text` is all of it written
+    /// so far, never only the newest words. The message ends in `said` with
+    /// the whole of it, or in nothing if the session ends first. A tool that
+    /// hands over no partial words (see `BackendAbilities.streamsReplies`)
+    /// sends `said` alone.
+    case saying(SessionActor, text: String)
     /// The session used the model runtime's own delegation, which the court
     /// does not offer. See `SessionActor.delegate`.
     case delegated(id: String, agentType: String, summary: String, brief: String)
@@ -94,9 +100,11 @@ enum SessionEvent: Sendable, Equatable {
     /// other error is taken for it. Comes before the `turnResult` it explains.
     case signedOut
     /// The tool refused to start because it could not confine commands to
-    /// the working folder on this machine. Comes before `ended`, in place
-    /// of `started`.
-    case sandboxUnavailable
+    /// the working folder on this machine. `said` is the tool's own line on
+    /// it, which may say how to set the sandbox up. Comes in place of
+    /// `started`: after any `turnResult` that carried the refusal, and
+    /// before `ended`.
+    case sandboxUnavailable(said: String)
     /// The session process is gone. Always the last event.
     case ended(exitCode: Int32, errorOutput: String)
 }
