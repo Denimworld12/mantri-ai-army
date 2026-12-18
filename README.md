@@ -83,8 +83,8 @@ A worktree has only what is committed, so the app adds copies of the dependencie
 
 SENAPATI cannot run `swift build` or `swift test`, so Swift work comes back unbuilt and untested. Build and test it yourself in your own folder after it is brought in, or from the task's worktree under **Kept Folders** when it is kept aside.
 
-- **Why.** SwiftPM starts a sandbox of its own, and macOS refuses one sandbox inside another. `--disable-sandbox` gets past that, but the build still stops: it cannot save its build manifest under `.build`. A program in a sandbox saves such a file through the Mac's per-user temporary folder (under `/private/var/folders`) before putting it in place, and `swift test` writes its own temporary files there too. `TMPDIR` does not change that folder, and no SwiftPM option moves it into the task's worktree.
-- **Why it stays that way.** Letting SENAPATI's commands write there would let them change temporary files of every other program you run. The limits stay as they are: no network, and no writing outside the task's worktree and Claude Code's own temporary folder.
+- **Why.** SwiftPM starts a sandbox of its own, and macOS refuses one sandbox inside another. `--disable-sandbox` gets past that, but the build still stops, because SwiftPM must also write in folders outside the task's worktree. Under Claude Code, it cannot save its build manifest under `.build`: a program in a sandbox saves such a file through the Mac's per-user temporary folder (under `/private/var/folders`) before putting it in place, and `swift test` writes its own temporary files there too. `TMPDIR` does not change that folder, and no SwiftPM option moves it into the task's worktree. Under Codex the per-user temporary folder is writable, but the build stops on the compiler's module cache under your home folder instead.
+- **Why it stays that way.** Letting SENAPATI's commands write in those folders would let them change files every other program you run relies on. The limits stay as they are: no network, and no writing outside the task's worktree and the tool's own temporary folders.
 - **What SENAPATI does.** It is told not to look for a way around this, to check what it can without building, and to say in its report that the Swift build and tests were not run.
 - **Packages with dependencies** would also need the network to fetch them, which a task never has.
 
@@ -293,7 +293,7 @@ Set `MANTRI_ACCEPTANCE_DIR` to keep the working folders, records, window picture
 
 ### Swift in SENAPATI's sandbox
 
-A separate check, which uses no model allowance, builds a small Swift package in a stand-in for SENAPATI's sandbox. It shows that `swift build` fails there as it does in a task, and that it would pass only if the Mac's per-user temporary folder were writable (see [Swift packages in a task](#swift-packages-in-a-task)):
+A separate check, which uses no model allowance, builds a small Swift package in a stand-in for SENAPATI's sandbox under Claude Code. It shows that `swift build` fails there as it does in a task, and that it would pass only if the Mac's per-user temporary folder were writable (see [Swift packages in a task](#swift-packages-in-a-task)):
 
 ```sh
 MANTRI_SWIFT_SANDBOX_CHECK=1 swift test --filter SwiftBuildInSandboxTests

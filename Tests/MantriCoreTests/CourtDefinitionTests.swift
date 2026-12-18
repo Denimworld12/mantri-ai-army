@@ -74,6 +74,21 @@ import Testing
         #expect(CourtTool.report.summary.contains("When you need the King's go-ahead or a choice, ask with the `ask` tool, with options"))
     }
 
+    /// Issue #70: SwiftPM cannot build or test inside SENAPATI's sandbox, on any tool. SENAPATI is told so beside
+    /// the sandbox's other limits, and to say in its report that Swift work was not built or tested.
+    @Test func senapatiIsToldSwiftWorkCannotBeBuiltOrTestedAndToSaySo() throws {
+        let prompt = try #require(try TestSupport.court().persona(.senapati)?.prompt)
+        let lines = prompt.split(separator: "\n").map(String.init)
+        let sandbox = try #require(lines.firstIndex { $0.hasPrefix("- Commands run in a sandbox with no network") })
+        let swift = lines[sandbox]
+        #expect(swift.contains("`swift build` and `swift test` fail too, even with `--disable-sandbox`"))
+        #expect(swift.contains("SwiftPM must write in folders outside your copy that this sandbox does not open."))
+        #expect(swift.contains("Check Swift work as far as you can without building it, and say in your report that it was not built or tested."))
+        // Placed with the sandbox's limits, ahead of the checking and hand-back instructions.
+        let checking = try #require(lines.firstIndex { $0.hasPrefix("- Check your work before you hand it back") })
+        #expect(sandbox < checking)
+    }
+
     @Test func onlyThePersonaThatChangesFilesWorksInItsOwnCopy() throws {
         let court = try TestSupport.court()
         #expect(court.persona(.senapati)?.worksInOwnCopy == true)
