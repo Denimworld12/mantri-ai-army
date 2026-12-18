@@ -202,7 +202,7 @@ const standingOf = (s) => ({
   decisionMode: s?.decisionMode ?? "bringToKing",
 });
 
-const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [], questions: [] });
+const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [], questions: [], attachments: [] });
 
 /** Whether an order's activity is held: the loaded order's, or a follow-up's that began on the open card. */
 const holdsActivity = (record) => court.loadedOrderID === record.order.id || !!record.isHeldInThread;
@@ -227,7 +227,7 @@ const TAKE = {
       members: s.court,
       personas: Object.fromEntries(s.personas.map((p) => [p.persona, p])),
       workspacePath: s.workspacePath ?? null,
-      records: s.orders.map((r) => ({ ...r, report: r.report ?? null, toolUses: r.toolUses ?? [], questions: r.questions ?? [] })),
+      records: s.orders.map((r) => ({ ...r, report: r.report ?? null, toolUses: r.toolUses ?? [], questions: r.questions ?? [], attachments: r.attachments ?? [] })),
       waitingOrderIDs: s.waitingOrderIDs,
       stalls: s.stalls,
       keptWorktrees: s.keptWorktrees,
@@ -271,7 +271,7 @@ const TAKE = {
       }
       // A new order has no activity yet, so it is all here.
       holdActivity(added);
-      attachmentsGiven(order.text);
+      filesSent(order.id, attachmentsGiven(order.text));
       orderGiven();
       return;
     }
@@ -329,7 +329,7 @@ const TAKE = {
     const i = court.records.findIndex((r) => r.order.id === record.order.id);
     court.askedFor.delete(record.order.id);
     if (i < 0) return;
-    const loaded = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [], questions: record.questions ?? [] };
+    const loaded = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [], questions: record.questions ?? [], attachments: record.attachments ?? [] };
     // Only the order on show holds its activity, with the follow-ups in its card's thread; the King may have moved on.
     if (orderOnShow() === court.records[i]) {
       court.records[i] = loaded;
@@ -341,6 +341,13 @@ const TAKE = {
   toolUsed({ _0: use }) {
     recordOf(use.orderID)?.toolUses.push(use);
   },
+  attachmentsKept({ orderID, attachments }) {
+    const record = recordOf(orderID);
+    if (record) record.attachments = attachments;
+  },
+  attachmentLoaded(loaded) {
+    fileCame(loaded);
+  },
   orderDeleted({ orderID }) {
     court.records = court.records.filter((r) => r.order.id !== orderID);
     court.waitingOrderIDs = court.waitingOrderIDs.filter((id) => id !== orderID);
@@ -350,6 +357,7 @@ const TAKE = {
     court.githubActions = court.githubActions.filter((a) => a.orderID !== orderID || a.status === "running");
     court.askedFor.delete(orderID);
     if (court.loadedOrderID === orderID) court.loadedOrderID = null;
+    filesForgotten(orderID);
     orderForgotten(orderID);
   },
   keptWorktreesChanged({ _0: kept }) {

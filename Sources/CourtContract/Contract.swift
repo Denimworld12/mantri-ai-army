@@ -22,8 +22,9 @@ public enum CourtContract {
     /// `after`, `careful`); 19 replies shown as they are written (`CourtEvent.replyWriting`,
     /// `BackendAbilities.streamsReplies`); 20 a switch per step, how far a click reaches, and how
     /// questions are answered (`Standing.stepRules`, `Standing.decisionMode`, `ApprovalScope`,
-    /// `GitHubAction.ranBecause`, `QuestionAnswer.byItself`).
-    public static let version = 20
+    /// `GitHubAction.ranBecause`, `QuestionAnswer.byItself`); 21 the files sent with an order
+    /// (`OrderRecord.attachments`, `AttachmentInfo`, `loadAttachment`, `attachmentsKept`, `attachmentLoaded`).
+    public static let version = 21
 }
 
 // MARK: - The court
@@ -403,12 +404,15 @@ public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
     public var toolUses: [ToolUse]
     /// What the order's tasks asked the King, open or not, oldest first.
     public var questions: [CourtQuestion]
+    /// The files the King sent with the order, in the order given; their
+    /// bytes come one at a time with `loadAttachment`.
+    public var attachments: [AttachmentInfo]
 
     public var id: String { order.id }
 
     public init(
         order: Order, delegations: [Delegation] = [], activity: [Activity] = [], report: Report? = nil,
-        toolUses: [ToolUse] = [], questions: [CourtQuestion] = []
+        toolUses: [ToolUse] = [], questions: [CourtQuestion] = [], attachments: [AttachmentInfo] = []
     ) {
         self.order = order
         self.delegations = delegations
@@ -416,13 +420,14 @@ public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
         self.report = report
         self.toolUses = toolUses
         self.questions = questions
+        self.attachments = attachments
     }
 
     private enum CodingKeys: String, CodingKey {
-        case order, delegations, activity, report, toolUses, questions
+        case order, delegations, activity, report, toolUses, questions, attachments
     }
 
-    /// A record written before tools, or questions, were recorded has none.
+    /// A record written before tools, questions, or files were recorded has none.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         order = try container.decode(Order.self, forKey: .order)
@@ -431,6 +436,7 @@ public struct OrderRecord: Codable, Sendable, Hashable, Identifiable {
         report = try container.decodeIfPresent(Report.self, forKey: .report)
         toolUses = try container.decodeIfPresent([ToolUse].self, forKey: .toolUses) ?? []
         questions = try container.decodeIfPresent([CourtQuestion].self, forKey: .questions) ?? []
+        attachments = try container.decodeIfPresent([AttachmentInfo].self, forKey: .attachments) ?? []
     }
 }
 
@@ -1438,6 +1444,9 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case answerQuestion(questionID: String, choices: [QuestionChoice], verdict: PlanVerdict?, note: String?)
     /// Send the whole record of one order, its activity included, as `orderLoaded`.
     case loadOrder(orderID: String)
+    /// Send one file the King sent with an order, whole, as `attachmentLoaded`.
+    /// `index` counts from 0 in `OrderRecord.attachments`.
+    case loadAttachment(orderID: String, index: Int)
     /// Remove an order that has ended from the records, along with the
     /// folders and branches its tasks left kept aside.
     case deleteOrder(orderID: String)
@@ -1531,6 +1540,11 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case waitingOrdersChanged([String])
     /// One order's whole record, activity included, as `loadOrder` asked.
     case orderLoaded(OrderRecord)
+    /// The files kept with a new order, right after its `orderChanged`.
+    case attachmentsKept(orderID: String, attachments: [AttachmentInfo])
+    /// One file of an order, whole, as `loadAttachment` asked. `nil` when
+    /// the order or the file is no longer kept.
+    case attachmentLoaded(orderID: String, index: Int, attachment: OrderAttachment?)
     /// A step of an order started on a tool or model it had not run on yet.
     case toolUsed(ToolUse)
     /// An order was removed from the records.
