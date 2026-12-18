@@ -33,6 +33,9 @@ import Testing
         #expect(mantri.contains("answer in your own words and carry on in the same turn with what was already asked for"))
         #expect(mantri.contains("only when there is concrete evidence the target may be wrong"))
         #expect(mantri.contains("say that evidence in one line"))
+        // Carrying on never outruns an ask-first: that step still waits for the King.
+        #expect(mantri.contains("Carrying on never skips a go-ahead"))
+        #expect(mantri.contains("unless the King lets safe steps run by themselves in that folder (Auto for safe steps)"))
         for member in [PersonaID.senapati, .acharya] {
             let prompt = try #require(court.persona(member)?.prompt)
             #expect(prompt.contains("go-ahead on work the brief already asks for"), "\(member)")
