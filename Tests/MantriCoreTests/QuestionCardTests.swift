@@ -105,7 +105,10 @@ import Testing
         let words = try #require(senapati.answer(to: "ask-1"))
         #expect(!words.isError)
         #expect(words.text.hasPrefix("\"How to install\" was not put to the King: in this folder the King takes the answer you recommended"))
-        #expect(words.text.contains("1. Which package manager?\nThe King chose: pnpm (the option you recommended)"))
+        #expect(words.text.contains("1. Which package manager?\nThe court took: pnpm (the option you recommended)"))
+        #expect(words.text.contains("2. Keep the lock file?\nThe court took: Yes (your default)"))
+        #expect(words.text.hasSuffix("Carry on with the work with these answers."))
+        #expect(!words.text.contains("The King chose") && !words.text.contains("as the King has chosen"))
         try await TestSupport.eventually {
             await log.activity.contains { $0.text == "Took the recommended answer by itself: “pnpm”, “Yes”" }
         }

@@ -660,6 +660,7 @@ extension CourtCore {
         _ delegation: Delegation, as status: DelegationStatus, result: String?, outcome: String? = nil, delivery: Delivery? = nil,
         tellMantri: Bool
     ) {
+        taskApprovals[delegation.id] = nil
         var delegation = delegation
         delegation.status = status
         delegation.result = result

@@ -781,15 +781,31 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         try await TestSupport.eventually { await actions(log).count == 4 }
         #expect(await actions(log)[3].status == .waiting)
 
+        // The trust taken back: the standing word lets nothing run, and the read waits for its click.
+        await core.send(.giveFolderRules(gives: false))
+        _ = try await log.first { event -> Bool? in
+            if case .standingChanged(let standing) = event, standing.folderRules?.given == false, standing.rule(for: .viewRepo) == .runs {
+                return true
+            }
+            return nil
+        }
+        senapati.push([asks("c5", ["action": "view_repo", "repository": "acme/untrusted", "reason": "Untrusted now."])])
+        try await TestSupport.eventually { await actions(log).count == 5 }
+        let untrustedRead = await actions(log)[4]
+        #expect(untrustedRead.status == .waiting && !untrustedRead.ranByItself)
+        #expect(senapati.answer(to: "c5") == nil)
+        await core.send(.declineGitHubAction(actionID: untrustedRead.id))
+        await core.send(.giveFolderRules(gives: true))
+
         // Taken back: it asks again.
         await core.send(.setStepRule(kind: .viewRepo, rule: .asks))
         _ = try await log.first { event -> Bool? in
             if case .standingChanged(let standing) = event, standing.rule(for: .viewRepo) == .asks, standing.stepRules.isEmpty { return true }
             return nil
         }
-        senapati.push([asks("c5", ["action": "view_repo", "repository": "acme/fourth", "reason": "Once more."])])
-        try await TestSupport.eventually { await actions(log).count == 5 }
-        #expect(await actions(log)[4].status == .waiting)
+        senapati.push([asks("c6", ["action": "view_repo", "repository": "acme/fourth", "reason": "Once more."])])
+        try await TestSupport.eventually { await actions(log).count == 6 }
+        #expect(await actions(log)[5].status == .waiting)
         #expect(gh.calls == ["repo view acme/leads", "repo view acme/other", "repo view acme/third"])
         await core.shutdown()
     }

@@ -84,7 +84,9 @@ extension CourtCore {
         record(delegation.persona, .asked, question.title, orderID: delegation.orderID, delegationID: id)
         if let picks {
             answerQuestion(questionID: question.id, choices: picks, verdict: nil, note: nil, byItself: true)
-            return
+            guard questions[question.id]?.status == .open else { return }
+            // The court's answer was refused: the question waits on the King, as any other.
+            emit(.questionChanged(question))
         }
         if supervisor.waitOnKing(key: id, true, at: moment()) { emit(.stallsChanged(supervisor.flags)) }
         latestLine[id] = "Awaits your word: \(question.title)"
@@ -280,7 +282,7 @@ extension CourtCore {
                 lines.append("\(index + 1). \(item.prompt)")
                 if let option = choice.option, item.options.indices.contains(option) {
                     let picked = item.options[option]
-                    var said = "The King chose: \(picked.label)"
+                    var said = answer.byItself == true ? "The court took: \(picked.label)" : "The King chose: \(picked.label)"
                     if picked.isDefault { said += " (your default)" } else if picked.isRecommended { said += " (the option you recommended)" }
                     lines.append(said)
                 } else {
@@ -288,7 +290,7 @@ extension CourtCore {
                 }
             }
             if let note = answer.note { lines += ["", "The King adds: \(note)"] }
-            lines += ["", "Carry on with the work as the King has chosen."]
+            lines += ["", answer.byItself == true ? "Carry on with the work with these answers." : "Carry on with the work as the King has chosen."]
             return lines.joined(separator: "\n")
         case .plan:
             switch answer.verdict ?? .approve {
