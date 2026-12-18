@@ -389,7 +389,7 @@ function unreadRow({ order }) {
 
 /** Work held on its branch, waiting for the King to merge or discard it. */
 function mergeRow(merge) {
-  const words = merge.problem ? "Could not be merged" : "Ready to merge";
+  const words = merge.problem ? "Could not be merged" : merge.review?.state === "underway" ? `${nameOf(merge.review.reviewer)} is reviewing` : "Ready to merge";
   return `<div class="says ${merge.problem ? "red" : ""}">${emblem(merge.persona)}<p class="clip">${words}: ${escape(merge.summary)}</p><span class="spacer"></span>${button(
     "openMerge",
     merge.delegationID,
@@ -755,11 +755,50 @@ function mergeBody(merge) {
     : "";
   const problem = merge.problem ? `<div class="fact bad">${ICONS.warning}<span>It could not be merged, and your folder was left as it was: ${escape(merge.problem)}</span></div>` : "";
   return `${problem}${builtOver}
-  <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${builtOn}
+  <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${reviewPart(merge)}${builtOn}
   <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${markdown(merge.why) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
   ${changedFiles(merge.files, `What changed${under.length ? ", with the work it was built on" : ""}`, "No file is changed against what the task started from.", heldChangesPart(merge))}
   ${checks(merge, who)}
   <p class="path">Commit ${escape(merge.commit)} on branch ${escape(merge.branch)}. Nothing is merged into your folder before you choose.</p>`;
+}
+
+/* ---------- ACHARYA's review: a second, careful reading that only advises ---------- */
+
+/** What each word of the reviewer's is shown as, and how it is marked. */
+const VERDICTS = {
+  sound: { words: "Fit to merge as it is", look: "sound" },
+  needsChanges: { words: "Fit to merge once the findings are put right", look: "changes" },
+  doNotMerge: { words: "Not fit to merge", look: "against" },
+};
+
+/** The review part of a Merge card: a way to ask for one, the one under way, or its word and findings. */
+function reviewPart(merge) {
+  const id = merge.delegationID;
+  const review = merge.review;
+  const who = escape(nameOf(review?.reviewer ?? "acharya"));
+  const again = (label) => button("reviewWork", id, label, { look: "button small", more: ui.askedReview.has(id) || ui.answered.has(id) ? "disabled" : "" });
+  const head = `<h3 class="label">${who}'s review</h3>`;
+  if (ui.askedReview.has(id) && review?.state !== "underway") {
+    return `<section class="merge-part review" aria-live="polite">${head}<p class="note">Asking ${who} to review the work…</p></section>`;
+  }
+  if (!review) {
+    return `<section class="merge-part review">${head}<div class="fact">${ICONS.find}<span>A second, careful reading before you decide. ${who} only reads: it changes nothing and merges nothing.</span>${again(`Ask ${who} to review`)}</div></section>`;
+  }
+  if (review.state === "underway") {
+    const why = review.byFolder ? ", as this folder asks" : "";
+    return `<section class="merge-part review" aria-live="polite">${head}<div class="fact">${ICONS.clock}<span>${who} is reading the work${why}. Its word will be here; you need not wait for it.</span>${button("stopReview", id, "Stop the review", { look: "text-button" })}</div></section>`;
+  }
+  if (review.state === "unfinished") {
+    return `<section class="merge-part review">${head}<div class="fact bad">${ICONS.warning}<span>The review did not finish: ${escape(review.problem || "it ended early.")}</span>${again("Review again")}</div></section>`;
+  }
+  const verdict = VERDICTS[review.verdict] ?? { words: `${who} gave no clear word on merging`, look: "unclear" };
+  const findings = review.findings.length
+    ? `<ol class="merge-list findings">${review.findings.map((f) => `<li>${inline(f)}</li>`).join("")}</ol>`
+    : `<p class="note">${who} found nothing to put right.</p>`;
+  const note = review.note ? `<div class="prose">${markdown(review.note)}</div>` : "";
+  const stale = review.commit !== merge.commit ? ` The work has moved on since, to ${escape(merge.commit)}.` : "";
+  return `<section class="merge-part review">${head}<p class="verdict ${verdict.look}" role="status">${verdict.words}</p>${findings}${note}
+  <p class="path">Read at commit ${escape(review.commit)}${review.byFolder ? ", as this folder asks" : ""}.${stale} It only advises: the choice is yours. ${again("Review again")}</p></section>`;
 }
 
 /** The "What changed" part of a Merge card or of a delivery's note: each file with its lines added and removed. */
@@ -840,7 +879,8 @@ function mergeFoot(merge) {
   const what = under ? `it and the ${plural(under, "earlier task")} it was built on` : "it";
   const over = mergesOver(id).length;
   const after = afterMerge(merge);
-  const note = after ? `<span class="after-merge ${after.ends ? "ends" : "goes-on"}">${after.words}</span>` : "";
+  const reading = merge.review?.state === "underway" ? `<span class="after-merge">${escape(nameOf(merge.review.reviewer))} is still reading: merging now stops the review.</span>` : "";
+  const note = (after ? `<span class="after-merge ${after.ends ? "ends" : "goes-on"}">${after.words}</span>` : "") + reading;
   return `<span class="outcome">${dot(merge.problem ? "red" : "cyan")}<span class="said"><span>Merging brings ${what} into ${escape(lastFolder(merge.workspacePath))}</span>${note}</span></span>${button(over ? "askToDiscard" : "discardWork", id, "Discard", {
     look: "button ghost",
     name: "Discard: do not merge; keep the work under Kept folders",

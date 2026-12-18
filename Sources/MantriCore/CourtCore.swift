@@ -277,6 +277,10 @@ public actor CourtCore: CourtClient {
     var discarding: Set<String> = []
     /// Tasks whose held work is being merged at the King's word.
     var merging: Set<String> = []
+    /// Held work whose review is being set up or is under way, by task id.
+    var reviewing: Set<String> = []
+    /// The review sessions running now, by the id of the task whose work they read.
+    var reviewSessions: [String: ReviewSession] = [:]
     /// Who is signed in to `gh`, as last checked.
     var github = GitHubStatus()
     /// The GitHub actions court members asked for in this launch, by id.
@@ -353,6 +357,22 @@ public actor CourtCore: CourtClient {
         /// The session's account said it reached its usage limit.
         var reachedLimit = false
         /// Nobody is signed in to the account it ran on any more.
+        var signedOut = false
+        var lastResult: (text: String, isError: Bool)?
+    }
+
+    /// ACHARYA's session reading held work for the King (see `CourtCore+Review`).
+    struct ReviewSession {
+        var token = UUID()
+        var run: SessionRun
+        var backend: BackendID
+        var accountID: String
+        var orderID: String
+        /// As it was when it began; the finished review is made from it.
+        var review: MergeReview
+        var guardFailure: String?
+        var stoppedByKing = false
+        var reported: String?
         var signedOut = false
         var lastResult: (text: String, isError: Bool)?
     }
@@ -594,6 +614,12 @@ public actor CourtCore: CourtClient {
             discardWork(delegationID: delegationID)
         case .readHeldChanges(let delegationID):
             await readHeldChanges(delegationID: delegationID)
+        case .reviewWork(let delegationID):
+            await reviewWork(delegationID: delegationID)
+        case .stopReview(let delegationID):
+            stopReview(delegationID: delegationID)
+        case .setReviewBeforeMerging(let reviews):
+            setReviewBeforeMerging(reviews)
         case .checkGitHub:
             await checkGitHub()
         case .signIn(let accountID):
@@ -636,10 +662,11 @@ public actor CourtCore: CourtClient {
         taskRetryWaits = [:]
         turn?.run.stop()
         for session in tasks.values { session.run.stop() }
+        for review in reviewSessions.values { review.run.stop() }
         let started = Date()
         let sessionsDeadline = started.addingTimeInterval(shutdownTimeout)
         let gitDeadline = started.addingTimeInterval(gitShutdownTimeout)
-        while turn != nil || !tasks.isEmpty, Date() < sessionsDeadline {
+        while turn != nil || !tasks.isEmpty || !reviewSessions.isEmpty, Date() < sessionsDeadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
         while gitJobs > 0, Date() < gitDeadline {
@@ -647,7 +674,7 @@ public actor CourtCore: CourtClient {
         }
         ticker?.cancel()
         ticker = nil
-        return turn == nil && tasks.isEmpty && gitJobs == 0
+        return turn == nil && tasks.isEmpty && reviewSessions.isEmpty && gitJobs == 0
     }
 
     /// Runs a piece of git work off this actor and waits for what it made.
@@ -688,6 +715,7 @@ public actor CourtCore: CourtClient {
             keptWorktrees: keptWorktrees(),
             asksBeforeMerging: workspaceAsksBeforeMerging(),
             waitingMerges: waitingMerges(),
+            reviewsBeforeMerging: workspaceReviewsBeforeMerging(),
             github: github,
             githubActions: githubActionList(),
             signIns: signIns.values.sorted { $0.id < $1.id })
@@ -716,6 +744,7 @@ public actor CourtCore: CourtClient {
             persist { try store.setWorkspacePath(chosen.path) }
             emit(.workspaceChanged(path: chosen.path))
             emit(.askBeforeMergingChanged(asks: asksBeforeMerging(in: chosen.path)))
+            emit(.reviewBeforeMergingChanged(reviews: reviewsBeforeMerging(in: chosen.path)))
         } catch {
             emit(.folderRefused("\(error)"))
         }

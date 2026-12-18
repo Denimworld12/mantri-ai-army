@@ -27,6 +27,14 @@ final class CourtStore {
         database = try SQLiteDatabase(url: url)
         try migrate()
         try addAllowanceWindows()
+        try addMergeReviews()
+    }
+
+    /// ACHARYA's reviews of held work, one to a piece, kept whole as JSON.
+    /// Made when missing, as `account_windows` is, so it takes no schema
+    /// version; a build without it leaves it alone.
+    private func addMergeReviews() throws {
+        try database.execute("CREATE TABLE IF NOT EXISTS merge_reviews (delegation_id TEXT PRIMARY KEY, review TEXT NOT NULL)")
     }
 
     /// Each account's allowance windows, beside `account_usage`. Made when
@@ -437,6 +445,18 @@ final class CourtStore {
 
     func setAsksBeforeMerging(_ asks: Bool, in path: String) throws {
         try setSetting(Self.askBeforeMergingKey(path), asks ? "on" : "off")
+    }
+
+    private static func reviewBeforeMergingKey(_ path: String) -> String { "merge.review:\(path)" }
+
+    /// Whether the working folder at `path` has held work reviewed as soon
+    /// as it is held. Off unless it was turned on, so only "on" is kept.
+    func reviewsBeforeMerging(in path: String) throws -> Bool {
+        try setting(Self.reviewBeforeMergingKey(path)) == "on"
+    }
+
+    func setReviewsBeforeMerging(_ reviews: Bool, in path: String) throws {
+        try setSetting(Self.reviewBeforeMergingKey(path), reviews ? "on" : nil)
     }
 
     // MARK: Conversations
@@ -877,6 +897,8 @@ final class CourtStore {
     /// Removes an order and everything recorded under it.
     func deleteOrder(id: String) throws {
         try database.transaction {
+            try database.execute(
+                "DELETE FROM merge_reviews WHERE delegation_id IN (SELECT id FROM delegations WHERE order_id = ?)", [.text(id)])
             for table in [
                 "activity", "delegations", "reports", "inbox", "session_processes", "handoff_briefs", "tool_uses", "waiting_merges", "questions",
             ] {
@@ -938,9 +960,33 @@ final class CourtStore {
         try database.execute("UPDATE waiting_merges SET problem = ? WHERE delegation_id = ?", [Self.value(problem), .text(id)])
     }
 
-    /// The work is no longer held: it was merged or discarded.
+    /// The work is no longer held: it was merged or discarded. Its review goes with it.
     func removeWaitingMerge(delegationID id: String) throws {
-        try database.execute("DELETE FROM waiting_merges WHERE delegation_id = ?", [.text(id)])
+        try database.transaction {
+            try database.execute("DELETE FROM waiting_merges WHERE delegation_id = ?", [.text(id)])
+            try database.execute("DELETE FROM merge_reviews WHERE delegation_id = ?", [.text(id)])
+        }
+    }
+
+    /// Keeps the review of held work, in place of any earlier one.
+    func saveMergeReview(_ review: MergeReview, forDelegation id: String) throws {
+        let text = String(decoding: try JSONEncoder().encode(review), as: UTF8.self)
+        try database.execute(
+            "INSERT INTO merge_reviews (delegation_id, review) VALUES (?, ?) ON CONFLICT(delegation_id) DO UPDATE SET review = excluded.review",
+            [.text(id), .text(text)])
+    }
+
+    /// The review of each piece of held work that has one, by task id.
+    func mergeReviews() throws -> [String: MergeReview] {
+        let decoder = JSONDecoder()
+        var reviews: [String: MergeReview] = [:]
+        for row in try database.query("SELECT delegation_id, review FROM merge_reviews") {
+            guard let id = row[0].string, let text = row[1].string,
+                let review = try? decoder.decode(MergeReview.self, from: Data(text.utf8))
+            else { continue }
+            reviews[id] = review
+        }
+        return reviews
     }
 
     /// Every piece of held work, oldest first.

@@ -432,6 +432,10 @@ extension CourtCore {
         // Once the task is on record as ended, with what it handed back.
         if held { announceWaitingMerges() }
         if orderEnding { settleEnding(of: order.id) }
+        // A folder that has held work reviewed has ACHARYA read it now, while it waits for the King.
+        if held, reviewsBeforeMerging(in: order.workspacePath) {
+            await reviewWork(delegationID: delegation.id, byFolder: true)
+        }
     }
 
     /// Waits, then tries a task again whose session ended with an error: the

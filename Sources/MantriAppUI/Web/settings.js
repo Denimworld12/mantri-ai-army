@@ -23,6 +23,7 @@ const SETTINGS = [
   { page: "general", id: "version", name: "Version", words: "about build release number" },
   { page: "folder", id: "folder", name: "Working folder", words: "workspace project directory repository change choose" },
   { page: "folder", id: "merging", name: "Hold for my seal", words: "merge merging card branch hold seal before ask review discard approve" },
+  { page: "folder", id: "reviewing", name: "A second reading by ACHARYA", words: "review reviewer acharya careful second read verdict findings rigour" },
   { page: "tools", id: "courtDefault", name: "Court default tool", words: "backend claude code codex copilot" },
   { page: "tools", id: "memberTools", name: "Each member's tool", words: "mantri acharya senapati persona backend who runs" },
   { page: "tools", id: "switching", name: "When a tool runs out", words: "switch switching limit allowance fallback another tool" },
@@ -180,7 +181,16 @@ function mergingSetting() {
   const menu = `<select data-merging data-key="merging" aria-label="Hold for my seal"><option value="on" ${asks ? "selected" : ""}>Ask me first</option><option value="off" ${asks ? "" : "selected"}>Merge by itself</option></select>`;
   const waiting = court.waitingMerges.length ? ` ${plural(court.waitingMerges.length, "piece of work is", "pieces of work are")} waiting now.` : "";
   return `${item(`<div class="item-row"><div class="words"><span>Hold for my seal</span><span class="note">${asks ? "Finished work waits on its branch for you" : "Finished work is merged into this folder at once"}</span></div>${menu}</div>`, "merging")}
-  <p class="note">When this folder asks, a task's finished work is committed on its own branch and shown on a Merge card: why, what changed, and what was checked and what was not. Seal and merge brings it in; Discard keeps it under Kept folders. Changing this leaves work already waiting as it is.${waiting}</p>`;
+  <p class="note">When this folder asks, a task's finished work is committed on its own branch and shown on a Merge card: why, what changed, and what was checked and what was not. Seal and merge brings it in; Discard keeps it under Kept folders. Changing this leaves work already waiting as it is.${waiting}</p>${reviewSetting(asks)}`;
+}
+
+/** Whether this folder has ACHARYA review each piece of held work as soon as it is held. Each folder keeps its own choice. */
+function reviewSetting(asks) {
+  const reviews = court.reviewsBeforeMerging;
+  const reviewer = nameOf("acharya");
+  const menu = `<select data-reviewing data-key="reviewing" aria-label="A second reading by ${escape(reviewer)}"><option value="on" ${reviews ? "selected" : ""}>Every piece of work</option><option value="off" ${reviews ? "" : "selected"}>Only when I ask</option></select>`;
+  return `${item(`<div class="item-row"><div class="words"><span>A second reading by ${escape(reviewer)}</span><span class="note">${reviews ? `${escape(reviewer)} reviews each piece of work as soon as it waits` : "Ask for it from a Merge card"}</span></div>${menu}</div>`, "reviewing")}
+  <p class="note">${escape(reviewer)} reads the work and what it changes, changes nothing, and gives its word on the Merge card: whether it is fit to merge, and what it found. It only advises; the work still waits for your seal. Each reading uses ${escape(reviewer)}'s tool and its allowance.${asks ? "" : " It applies only while this folder holds work for your seal."}</p>`;
 }
 
 /** A menu of tools for one member, or for the court's default when `persona` is empty. */

@@ -58,11 +58,17 @@ extension CourtCore {
     /// was built on, while that is held too.
     func waitingMergeRecords() -> [CourtStore.WaitingMergeRecord] {
         var records: [CourtStore.WaitingMergeRecord] = []
-        persist { records = try store.waitingMerges() }
+        var reviews: [String: MergeReview] = [:]
+        persist {
+            records = try store.waitingMerges()
+            reviews = try store.mergeReviews()
+        }
         let held = Set(records.map(\.merge.delegationID))
         for index in records.indices {
+            let id = records[index].merge.delegationID
             records[index].merge.builtOn = records[index].builtOn.flatMap(BuiltOn.init(recorded:))
                 .map(\.delegationID).flatMap { held.contains($0) ? $0 : nil }
+            records[index].merge.review = standing(reviews[id], of: id)
         }
         return records
     }
@@ -180,6 +186,7 @@ extension CourtCore {
         }
         let outcome = Self.describe(landing, of: worktree, leftOut: [])
         persist { try store.removeWaitingMerge(delegationID: id) }
+        dropReview(of: id)
         if landing.removesCopy {
             await offActor { workspace.remove(worktree, git: git) }
         }
@@ -213,7 +220,7 @@ extension CourtCore {
     }
 
     /// The task's copy, as its records say it was made.
-    private static func worktree(of record: CourtStore.WaitingMergeRecord) -> TaskWorktree {
+    static func worktree(of record: CourtStore.WaitingMergeRecord) -> TaskWorktree {
         TaskWorktree(
             url: URL(fileURLWithPath: record.folder), root: URL(fileURLWithPath: record.worktreeRoot), branch: record.merge.branch,
             leftUncommittedChangesBehind: false, startedFrom: record.startedFrom.map(CheckedOut.init(recorded:)),
@@ -259,6 +266,7 @@ extension CourtCore {
     private func discard(_ record: CourtStore.WaitingMergeRecord, because below: WaitingMerge?) {
         let merge = record.merge
         persist { try store.removeWaitingMerge(delegationID: merge.delegationID) }
+        dropReview(of: merge.delegationID)
         let why =
             below.map {
                 "The King chose not to merge the work of task \($0.delegationID) (\($0.summary)), and this work was built on it, "

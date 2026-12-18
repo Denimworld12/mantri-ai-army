@@ -1325,6 +1325,74 @@ private let kept = KeptWorktree(
         #expect(try await page.number("document.querySelectorAll('#card-body .held-changes').length") == 0)
     }
 
+    @Test func acharyasReviewIsAskedForOnTheMergeCardAndItsWordAndFindingsAreShownThere() async throws {
+        let page = try await OpenPage()
+        var merge = WaitingMerge(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Write the greeting", orderText: "Greet the King",
+            why: "Done.", workspacePath: "/work/almanac", branch: "mantri/task-t1", commit: "abc1234",
+            files: [ChangedFile(path: "hello.txt", added: 1, removed: 0)], createdAt: start)
+        let done = OrderRecord(order: order("a", "Greet the King", .reported), delegations: [task("t1", of: "a", "Work t1", .completed)])
+        try await page.say(snapshot(orders: [done], asksBeforeMerging: true, merges: [merge]))
+        try await page.run("ACTIONS.openMerge('t1'); draw()")
+        #expect(try await page.text("#card-body .review").hasPrefix("ACHARYA's reviewA second, careful reading before you decide."))
+        // Nothing is asked of ACHARYA until the King presses.
+        #expect(await !page.court.commands.contains(.reviewWork(delegationID: "t1")))
+        try await page.press("#card-body [data-action=reviewWork]")
+        try await page.waitForCommand(.reviewWork(delegationID: "t1"))
+        #expect(try await page.text("#card-body .review .note") == "Asking ACHARYA to review the work…")
+
+        merge.review = MergeReview(state: .underway, commit: "abc1234", startedAt: start)
+        try await page.say(.waitingMergesChanged([merge]))
+        #expect(try await page.text("#card-body .review").contains("ACHARYA is reading the work. Its word will be here"))
+        #expect(try await page.text("#card-foot").contains("ACHARYA is still reading: merging now stops the review."))
+        #expect(try await page.text("#lines").contains("ACHARYA is reviewing: Write the greeting"))
+        try await page.press("#card-body [data-action=stopReview]")
+        try await page.waitForCommand(.stopReview(delegationID: "t1"))
+
+        // Its word comes: the card is told afresh, and the King hears of it.
+        try await page.run(
+            """
+            window.spoken = [];
+            new MutationObserver((changes) => {
+              for (const change of changes) for (const node of change.addedNodes) spoken.push(node.textContent);
+            }).observe($("#live"), { childList: true });
+            """)
+        merge.review = MergeReview(
+            state: .given, commit: "abc1234", verdict: .doNotMerge,
+            findings: ["hello.txt is in the wrong place", "<img src=x onerror=\"window.ran = true\">"], note: "Small, but **misplaced**.",
+            startedAt: start, endedAt: start)
+        try await page.say(.waitingMergesChanged([merge]))
+        #expect(try await page.text("#card-body .verdict") == "Not fit to merge")
+        #expect(try await page.bool("$('#card-body .verdict').classList.contains('against')"))
+        #expect(try await page.string("[...document.querySelectorAll('#card-body .findings li')].map((l) => l.textContent).join('|')")
+            == "hello.txt is in the wrong place|<img src=x onerror=\"window.ran = true\">")
+        #expect(try await page.bool("!$('#card-body .findings img') && !window.ran"))
+        #expect(try await page.text("#card-body .review .prose") == "Small, but misplaced.")
+        #expect(try await page.text("#card-body .review .path").hasPrefix("Read at commit abc1234. It only advises: the choice is yours."))
+        try await waitUntil("the word told aloud") { try await page.bool("spoken.includes('ACHARYA has reviewed: Write the greeting')") }
+        // It only advises: the Merge button is still there, and nothing was merged.
+        #expect(try await page.bool("!$('#card-foot [data-action=mergeWork]').disabled"))
+        #expect(await !page.court.commands.contains(.mergeWork(delegationID: "t1")))
+        try await page.press("#card-body [data-action=reviewWork]")
+        try await waitUntil("a second ask") { await page.court.commands.filter { $0 == .reviewWork(delegationID: "t1") }.count == 2 }
+
+        // A review that did not finish says why.
+        merge.review = MergeReview(state: .unfinished, commit: "abc1234", problem: "You stopped the review.", startedAt: start, endedAt: start)
+        try await page.say(.waitingMergesChanged([merge]))
+        #expect(try await page.text("#card-body .review .fact.bad") == "The review did not finish: You stopped the review.Review again")
+
+        // The folder's rule is beside Hold for my seal.
+        try await page.run("runCommand('tools')")
+        try await page.press("#page nav [data-value=folder]")
+        #expect(try await page.string("$('#page select[data-reviewing]').value") == "off")
+        #expect(try await page.string("findSettings('review').map(s => s.name).join('|')").contains("A second reading by ACHARYA"))
+        try await page.run("const r = $('#page select[data-reviewing]'); r.value = 'on'; r.dispatchEvent(new Event('change', {bubbles: true}))")
+        try await page.waitForCommand(.setReviewBeforeMerging(reviews: true))
+        try await page.say(.reviewBeforeMergingChanged(reviews: true))
+        #expect(try await page.string("$('#page select[data-reviewing]').value") == "on")
+        #expect(try await page.text("#page").contains("ACHARYA reviews each piece of work as soon as it waits"))
+    }
+
     @Test func besideTheMergeButtonItSaysWhetherMergingEndsTheOrderOrItCarriesOn() async throws {
         let page = try await OpenPage()
         func merge(_ id: String, of orderID: String, builtOn: String? = nil) -> WaitingMerge {
