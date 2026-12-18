@@ -13,9 +13,14 @@
 #
 # The generator assumes a Linux runner with a Go toolchain. This is a Swift
 # package whose app is macOS-only, so ci.yml is corrected by hand after
-# generation: a macOS runner, no setup-go step, and a second job,
+# generation: a macOS runner, no setup-go step, a second job,
 # `linux-engine`, that builds and tests the engine in the official Swift image
-# for Ubuntu as an ordinary user. After `no-mistakes ci-workflow --force`,
-# reapply all three.
+# for Ubuntu as an ordinary user, and a first job, `changes`, that runs
+# Scripts/ci-needs-macos.sh so the macOS job runs on a pull request only when
+# the change needs it or carries the `full-macos-tests` label (and always on
+# main and on a published release), with superseded pull request runs
+# cancelled. After `no-mistakes ci-workflow --force`, reapply all four.
+# full-macos-tests.yml runs the same command as `build-test` when that label
+# is added; keep the two in step.
 commands:
   test: 'swift build && Scripts/test-leaves-nothing.sh'
