@@ -542,7 +542,7 @@ case "order":
                     + "GitHub action, so it is not run. Give the order in the app to run it.")
             await core.send(.declineGitHubAction(actionID: action.id))
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
-            .githubActionChanged, .signInChanged:
+            .githubActionChanged, .signInChanged, .heldChangesRead:
             break
         }
         // DOOT's delivery note is the last thing that happens for an order.

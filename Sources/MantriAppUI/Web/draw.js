@@ -348,6 +348,12 @@ function drawTalk() {
     const next = merges[SHOWN_MERGES];
     rows.push(`<div class="asked">${button("openMerge", next.delegationID, `${merges.length - SHOWN_MERGES} more ready to merge`, { look: "text-button" })}</div>`);
   }
+  const notes = ui.deliveryNotes.map(taskOf).filter((t) => t?.delivery);
+  rows.push(...notes.slice(-SHOWN_MERGES).map(deliveryRow));
+  if (notes.length > SHOWN_MERGES) {
+    const first = notes[0];
+    rows.push(`<div class="asked">${button("openDelivery", first.id, `${notes.length - SHOWN_MERGES} more merged on their own`, { look: "text-button" })}</div>`);
+  }
   rows.push(...askRows());
   if (!isCovered) rows.push(...ready);
   // The last exchange, chat-style: see exchange.js.
@@ -390,6 +396,16 @@ function mergeRow(merge) {
     "Review",
     { look: "button small main", name: `Review the work to merge: ${merge.summary}` },
   )}</div>`;
+}
+
+/** Work the court merged on its own, in a folder that does not ask: its note waits to be read. */
+function deliveryRow(task) {
+  return `<div class="says">${emblem(task.persona)}<p class="clip">Merged on its own: ${escape(task.summary)}</p><span class="spacer"></span>${button(
+    "openDelivery",
+    task.id,
+    "Read",
+    { look: "button small main", name: `Read what was merged: ${task.summary}` },
+  )}${iconButton("dropDeliveryNote", task.id, "Clear this; it stays on its task", "remove")}</div>`;
 }
 
 /** The one line above the order box: what the King should know before giving the next order.
@@ -570,6 +586,8 @@ function drawCard() {
   room.inert = !!(ui.page || ui.dialog);
   room.hidden = !!ui.page;
   if (merge) return drawMergeCard(room, merge);
+  const delivered = deliveryOnShow();
+  if (delivered) return drawDeliveryCard(room, delivered);
   if (!record) {
     // A card that had the focus hands it back to the button it was opened from.
     const hadFocus = room.contains(document.activeElement);
@@ -735,21 +753,82 @@ function mergeBody(merge) {
   const builtOver = over.length
     ? `<div class="fact">${ICONS.tray}<span>Later work of this order was built on this, so it holds this work too. Merging here brings in only this, and that work stays waiting. Discarding this discards that too.</span></div>${others(over)}`
     : "";
-  const counted = merge.files.filter((f) => f.added != null);
-  const added = counted.reduce((sum, f) => sum + f.added, 0);
-  const removed = counted.reduce((sum, f) => sum + f.removed, 0);
-  const files = merge.files
-    .map((f) => `<li><span class="mono clip" tabindex="0" role="note" data-tip="${escape(f.path)}">${escape(f.path)}</span><span class="spacer"></span><span class="mono">${f.added == null ? '<span class="mute">not counted in lines</span>' : lineCounts(f.added, f.removed)}</span></li>`)
-    .join("");
-  const list = (items, none) => (items.length ? `<ul class="merge-list">${items.map((i) => `<li>${inline(i)}</li>`).join("")}</ul>` : `<p class="note">${none}</p>`);
   const problem = merge.problem ? `<div class="fact bad">${ICONS.warning}<span>It could not be merged, and your folder was left as it was: ${escape(merge.problem)}</span></div>` : "";
   return `${problem}${builtOver}
   <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${builtOn}
   <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${markdown(merge.why) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
-  <section class="merge-part"><h3 class="label">What changed${under.length ? ", with the work it was built on" : ""} <span class="mono">${plural(merge.files.length, "file")} · ${lineCounts(added, removed)}</span></h3>${files ? `<ul class="merge-files">${files}</ul>` : '<p class="note">No file is changed against what the task started from.</p>'}</section>
-  <section class="merge-part"><h3 class="label">Checked</h3>${list(merge.checked, `${escape(who)} did not say what it checked.`)}</section>
-  <section class="merge-part"><h3 class="label">Not checked</h3>${list(merge.notChecked, `${escape(who)} did not say what it left unchecked.`)}</section>
+  ${changedFiles(merge.files, `What changed${under.length ? ", with the work it was built on" : ""}`, "No file is changed against what the task started from.", heldChangesPart(merge))}
+  ${checks(merge, who)}
   <p class="path">Commit ${escape(merge.commit)} on branch ${escape(merge.branch)}. Nothing is merged into your folder before you choose.</p>`;
+}
+
+/** The "What changed" part of a Merge card or of a delivery's note: each file with its lines added and removed. */
+function changedFiles(files, title, none, more = "") {
+  const counted = files.filter((f) => f.added != null);
+  const added = counted.reduce((sum, f) => sum + f.added, 0);
+  const removed = counted.reduce((sum, f) => sum + f.removed, 0);
+  const rows = files
+    .map((f) => `<li><span class="mono clip" tabindex="0" role="note" data-tip="${escape(f.path)}">${escape(f.path)}</span><span class="spacer"></span><span class="mono">${f.added == null ? '<span class="mute">not counted in lines</span>' : lineCounts(f.added, f.removed)}</span></li>`)
+    .join("");
+  return `<section class="merge-part"><h3 class="label">${title} <span class="mono">${plural(files.length, "file")} · ${lineCounts(added, removed)}</span></h3>${rows ? `<ul class="merge-files">${rows}</ul>` : `<p class="note">${none}</p>`}${more}</section>`;
+}
+
+/** What the member said it checked and did not, each as it said it. */
+function checks({ checked, notChecked }, who) {
+  const list = (items, none) => (items.length ? `<ul class="merge-list">${items.map((i) => `<li>${inline(i)}</li>`).join("")}</ul>` : `<p class="note">${none}</p>`);
+  return `<section class="merge-part"><h3 class="label">Checked</h3>${list(checked, `${escape(who)} did not say what it checked.`)}</section>
+  <section class="merge-part"><h3 class="label">Not checked</h3>${list(notChecked, `${escape(who)} did not say what it left unchecked.`)}</section>`;
+}
+
+/* ---------- Held work's changes, line by line: only read, never run ---------- */
+
+/** The button that opens the changes on the Merge card, and the changes once the court has read them. */
+function heldChangesPart(merge) {
+  const id = merge.delegationID;
+  if (!merge.files.length) return "";
+  const isShown = !!ui.showsChanges[id];
+  const toggle = button("toggleChanges", id, isShown ? "Hide the changes" : "Read the changes, line by line", {
+    look: "text-button",
+    more: `aria-expanded="${isShown}"`,
+  });
+  if (!isShown) return `<div class="changes-toggle">${toggle}</div>`;
+  const read = court.heldChanges[id];
+  const shown = !read
+    ? '<p class="note">Reading the changes…</p>'
+    : read.problem
+      ? `<div class="fact bad">${ICONS.warning}<span>The changes could not be read: ${escape(read.problem)}</span></div>`
+      : changesHTML(read, merge.branch);
+  return `<div class="changes-toggle">${toggle}</div><div class="held-changes" role="group" aria-label="The changes, line by line">${shown}</div>`;
+}
+
+/** Drawn once for each reading: a long change is many lines. */
+const CHANGES_HTML = new WeakMap();
+function changesHTML(read, branch) {
+  if (CHANGES_HTML.has(read)) return CHANGES_HTML.get(read);
+  const cut = read.isCut ? `<p class="note">Some of it is too long to show here. All of it is on branch ${escape(branch)}.</p>` : "";
+  const files = read.files
+    .map((f) => {
+      const lines =
+        f.lines == null
+          ? `<p class="note">${f.isBinary ? "Git does not show this file in lines." : "Too long to show here."}</p>`
+          : f.lines === ""
+            ? '<p class="note">No line changed: only how the file is kept.</p>'
+            : `<pre class="diff" tabindex="0" role="region" aria-label="${escape(`Changes to ${f.path}`)}">${diffLines(f.lines)}</pre>`;
+      return `<section class="diff-file"><h4 class="mono clip" data-tip="${escape(f.path)}">${escape(f.path)}</h4>${lines}</section>`;
+    })
+    .join("");
+  const html = cut + files;
+  CHANGES_HTML.set(read, html);
+  return html;
+}
+
+/** One line to a row, marked by what it is: a place in the file, a line added, a line removed, or one around them. */
+function diffLines(text) {
+  const kinds = { "@": "at", "+": "added", "-": "removed", "\\": "aside" };
+  return text
+    .split("\n")
+    .map((line) => `<span class="${kinds[line[0]] || "around"}">${escape(line) || " "}</span>`)
+    .join("");
 }
 
 function mergeFoot(merge) {
@@ -760,12 +839,105 @@ function mergeFoot(merge) {
   const under = mergesUnder(merge).length;
   const what = under ? `it and the ${plural(under, "earlier task")} it was built on` : "it";
   const over = mergesOver(id).length;
-  return `<span class="outcome">${dot(merge.problem ? "red" : "cyan")}<span>Merging brings ${what} into ${escape(lastFolder(merge.workspacePath))}</span></span>${button(over ? "askToDiscard" : "discardWork", id, "Discard", {
+  const after = afterMerge(merge);
+  const note = after ? `<span class="after-merge ${after.ends ? "ends" : "goes-on"}">${after.words}</span>` : "";
+  return `<span class="outcome">${dot(merge.problem ? "red" : "cyan")}<span class="said"><span>Merging brings ${what} into ${escape(lastFolder(merge.workspacePath))}</span>${note}</span></span>${button(over ? "askToDiscard" : "discardWork", id, "Discard", {
     look: "button ghost",
     name: "Discard: do not merge; keep the work under Kept folders",
     tip: over ? "Do not merge this, nor the later work built on it. It all stays on its branches, under Kept folders." : "Do not merge. The work stays on its branch, under Kept folders.",
     more: busy,
   })}${button("mergeWork", id, mergeWords, { look: "button main", more: busy })}`;
+}
+
+/** Whether merging this ends its order or the order carries on, told beside the Merge button.
+    Nothing more is set going by the merge itself: the order goes on only if it was going on. */
+function afterMerge(merge) {
+  const record = recordOf(merge.orderID);
+  if (!record) return null;
+  const brought = new Set([merge.delegationID, ...mergesUnder(merge).map((m) => m.delegationID)]);
+  const left = court.waitingMerges.filter((m) => m.orderID === merge.orderID && !brought.has(m.delegationID)).length;
+  if (record.order.status === "running") {
+    const atWork = record.delegations.filter((t) => t.status === "running").length;
+    return { ends: false, words: atWork ? `The order carries on: ${plural(atWork, "task")} still at work.` : "The order carries on: MANTRI is still on it." };
+  }
+  if (left) return { ends: false, words: `The order carries on: ${plural(left, "more piece")} of its work ${left === 1 ? "waits" : "wait"} for your word.` };
+  return { ends: true, words: "This ends the order: nothing else of it is at work or waiting." };
+}
+
+/* ---------- What was delivered: merged or kept, by the King or on its own, with the same facts ---------- */
+
+function deliveryOnShow() {
+  if (!ui.card?.startsWith(DELIVERY_CARD)) return null;
+  const task = taskOf(ui.card.slice(DELIVERY_CARD.length));
+  return task?.delivery ? task : null;
+}
+
+/** How a task's work was delivered, in a few words. */
+function deliveryWords({ delivery: d }) {
+  const folder = escape(lastFolder(d.workspacePath));
+  if (d.way === "merged") return d.byKing ? `Merged into ${folder} by you` : `Merged into ${folder} on its own`;
+  return d.byKing ? `Not merged, at your word; kept on ${escape(d.branch)}` : `Could not be merged on its own; kept on ${escape(d.branch)}`;
+}
+
+/** What its checks rest on. The court runs none: they are as the member stated them. */
+function checksWords(task) {
+  const { checked, notChecked } = task.delivery;
+  const who = escape(nameOf(task.persona));
+  if (!checked.length && !notChecked.length) return `${who} did not say what it checked`;
+  return `Checks as ${who} stated: ${checked.length} done, ${notChecked.length} not`;
+}
+
+/** The delivered row of a task that has ended: merged or kept, and what its checks rest on. Work still held waits for the King. */
+function deliveredRow(task) {
+  if (mergeOf(task.id)) return `<div class="delivered">${ICONS.tray}<span><b>Not delivered yet</b> · it waits for your word on its Merge card</span></div>`;
+  if (!task.delivery) return "";
+  return `<div class="delivered">${ICONS.tray}<span><b>${deliveryWords(task)}</b> · ${checksWords(task)}</span>${button("openDelivery", task.id, "What was delivered", {
+    look: "button small",
+    name: `What was delivered: ${task.summary}`,
+  })}</div>`;
+}
+
+function drawDeliveryCard(room, task) {
+  const isNew = room.orderID !== ui.card;
+  if (isNew) {
+    room.drawnHTML = null;
+    put(
+      room,
+      `<article class="card merge-card rises" role="dialog" aria-labelledby="card-title" tabindex="-1" data-key="card"><header id="card-head"></header>
+      <div class="scroll" id="card-scroll" data-key="card-scroll" tabindex="0" role="region" aria-label="The work that was delivered"><div id="card-body"></div></div>
+      <footer id="card-foot"></footer></article>`,
+    );
+    room.orderID = ui.card;
+  }
+  const d = task.delivery;
+  const isMerged = d.way === "merged";
+  const size = ui.isCardFull ? iconButton("resizeCard", "", "Make this smaller", "shrink") : iconButton("resizeCard", "", "Fill the window", "grow");
+  const title = isMerged ? (d.byKing ? "Merged by you" : "Merged on its own") : "Not merged";
+  put(
+    "#card-head",
+    `<div class="card-top"><span class="kind for-note">Note</span><span class="chip ${isMerged ? "cyan" : ""}">${dot()}${isMerged ? "Merged" : "Kept"}</span><span class="mono clip" tabindex="0" role="note" aria-label="${escape(`${nameOf(task.persona)} · ${task.id.slice(0, 8)}, in ${d.workspacePath}`)}" data-tip="${escape(d.workspacePath)}">${escape(nameOf(task.persona))} · ${escape(task.id.slice(0, 8))} · ${escape(lastFolder(d.workspacePath))}</span><span class="spacer"></span>${size}${iconButton("closeCard", "", "Close this card (Esc)", "close")}</div>
+  <h2 id="card-title">${title}: ${escape(task.summary)}</h2>`,
+  );
+  const who = nameOf(task.persona);
+  const order = recordOf(task.orderID)?.order.text;
+  put(
+    "#card-body",
+    `${order ? `<div class="you-asked"><p class="label">Your order</p><p>${escape(order)}</p></div>` : ""}
+  <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${markdown(task.result || "") || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
+  ${changedFiles(d.files, "What changed", "No file change was counted.")}
+  ${checks(d, who)}
+  <p class="note">These are as ${escape(who)} stated them: the court ran no check of its own.</p>
+  <p class="path">Commit ${escape(d.commit)}, from branch ${escape(d.branch)}.</p>`,
+  );
+  const how = isMerged
+    ? d.byKing
+      ? `You merged it into ${escape(lastFolder(d.workspacePath))}`
+      : `It went into ${escape(lastFolder(d.workspacePath))} on its own: this folder does not hold work for your seal`
+    : d.byKing
+      ? "You chose not to merge it. It is kept under Kept folders"
+      : "It could not be merged on its own. It is kept under Kept folders";
+  put("#card-foot", `<span class="outcome">${dot(isMerged ? "cyan" : "")}<span>${how}</span></span>${button("closeCard", "", "Got it", { look: "button main", name: "Got it: close this note" })}`);
+  if (isNew) $(".card").focus({ preventScroll: true });
 }
 
 /** One task: who did it, what was handed back and where its files are. Its details open in place. */
@@ -796,7 +968,7 @@ function taskRow(record, task) {
   });
   const actions = open + copy + (isRunning ? stopTaskButton(task) : "");
   return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "awaits your word" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
-    ${flag}${result}${outcome}${taskActions(task)}
+    ${flag}${result}${task.status === "running" ? "" : deliveredRow(task)}${outcome}${taskActions(task)}
     <div><p class="label">The brief</p><p class="note brief">${escape(task.brief)}</p></div>
     <p class="path">Task ${escape(task.id)}${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p>
     ${actions ? `<div class="actions">${actions}</div>` : ""}</div></details>`;

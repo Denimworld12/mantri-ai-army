@@ -592,6 +592,8 @@ public actor CourtCore: CourtClient {
             await mergeWork(delegationID: delegationID)
         case .discardWork(let delegationID):
             discardWork(delegationID: delegationID)
+        case .readHeldChanges(let delegationID):
+            await readHeldChanges(delegationID: delegationID)
         case .checkGitHub:
             await checkGitHub()
         case .signIn(let accountID):
