@@ -16,7 +16,7 @@ MANTRI AI Army is a native macOS app in which a royal court of AI agents plans a
 - **Early.** The app works, but it is young: its wording and look are still changing, and there are no releases yet.
 - **macOS first.** macOS 15 or later. Windows support is work in progress on separate branches and is not on `main`. iOS and Android come later.
 - **No downloads yet.** Build it from source, as below. A build made here, and any preview build, is signed ad hoc only: no Developer ID and no notarization, so it is meant for the Mac that built it.
-- **`main` lags the preview branch.** Newer work is tried on a preview branch (`fm/mantri-preview-4` at the time of writing) before it reaches `main`. That branch adds, among other things, answering a task's questions on its card, asking before work is merged, sending files with an order, signing in from the window, usage meters, a terminal pane, and command search. This README describes `main` only.
+- **`main` lags the preview branches.** Newer work is tried on preview branches before it reaches `main`; it adds, among other things, answering a task's questions on its card, asking before work is merged, sending files with an order, signing in from the window, usage meters, a terminal pane, and command search. This README describes `main` only.
 
 ## Contents
 
