@@ -46,7 +46,7 @@ Everything you contribute must be your own original work, or work you have the r
 
 ## License of contributions
 
-No license has been chosen for this project yet (see [License](README.md#license)). Keep that in mind before you contribute: the terms your contribution will be published under are not settled.
+This project is licensed under the [Apache License, Version 2.0](LICENSE). Unless you say otherwise, a contribution you submit is under the same license, as section 5 of the license describes.
 
 ## Conduct
 

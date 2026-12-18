@@ -3,6 +3,7 @@
 [![CI](https://github.com/Denimworld12/mantri-ai-army/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Denimworld12/mantri-ai-army/actions/workflows/ci.yml)
 ![Platform: macOS 15+](https://img.shields.io/badge/platform-macOS%2015%2B-lightgrey)
 ![Swift 6](https://img.shields.io/badge/Swift-6-orange)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 <p align="center">
   <img width="620" alt="शिवकवी कविराज भूषण" src="https://github.com/user-attachments/assets/4f485c9b-cc6f-4889-b4b0-6254ec29eaa5" />
@@ -373,6 +374,6 @@ MANTRI AI Army was inspired by ideas from multi-agent desktop apps. It is its ow
 
 ## License
 
-No license has been chosen yet. One will be added to this repository once it is.
+This project's own code is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE). The license covers this project's own code only; material in this repository that comes from others stays under its own terms.
 
 The window's fonts are parts of Space Grotesk, JetBrains Mono and Poppins, each under the SIL Open Font License 1.1. Their licences are beside them in `Sources/MantriAppUI/Web/fonts`.
