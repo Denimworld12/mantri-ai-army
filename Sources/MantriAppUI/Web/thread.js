@@ -134,7 +134,7 @@ const THREAD_WIDTH = 38;
 /** One row: a small speaker label, the message and its time. A long message is cut short, with a way to open it.
     `after` is HTML put under the message, such as a button that acts on it. */
 function threadRow(row) {
-  const time = row.at === Infinity ? running(row.since) : row.at ? clock(row.at) : "";
+  const time = row.isWriting ? "writing" : row.at === Infinity ? running(row.since) : row.at ? clock(row.at) : "";
   let message = row.html;
   if (row.text != null) {
     const isLong = row.text.length > 5 * THREAD_WIDTH || row.text.split("\n").length > 5;
@@ -146,7 +146,7 @@ function threadRow(row) {
       (isLong ? button("toggleRow", row.id, isOpen ? "Show less" : "Show all", { look: "text-button", name: lineToggleName(isOpen, row.who, row.text) }) : "");
   }
   if (row.after) message += row.after;
-  return `<div class="trow is-${row.kind}${row.isBad ? " bad" : ""}" data-row="${escape(row.id)}"><span class="who mono">${escape(row.who)}</span><div class="msg">${message}</div><time class="mono">${time}</time></div>`;
+  return `<div class="trow is-${row.kind}${row.isBad ? " bad" : ""}${row.isWriting ? " is-writing" : ""}" data-row="${escape(row.id)}"><span class="who mono">${escape(row.who)}</span><div class="msg">${message}</div><time class="mono">${time}</time></div>`;
 }
 
 /** Sorts rows by time, the live rows last, each kept in the order it was added when two share a time. */
@@ -178,6 +178,16 @@ const workingRow = (record, task) =>
   since: toDate(task.startedAt),
   html: `<p><b>${escape(nameOf(task.persona))}</b> · <span class="mono">${escapeCommand(currentStep(record, task))}</span></p>`,
       };
+
+/** The reply a member is writing, as a live row of the thread: all of it so far, never cut short. */
+const writingRow = (id, who, text) => ({
+  id: `writing:${id}`,
+  kind: "member",
+  who,
+  at: Infinity,
+  isWriting: true,
+  html: `<div class="prose writing" aria-live="off">${markdown(text)}</div>`,
+});
 
 /** What became of a task once it ended, as the thread says it. */
 function taskEndRows(task) {
@@ -246,6 +256,9 @@ function orderThread(record) {
       rows.push({ id: `end:${order.id}`, kind: "app", who: "court", at: ended, isBad: order.status === "failed", text: why, after });
     }
     if (order.status !== "running") continue;
+    // MANTRI's reply as it is written, before the rows of work going on.
+    const writing = isMantrisTurnOn(order) && writingOf(order.id);
+    if (writing) rows.push(writingRow(order.id, "MANTRI", writing));
     const atWork = r.delegations.filter((t) => t.status === "running");
     for (const task of atWork) rows.push(workingRow(r, task));
     if (!atWork.length) {
@@ -286,6 +299,8 @@ function taskThread(record, task) {
     }
   }
   rows.push(...taskEndRows(task));
+  const writing = task.status === "running" && writingOf(record.order.id, task.id);
+  if (writing) rows.push(writingRow(task.id, who, writing));
   if (isTellable(record, task)) rows.push(workingRow(record, task));
   return inOrder(rows);
 }
@@ -321,6 +336,8 @@ function sessionView(record, task) {
       steps.push(`<li class="work-step is-note"><span>${inline(line.text)}</span></li>`);
     }
   });
+  const writing = isLive && writingOf(record.order.id, task.id);
+  if (writing) steps.push(`<li class="work-step is-said is-writing"><p>${inline(writing)}</p></li>`);
   const earlier = lines.length > STEP_LIMIT ? `<p class="note">${plural(lines.length - STEP_LIMIT, "earlier step")} are in Activity.</p>` : "";
   const nothing = isLoaded ? (isLive ? "Starting…" : "Nothing was recorded.") : "Fetching what happened…";
   const report = task.result
@@ -528,6 +545,100 @@ function echoRow(rounds = []) {
   return chips.length ? `<div class="echoes">${chips.join("")}</div>` : "";
 }
 
+/* ---------- The chronicle: the whole exchange, to read ---------- */
+
+/** The three ways the court is shown, as the switch in the bar names them, with their keys. */
+const VIEWS = [
+  { id: "list", word: "List", keys: "⌃⌘1", name: "The list: the talk and what awaits your word, with no card open" },
+  { id: "card", word: "Card", keys: "⌃⌘2", name: "The card: one order in front, its proceedings beside it" },
+  { id: "chronicle", word: "Chronicle", keys: "⌃⌘3", name: "The chronicle: the order's whole exchange, in full, by day" },
+];
+
+/** Whether the open card is read as its chronicle. A task's own work, opened from it, is shown on the card. */
+const readsChronicle = () => ui.reads && !!recordOf(ui.card) && !ui.cardTask;
+
+/** Which way the court is shown now: "list", "card" or "chronicle". */
+const currentView = () => (!ui.card ? "list" : readsChronicle() ? "chronicle" : "card");
+
+/** Whether an entry of the chronicle is a decision the King was asked for, and how it went. */
+const isDecisionRow = (row) => /^(asked|answered|withdrawn):/.test(row.id);
+
+/** Every entry of the card's thread, in full: the card's own report is said where it came, not pointed to. */
+function chronicleRows(record) {
+  const own = `report:${record.order.id}`;
+  return orderThread(record).map((row) => (row.id === own ? { ...row, kind: "member", who: "MANTRI", text: record.report.text, isMarkdown: true } : row));
+}
+
+/** One entry, never cut short: who, when, and all that was said. */
+function chronicleRow(row) {
+  const time = row.isWriting ? "writing" : row.at === Infinity ? running(row.since) : row.at ? clock(row.at) : "";
+  const said =
+    row.text == null
+      ? row.html
+      : (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") + (row.isMarkdown ? `<div class="prose">${markdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`);
+  return `<li class="chron-row is-${row.kind}${row.isBad ? " bad" : ""}${row.isWriting ? " is-writing" : ""}" data-row="${escape(row.id)}"><div class="chron-who"><span class="who mono">${escape(row.who)}</span><time class="mono">${time}</time></div><div class="msg">${said}${row.after || ""}</div></li>`;
+}
+
+/** The entries under a heading for each day they were said on; what goes on now comes last, under Now. */
+function chronicleDays(rows) {
+  const days = [];
+  for (const row of rows) {
+    const day = row.at === Infinity ? "Now" : row.at ? dayName(row.at) : days.at(-1)?.name || "Now";
+    if (days.at(-1)?.name !== day) days.push({ name: day, rows: [] });
+    days.at(-1).rows.push(row);
+  }
+  return days
+    .map(({ name, rows }) => `<section class="chron-day" aria-label="${escape(name)}"><h3 class="caps">${escape(name)}</h3><ol>${rows.map(chronicleRow).join("")}</ol></section>`)
+    .join("");
+}
+
+/** The chronicle of the open card, in place of its report and proceedings. Called by drawCard. */
+function drawChronicle(record) {
+  const reads = readsChronicle();
+  const pane = $("#card-chronicle");
+  const wasHidden = pane.hidden;
+  $(".card-main").classList.toggle("reads", reads);
+  $("#card-scroll").hidden = $("#card-thread").hidden = reads;
+  pane.hidden = !reads;
+  if (!reads) return;
+  const all = chronicleRows(record);
+  const rows = ui.decisionsOnly ? all.filter(isDecisionRow) : all;
+  const decisions = all.filter((r) => r.id.startsWith("asked:")).length;
+  const filter = button("toggleDecisionsOnly", "", ui.decisionsOnly ? "Every entry" : `Only your decisions <span class="mono">${decisions}</span>`, {
+    look: "text-button",
+    name: ui.decisionsOnly ? "Show every entry again" : `Show only what you were asked to decide: ${plural(decisions, "decision")}`,
+    more: `aria-pressed="${!!ui.decisionsOnly}"`,
+  });
+  // A question waiting on the King is answered on the card, not here: one press away.
+  const waits = threadQuestions(record).length;
+  const toCard = waits
+    ? `<p class="chron-waits">${ICONS.warning}<span>${plural(waits, "decision awaits", "decisions await")} your word on the card.</span> ${button("showView", "card", "Answer on the card (⌃⌘2)", { look: "button small main" })}</p>`
+    : "";
+  const empty = ui.decisionsOnly ? "Nothing was asked of you on this order." : "Nothing has been said on this order yet.";
+  const head = `<header class="chron-head"><span class="caps" id="chronicle-title">Chronicle</span><span class="mono mute">${plural(rows.filter(isSettled).length, "entry", "entries")}</span><span class="spacer"></span>${filter}</header>`;
+  put(pane, head + toCard + (rows.length ? chronicleDays(rows) : `<p class="note">${empty}</p>`));
+  if (wasHidden) {
+    pane.scrollTop = 0;
+    // The switch keeps the focus it was pressed with; one lost under the card goes to the chronicle.
+    if (!document.activeElement || document.activeElement === document.body || !document.activeElement.checkVisibility()) pane.focus({ preventScroll: true });
+  }
+}
+
+/** The order the card and the chronicle show when no card is open: the first card of the stack, or else the
+    newest order's, from the start of its thread. */
+function viewOrder() {
+  const open = recordOf(ui.card);
+  if (open) return { record: open };
+  const first = stack()[0];
+  if (first) return { record: recordOf(first.orderID), key: first.key };
+  let record = court.records.at(-1);
+  for (const seen = new Set(); record?.order.followUpOf && recordOf(record.order.followUpOf) && !seen.has(record.order.id); ) {
+    seen.add(record.order.id);
+    record = recordOf(record.order.followUpOf);
+  }
+  return record ? { record } : null;
+}
+
 /* ---------- What its buttons and keys do ---------- */
 
 /** Whether an order's card is open with its proceedings beside it, to fold or open. */
@@ -547,6 +658,23 @@ const THREAD_ACTIONS = {
   },
   toggleThread() {
     ui.foldsThread = !ui.foldsThread;
+  },
+  /** Shows the court one way: "list" closes the card; "card" and "chronicle" open one if none is open. */
+  showView(view) {
+    if (!showsCourt() || ui.page || ui.dialog || !VIEWS.some((v) => v.id === view)) return;
+    if (view === "list") {
+      if (ui.card) ACTIONS.closeCard();
+      return;
+    }
+    const shown = viewOrder();
+    if (!shown) return;
+    if (shown.key) openWaiting(shown.key);
+    else if (ui.card !== shown.record.order.id) ACTIONS.openCard(shown.record.order.id);
+    ui.reads = view === "chronicle";
+    if (ui.reads) ui.cardTask = null;
+  },
+  toggleDecisionsOnly() {
+    ui.decisionsOnly = !ui.decisionsOnly;
   },
   jumpToNew() {
     const log = $("#thread-rows");

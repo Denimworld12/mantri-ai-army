@@ -498,10 +498,64 @@ import Testing
         (.ask, ["title": "T", "questions": #"[{"question": "Q", "options": ["1","2","3","4","5","6","7"]}]"#], "Question 1 has more than 6 options."),
         (.propose, ["title": "T"], "Give the plan's steps, as a list of objects with a \"title\"."),
         (.propose, ["title": "T", "steps": #"[{"detail": "d"}]"#], "Step 1 has no title."),
+        (.propose, ["title": "T", "steps": #"[{"title": "A", "after": [1]}]"#], "Step 1 can wait only for steps before it; it is the first."),
+        (.propose, ["title": "T", "steps": #"["A", {"title": "B", "after": [2]}]"#], "Step 2 can wait only for steps before it, 1 to 1."),
+        (.propose, ["title": "T", "steps": #"["A", "B", {"title": "C", "after": [0, 1]}]"#], "Step 3 can wait only for steps before it, 1 to 2."),
+        (.propose, ["title": "T", "steps": #"["A", {"title": "B", "after": "first"}]"#], "Step 2: \"after\" is a list of step numbers, such as [1, 2]."),
+        (.propose, ["title": "T", "steps": #"["A", {"title": "B", "after": [1.5]}]"#], "Step 2: \"after\" is a list of step numbers, such as [1, 2]."),
         (.report, ["title": "T"], "That tool does not put anything to the King."),
     ])
     func whatCannotBeReadIsRefusedWithAReason(tool: CourtTool, arguments: [String: String], reason: String) {
         #expect(throws: KingsQuestion.Refusal(reason)) { try KingsQuestion.read(tool, arguments).get() }
+    }
+
+    @Test func aPlanSaysWhichStepsAreTheKingsWhatEachWaitsForAndWhichToLookAtClosely() throws {
+        let read = try KingsQuestion.read(
+            .propose,
+            [
+                "title": "Ship the release",
+                "steps": #"""
+                    [{"title": "Build"}, {"title": "Write the notes", "after": []},
+                     {"title": "Sign in to the store", "king": true, "after": ["1", 2, 1]},
+                     {"title": "Upload", "careful": true}, "Announce"]
+                    """#,
+            ]
+        ).get()
+        #expect(
+            read.steps == [
+                PlanStep(title: "Build"), PlanStep(title: "Write the notes", after: []),
+                PlanStep(title: "Sign in to the store", byKing: true, after: [1, 2]), PlanStep(title: "Upload", careful: true),
+                PlanStep(title: "Announce"),
+            ])
+        // The member is told it is offered all three.
+        let item = try #require(((CourtTool.propose.inputSchema["properties"] as? [String: Any])?["steps"] as? [String: Any])?["items"] as? [String: Any])
+        #expect(Set((item["properties"] as? [String: Any])?.keys.map { $0 } ?? []) == ["title", "detail", "king", "after", "careful"])
+        #expect(CourtTool.propose.summary.contains("Mark a step `king` when only the King can do it"))
+    }
+
+    @Test func approvedTheMemberIsToldToLeaveTheKingsStepsToTheKing() {
+        func approved(_ steps: [PlanStep]) -> String {
+            let plan = CourtQuestion(
+                id: "p", orderID: "o", delegationID: "t", persona: .senapati, kind: .plan, title: "Ship", steps: steps, askedAt: Date())
+            return CourtCore.answerWords(plan, QuestionAnswer(verdict: .approve, answeredAt: Date()))
+        }
+        let plain = approved([PlanStep(title: "Build"), PlanStep(title: "Upload")])
+        #expect(plain == "The King approved your plan \"Ship\". Carry it out now, step by step, and hand back with the report tool when it is done.")
+        #expect(
+            approved([PlanStep(title: "Build"), PlanStep(title: "Sign in", byKing: true)])
+                == plain + " Step 2 (Sign in) is the King's own to do: do not do it yourself. Leave the work ready for the King, and "
+                + "say in your report what the King must do. The King is asked to do it once your work is merged.")
+        #expect(
+            approved([PlanStep(title: "Pay", byKing: true), PlanStep(title: "Build"), PlanStep(title: "Sign in", byKing: true), PlanStep(title: "Call", byKing: true)])
+                .contains(" Steps 1 (Pay), 3 (Sign in) and 4 (Call) are the King's own to do: do not do them yourself."))
+    }
+
+    @Test func aPlanStepKeptBeforeItCouldBeTheKingsReadsAsAPlainStepInOrder() throws {
+        let old = try JSONDecoder().decode(PlanStep.self, from: Data(#"{"title": "Rename", "detail": "git mv"}"#.utf8))
+        #expect(old == PlanStep(title: "Rename", detail: "git mv"))
+        #expect(old.byKing == false && old.after == nil && old.careful == false)
+        let new = PlanStep(title: "Sign in", byKing: true, after: [], careful: true)
+        #expect(try JSONDecoder().decode(PlanStep.self, from: JSONEncoder().encode(new)) == new)
     }
 
     @Test func theToolsAreOfferedWithTheirShapes() throws {

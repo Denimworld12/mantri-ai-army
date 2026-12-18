@@ -57,6 +57,12 @@ enum SessionEvent: Sendable, Equatable {
     /// asked for, and says so in `BackendAbilities`.
     case started(sessionID: String, tools: [String], sandboxed: Bool)
     case said(SessionActor, text: String)
+    /// The actor is part-way through a message: `text` is all of it written
+    /// so far, never only the newest words. The message ends in `said` with
+    /// the whole of it, or in nothing if the session ends first. A tool that
+    /// hands over no partial words (see `BackendAbilities.streamsReplies`)
+    /// sends `said` alone.
+    case saying(SessionActor, text: String)
     /// The session used the model runtime's own delegation, which the court
     /// does not offer. See `SessionActor.delegate`.
     case delegated(id: String, agentType: String, summary: String, brief: String)

@@ -306,7 +306,8 @@ public struct CourtState: Equatable, Sendable {
                 "\(court.first { $0.id == action.persona }?.name ?? action.persona.rawValue.uppercased()) asks to run a GitHub "
                     + "action: \(action.command). Choose View > Fallback Window to go back to the app's window and run it or not.")
 
-        case .githubChanged, .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead:
+        // This window shows a reply only once it is finished (.replyWriting).
+        case .githubChanged, .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .replyWriting:
             break
 
         case .notice(let text), .settingRefused(let text):

@@ -96,6 +96,18 @@ const COMMANDS = [
     why: () => null,
     run: () => ACTIONS.toggleThread(),
   },
+  ...VIEWS.map((v) => ({
+    id: `view-${v.id}`,
+    name: () => ({ list: "Show the list", card: "Show the card", chronicle: "Read the chronicle" })[v.id],
+    keys: v.keys,
+    words: { list: "view close awaits", card: "view stack open order", chronicle: "view whole exchange conversation history read full day decisions" }[v.id],
+    why: () => {
+      if (!showsCourt()) return NOT_READY;
+      if (ui.page) return "Settings is open. Go back to the court first.";
+      return v.id === "list" || viewOrder() ? null : "There is no order to show yet.";
+    },
+    run: () => ACTIONS.showView(v.id),
+  })),
   {
     id: "chooseFolder",
     name: () => "Choose folder…",

@@ -40,6 +40,9 @@ const court = {
   loadedOrderID: null,
   /** Orders whose activity has been asked for and has not yet come. */
   askedFor: new Set(),
+  /** The messages members are part-way through writing, whole so far, by writingKey. Never kept:
+      each is gone once its message is said in full, or its order or task ends. */
+  writing: {},
 };
 
 /** How many refused folders are told of at once. An older one gives way to a newer. */
@@ -52,6 +55,15 @@ const toDate = (seconds) => (seconds == null ? null : new Date(seconds * 1000 + 
 /* ---------- Questions ---------- */
 
 const recordOf = (orderID) => court.records.find((r) => r.order.id === orderID) || null;
+const writingKey = (orderID, delegationID) => `${orderID}|${delegationID || ""}`;
+/** What is written so far of the message MANTRI (no task) or a task's member is writing; "" when none is. */
+const writingOf = (orderID, delegationID) => court.writing[writingKey(orderID, delegationID)] || "";
+/** Lets go of the words being written for an order, or for one task of it. */
+function stopWriting(orderID, delegationID) {
+  for (const key of Object.keys(court.writing)) {
+    if (delegationID === undefined ? key.startsWith(`${orderID}|`) : key === writingKey(orderID, delegationID)) delete court.writing[key];
+  }
+}
 const runningRecords = () => court.records.filter((r) => r.order.status === "running");
 /** Running, but not taken up yet: MANTRI hears one order at a time. */
 const isWaiting = (record) => court.waitingOrderIDs.includes(record.order.id);
@@ -227,6 +239,7 @@ const TAKE = {
       signIns: Object.fromEntries((s.signIns ?? []).map((p) => [p.id, p])),
       standing: standingOf(s.standing),
       loadedOrderID: null,
+      writing: {},
     });
     court.askedFor.clear();
     setReadiness(s.readiness);
@@ -264,6 +277,7 @@ const TAKE = {
     }
     const before = record.order.status;
     record.order = order;
+    if (order.status !== "running") stopWriting(order.id);
     if (order.status === "running" || order.status === before) return;
     court.waitingOrderIDs = court.waitingOrderIDs.filter((id) => id !== order.id);
     court.stalls = court.stalls.filter((s) => s.orderID !== order.id);
@@ -277,13 +291,25 @@ const TAKE = {
     const wasDelivered = !!record.delegations[i]?.delivery;
     if (i < 0) record.delegations.push(task);
     else record.delegations[i] = task;
+    if (task.status !== "running") stopWriting(task.orderID, task.id);
     if (task.status !== before) taskChanged(task);
     if (task.delivery && !wasDelivered) delivered(task);
   },
   activity({ _0: line }) {
+    // The message being written has come whole.
+    if (line.kind === "said") stopWriting(line.orderID, line.delegationID ?? null);
     // An order whose activity is not held gets it all when it is loaded.
     const record = recordOf(line.orderID);
     if (record && holdsActivity(record)) record.activity.push(line);
+  },
+  replyWriting({ _0: draft }) {
+    const key = writingKey(draft.orderID, draft.delegationID);
+    const record = recordOf(draft.orderID);
+    const task = draft.delegationID && record?.delegations.find((t) => t.id === draft.delegationID);
+    // Only words of work still going on are shown; a draft that comes late for work that ended is not.
+    const isLive = record?.order.status === "running" && (!draft.delegationID || task?.status === "running");
+    if (draft.text && isLive) court.writing[key] = draft.text;
+    else delete court.writing[key];
   },
   reportArrived({ _0: report }) {
     const record = recordOf(report.orderID);
