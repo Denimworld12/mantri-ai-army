@@ -25,8 +25,11 @@ public enum CourtContract {
     /// `GitHubAction.ranBecause`, `QuestionAnswer.byItself`); 21 the files sent with an order
     /// (`OrderRecord.attachments`, `AttachmentInfo`, `loadAttachment`, `attachmentsKept`, `attachmentLoaded`);
     /// 22 an order set aside and taken up again (`OrderStatus.setAside`, `setOrderAside`, `takeUpOrder`);
-    /// 23 task keys and the task's record actions (`Delegation.key`, `closeTaskAsDone`, `retryTask`).
-    public static let version = 23
+    /// 23 task keys and the task's record actions (`Delegation.key`, `closeTaskAsDone`, `retryTask`);
+    /// 24 ACHARYA's review of held work before a merge, and the folder's rule that waits for it
+    /// (`WaitingMerge.review`, `WaitingMerge.awaitsReview`, `MergeReview`, `CourtSnapshot.reviewsBeforeMerging`,
+    /// `reviewWork`, `stopReview`, `setReviewBeforeMerging`, `mergeWithoutReview`, `reviewBeforeMergingChanged`).
+    public static let version = 24
 }
 
 // MARK: - The court
