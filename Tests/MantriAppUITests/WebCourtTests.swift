@@ -3522,3 +3522,155 @@ extension WebCourtTests {
         #expect(try await !page.bool("$('#card-ask .ask.broken')"))
     }
 }
+
+// MARK: - The chronicle and the view switch
+
+extension OpenPage {
+    /// ⌃⌘ and a digit: the view switch's keys.
+    func controlCommand(_ digit: Int) async throws {
+        try await run(
+            "document.dispatchEvent(new KeyboardEvent('keydown', {key: '\(digit)', code: 'Digit\(digit)', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true}))"
+        )
+    }
+    /// The entries the chronicle shows, by id, in the order it shows them.
+    func chronicleRows() async throws -> String {
+        try await string("[...document.querySelectorAll('#card-chronicle .chron-row')].map((r) => r.dataset.row).join(' ')")
+    }
+}
+
+extension WebCourtTests {
+    @Test func theChronicleReadsAnOrdersWholeExchangeInFullByDay() async throws {
+        let page = try await OpenPage()
+        let long = String(repeating: "Use the long flag, and keep the old one working. ", count: 6).trimmingCharacters(in: .whitespaces)
+        let answered = choice(
+            "q1", of: "a", task: "t1", "How to install", .answered,
+            answer: QuestionAnswer(choices: [QuestionChoice(option: 1), QuestionChoice(option: 0)], answeredAt: start.addingTimeInterval(60)))
+        let report = "The flag is in.\n\nEvery test of it passes, and the README says how to use it."
+        var first = OrderRecord(
+            order: order("a", "Build it", .reported), delegations: [task("t1", of: "a", "Add the flag", .completed, result: "Added.")],
+            report: Report(id: "r1", orderID: "a", text: report, createdAt: start.addingTimeInterval(120)), questions: [answered])
+        first.activity = [
+            Activity(id: "told1", orderID: "a", persona: .senapati, delegationID: "t1", kind: .told, text: long, at: start.addingTimeInterval(40))
+        ]
+        let nextDay = start.addingTimeInterval(86_400)
+        let next = OrderRecord(
+            order: Order(
+                id: "b", text: "Now the notes", workspacePath: "/work/almanac", status: .reported, createdAt: nextDay, followUpOf: "a"),
+            report: Report(id: "r2", orderID: "b", text: "The notes are written.", createdAt: nextDay.addingTimeInterval(30)))
+        try await page.say(snapshot(orders: [first, next]))
+        try await openLoaded(first, on: page)
+        try await page.waitForCommand(.loadOrder(orderID: "b"))
+        try await page.say(.orderLoaded(next))
+
+        // On the card, the proceedings point to the report and cut a long word short.
+        #expect(try await page.string("currentView()") == "card")
+        #expect(try await page.text("#thread-rows [data-row='report:a'] .msg") == "MANTRI reported. The report is on this card.")
+        #expect(try await page.bool("$('#thread-rows [data-row=told1] [data-action=toggleRow]')"))
+        #expect(try await page.string("$('#bar-right [data-value=card]').getAttribute('aria-pressed')") == "true")
+
+        // The switch in the bar turns the card into its chronicle, in place of the report and the proceedings.
+        try await page.press("#bar-right [data-action=showView][data-value=chronicle]")
+        #expect(try await page.string("currentView()") == "chronicle")
+        #expect(try await page.canUse("$('#card-chronicle')"))
+        #expect(try await page.bool("!$('#card-scroll').checkVisibility() && !$('#card-thread').checkVisibility()"))
+        #expect(try await page.string("$('#bar-right [data-value=chronicle]').getAttribute('aria-pressed')") == "true")
+        #expect(try await page.string("$('#bar-right [data-value=card]').getAttribute('aria-pressed')") == "false")
+
+        // Every entry, by day: the order, the work, the decision and its answer, the report in full, then the next day's follow-up.
+        #expect(try await page.number("document.querySelectorAll('#card-chronicle .chron-day').length") == 2)
+        let days = try await page.string("[...document.querySelectorAll('#card-chronicle .chron-day h3')].map((h) => h.textContent).join('|')")
+        let named = try await page.string("[dayName(toDate(\(start.timeIntervalSinceReferenceDate))), dayName(toDate(\(nextDay.timeIntervalSinceReferenceDate)))].join('|')")
+        #expect(days == named)
+        #expect(
+            try await page.chronicleRows()
+                == "order:a given:t1 result:t1 asked:q1 told1 answered:q1 report:a order:b report:b")
+        #expect(try await page.text("#card-chronicle [data-row='report:a'] .who") == "MANTRI")
+        #expect(try await page.text("#card-chronicle [data-row='report:a'] .prose p:last-child") == "Every test of it passes, and the README says how to use it.")
+        // Nothing is cut short, so nothing needs opening.
+        #expect(try await page.text("#card-chronicle [data-row=told1] .to") == "to SENAPATI")
+        #expect(try await page.text("#card-chronicle [data-row=told1] .msg p") == long)
+        #expect(try await page.bool("!$('#card-chronicle [data-action=toggleRow]') && !$('#card-chronicle .cut')"))
+        #expect(try await page.text("#card-chronicle [data-row='answered:q1'] .who") == "King")
+
+        // Only the decisions, and back to every entry.
+        #expect(try await page.text("#card-chronicle [data-action=toggleDecisionsOnly]") == "Only your decisions 1")
+        try await page.press("#card-chronicle [data-action=toggleDecisionsOnly]")
+        #expect(try await page.chronicleRows() == "asked:q1 answered:q1")
+        #expect(try await page.string("$('#card-chronicle [data-action=toggleDecisionsOnly]').getAttribute('aria-pressed')") == "true")
+        try await page.press("#card-chronicle [data-action=toggleDecisionsOnly]")
+        #expect(try await page.number("document.querySelectorAll('#card-chronicle .chron-row').length") == 9)
+
+        // ⌃⌘2 is the card again, with its proceedings; ⌃⌘3 the chronicle.
+        try await page.controlCommand(2)
+        #expect(try await page.string("currentView()") == "card")
+        #expect(try await page.bool("$('#card-thread').checkVisibility() && $('#card-scroll').checkVisibility() && !$('#card-chronicle').checkVisibility()"))
+        try await page.controlCommand(3)
+        #expect(try await page.string("currentView()") == "chronicle")
+
+        // Escape goes back to the list, and a card opened after that is a card.
+        try await page.press(key: "Escape")
+        #expect(try await page.string("currentView()") == "list")
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        #expect(try await page.string("currentView()") == "card")
+
+        // With no card open and nothing waiting, the chronicle opens the newest order's thread from its start.
+        try await page.controlCommand(1)
+        try await page.controlCommand(3)
+        #expect(try await page.string("ui.card") == "a")
+        #expect(try await page.string("currentView()") == "chronicle")
+    }
+
+    @Test func theViewSwitchGoesBetweenTheListTheCardAndTheChronicleWithKeys() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        // With no order on record there is no card to show: only the list.
+        #expect(try await page.string("$('#bar-right [data-value=list]').getAttribute('aria-pressed')") == "true")
+        #expect(try await page.string("$('#bar-right [data-value=chronicle]').getAttribute('aria-disabled')") == "true")
+        try await page.controlCommand(3)
+        #expect(try await page.string("ui.card") == "null")
+        #expect(try await page.string("COMMANDS.find((c) => c.id === 'view-chronicle').why()") == "There is no order to show yet.")
+
+        // A decision waits on the King, on an order at work; another order has ended.
+        // The newest order is not the one that asks, so the stack, not the newest, decides what opens.
+        var given = order("a", "Build it")
+        given.createdAt = start.addingTimeInterval(-60)
+        let asking = OrderRecord(order: given, delegations: [task("t1", of: "a", "Add the flag")], questions: [choice("q1", of: "a", task: "t1")])
+        let newest = OrderRecord(order: order("b", "Write the notes", .reported), report: Report(id: "r", orderID: "b", text: "Written.", createdAt: start))
+        try await page.say(snapshot(orders: [asking, newest]))
+        try await page.run("ui.isHeld = true; setStillness(); draw()")
+        #expect(try await page.string("ui.card") == "null")
+
+        // ⌃⌘3 opens the first card of the stack as its chronicle; what it asks is one press from the card.
+        try await page.controlCommand(3)
+        #expect(try await page.string("ui.card") == "a")
+        #expect(try await page.string("currentView()") == "chronicle")
+        #expect(try await page.text("#card-chronicle .chron-waits") == "1 decision awaits your word on the card. Answer on the card (⌃⌘2)")
+        try await page.press("#card-chronicle .chron-waits [data-action=showView]")
+        #expect(try await page.string("currentView()") == "card")
+        #expect(try await page.canUse("$('#card-ask .decision')"))
+
+        // ⌃⌘1 is the list: the card is put away.
+        try await page.controlCommand(1)
+        #expect(try await page.string("ui.card") == "null")
+        #expect(try await page.string("currentView()") == "list")
+        // ⌃⌘2 brings the first card of the stack back.
+        try await page.controlCommand(2)
+        #expect(try await page.string("ui.card") == "a")
+        #expect(try await page.string("currentView()") == "card")
+
+        // A task's work opened from the chronicle is shown on the card; back from it, the chronicle again.
+        try await page.controlCommand(3)
+        try await page.press("#card-chronicle [data-action=openTask]")
+        #expect(try await page.string("currentView()") == "card")
+        #expect(try await page.bool("$('#card-body .session')?.checkVisibility()"))
+        try await page.press("#card-body [data-action=closeTask]")
+        #expect(try await page.string("currentView()") == "chronicle")
+
+        // The command search knows the three, with their keys.
+        #expect(
+            try await page.string("['view-list', 'view-card', 'view-chronicle'].map((id) => COMMANDS.find((c) => c.id === id)).map((c) => `${c.name()} ${c.keys}`).join('|')")
+                == "Show the list ⌃⌘1|Show the card ⌃⌘2|Read the chronicle ⌃⌘3")
+        try await page.run("COMMANDS.find((c) => c.id === 'view-list').run(); draw()")
+        #expect(try await page.string("currentView()") == "list")
+    }
+}

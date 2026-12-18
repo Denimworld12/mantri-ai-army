@@ -39,6 +39,8 @@ const ui = {
   replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
   echoes: [], // the King's last words on cards, newest last (see echoRow)
   foldsThread: false, // the King has folded the proceedings beside a card into its head (⌥⌘3)
+  reads: false, // the open card is read as its chronicle: the whole exchange, in full, by day (⌃⌘3; thread.js); drawCard ends it once no card is open
+  decisionsOnly: false, // the chronicle shows only what the King was asked to decide
   givenAgain: new Set(), // orders that came to nothing and were given to MANTRI again, until the follow-up comes
   readsWhole: null, // the order whose whole word from MANTRI is open above the order box (exchange.js)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
@@ -404,7 +406,7 @@ function keepFocus() {
 function mainPlace() {
   if (finder.isOpen) return $("#finder-text");
   if (ui.page) return $("#page nav [aria-current=true]");
-  if (ui.card) return $("#card-scroll");
+  if (ui.card) return readsChronicle() ? $("#card-chronicle") : $("#card-scroll");
   if (!showsCourt()) return $("#setup .button.main:not([disabled])");
   return court.workspacePath ? $("#order-text") : $("#lines .button");
 }
@@ -870,6 +872,7 @@ document.addEventListener("keydown", (event) => {
   else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
   else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();
   else if (metaKey && altKey && code === "Digit3" && canFoldThread()) ACTIONS.toggleThread();
+  else if (metaKey && event.ctrlKey && !altKey && !shiftKey && /^Digit[1-3]$/.test(code)) ACTIONS.showView(VIEWS[Number(code.slice(5)) - 1].id);
   else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && recordOf(ui.card)?.report) ACTIONS.copyReport(ui.card);
   else isHandled = cardKey(event);
   if (!isHandled) return;
