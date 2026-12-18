@@ -232,7 +232,8 @@ extension WebCourtTests {
         #expect(try await page.string("ui.card") == "b")
         #expect(try await keys.focused() == "bar-right/openPage:general")
         // The card's own facts: when and where it was given, to the second and in full.
-        try await page.run("$('#card-head [data-action=resizeCard]').focus()")
+        // (Its key comes before it, and Find in this card after it.)
+        try await page.run("$('#card-head [data-action=openFind]').focus()")
         try await keys.tab(backwards: true)
         #expect(try await keys.focused() == "card-head/card-when")
         #expect(try await page.string(tip).hasPrefix("Given "))

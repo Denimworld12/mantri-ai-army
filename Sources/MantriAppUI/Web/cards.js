@@ -537,7 +537,9 @@ function questionRows(record, taskID = null) {
       who: nameOf(q.persona),
       at: toDate(q.askedAt),
       html: `<p><span class="kind for-decision">${kindWord(q)}</span> ${escape(q.title)}</p>${
-        q.status === "open" ? `<p class="note">Awaits your word. Answer on the card${q.kind === "plan" ? ", or write below what should change" : ", or in your own words below"}.</p>` : ""
+        q.status === "open"
+          ? `<p class="note">Awaits your word. Answer on the card${q.kind === "plan" ? ", or write below what should change" : ", or in your own words below"}.</p>`
+          : button("openPastCard", `ask:${q.id}`, "Read the card", { look: "text-button", name: `Read the past card: ${q.title}` })
       }`,
     });
     if (q.status === "answered" && q.answer) {

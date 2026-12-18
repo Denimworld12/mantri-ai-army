@@ -62,6 +62,10 @@ const ui = {
   freshCard: null, // the card in front came there with something new on it, and says New (notify.js)
   cameUnread: null, // the order whose card was just opened from a report not yet read: it comes to the front New
   isAway: false, // the app is in the background or its window in the Dock: nothing is seen meanwhile (notify.js)
+  pastCard: null, // the past card being read again on the open card: "report:" or "ask:" and its id (see reading.js)
+  cardFind: null, // {orderID, query, at, count, reveal}: Find in this card, while it is open
+  change: -1, // the part that changed last brought into view by Show what changed
+  toPastCards: false, // the past cards are to be brought into view at the next drawing
 };
 
 /** What `ui.card` holds, before a task's id, while that task's held work is on show. */
@@ -232,6 +236,7 @@ function orderEnded(record) {
     asked, with no work given out, is not: it is part of the talk above the order box (see isTalk). */
 function reportCarried(record) {
   fly("mid", "doot", true);
+  cardRevised(record);
   if (isTalk(record)) keepInTalk(record);
   else bringCard(record.order.id);
 }
@@ -550,7 +555,7 @@ const ACTIONS = {
   },
   openCard(orderID) {
     if (ui.card !== orderID) ui.cardOpener = placeOf(pressed);
-    if (ui.card !== orderID) Object.assign(ui, { cardTask: null, replyError: null });
+    if (ui.card !== orderID) Object.assign(ui, { cardTask: null, replyError: null, pastCard: null, cardFind: null, change: -1 });
     Object.assign(ui, { card: orderID, task: null, page: null, member: null });
     ui.cameUnread = ui.unread.includes(orderID) ? orderID : null;
     ui.unread = ui.unread.filter((id) => id !== orderID);
@@ -598,6 +603,7 @@ const ACTIONS = {
     ui.replyError = null;
     ui.replyMoved = null;
     ui.isCardFull = false;
+    Object.assign(ui, { pastCard: null, cardFind: null, change: -1 });
   },
   resizeCard() {
     ui.isCardFull = !ui.isCardFull;
@@ -631,7 +637,8 @@ const ACTIONS = {
     withKey(key).focus({ preventScroll: true });
   },
   copyReport(orderID) {
-    copy(recordOf(orderID).report.text);
+    // The version on show: the newest, or the past one being read.
+    copy(shownReport(recordOf(orderID)).text);
   },
   copyResult(delegationID) {
     copy(court.records.flatMap((r) => r.delegations).find((t) => t.id === delegationID).result);
@@ -707,7 +714,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS, KEY_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS, KEY_ACTIONS, READING_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -944,7 +951,9 @@ function escapeKey() {
     // The focus goes to the button that opened the panel, which stays when it closes.
     withKey(`${toggle}:`, panel)?.focus();
     ACTIONS[toggle]();
-  } else if (ui.cardTask && ui.cardTaskIsInner) ui.cardTask = null;
+  } else if (ui.cardFind && ui.card) closeFind();
+  else if (ui.pastCard && ui.card) ui.pastCard = null;
+  else if (ui.cardTask && ui.cardTaskIsInner) ui.cardTask = null;
   else if (ui.card) ACTIONS.closeCard();
   else return false;
   return true;
@@ -970,7 +979,7 @@ function runKeys(command) {
     if (!showsCourt()) return false;
     ACTIONS[command]();
   } else if (command === "copyReport") {
-    if (ui.page || !recordOf(ui.card)?.report) return false;
+    if (ui.page || !shownReport(recordOf(ui.card))) return false;
     ACTIONS.copyReport(ui.card);
   } else if (command === "toggleThread") {
     if (!canFoldThread()) return false;
@@ -1003,7 +1012,7 @@ document.addEventListener("keydown", (event) => {
   else if (metaKey && ctrlKey && !altKey && !shiftKey && /^Digit[1-3]$/.test(code)) ACTIONS.showView(VIEWS[Number(code.slice(5)) - 1].id);
   else if (isPlain && LIST_KEYS.has(key)) isHandled = moveInList(key);
   else if (isPlain && (key === "PageUp" || key === "PageDown")) isHandled = pageTheCard(key);
-  else isHandled = cardKey(event);
+  else isHandled = cardKey(event) || readingKey(event);
   if (!isHandled) return;
   event.preventDefault();
   draw();

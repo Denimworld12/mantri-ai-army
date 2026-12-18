@@ -1,0 +1,201 @@
+/* Reading an order's card (reading.js): its key and model, find, the revised
+   report, the past cards and the copy button on code. */
+
+/* ---------- The card's head ---------- */
+.key-chip,
+.model-chip {
+  flex: none;
+  font: 400 11.5px var(--mono);
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  color: var(--soft);
+}
+.model-chip {
+  flex: 0 1 auto;
+  max-width: 22ch;
+  color: var(--mute);
+}
+.card-find {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -3px 0 11px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--cyan);
+  border-radius: 9px;
+  background: var(--well);
+  color: var(--mute);
+}
+.card-find > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.card-find input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+#card-find-count {
+  flex: none;
+  font-size: 12px;
+  min-width: 7ch;
+  text-align: right;
+}
+::highlight(card-find) {
+  background-color: color-mix(in srgb, var(--cyan) 28%, transparent);
+  color: var(--text);
+}
+::highlight(card-find-now) {
+  background-color: var(--warm);
+  color: var(--bg);
+}
+
+/* ---------- A report revised in place ---------- */
+.revised {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 2px 0 10px;
+  color: var(--mute);
+  font-size: 12.5px;
+}
+.kind.for-revised {
+  color: var(--cyan);
+}
+.revised-why {
+  margin: -4px 0 12px;
+}
+/* A part that was not in the version before: a bar in the margin and a small "New". */
+.prose .part-new {
+  position: relative;
+}
+.prose .part-new::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--cyan);
+}
+.prose li.part-new::before {
+  left: -33px;
+}
+.prose .part-new::after {
+  content: "New";
+  position: absolute;
+  right: 0;
+  top: -9px;
+  font: 500 9.5px var(--sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cyan-ink);
+  background: var(--cyan);
+  border-radius: 4px;
+  padding: 0 5px;
+  line-height: 15px;
+}
+.prose .part-new:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+/* ---------- Past cards ---------- */
+.past-cards {
+  margin-top: 18px;
+}
+.past-cards ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.past-cards li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+}
+.past-cards li:first-child {
+  border-top: 0;
+}
+.past-title {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.past-title b {
+  font-weight: 500;
+  color: var(--text);
+}
+.past-title .clip {
+  color: var(--mute);
+  font-size: 13px;
+}
+.past-cards time {
+  flex: none;
+  color: var(--mute);
+  font-size: 12px;
+}
+.past-banner {
+  margin-bottom: 14px;
+}
+.decision.past .tile {
+  cursor: default;
+}
+.decision.past .tile:hover {
+  background: var(--card);
+}
+.decision.past .tile.picked:hover {
+  background: color-mix(in srgb, var(--cyan) 14%, var(--card));
+}
+.tag.chosen {
+  color: var(--cyan-ink);
+  background: var(--cyan);
+  border-color: var(--cyan);
+}
+.your-answer {
+  margin-top: 14px;
+  color: var(--soft);
+}
+
+/* ---------- Copying code ---------- */
+.code-block {
+  position: relative;
+}
+.code-block pre {
+  margin: 0;
+  padding-right: 64px;
+}
+.code-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font: 500 11.5px var(--sans);
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raise);
+  color: var(--mute);
+  cursor: pointer;
+  opacity: 0.75;
+  transition:
+    opacity var(--quick),
+    color var(--quick);
+}
+.code-block:hover .code-copy,
+.code-copy:focus-visible {
+  opacity: 1;
+  color: var(--text);
+}
