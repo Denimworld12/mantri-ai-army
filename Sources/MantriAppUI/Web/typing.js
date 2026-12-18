@@ -32,15 +32,16 @@ function keepReplies() {
 }
 
 /** Once the court is first heard, forgets the words kept for a reply that can no longer go anywhere:
-    to an order no longer on record, or to a task that has ended. */
+    to an order or a task no longer on record. Words for a task that has ended stay: the card's
+    note shows them, and a follow-up on its order takes them over (drawReply in thread.js). */
 let repliesChecked = false;
 function forgetGoneReplies() {
   if (repliesChecked || !court.isLoaded) return;
   repliesChecked = true;
   for (const key of Object.keys(ui.replies)) {
     const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
-    const task = kind === "task" && court.records.flatMap((r) => r.delegations).find((d) => d.id === id);
-    const isGone = (kind === "order" && !recordOf(id)) || (task && task.status !== "running");
+    const isOnRecord = kind === "order" ? !!recordOf(id) : kind !== "task" || court.records.some((r) => r.delegations.some((d) => d.id === id));
+    const isGone = !isOnRecord;
     if (!isGone) continue;
     delete ui.replies[key];
     keepDraft(REPLY_BOX + key, "");

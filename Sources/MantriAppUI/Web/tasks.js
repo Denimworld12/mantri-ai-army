@@ -55,7 +55,9 @@ function toolHold(persona) {
   if (court.backendChoice.switchesTools && court.backends.some((b) => b.id !== id && b.abilities.canRemoveBuiltInTools && hasRoom(b))) return null;
   const accounts = tool.accounts || [];
   const signedIn = accounts.filter((a) => a.readiness.ready);
-  if (caseOf(tool.readiness) === "notSignedIn" || (accounts.length && !signedIn.length)) return { kind: "signIn", tool: tool.displayName };
+  const signedOut = (a) => caseOf(a.readiness) === "notSignedIn";
+  // An account still being checked, or not checked yet, is not said to be signed out.
+  if (signedOut(tool) || (accounts.length && accounts.every(signedOut))) return { kind: "signIn", tool: tool.displayName };
   if (signedIn.length && signedIn.every(isResting)) {
     return { kind: "allowance", tool: tool.displayName, until: new Date(Math.min(...signedIn.map((a) => toDate(a.coolingUntil)))) };
   }
@@ -241,6 +243,11 @@ let drawnWaits = "";
 const waitsNow = () => court.records.filter((r) => r.order.status === "running").map((r) => `${r.order.id}:${groupOf(r)}:${orderWait(r)?.kind}`).join();
 /** Draws again when the clock alone has moved an order from one group or reason to another. */
 function redrawWhenWaitsMove() {
-  if (court.isLoaded && waitsNow() !== drawnWaits) draw();
+  const now = waitsNow();
+  // What was checked is kept, not only what was drawn: with a page open the panel is not drawn, and the window would redraw every tick.
+  if (court.isLoaded && now !== drawnWaits) {
+    drawnWaits = now;
+    draw();
+  }
 }
 setInterval(() => document.hidden || redrawWhenWaitsMove(), 1000);

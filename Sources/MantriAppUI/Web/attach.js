@@ -13,6 +13,7 @@ const MB = 1024 * 1024;
 const ATTACH = {
   PICTURE: 5 * MB,
   PICTURES: 25 * MB,
+  PICTURE_COUNT: 20,
   TEXT_FILE: 5 * MB,
   TEXT_FILES: 4,
   FILES: 25 * MB,
@@ -85,6 +86,8 @@ function attachRefusal(item, waiting = attached.items) {
   if (item.kind === "picture") {
     if (item.size > ATTACH.PICTURE) return `${name} was not added: a picture may be up to 5 MB.`;
     if (sum(["picture"]) + item.size > ATTACH.PICTURES) return `${name} was not added: pictures may be up to 25 MB together.`;
+    if (waiting.filter((i) => i.kind === "picture").length >= ATTACH.PICTURE_COUNT)
+      return `${name} was not added: up to 20 pictures go with one order.`;
     return null;
   }
   if (item.kind === "text" && waiting.filter((i) => i.kind === "text").length >= ATTACH.TEXT_FILES)

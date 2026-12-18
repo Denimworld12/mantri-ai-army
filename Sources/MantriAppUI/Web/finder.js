@@ -18,6 +18,8 @@ const finder = {
   wantsFocus: false,
   /** The last search, so a drawing for an event that changes nothing found does no search. */
   drawn: { key: null, records: null, html: "", count: "" },
+  /** How many orders, reports and tasks have been made ready to look through, so a test can see that typing makes none. */
+  parses: 0,
 };
 
 /** How many finds of one kind are listed. More are counted, and a narrower search shows them. */
@@ -58,14 +60,30 @@ const readable = (text) =>
 /** The words to look for, as they are compared. */
 const termsOf = (query) => [...new Set(fold(query).split(/\s+/).filter(Boolean))];
 
+/** The texts of each order, report and task, as they read and as they are compared, kept from one
+    keystroke to the next. The court never changes one of these in place: each change it sends brings a
+    new order, report or task, which is made ready afresh, and one that is gone is let go with it. */
+const readyTexts = new WeakMap();
+
+function textsOf(source, ...texts) {
+  let ready = readyTexts.get(source);
+  if (!ready) {
+    const shown = texts.map(readable);
+    ready = { texts: shown, folded: shown.map(fold) };
+    readyTexts.set(source, ready);
+    finder.parses += 1;
+  }
+  return ready;
+}
+
 /** Every piece of past work that can be found: each order, each report and each task.
-    `texts` are what is looked through; the first is the title when there is one. */
+    `texts` are what is looked through, and `folded` the same as they are compared; the first is the title when there is one. */
 function pastWork() {
   const work = [];
   for (const record of court.records) {
     const { order, report } = record;
-    work.push({ kind: "order", record, at: order.createdAt, hasTitle: true, texts: [readable(order.text), readable(order.failure)] });
-    if (report) work.push({ kind: "report", record, at: report.createdAt, hasTitle: false, texts: [readable(report.text)] });
+    work.push({ kind: "order", record, at: order.createdAt, hasTitle: true, ...textsOf(order, order.text, order.failure) });
+    if (report) work.push({ kind: "report", record, at: report.createdAt, hasTitle: false, ...textsOf(report, report.text) });
     for (const task of record.delegations) {
       work.push({
         kind: "task",
@@ -73,7 +91,7 @@ function pastWork() {
         task,
         at: task.startedAt,
         hasTitle: true,
-        texts: [readable(task.summary), readable(task.result), readable(task.brief), readable(task.outcome)],
+        ...textsOf(task, task.summary, task.result, task.brief, task.outcome),
       });
     }
   }
@@ -87,7 +105,7 @@ function findPastWork(query) {
   if (!terms.length) return [];
   const found = [];
   for (const work of pastWork()) {
-    const folded = work.texts.map(fold);
+    const { folded } = work;
     if (!terms.every((term) => folded.some((text) => text.includes(term)))) continue;
     const held = folded.map((text) => terms.filter((term) => text.includes(term)).length);
     let shown = -1;
@@ -95,7 +113,7 @@ function findPastWork(query) {
       const from = work.hasTitle ? 1 : 0;
       for (let i = from; i < held.length; i++) if (held[i] > 0 && (shown < 0 || held[i] > held[shown])) shown = i;
     }
-    found.push({ ...work, folded, shown });
+    found.push({ ...work, shown });
   }
   return found.sort((a, b) => b.at - a.at);
 }

@@ -15,7 +15,10 @@ import Testing
 ///
 /// A persona named in the `no-sandbox` folder runs where the sandbox cannot
 /// be applied: asked to fail without it, it refuses to start, as the real
-/// CLI does; otherwise it starts with its commands unconfined.
+/// CLI does, saying so on standard error or, with `stdout` in the file, as
+/// an error result; otherwise it starts with its commands unconfined. With
+/// `after-start` in the file, the sandbox is there when the session starts
+/// and gone just after, and the session ends saying so.
 struct FakeClaude {
     let folder: URL
     let backend: ClaudeCLIBackend
@@ -42,12 +45,18 @@ struct FakeClaude {
             sys.exit(0)
         agent, resumed = option("--agent"), option("--resume")
         session = resumed or str(uuid.uuid4())
-        no_sandbox = os.path.exists(os.path.join(here, "no-sandbox", agent))
+        mark = os.path.join(here, "no-sandbox", agent)
+        mode = open(mark).read().strip() if os.path.exists(mark) else None
+        no_sandbox = mode is not None and mode != "after-start"
         if no_sandbox and json.loads(option("--settings"))["sandbox"].get("failIfUnavailable"):
             with open(os.path.join(here, "calls.jsonl"), "a") as f:
                 f.write(json.dumps({"agent": agent, "resume": resumed, "session": session, "account": account,
                                     "message": "", "refused": True}) + "\n")
-            sys.stderr.write("Refusing to start without a working sandbox (see sandbox.failIfUnavailable).\n")
+            refusal = "Refusing to start without a working sandbox (see sandbox.failIfUnavailable)."
+            if mode == "stdout":
+                send({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": refusal})
+            else:
+                sys.stderr.write("Warning: something else first.\n" + refusal + "\n")
             sys.exit(1)
         message = read("user")["message"]
         with open(os.path.join(here, "calls.jsonl"), "a") as f:
@@ -56,6 +65,9 @@ struct FakeClaude {
         send({"type": "system", "subtype": "init", "session_id": session, "sandbox_enabled": not no_sandbox,
               "tools": [t for t in option("--allowedTools").split(",") if t]})
         send({"type": "user", "message": message, "isReplay": True})
+        if mode == "after-start":
+            sys.stderr.write("Sandbox is required (sandbox.failIfUnavailable) and stopped being available in this session.\n")
+            sys.exit(1)
         def fail(text, error="server_error", api_error=None, status=None):
             send({"type": "assistant", "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": text}]},
                   "error": error, "is_api_error_message": True, "api_error": api_error})
@@ -116,8 +128,10 @@ struct FakeClaude {
     }
 
     /// Makes the persona's sessions run where the sandbox cannot be applied.
-    func withoutSandbox(_ persona: PersonaID) {
-        FileManager.default.createFile(atPath: folder.appendingPathComponent("no-sandbox/\(persona.rawValue)").path, contents: nil)
+    /// `mode` is "" (refused on standard error), "stdout" or "after-start": see the script.
+    func withoutSandbox(_ persona: PersonaID, _ mode: String = "") {
+        FileManager.default.createFile(
+            atPath: folder.appendingPathComponent("no-sandbox/\(persona.rawValue)").path, contents: Data(mode.utf8))
     }
 
     struct Call: Decodable {
@@ -262,16 +276,35 @@ struct FakeClaude {
 
     // MARK: Claude Code refuses to start without its sandbox
 
-    @Test func mantriRefusedForWantOfTheSandboxStopsTheOrderForSafetyWithoutTryingAgain() async throws {
+    static let refusal = "Refusing to start without a working sandbox (see sandbox.failIfUnavailable)."
+    static let refusedFailure = "\(CourtCore.unconfinedFailure) Claude Code said: \(refusal)"
+
+    /// Claude Code may say it refuses on standard error or as an error result.
+    @Test(arguments: ["", "stdout"])
+    func mantriRefusedForWantOfTheSandboxStopsTheOrderForSafetyWithoutTryingAgain(_ mode: String) async throws {
         let (core, log) = try await readyCore()
-        claude.withoutSandbox(.mantri)
+        claude.withoutSandbox(.mantri, mode)
         try claude.plan(.mantri, [["say": "Unconfined."]])
         await core.send(.issueOrder(text: "Think"))
 
         let failed = try await ended("Think", log)
         #expect(failed.status == .failed)
-        #expect(failed.failure == CourtCore.unconfinedFailure)
+        #expect(failed.failure == Self.refusedFailure)
         #expect(try claude.calls(of: .mantri).map(\.refused) == [true])
+    }
+
+    /// Only a session that never started is taken to have been refused.
+    @Test func aSandboxLostAfterTheSessionStartedIsNotTakenForARefusal() async throws {
+        let (core, log) = try await readyCore(retries: [0.05])
+        claude.withoutSandbox(.mantri, "after-start")
+        try claude.plan(.mantri, [["say": "Unconfined."], ["say": "Unconfined."]])
+        await core.send(.issueOrder(text: "Think"))
+
+        let failed = try await ended("Think", log)
+        #expect(failed.status == .failed)
+        #expect(failed.failure?.contains("stopped being available in this session") == true)
+        #expect(failed.failure?.hasPrefix(CourtCore.unconfinedFailure) == false)
+        #expect(try claude.calls(of: .mantri).count == 2)
     }
 
     @Test func aMemberRefusedForWantOfTheSandboxFailsForSafetyAndMantriIsTold() async throws {
@@ -284,7 +317,7 @@ struct FakeClaude {
         #expect(try await ended("Build", log).status == .reported)
         let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
         #expect(task.status == .failed)
-        #expect(task.result == CourtCore.unconfinedFailure)
+        #expect(task.result == Self.refusedFailure)
         #expect(try claude.calls(of: .senapati).map(\.refused) == [true])
         #expect(try claude.calls(of: .mantri).last?.message.contains(CourtCore.unconfinedFailure) == true)
     }

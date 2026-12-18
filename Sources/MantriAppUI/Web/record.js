@@ -34,7 +34,7 @@ const taskWithID = (id) => {
 function taskStanding(record, task) {
   const isLive = task.status === "running" && record.order.status === "running";
   if (isLive && stallOf(task.id)) return { word: "Gone quiet", colour: "red", look: "flag" };
-  if (isLive && questionOf(task.id)) return { word: "Waiting on you", colour: "cyan", look: "wait" };
+  if (isLive && questionOf(task.id)) return { word: "Awaits your word", colour: "cyan", look: "wait" };
   if (isLive && taskWait(record, task)) return { word: "Waiting", colour: "cyan", look: "wait" };
   return TASK_STATES[task.status];
 }
@@ -101,9 +101,9 @@ function taskActionButtons(record, task, { small = true } = {}) {
   const buttons = [];
   if (task.status === "running" && record.order.status === "running") {
     buttons.push(
-      button("askToCloseTask", task.id, "Close as done…", {
+      button("askToCloseTask", task.id, "Finish it now…", {
         look: `button${size}`,
-        name: `Close as done: ${named}`,
+        name: `Finish it now: ${named}`,
         tip: "End it now and bring in what it has written, as if it had handed the work back",
       }),
       button("stopTask", task.id, "Stop task", { look: `button${size} bad`, name: `Stop task: ${named}` }),
@@ -377,9 +377,9 @@ function closeTaskWords(id) {
   const who = found ? nameOf(found.task.persona) : "Its member";
   const key = found ? taskKey(found.task) : "the task";
   return {
-    title: `Close ${escape(key)} as done?`,
+    title: `Finish ${escape(key)} now?`,
     text: `${who} stops now, before handing the work back. What it has written so far is brought into your folder as it stands, as if it had finished, and MANTRI is told you closed it.`,
-    yes: "Close as done",
+    yes: "Finish it now",
   };
 }
 

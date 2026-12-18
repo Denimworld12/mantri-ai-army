@@ -49,7 +49,7 @@ struct CopilotACPBackend: SessionBackend {
     /// own check only.
     let abilities = BackendAbilities(
         steering: .whileWorking, commandConfinement: .proven, editConfinement: .declared,
-        canRemoveBuiltInTools: true, resumes: true, listsModels: true)
+        canRemoveBuiltInTools: true, resumes: true, listsModels: true, streamsReplies: true)
 
     /// The oldest Copilot that takes an instruction in the middle of a
     /// task: 1.0.125 did, 1.0.120 did not.
@@ -193,7 +193,7 @@ struct CopilotACPBackend: SessionBackend {
             guard case .line(let line) = item, let message = CodexRPC.decode(line) else { continue }
             if message["method"] != nil {
                 // A request of Copilot's own: nothing is granted to a check.
-                if let id = message["id"] { process.write(CodexRPC.error(id: id, code: -32601, message: "Not now.")) }
+                if let id = message["id"] { process.write(CodexRPC.error(id: id, code: -32601, message: "Not granted to a check.")) }
                 continue
             }
             switch CodexRPC.id(of: message) {

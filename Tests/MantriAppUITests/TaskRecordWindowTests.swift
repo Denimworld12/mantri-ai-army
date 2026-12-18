@@ -191,7 +191,7 @@ extension WebCourtTests {
         #expect(
             orderSummary
                 == "Order: Add a flag | Waiting: ACHARYA waits on your answer to its question · since \(since) | Given: \(exact) | "
-                + "ALM-7 SENAPATI Build it working · Claude Code (opus) | ALM-8 ACHARYA Read it waiting on you · Claude Code")
+                + "ALM-7 SENAPATI Build it working · Claude Code (opus) | ALM-8 ACHARYA Read it awaits your word · Claude Code")
         #expect(try await page.text("#row-facts .label") == "2 tasks")
         #expect(try await page.bool("$('#row-facts').getBoundingClientRect().right <= $('#orders').getBoundingClientRect().left"))
         // Its words are the row's description, so a screen reader hears them; the box is not read twice.
@@ -230,9 +230,9 @@ extension WebCourtTests {
         try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); ACTIONS.openTask('a|t1'); draw()")
 
         // A task at work: close it as done, or stop it.
-        #expect(try await page.string("[...document.querySelectorAll('.task-actions button')].map((b) => b.textContent).join()") == "Close as done…,Stop task")
+        #expect(try await page.string("[...document.querySelectorAll('.task-actions button')].map((b) => b.textContent).join()") == "Finish it now…,Stop task")
         try await page.press(".task-actions [data-action=askToCloseTask]")
-        #expect(try await page.text("#dialog-title") == "Close ALM-7 as done?")
+        #expect(try await page.text("#dialog-title") == "Finish ALM-7 now?")
         #expect(try await page.text("#dialog-text").contains("brought into your folder as it stands"))
         try await page.press("#scrim [data-action=confirm]")
         try await page.waitForCommand(.closeTaskAsDone(delegationID: "t1"))

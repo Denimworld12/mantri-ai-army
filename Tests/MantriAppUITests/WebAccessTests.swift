@@ -28,7 +28,8 @@ private func aTask(_ id: String, of orderID: String, _ status: DelegationStatus,
 }
 
 /// Orders at work, waiting, reported, failed and stopped, and older ones enough to scroll; with activity, notices and a kept folder.
-private func everyState(older: Int = 0) -> CourtEvent {
+/// `olderAt` dates the older orders: the orders panel shows ended orders of the last 7 days only.
+private func everyState(older: Int = 0, failed: String? = nil, olderAt: Date = given) -> CourtEvent {
     let members = [
         PersonaInfo(id: .mantri, name: "MANTRI", title: "Chief minister", kind: .orchestrator),
         PersonaInfo(id: .acharya, name: "ACHARYA", title: "Scholar", kind: .agent),
@@ -49,7 +50,11 @@ private func everyState(older: Int = 0) -> CourtEvent {
         Activity(id: "l\(i)", orderID: "a", persona: .senapati, kind: .said, text: i % 3 == 0 ? long : "Line \(i)", at: given)
     }
     let orders =
-        (0..<older).map { OrderRecord(order: anOrder("old\($0)", "An older order \($0)", .reported)) } + [
+        (0..<older).map {
+            var old = anOrder("old\($0)", "An older order \($0)", "old\($0)" == failed ? .failed : .reported)
+            old.createdAt = olderAt
+            return OrderRecord(order: old)
+        } + [
             OrderRecord(
                 order: anOrder("b", "Write the README", .reported), delegations: [aTask("t2", of: "b", .completed, by: .acharya)],
                 report: Report(id: "r", orderID: "b", text: report, createdAt: given)),
@@ -368,5 +373,38 @@ extension WebCourtTests {
         }
         try await page.run("ACTIONS.openPage('orders'); draw()")
         #expect(try await page.bool(noDots))
+    }
+
+    @Test func aListTheFocusIsInStaysPutWhenItIsDrawnAgain() async throws {
+        let page = try await OpenPage()
+        // Ended today, so the panel lists them all (it keeps ended orders of the last 7 days).
+        let today = Date()
+        try await page.say(everyState(older: 40, olderAt: today))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.toggleOrders(); draw()")
+        // The King Tabs onto the top row, then scrolls the list down with the trackpad.
+        try await page.run("usesKeys = true; $('#orders .row').focus()")
+        try await page.run("window.list = $('#orders .row').closest('.scroll'); list.scrollTop = list.scrollHeight")
+        let before = try await page.number("list.scrollTop")
+        #expect(before > 0)
+        // An order changes state and the list is drawn again, with the focus put back on its row.
+        try await page.say(everyState(older: 40, failed: "old20", olderAt: today))
+        try await page.run("draw()")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await page.number("$('#orders .row').closest('.scroll').scrollTop") == before)
+    }
+
+    @Test func aFactAPointerBroughtOutStillComesWithTheKeyboardsFocus() async throws {
+        let page = try await OpenPage()
+        try await page.say(everyState())
+        try await page.run("ui.isHeld = true; setStillness(); draw(); $('#order-text').focus()")
+        let tip = "($('#tip') && !$('#tip').hidden ? $('#tip').textContent : '')"
+        // The pointer rests on Settings, and Escape puts its fact away while the focus is elsewhere.
+        try await page.run("$('#bar-right [data-action=openPage]').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))")
+        try await waitUntil("the fact under the pointer") { try await page.string(tip) == "Settings" }
+        #expect(try await page.bool("escapeKey()"))
+        #expect(try await page.string(tip) == "")
+        // Tab then reaches that same button: its fact comes with the focus.
+        try await page.run("usesKeys = true; $('#bar-right [data-action=openPage]').focus()")
+        #expect(try await page.string(tip) == "Settings")
     }
 }

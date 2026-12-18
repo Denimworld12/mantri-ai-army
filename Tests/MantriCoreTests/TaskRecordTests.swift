@@ -116,7 +116,7 @@ import Testing
         #expect(try store.takeTaskKey(in: "/work/ledger") == "LED-2")
     }
 
-    // MARK: - Close as done
+    // MARK: - Finish it now
 
     @Test func aTaskClosedAsDoneIsStoppedAndWhatItWroteIsBroughtInAndMantriIsTold() async throws {
         let (core, log) = try await fixture.readyCore()

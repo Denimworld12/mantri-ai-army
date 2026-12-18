@@ -14,12 +14,13 @@ import Foundation
 /// which is how `Date` holds them, so a time read back equals the time
 /// written. Converting through the Unix epoch loses the last bits.
 final class CourtStore {
-    private let database: SQLiteDatabase
+    /// Open to the store's other files (`CourtStore+Standing`), never beyond the store.
+    let database: SQLiteDatabase
     /// The records file. The folder it is in is the court's own.
     let url: URL
 
     /// Newest schema this build writes. Raise it with each migration added to `migrate`.
-    private static let schemaVersion: Int64 = 10
+    private static let schemaVersion: Int64 = 12
 
     init(url: URL) throws {
         try AppRecords.guardAgainstOpening(url)
@@ -27,6 +28,7 @@ final class CourtStore {
         database = try SQLiteDatabase(url: url)
         try migrate()
         try addAllowanceWindows()
+        try addStanding()
         try addTaskKeys()
     }
 
@@ -98,6 +100,8 @@ final class CourtStore {
         if current < 8 { try addFollowUps() }
         if current < 9 { try addWaitingMerges() }
         if current < 10 { try addQuestions() }
+        if current < 11 { try addBuiltOn() }
+        if current < 12 { try addDeliveries() }
     }
 
     private func createFirstSchema() throws {
@@ -374,6 +378,28 @@ final class CourtStore {
         }
     }
 
+    /// Version 11: the held work a task's copy was made from, as
+    /// `BuiltOn.recorded`, when it builds on an earlier task of its order
+    /// that waits for the King's merge. No task from before has one.
+    private func addBuiltOn() throws {
+        try database.transaction {
+            // Records rewound to an earlier version by hand may have it already.
+            let columns = try database.query("PRAGMA table_info(delegations)").compactMap { $0[1].string }
+            if !columns.contains("built_on") { try database.execute("ALTER TABLE delegations ADD COLUMN built_on TEXT") }
+            try database.execute("PRAGMA user_version = 11")
+        }
+    }
+
+    /// Version 12: how a task's work was delivered (`Delegation.delivery`),
+    /// as JSON. No task from before has one.
+    private func addDeliveries() throws {
+        try database.transaction {
+            let columns = try database.query("PRAGMA table_info(delegations)").compactMap { $0[1].string }
+            if !columns.contains("delivery") { try database.execute("ALTER TABLE delegations ADD COLUMN delivery TEXT") }
+            try database.execute("PRAGMA user_version = 12")
+        }
+    }
+
     // MARK: Settings
 
     var workspacePath: String? {
@@ -520,26 +546,27 @@ final class CourtStore {
     }
 
     /// `worktreeRoot` is the top of the task's own copy of the working
-    /// folder, when it has one, and `startedFrom` what was checked out when it
-    /// was made. Both are written when the task is first saved and kept from
-    /// then on.
-    func save(_ delegation: Delegation, worktreeRoot: String? = nil, startedFrom: String? = nil) throws {
+    /// folder, when it has one, `startedFrom` what was checked out when it
+    /// was made, and `builtOn` the held work it was made from, if any. They
+    /// are written when the task is first saved and kept from then on.
+    func save(_ delegation: Delegation, worktreeRoot: String? = nil, startedFrom: String? = nil, builtOn: String? = nil) throws {
         try database.execute(
             """
             INSERT INTO delegations
                 (id, order_id, persona, summary, brief, status, result, started_at, ended_at, folder, branch, outcome, worktree_root,
-                started_from, task_key)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                started_from, built_on, delivery, task_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 status = excluded.status, result = excluded.result, ended_at = excluded.ended_at,
-                outcome = excluded.outcome
+                outcome = excluded.outcome, delivery = COALESCE(excluded.delivery, delivery)
             """,
             [
                 .text(delegation.id), .text(delegation.orderID), .text(delegation.persona.rawValue),
                 .text(delegation.summary), .text(delegation.brief), .text(delegation.status.rawValue),
                 Self.value(delegation.result), .real(delegation.startedAt.timeIntervalSinceReferenceDate),
                 Self.value(delegation.endedAt), Self.value(delegation.folder), Self.value(delegation.branch),
-                Self.value(delegation.outcome), Self.value(worktreeRoot), Self.value(startedFrom), Self.value(delegation.key),
+                Self.value(delegation.outcome), Self.value(worktreeRoot), Self.value(startedFrom), Self.value(builtOn),
+                Self.value(delegation.delivery.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }), Self.value(delegation.key),
             ])
     }
 
@@ -657,6 +684,8 @@ final class CourtStore {
         var handedBack: String? = nil
         /// What became of its files, once they were brought in and before its copy was removed.
         var broughtIn: String? = nil
+        /// The held work its copy was made from, if any, as `BuiltOn.recorded`.
+        var builtOn: String? = nil
     }
 
     /// One order, without what happened under it.
@@ -675,7 +704,7 @@ final class CourtStore {
             """
             SELECT \(Self.delegationColumns), delegations.session_id, delegations.worktree_root,
                 delegations.backend, delegations.account_id, delegations.started_from, delegations.handed_back,
-                delegations.brought_in
+                delegations.brought_in, delegations.built_on
             FROM delegations JOIN orders ON orders.id = delegations.order_id
             WHERE orders.status = 'running'
             ORDER BY delegations.started_at, delegations.rowid
@@ -683,9 +712,10 @@ final class CourtStore {
         ).compactMap { row in
             Self.delegation(from: row).map {
                 TaskRecord(
-                    delegation: $0, sessionID: row[13].string, worktreeRoot: row[14].string,
-                    backend: row[15].string.map(BackendID.init(rawValue:)), accountID: row[16].string,
-                    startedFrom: row[17].string, handedBack: row[18].string, broughtIn: row[19].string)
+                    delegation: $0, sessionID: row[14].string, worktreeRoot: row[15].string,
+                    backend: row[16].string.map(BackendID.init(rawValue:)), accountID: row[17].string,
+                    startedFrom: row[18].string, handedBack: row[19].string, broughtIn: row[20].string,
+                    builtOn: row[21].string)
             }
         }
     }
@@ -872,7 +902,7 @@ final class CourtStore {
             ORDER BY delegations.ended_at, delegations.rowid
             """
         ).compactMap { row in
-            guard let delegation = Self.delegation(from: row), let root = row[13].string, let workspace = row[14].string
+            guard let delegation = Self.delegation(from: row), let root = row[14].string, let workspace = row[15].string
             else { return nil }
             return EndedTaskFolder(delegation: delegation, worktreeRoot: root, workspacePath: workspace)
         }
@@ -907,6 +937,8 @@ final class CourtStore {
         var worktreeRoot: String
         /// What was checked out in the King's folder when the task began, as recorded.
         var startedFrom: String?
+        /// The held work the task's copy was made from, if any, as recorded.
+        var builtOn: String? = nil
     }
 
     /// Holds a task's work for the King's word, or says again what is held.
@@ -931,6 +963,12 @@ final class CourtStore {
             ])
     }
 
+    /// What held work changes, told again.
+    func setWaitingMergeFiles(_ files: [ChangedFile], forDelegation id: String) throws {
+        let text = String(decoding: try JSONEncoder().encode(files), as: UTF8.self)
+        try database.execute("UPDATE waiting_merges SET files = ? WHERE delegation_id = ?", [.text(text), .text(id)])
+    }
+
     /// Why the last try to merge held work did not go through, or `nil` to forget it.
     func setMergeProblem(_ problem: String?, forDelegation id: String) throws {
         try database.execute("UPDATE waiting_merges SET problem = ? WHERE delegation_id = ?", [Self.value(problem), .text(id)])
@@ -951,7 +989,7 @@ final class CourtStore {
             """
             SELECT \(Self.delegationColumns), delegations.worktree_root, delegations.started_from, orders.workspace_path,
                 orders.text, waiting_merges.commit_id, waiting_merges.files, waiting_merges.checked,
-                waiting_merges.not_checked, waiting_merges.problem, waiting_merges.created_at
+                waiting_merges.not_checked, waiting_merges.problem, waiting_merges.created_at, delegations.built_on
             FROM waiting_merges
                 JOIN delegations ON delegations.id = waiting_merges.delegation_id
                 JOIN orders ON orders.id = delegations.order_id
@@ -959,17 +997,17 @@ final class CourtStore {
             """
         ).compactMap { row in
             guard let delegation = Self.delegation(from: row), let branch = delegation.branch, let folder = delegation.folder,
-                let root = row[13].string, let workspace = row[15].string, let orderText = row[16].string,
-                let commit = row[17].string, let created = row[22].double
+                let root = row[14].string, let workspace = row[16].string, let orderText = row[17].string,
+                let commit = row[18].string, let created = row[23].double
             else { return nil }
             return WaitingMergeRecord(
                 merge: WaitingMerge(
                     delegationID: delegation.id, orderID: delegation.orderID, persona: delegation.persona,
                     summary: delegation.summary, orderText: orderText, why: delegation.result ?? "", workspacePath: workspace,
-                    branch: branch, commit: commit, files: decoded(row[18], as: [ChangedFile].self) ?? [],
-                    checked: decoded(row[19], as: [String].self) ?? [], notChecked: decoded(row[20], as: [String].self) ?? [],
-                    problem: row[21].string, createdAt: Date(timeIntervalSinceReferenceDate: created)),
-                folder: folder, worktreeRoot: root, startedFrom: row[14].string)
+                    branch: branch, commit: commit, files: decoded(row[19], as: [ChangedFile].self) ?? [],
+                    checked: decoded(row[20], as: [String].self) ?? [], notChecked: decoded(row[21], as: [String].self) ?? [],
+                    problem: row[22].string, createdAt: Date(timeIntervalSinceReferenceDate: created)),
+                folder: folder, worktreeRoot: root, startedFrom: row[15].string, builtOn: row[24].string)
         }
     }
 
@@ -1209,7 +1247,7 @@ final class CourtStore {
     /// The columns `delegation(from:)` reads, in the order it reads them.
     private static let delegationColumns = [
         "id", "order_id", "persona", "summary", "brief", "status", "result", "started_at", "ended_at",
-        "folder", "branch", "outcome", "task_key",
+        "folder", "branch", "outcome", "delivery", "task_key",
     ].map { "delegations.\($0)" }.joined(separator: ", ")
 
     private static func delegation(from row: [SQLiteValue]) -> Delegation? {
@@ -1223,7 +1261,9 @@ final class CourtStore {
             id: id, orderID: orderID, persona: persona, summary: summary, brief: brief, status: status,
             result: row[6].string, folder: row[9].string, branch: row[10].string, outcome: row[11].string,
             startedAt: Date(timeIntervalSinceReferenceDate: startedAt),
-            endedAt: row[8].double.map(Date.init(timeIntervalSinceReferenceDate:)), key: row[12].string)
+            endedAt: row[8].double.map(Date.init(timeIntervalSinceReferenceDate:)),
+            key: row[13].string,
+            delivery: row[12].string.flatMap { try? JSONDecoder().decode(Delivery.self, from: Data($0.utf8)) })
     }
 
     private static func value(_ date: Date?) -> SQLiteValue {
