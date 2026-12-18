@@ -13,10 +13,11 @@ public enum CourtContract {
     /// card and held merges; 11 questions and plans; 12 GitHub actions and
     /// sign-ins from the window; 13 held work built on held work
     /// (`WaitingMerge.builtOn`); 14 the order MANTRI's turn is on
-    /// (`PersonaState.orderID`); 15 how a task's work was delivered
+    /// (`PersonaState.orderID`); 15 the question a report ends on
+    /// (`Report.asks`); 16 how a task's work was delivered
     /// (`Delegation.delivery`) and held work's changes read line by line
     /// (`readHeldChanges`).
-    public static let version = 15
+    public static let version = 16
 }
 
 // MARK: - The court
@@ -239,6 +240,30 @@ public struct Report: Codable, Sendable, Hashable, Identifiable {
         self.orderID = orderID
         self.text = text
         self.createdAt = createdAt
+    }
+
+    /// The question the report ends on, in plain words, when it ends on one
+    /// (see `ClosingQuestion`). It is worked out from the text, so it is
+    /// always the question of this report and of no other.
+    public var asks: String? { ClosingQuestion.of(text) }
+
+    private enum CodingKeys: String, CodingKey { case id, orderID, text, createdAt, asks }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(String.self, forKey: .id), orderID: try values.decode(String.self, forKey: .orderID),
+            text: try values.decode(String.self, forKey: .text), createdAt: try values.decode(Date.self, forKey: .createdAt))
+    }
+
+    /// `asks` goes with the report, so the window shows the very question the court read.
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(orderID, forKey: .orderID)
+        try values.encode(text, forKey: .text)
+        try values.encode(createdAt, forKey: .createdAt)
+        try values.encodeIfPresent(asks, forKey: .asks)
     }
 }
 

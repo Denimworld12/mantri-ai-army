@@ -393,7 +393,7 @@ private let kept = KeptWorktree(
 
     @Test func aReportWaitsQuietlyWhileTheKingIsWriting() async throws {
         let page = try await OpenPage()
-        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"))]))
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"), delegations: [task("t1", of: "a", "Do it", .completed)])]))
         try await page.run("ui.isHeld = true; setStillness(); ui.draft = 'Half an ord'")
         try await page.say(
             .orderChanged(order("a", "First", .reported)),
@@ -1574,7 +1574,8 @@ private let kept = KeptWorktree(
         let first = OrderRecord(
             order: order("a", "Add a flag", .reported), report: Report(id: "r", orderID: "a", text: "Done long ago.", createdAt: start))
         let failed = OrderRecord(order: order("b", "Mend the build", .failed, failure: "Claude Code stopped answering."))
-        let atWork = OrderRecord(order: order("c", "Write the README"))
+        // Work given out: its report comes on its card (MANTRI's answers to talk stay in the talk).
+        let atWork = OrderRecord(order: order("c", "Write the README"), delegations: [task("t9", of: "c", "Write it")])
         try await page.say(
             snapshot(
                 orders: [first, failed, atWork],
@@ -1623,6 +1624,7 @@ private let kept = KeptWorktree(
         #expect(try await page.text("#lines .round[data-round=d] .answer") == "Stopped before it finished.")
         try await page.say(
             .orderChanged(order("e", "Count them again")),
+            .delegationChanged(task("t8", of: "e", "Count them", .completed)),
             .orderChanged(order("e", "Count them again", .reported)),
             .reportArrived(Report(id: "r5", orderID: "e", text: "There are 40.", createdAt: start)))
         #expect(try await page.string("ui.unread.join()") == "e")
@@ -2150,7 +2152,7 @@ extension WebCourtTests {
     @Test func aReportReadFromTheStackIsANoteWithGotIt() async throws {
         let page = try await OpenPage()
         let running = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")])
-        try await page.say(snapshot(orders: [running, OrderRecord(order: order("b", "Read it"))]))
+        try await page.say(snapshot(orders: [running, OrderRecord(order: order("b", "Read it"), delegations: [task("t2", of: "b", "Read", .completed)])]))
         try await page.run("ui.isHeld = true; setStillness(); ui.draft = 'Half'")
         try await page.say(
             .orderChanged(order("b", "Read it", .reported)), .reportArrived(Report(id: "r", orderID: "b", text: "Read.", createdAt: start)),
@@ -2885,5 +2887,338 @@ extension WebCourtTests {
         #expect(try await page.bool("$('#reply-note').hidden"))
         try await page.press("#reply-send")
         try await page.waitForCommand(.followUp(orderID: "a", text: "Use pnpm!"))
+    }
+}
+
+// MARK: - What asks the King always has a way to answer, bound to what it asks
+
+/// MANTRI's report on the King's order to copy callynix-leads, as it ended (the owner's records, 2026-12-17).
+private let goAheadReport = """
+    My King, `callynix-leads` is now on your machine, but it's in the folder **`callynix-leads-repo/`**.
+
+    **Please confirm this is the right repo.** GitHub describes it as team tasks and outreach.
+
+    **Next step:** tell me to go ahead and ACHARYA will review this code as planned.
+    """
+
+extension OpenPage {
+    /// Whether every one of `selector` has something the King can press now. The selector must find at least one.
+    func everyOneCanBePressed(_ selector: String) async throws -> Bool {
+        try await bool("(\(WebCourtTestsWords.everyOneCanBePressed))(`\(selector)`)")
+    }
+}
+
+enum WebCourtTestsWords {
+    static let everyOneCanBePressed = """
+        (selector) => {
+          const all = [...document.querySelectorAll(selector)];
+          return all.length > 0 && all.every((el) => !!el.querySelector("button:not([disabled]), input:not([disabled]), textarea:not([disabled])"));
+        }
+        """
+}
+
+extension WebCourtTests {
+    /// The owner's report: the card that rises by itself shows MANTRI's go-ahead question first, with
+    /// Type a reply, and what the King writes goes to MANTRI on that very order. No Go ahead is guessed for it.
+    @Test func aReportThatEndsOnAQuestionRisesWithThatQuestionAndItsAnswers() async throws {
+        let page = try await OpenPage()
+        let given = order("a", "Now lets then put that callynix-leads project put in local")
+        try await page.say(snapshot(orders: [OrderRecord(order: given, delegations: [task("t1", of: "a")])]))
+        try await page.run("ui.isHeld = true; setStillness()")
+        var ended = given
+        ended.status = .reported
+        try await page.say(
+            .delegationChanged(task("t1", of: "a", "Clone it", .completed, result: "Cloned.")),
+            .reportArrived(Report(id: "r1", orderID: "a", text: goAheadReport, createdAt: start)), .orderChanged(ended))
+
+        #expect(try await page.string("ui.card") == "a")
+        #expect(try await page.text(".card-top .kind") == "Asks you")
+        let asks = try await page.text("#card-ask .ask.closing .ask-what")
+        #expect(asks.hasPrefix("Please confirm this is the right repo."))
+        #expect(asks.hasSuffix("tell me to go ahead and ACHARYA will review this code as planned."))
+        #expect(try await page.string("$('#card-ask .ask.closing').dataset.report") == "r1")
+        #expect(try await page.string("[...document.querySelectorAll('#card-ask .ask.closing button')].map((b) => b.textContent).join('|')") == "Type a reply")
+        #expect(try await page.everyOneCanBePressed("#card-ask .ask.closing"))
+        #expect(try await page.text("#card-foot [data-action=gotIt]") == "Not now ⌘1")
+
+        // A typed reply still works: Type a reply goes to the box, which answers MANTRI.
+        try await page.press("#card-ask [data-action=answerAsk][data-value='a|r1|type']")
+        try await waitUntil("the box to take the focus") { try await page.string("document.activeElement.id") == "reply-text" }
+        #expect(try await page.string("$('#reply-text').placeholder") == "Answer MANTRI in your own words")
+        try await page.run("$('#reply-text').value = 'Not this repo.'; $('#reply-text').dispatchEvent(new Event('input', {bubbles: true}))")
+        try await page.press("#reply-send")
+        try await page.waitForCommand(.followUp(orderID: "a", text: "Not this repo."))
+
+        // Typing "Go ahead" works the same way, and the question can still be answered meanwhile.
+        try await page.run("$('#reply-text').value = 'Go ahead.'; $('#reply-text').dispatchEvent(new Event('input', {bubbles: true}))")
+        try await page.press("#reply-send")
+        try await page.waitForCommand(.followUp(orderID: "a", text: "Go ahead."))
+        #expect(try await page.everyOneCanBePressed("#card-ask .ask.closing"))
+
+        // Once MANTRI takes it up, the question is answered and leaves the card.
+        let followUp = Order(
+            id: "b", text: "Go ahead.", workspacePath: "/work/almanac", status: .running, createdAt: start.addingTimeInterval(60), followUpOf: "a")
+        try await page.say(.orderChanged(followUp))
+        #expect(try await !page.bool("$('#card-ask .ask.closing')"))
+    }
+
+    /// Type a reply acts only on the question it was pressed on, never on a newer or older one.
+    @Test func typeAReplyActsOnlyOnTheQuestionItWasPressedOn() async throws {
+        let page = try await OpenPage()
+        let first = OrderRecord(
+            order: order("a", "Copy it here", .reported), delegations: [task("t1", of: "a", "Clone it", .completed)],
+            report: Report(id: "r1", orderID: "a", text: goAheadReport, createdAt: start))
+        try await page.say(snapshot(orders: [first]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+        #expect(try await page.string("$('#card-ask .ask.closing').dataset.report") == "r1")
+
+        // The thread moves on to a newer question before the King presses.
+        let later = Order(
+            id: "b", text: "Which one?", workspacePath: "/work/almanac", status: .reported, createdAt: start.addingTimeInterval(60), followUpOf: "a")
+        try await page.say(
+            .orderChanged(later), .reportArrived(Report(id: "r2", orderID: "b", text: "Shall I copy the other one?", createdAt: start)))
+        try await page.run("document.activeElement?.blur(); ACTIONS.answerAsk('a|r1|type'); draw()")
+        #expect(try await page.text("#notices").contains("That question is no longer the one waiting. Answer the newest one."))
+        // The card shows the newer question, bound to its own report, and answers it.
+        #expect(try await page.text("#card-ask .ask.closing .ask-what") == "Shall I copy the other one?")
+        try await page.press("#card-ask [data-action=answerAsk][data-value='b|r2|type']")
+        try await waitUntil("the box to take the focus") { try await page.string("document.activeElement.id") == "reply-text" }
+        #expect(await !page.court.commands.contains { if case .followUp = $0 { true } else { false } })
+    }
+
+    /// The owner's addition: a plain question in the order box is answered in the talk above it, in
+    /// full, and no card rises for it. A question it ends on can be answered there too.
+    @Test func aPlainQuestionIsAnsweredInTheTalkAndNoCardRises() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        try await page.run("ui.isHeld = true; setStillness()")
+        try await page.say(.orderChanged(order("q", "is that done")))
+        let answer = "My King, the copy is done, but the review hasn't started yet.\n\nSay \"go\" and ACHARYA will start reviewing the code."
+        try await page.say(
+            .reportArrived(Report(id: "r", orderID: "q", text: answer, createdAt: start)), .orderChanged(order("q", "is that done", .reported)))
+
+        #expect(try await page.string("ui.card") == "null")
+        #expect(try await !page.bool("$('.card')"))
+        #expect(try await page.string("ui.unread.join()") == "")
+        let talk = try await page.string("[...$('#lines .round.talk .says.talk .prose').children].map((p) => p.textContent).join('|')")
+        #expect(talk == "My King, the copy is done, but the review hasn't started yet.|Say \"go\" and ACHARYA will start reviewing the code.")
+        #expect(try await page.text("#lines .ask.closing .ask-what") == "Say \"go\" and ACHARYA will start reviewing the code.")
+        #expect(try await page.everyOneCanBePressed("#lines .ask.closing"))
+
+        // Type a reply goes to the order box, and what is typed there still goes to MANTRI.
+        try await page.press("#lines [data-action=answerAsk][data-value='q|r|type']")
+        try await waitUntil("the order box to take the focus") { try await page.string("document.activeElement.id") == "order-text" }
+        #expect(try await page.string("[...document.querySelectorAll('#lines .ask.closing button')].map((b) => b.textContent).join('|')") == "Type a reply")
+        try await page.run("ui.draft = 'Go ahead.'; giveOrder()")
+        try await page.waitForCommand(.issueOrder(text: "Go ahead."))
+    }
+
+    /// Work that MANTRI gave out still comes back on its card, and talk answered while a card is
+    /// open is said to be ready over it, so it is not missed.
+    @Test func onlyTalkStaysInTheTalk() async throws {
+        let page = try await OpenPage()
+        let other = OrderRecord(
+            order: order("o", "Earlier", .reported), report: Report(id: "r0", orderID: "o", text: "Earlier.", createdAt: start))
+        try await page.say(snapshot(orders: [other, OrderRecord(order: order("q", "where are we"))]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('o'); draw()")
+        try await page.say(
+            .reportArrived(Report(id: "r", orderID: "q", text: "We are here.", createdAt: start)),
+            .orderChanged(order("q", "where are we", .reported)))
+        #expect(try await page.string("ui.card") == "o")
+        #expect(try await page.text("#news .says").hasPrefix("The report is ready: where are we"))
+    }
+
+    /// The render test: every approval or ask, wherever it is shown, has at least one enabled control,
+    /// as does the foot of every card of an order.
+    @Test func everyAskAndApprovalHasSomethingToPress() async throws {
+        let page = try await OpenPage()
+        let asking = OrderRecord(order: order("a", "Install it"), delegations: [task("t1", of: "a"), task("t2", of: "a")])
+        let failed = OrderRecord(order: order("f", "Break it", .failed, failure: "It broke."), delegations: [task("t3", of: "f", "Break it", .failed)])
+        let reported = OrderRecord(
+            order: order("r", "Copy it", .reported), delegations: [task("t4", of: "r", "Clone it", .completed)],
+            report: Report(id: "rr", orderID: "r", text: goAheadReport, createdAt: start))
+        let plain = OrderRecord(
+            order: order("p", "Plain", .reported), delegations: [task("t5", of: "p", "Do it", .completed)],
+            report: Report(id: "rp", orderID: "p", text: "Done.", createdAt: start))
+        let done = OrderRecord(
+            order: order("m", "Greet", .reported), delegations: [task("t6", of: "m", "Write the greeting", .completed, result: "Wrote it.")])
+        let merge = WaitingMerge(
+            delegationID: "t6", orderID: "m", persona: .senapati, summary: "Write the greeting", orderText: "Greet", why: "Added it.",
+            workspacePath: "/work/almanac", branch: "mantri/task-t6", commit: "abc1234", files: [], checked: [], createdAt: start)
+        try await page.say(
+            snapshot(orders: [asking, failed, reported, plain, done], asksBeforeMerging: true, merges: [merge]),
+            .githubChanged(signedIn), .questionChanged(choice("q1", of: "a", task: "t1")), .questionChanged(plan("q2", of: "a", task: "t2")))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.closeCard(); draw()")
+
+        // GitHub actions above the order box, waiting and running.
+        try await page.say(.githubActionChanged(githubAction("g1")), .githubActionChanged(githubAction("g2", .running)))
+        #expect(try await page.everyOneCanBePressed("#lines .ask"))
+        #expect(try await page.everyOneCanBePressed("#lines .waiting"))
+
+        // The order's card: both questions and both actions, before and after an answer is sent.
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        #expect(try await page.everyOneCanBePressed("#card-ask .decision"))
+        #expect(try await page.everyOneCanBePressed("#card-asks .ask"))
+        try await page.run("CARD_ACTIONS.pickOption('q1|1|0'); sendChoices(openQuestions().find((q) => q.id === 'q1')); draw()")
+        #expect(try await page.bool("$('#card-ask [data-action=sendAnswer]').disabled"))
+        try await page.press("#card-ask [data-action=judgePlan][data-value='q2|approve']")
+        #expect(try await page.everyOneCanBePressed("#card-ask .decision"))
+        #expect(try await page.everyOneCanBePressed("#card-foot"))
+
+        // Every ended order's card can be answered or put down, whatever brought it.
+        for id in ["r", "p", "f"] {
+            try await page.run("ACTIONS.closeCard(); ACTIONS.openCard('\(id)'); draw()")
+            #expect(try await page.canUse("$('#card-foot [data-action=gotIt]')"), "card \(id)")
+        }
+        try await page.run("ACTIONS.closeCard(); ACTIONS.openCard('r'); draw()")
+        #expect(try await page.everyOneCanBePressed("#card-ask .ask.closing"))
+
+        // Held work waiting to be merged.
+        try await page.run("ACTIONS.closeCard(); ACTIONS.openMerge('t6'); draw()")
+        #expect(try await page.everyOneCanBePressed("#card-foot"))
+    }
+
+    /// A question read from MANTRI's report never gets a guessed Go ahead or No, whatever its form, on the card
+    /// and in the talk: only Type a reply. A pressed "yes" sends nothing.
+    @Test(arguments: [
+        "Two repos match.\n\nWhich one should ACHARYA review, callynix-leads or callynix-web?",
+        "It is cloned.\n\nShall I start the review?",
+        "It is cloned.\n\nMay I ask which branch you would like me to use?",
+        "It is cloned.\n\nPlease confirm the branch you want me to use.",
+    ])
+    func aQuestionReadFromAReportHasOnlyTypeAReply(text: String) async throws {
+        let page = try await OpenPage()
+        let asking = OrderRecord(
+            order: order("a", "Copy it here", .reported), delegations: [task("t1", of: "a", "Clone it", .completed)],
+            report: Report(id: "r1", orderID: "a", text: text, createdAt: start))
+        try await page.say(snapshot(orders: [asking]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+        #expect(try await page.text("#card-ask .ask.closing .ask-what") == text.components(separatedBy: "\n\n").last)
+        #expect(try await page.string("[...document.querySelectorAll('#card-ask .ask.closing button')].map((b) => b.textContent).join('|')") == "Type a reply")
+        #expect(try await page.everyOneCanBePressed("#card-ask .ask.closing"))
+        try await page.run("ACTIONS.answerAsk('a|r1|yes'); draw()")
+        #expect(await !page.court.commands.contains { if case .followUp = $0 { true } else { false } })
+
+        try await page.run("ACTIONS.closeCard(); draw()")
+        #expect(try await page.string("[...document.querySelectorAll('#lines .ask.closing button')].map((b) => b.textContent).join('|')") == "Type a reply")
+        try await page.press("#lines [data-action=answerAsk][data-value='a|r1|type']")
+        try await waitUntil("the order box to take the focus") { try await page.string("document.activeElement.id") == "order-text" }
+    }
+
+    /// A court member's ask is where quick answers come from: every option it gives, such as Go ahead and
+    /// Not this repo, is a button the King can press, and pressing one and sending answers that very question.
+    @Test func anAsksOptionsAreAlwaysButtonsToPress() async throws {
+        let page = try await OpenPage()
+        let asking = OrderRecord(order: order("a", "Put callynix-leads in local"), delegations: [task("t1", of: "a", by: .acharya, "Review it")])
+        let items = [
+            QuestionItem(
+                prompt: "Is callynixai/callynix-leads the repo you meant? GitHub calls it a team-tasks tool.",
+                options: [QuestionOption(label: "Go ahead", isRecommended: true), QuestionOption(label: "Not this repo")])
+        ]
+        try await page.say(snapshot(orders: [asking]), .questionChanged(choice("q1", of: "a", task: "t1", by: .acharya, "The right repo?", items: items)))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+        let tiles = "[...document.querySelectorAll('#card-ask .decision [data-action=pickOption]')]"
+        #expect(try await page.string("\(tiles).map((b) => b.querySelector('b').textContent).join('|')") == "Go ahead|Not this repo")
+        #expect(try await page.bool("\(tiles).every((b) => !b.disabled)"))
+        #expect(try await page.everyOneCanBePressed("#card-ask .decision"))
+        try await page.press("#card-ask [data-action=pickOption][data-value='q1|0|1']")
+        try await page.press("#card-ask [data-action=sendAnswer]")
+        try await page.waitForCommand(.answerQuestion(questionID: "q1", choices: [QuestionChoice(option: 1)], verdict: nil, note: nil))
+    }
+
+    /// MANTRI's answer to a reply the King gave in the talk is talk too: it stays above the order box and
+    /// no card rises for it, while it gives out no work. Work given out on such a reply still rises.
+    @Test func aReplyGivenInTheTalkIsAnsweredInTheTalk() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        try await page.run("ui.isHeld = true; setStillness()")
+        try await page.say(.orderChanged(order("q", "is that done")))
+        try await page.say(
+            .reportArrived(Report(id: "r", orderID: "q", text: "Not yet.\n\nShall I start the review?", createdAt: start)),
+            .orderChanged(order("q", "is that done", .reported)))
+        #expect(try await page.string("ui.card") == "null")
+        // The King's reply on that order, as it comes back from the court.
+        var reply = Order(
+            id: "f", text: "No, don't go ahead.", workspacePath: "/work/almanac", status: .running, createdAt: start.addingTimeInterval(60), followUpOf: "q")
+        try await page.say(.orderChanged(reply))
+        reply.status = .reported
+        try await page.say(.reportArrived(Report(id: "rf", orderID: "f", text: "Understood, I will leave it.", createdAt: start)), .orderChanged(reply))
+        #expect(try await page.string("ui.card") == "null")
+        #expect(try await page.string("ui.unread.join()") == "")
+        #expect(try await page.text("#lines .round.talk .says.talk .prose") == "Understood, I will leave it.")
+
+        // A reply on which MANTRI gives out work is no longer talk: its card rises.
+        var work = Order(
+            id: "w", text: "Go ahead.", workspacePath: "/work/almanac", status: .running, createdAt: start.addingTimeInterval(120), followUpOf: "f")
+        try await page.say(.orderChanged(work), .delegationChanged(task("t1", of: "w", "Review it")))
+        work.status = .reported
+        try await page.say(
+            .delegationChanged(task("t1", of: "w", "Review it", .completed, result: "Reviewed.")),
+            .reportArrived(Report(id: "rw", orderID: "w", text: "Reviewed.", createdAt: start)), .orderChanged(work))
+        #expect(try await page.string("ui.card") == "w")
+    }
+
+    /// After Not now, the question still waits above the order box with Type a reply, even while a later
+    /// order is at work, and the list of what waits calls it a question, not a note.
+    @Test func notNowLeavesTheQuestionAboveTheOrderBox() async throws {
+        let page = try await OpenPage()
+        let asking = OrderRecord(
+            order: order("a", "Copy it here", .reported), delegations: [task("t1", of: "a", "Clone it", .completed)],
+            report: Report(id: "r1", orderID: "a", text: goAheadReport, createdAt: start))
+        var laterOrder = order("b", "Write the README")
+        laterOrder.createdAt = start.addingTimeInterval(60)
+        let later = OrderRecord(order: laterOrder, delegations: [task("t2", of: "b", "Write it")])
+        try await page.say(snapshot(orders: [asking, later]))
+        try await page.run("ui.isHeld = true; setStillness(); ui.unread = ['a']; draw()")
+        #expect(try await page.string("waitingItems().find((i) => i.orderID === 'a').pill") == "Asks you")
+
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        try await page.press("#card-foot [data-action=gotIt]")
+        #expect(try await page.string("ui.card") == "null")
+        #expect(try await page.string("$('#lines .ask.closing').dataset.report") == "r1")
+        try await page.press("#lines [data-action=answerAsk][data-value='a|r1|type']")
+        try await waitUntil("the order box to take the focus") { try await page.string("document.activeElement.id") == "order-text" }
+    }
+
+    /// After Not now, the question stays above the order box however many later orders are at work or
+    /// waiting for MANTRI: it is shown right after the order MANTRI is on, not after all of them.
+    @Test(arguments: [false, true])
+    func notNowKeepsTheQuestionInSightBesideTwoLaterOrders(isLastWaiting: Bool) async throws {
+        let page = try await OpenPage()
+        let asking = OrderRecord(
+            order: order("a", "Copy it here", .reported), delegations: [task("t1", of: "a", "Clone it", .completed)],
+            report: Report(id: "r1", orderID: "a", text: goAheadReport, createdAt: start))
+        var b = order("b", "Write the README")
+        b.createdAt = start.addingTimeInterval(60)
+        var c = order("c", "Fix the tests")
+        c.createdAt = start.addingTimeInterval(120)
+        let later = OrderRecord(order: b, delegations: [task("t2", of: "b", "Write it")])
+        let latest = OrderRecord(order: c, delegations: isLastWaiting ? [] : [task("t3", of: "c", "Fix them")])
+        try await page.say(snapshot(orders: [asking, later, latest], waiting: isLastWaiting ? ["c"] : []))
+        try await page.run("ui.isHeld = true; setStillness(); ui.unread = ['a']; draw()")
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        try await page.press("#card-foot [data-action=gotIt]")
+        #expect(try await page.string("ui.card") == "null")
+        #expect(try await page.string("$('#lines .ask.closing')?.dataset.report") == "r1")
+    }
+
+    /// An ask that cannot show its buttons fails where it can be seen, with a way on, and never as an empty card.
+    @Test func anAskThatCannotShowItsButtonsSaysSoWithAWayOn() async throws {
+        let page = try await OpenPage()
+        let asking = OrderRecord(order: order("a", "Install it"), delegations: [task("t1", of: "a")])
+        try await page.say(snapshot(orders: [asking]), .questionChanged(choice("q1", of: "a", task: "t1")))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+
+        // A question whose card cannot be drawn.
+        try await page.run("const real = choiceCard; choiceCard = () => { throw new Error('no options'); }; draw(); window.realChoiceCard = real")
+        #expect(try await page.text("#card-ask .ask.broken").hasPrefix("This could not show its buttons: no options"))
+        #expect(try await page.canUse("$('#card-ask .ask.broken [data-action=closeCard]')"))
+        #expect(try await page.text("#card-foot").contains("Stop order"))
+
+        // A question drawn with nothing on it that can be pressed.
+        try await page.run("choiceCard = () => '<section class=\"decision\"><p>Nothing here</p><button disabled>Send</button></section>'; draw()")
+        #expect(try await page.text("#card-ask .ask.broken").hasPrefix("This could not show its buttons: nothing on it can be pressed now"))
+        try await page.run("choiceCard = window.realChoiceCard; draw()")
+        #expect(try await !page.bool("$('#card-ask .ask.broken')"))
     }
 }
