@@ -47,6 +47,7 @@ const ui = {
   showsChanges: {}, // held work whose changes are open, line by line, on its Merge card, by task id
   askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
   deliveryNotes: [], // tasks whose work the court merged on its own in this launch, not yet read, oldest first
+  kingsSteps: [], // tasks merged in this launch whose approved plan left steps only the King can do, not yet marked done, oldest first
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
   sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
   answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
@@ -56,6 +57,9 @@ const ui = {
   showsAside: false, // the fold of what was kept for later is open
   front: null, // the key, in the stack, of the card in front
   slide: null, // "next" or "previous": the card in front came by paging, and slides in from that side
+  freshCard: null, // the card in front came there with something new on it, and says New (notify.js)
+  cameUnread: null, // the order whose card was just opened from a report not yet read: it comes to the front New
+  isAway: false, // the app is in the background or its window in the Dock: nothing is seen meanwhile (notify.js)
 };
 
 /** What `ui.card` holds, before a task's id, while that task's held work is on show. */
@@ -286,9 +290,12 @@ function changesRead(id) {
     with a note of the same facts, for the King to read. */
 function delivered(task) {
   const { way, byKing } = task.delivery;
-  if (byKing || way !== "merged") return;
-  ui.deliveryNotes.push(task.id);
-  tell(`Merged on its own: ${task.summary}`);
+  if (way !== "merged") return;
+  const yours = kingsStepsOf(task).length;
+  const left = yours ? ` ${yours === 1 ? "One step is" : `${yours} steps are`} left for you to do.` : "";
+  if (yours) ui.kingsSteps.push(task.id);
+  if (!byKing) ui.deliveryNotes.push(task.id);
+  if (!byKing || yours) tell(`${byKing ? "Merged" : "Merged on its own"}: ${task.summary}.${left}`);
 }
 
 function orderForgotten(orderID) {
@@ -298,6 +305,7 @@ function orderForgotten(orderID) {
   ui.unread = ui.unread.filter((id) => id !== orderID);
   ui.echoes = ui.echoes.filter((e) => e.orderID !== orderID);
   ui.deliveryNotes = ui.deliveryNotes.filter(taskOf);
+  ui.kingsSteps = ui.kingsSteps.filter(taskOf);
 }
 
 /** Opens the card of an order that has ended, or says so quietly if the King is in the middle of something. */
@@ -305,7 +313,8 @@ function bringCard(orderID) {
   const bring = () => {
     // An order whose card is open, or that follows it up, is seen in that card.
     if (!recordOf(orderID) || ui.card === orderID || isInThreadOf(ui.card, orderID)) return;
-    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member || finder.isOpen || ui.search;
+    // A report that comes while the King is away waits with the rest, new, until the King is back (notify.js).
+    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member || finder.isOpen || ui.search || ui.isAway;
     if (isBusy) ui.unread = [...ui.unread.filter((id) => id !== orderID), orderID];
     else Object.assign(ui, { card: orderID, cardOpener: null });
     draw();
@@ -507,6 +516,7 @@ const ACTIONS = {
     if (ui.card !== orderID) ui.cardOpener = placeOf(pressed);
     if (ui.card !== orderID) Object.assign(ui, { cardTask: null, replyError: null });
     Object.assign(ui, { card: orderID, task: null, page: null, member: null });
+    ui.cameUnread = ui.unread.includes(orderID) ? orderID : null;
     ui.unread = ui.unread.filter((id) => id !== orderID);
   },
   openMerge(delegationID) {
@@ -518,6 +528,11 @@ const ACTIONS = {
   },
   dropDeliveryNote(delegationID) {
     ui.deliveryNotes = ui.deliveryNotes.filter((id) => id !== delegationID);
+  },
+  doneKingsSteps(delegationID) {
+    ui.kingsSteps = ui.kingsSteps.filter((id) => id !== delegationID);
+    if (ui.card === DELIVERY_CARD + delegationID) ACTIONS.closeCard();
+    tell("Marked done. The steps stay listed on the task.");
   },
   toggleChanges(delegationID) {
     ui.showsChanges[delegationID] = !ui.showsChanges[delegationID];
@@ -623,6 +638,12 @@ const ACTIONS = {
   runGitHubAction(actionID) {
     send({ runGitHubAction: { actionID } });
   },
+  runGitHubActionForTask(actionID) {
+    send({ runGitHubAction: { actionID, scope: "thisTask" } });
+  },
+  runGitHubActionStanding(actionID) {
+    send({ runGitHubAction: { actionID, scope: "thisFolder" } });
+  },
   declineGitHubAction(actionID) {
     send({ declineGitHubAction: { actionID } });
   },
@@ -678,6 +699,14 @@ document.addEventListener("change", (event) => {
   if (event.target.matches("#page select[data-key]")) awaitAnswer(event.target.dataset.key);
   if (event.target.dataset.steps !== undefined) {
     send({ setStepMode: { mode: event.target.value } });
+    return;
+  }
+  if (event.target.dataset.stepRule !== undefined) {
+    send({ setStepRule: { kind: event.target.dataset.stepRule, rule: event.target.value } });
+    return;
+  }
+  if (event.target.dataset.decisions !== undefined) {
+    send({ setDecisionMode: { mode: event.target.value } });
     return;
   }
   if (event.target.dataset.switching !== undefined) {

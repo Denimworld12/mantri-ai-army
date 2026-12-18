@@ -21,7 +21,7 @@ const ACTION_WORDS = {
 function githubActionChanged(action) {
   const who = nameOf(action.persona);
   if (action.ranByItself) {
-    if (action.status === "running") tell(`Running by itself, as Auto for safe steps lets it: ${action.summary}`);
+    if (action.status === "running") tell(`Running by itself (${action.ranBecause || "Auto for safe steps"}): ${action.summary}`);
     else if (action.status === "done") tell(`Ran by itself: ${action.summary}`);
     else if (action.status === "failed") tell(`Ran by itself and did not succeed: ${action.summary}`);
   } else if (action.status === "waiting") {
@@ -68,7 +68,7 @@ function askBlock(action, { inCard = false } = {}) {
   const watch = inCard
     ? button("openTask", `${action.orderID}|${action.delegationID}`, "See its work", { look: "button small", name: `See the work of ${who}'s task` })
     : open;
-  const choices = isRunning ? `${watch}<span class="spacer"></span><span class="note" role="status">Running…</span>` : `${open}<span class="spacer"></span>${decline}${run}`;
+  const choices = isRunning ? `${watch}<span class="spacer"></span><span class="note" role="status">Running…</span>` : `${open}<span class="spacer"></span>${decline}${widerRuns(action)}${run}`;
   return `<section class="ask ${writes ? "writes" : ""}" aria-label="${escape(`${who} needs your click for a GitHub action`)}" data-key="ask:${escape(action.id)}">
     <div class="ask-top">${emblem(action.persona, 0.08)}<b>${escape(who)}</b> <span class="note">needs your click, on GitHub</span><span class="spacer"></span><span class="mono mute">${clock(asked)}</span></div>
     <p class="ask-what">${escape(action.summary)}</p>
@@ -77,6 +77,31 @@ function askBlock(action, { inCard = false } = {}) {
     <code class="command">${escapeCommand(action.command)}</code>
     <p class="note">${runsAsWords()}</p>${action.whyItWaits ? `<p class="note">Auto for safe steps is on here. ${escape(action.whyItWaits)}</p>` : ""}${githubTrouble()}
     <div class="actions">${choices}</div></section>`;
+}
+
+/**
+ * For a step that only reads: a click that reaches further than this one step. For this task lets the same kind run
+ * without a click until the task ends; Make it standing sets the folder's switch for the kind to run without asking,
+ * which only a trusted folder takes, and Settings > Working folder takes back.
+ */
+const READING_KINDS = ["list_repos", "view_repo"];
+function widerRuns(action) {
+  if (!READING_KINDS.includes(action.kind)) return "";
+  const what = action.kind === "list_repos" ? "listing repositories" : "showing a repository";
+  const task = button("runGitHubActionForTask", action.id, "Run for this task", {
+    look: "button small ghost",
+    name: `Run it, and let ${what} run without a click for the rest of this task: ${action.command}`,
+    tip: `Later, ${what} runs without asking until this task ends`,
+  });
+  const trusted = !!court.standing.folderRules?.given;
+  const standing = trusted
+    ? button("runGitHubActionStanding", action.id, "Make it standing", {
+        look: "button small ghost",
+        name: `Run it, and let ${what} run without a click in this folder from now on: ${action.command}`,
+        tip: `From now on, ${what} runs without asking in this folder. Settings > Working folder takes it back.`,
+      })
+    : "";
+  return task + standing;
 }
 
 /** The actions above the order box: the King answers them without opening anything. */

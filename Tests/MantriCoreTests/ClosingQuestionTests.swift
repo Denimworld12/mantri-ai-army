@@ -145,9 +145,9 @@ let answerEndingOnSayGo = """
         #expect(await Dispatch(poster: notifier).deliver(asking, for: order, from: mantri))
         #expect(await Dispatch(poster: notifier).deliver(telling, for: order, from: mantri))
         let posted = notifier.posted
-        #expect(posted.first?.title == "MANTRI has a question")
+        #expect(posted.first?.title == "MANTRI has a question · work")
         #expect(posted.first?.body.hasPrefix("“Please confirm this is the right repo.") == true)
         #expect(posted.first?.body.hasSuffix("” Open it to answer.") == true)
-        #expect(posted.last == FakeNotifier.Posted(title: "Report from MANTRI", body: "My King, it is done."))
+        #expect(posted.last == FakeNotifier.Posted(title: "Report to read · work", body: "MANTRI: My King, it is done."))
     }
 }

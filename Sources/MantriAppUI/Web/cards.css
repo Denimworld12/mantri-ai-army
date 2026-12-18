@@ -397,3 +397,99 @@
   height: 14px;
   vertical-align: -2px;
 }
+
+/* A plan's steps: the King's own, those to look at closely, and when each starts. */
+.step-mark {
+  margin-left: 8px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  vertical-align: 1px;
+}
+.step-mark.yours {
+  color: var(--warm);
+}
+.step-mark.careful {
+  color: var(--cyan);
+}
+.start-chart {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--well);
+}
+.start-chart ol {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.start-chart li {
+  display: grid;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 2px;
+}
+.start-chart .num {
+  grid-column: 1;
+  font: 11px/18px var(--mono);
+  color: var(--soft);
+  text-align: center;
+}
+.start-chart .bar {
+  grid-row: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border-left: 3px solid var(--line-2);
+  background: var(--raise);
+  color: var(--text);
+  font-size: 12.5px;
+}
+.start-chart .bar.yours {
+  border-left-color: var(--warm);
+}
+.start-chart .bar.careful {
+  outline: 1px dashed color-mix(in srgb, var(--cyan) 60%, transparent);
+  outline-offset: -1px;
+}
+.start-chart .when {
+  grid-column: 2 / -1;
+  font: 11px/1.4 var(--mono);
+  color: var(--mute);
+}
+.start-chart .note {
+  margin: 8px 0 0;
+}
+.kings-steps ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.kings-steps li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.kings-steps .num {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--warm);
+  color: var(--warm);
+  font: 11px/18px var(--mono);
+  text-align: center;
+}
+.kings-steps b {
+  font-weight: 500;
+}
+.kings-steps .note {
+  margin: 2px 0 0;
+}

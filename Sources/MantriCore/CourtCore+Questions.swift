@@ -58,6 +58,16 @@ extension CourtCore {
             }
             withdraw(waiting, because: "\(name(delegation.persona)) asked again.")
         }
+        // The folder may leave the member's questions to it (a plan always waits on the King).
+        let mode = tool == .ask ? orders[delegation.orderID].map { decisionMode(in: $0.workspacePath) } ?? .bringToKing : .bringToKing
+        if mode == .leaveToMember {
+            note(
+                delegation.persona,
+                "Asked \"\(asked.title)\", and decided it without you: this folder lets the court decide its own questions.",
+                orderID: delegation.orderID, delegationID: id)
+            session.run.answer(callID, Self.leftToYouWords(asked.title), false)
+            return
+        }
         let question = CourtQuestion(
             id: UUID().uuidString, orderID: delegation.orderID, delegationID: id, persona: delegation.persona,
             kind: tool == .propose ? .plan : .choice, title: asked.title, context: asked.context, items: asked.items,
@@ -68,17 +78,45 @@ extension CourtCore {
         }
         questions[question.id] = question
         askCalls[question.id] = AskCall(token: session.token, callID: callID)
-        emit(.questionChanged(question))
+        // Answered at once with the member's recommendation: it is never shown as waiting on the King.
+        let picks = mode == .takeRecommended ? Self.recommendedChoices(question) : nil
+        if picks == nil { emit(.questionChanged(question)) }
         record(delegation.persona, .asked, question.title, orderID: delegation.orderID, delegationID: id)
+        if let picks {
+            answerQuestion(questionID: question.id, choices: picks, verdict: nil, note: nil, byItself: true)
+            guard questions[question.id]?.status == .open else { return }
+            // The court's answer was refused: the question waits on the King, as any other.
+            emit(.questionChanged(question))
+        }
         if supervisor.waitOnKing(key: id, true, at: moment()) { emit(.stallsChanged(supervisor.flags)) }
         latestLine[id] = "Awaits your word: \(question.title)"
         refreshCourt()
         Task { await deliverQuestion(question) }
     }
 
+    /// For each part of a choice question, the option its member marked
+    /// recommended, or else its default; `nil` when a part has neither.
+    static func recommendedChoices(_ question: CourtQuestion) -> [QuestionChoice]? {
+        guard question.kind == .choice, !question.items.isEmpty else { return nil }
+        var picks: [QuestionChoice] = []
+        for item in question.items {
+            guard let index = item.options.firstIndex(where: \.isRecommended) ?? item.defaultIndex else { return nil }
+            picks.append(QuestionChoice(option: index))
+        }
+        return picks
+    }
+
+    /// What a member is told when its folder leaves its question to it.
+    static func leftToYouWords(_ title: String) -> String {
+        "The King leaves questions like \"\(title)\" to you in this folder, so nothing was put to the King. "
+            + "Choose as you judge best (the option you would recommend, unless you see a reason not to), carry on with the work, "
+            + "and say in your report what you chose and why."
+    }
+
     /// DOOT carries word of the question out of the window, as of a report.
     private func deliverQuestion(_ question: CourtQuestion) async {
-        let posted = await dispatch.deliverQuestion(question, from: name(question.persona))
+        let folder = orders[question.orderID]?.workspacePath ?? workspace?.path ?? ""
+        let posted = await dispatch.deliverQuestion(question, from: name(question.persona), in: folder)
         note(
             .doot,
             posted
@@ -108,7 +146,14 @@ extension CourtCore {
         default:
             return
         }
-        if case .toolUsed(_, let tool, _) = event, tool.hasPrefix("mcp__\(CourtTool.server)__") { return }
+        // The report of the court's own tool, in this runtime's spelling of it
+        // (Copilot's may come after the call): the call is what counts.
+        if case .toolUsed(_, let tool, _) = event, let session = tasks[id], let delegation = delegations[id],
+            let persona = court.persona(delegation.persona),
+            registry.backend(session.backend)?.courtToolNames(for: persona).contains(tool) == true
+        {
+            return
+        }
         // Asking again while the first is waited on is refused, in `askKing`.
         if case .toolCalled(_, let tool, _) = event, tool == .ask || tool == .propose { return }
         guard let question = openQuestion(of: id), var call = askCalls[question.id], call.token == token, !call.movedOn else {
@@ -122,7 +167,9 @@ extension CourtCore {
 
     // MARK: - Answering
 
-    func answerQuestion(questionID: String, choices: [QuestionChoice], verdict: PlanVerdict?, note: String?) {
+    func answerQuestion(
+        questionID: String, choices: [QuestionChoice], verdict: PlanVerdict?, note: String?, byItself: Bool = false
+    ) {
         guard !shuttingDown else { return }
         func refuse(_ reason: String) { emit(.answerRefused(questionID: questionID, reason: reason)) }
         guard takesUpWork else { return refuse("This court is only looking at the records, so it cannot answer anything.") }
@@ -136,7 +183,7 @@ extension CourtCore {
             return refuse("\(name(question.persona))'s task is no longer at work, so it cannot be answered.")
         }
         let note = note?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        var answer = QuestionAnswer(note: note, answeredAt: now())
+        var answer = QuestionAnswer(note: note, answeredAt: now(), byItself: byItself ? true : nil)
         switch question.kind {
         case .choice:
             guard choices.count == question.items.count else {
@@ -230,14 +277,20 @@ extension CourtCore {
     static func answerWords(_ question: CourtQuestion, _ answer: QuestionAnswer) -> String {
         switch question.kind {
         case .choice:
-            var lines = ["The King has answered \"\(question.title)\". It comes straight from the King, and where it differs from your brief the King's word stands."]
+            var lines =
+                answer.byItself == true
+                ? [
+                    "\"\(question.title)\" was not put to the King: in this folder the King takes the answer you recommended, "
+                        + "so the court answered with it."
+                ]
+                : ["The King has answered \"\(question.title)\". It comes straight from the King, and where it differs from your brief the King's word stands."]
             for (index, item) in question.items.enumerated() {
                 let choice = answer.choices.indices.contains(index) ? answer.choices[index] : QuestionChoice()
                 lines.append("")
                 lines.append("\(index + 1). \(item.prompt)")
                 if let option = choice.option, item.options.indices.contains(option) {
                     let picked = item.options[option]
-                    var said = "The King chose: \(picked.label)"
+                    var said = answer.byItself == true ? "The court took: \(picked.label)" : "The King chose: \(picked.label)"
                     if picked.isDefault { said += " (your default)" } else if picked.isRecommended { said += " (the option you recommended)" }
                     lines.append(said)
                 } else {
@@ -245,7 +298,7 @@ extension CourtCore {
                 }
             }
             if let note = answer.note { lines += ["", "The King adds: \(note)"] }
-            lines += ["", "Carry on with the work as the King has chosen."]
+            lines += ["", answer.byItself == true ? "Carry on with the work with these answers." : "Carry on with the work as the King has chosen."]
             return lines.joined(separator: "\n")
         case .plan:
             switch answer.verdict ?? .approve {
@@ -253,6 +306,7 @@ extension CourtCore {
                 return "The King approved your plan \"\(question.title)\"."
                     + (answer.note.map { " The King adds: \($0)" } ?? "")
                     + " Carry it out now, step by step, and hand back with the report tool when it is done."
+                    + kingsStepsWords(question.steps)
             case .critique:
                 return "The King does not approve your plan \"\(question.title)\" as it stands. The King's reasons:\n\n"
                     + (answer.note ?? "")
@@ -266,6 +320,16 @@ extension CourtCore {
         }
     }
 
+    /// What the member is told of the steps it marked as the King's own. Empty when there are none.
+    static func kingsStepsWords(_ steps: [PlanStep]) -> String {
+        let kings = steps.indices.filter { steps[$0].byKing }
+        guard !kings.isEmpty else { return "" }
+        let named = kings.map { "\($0 + 1) (\(steps[$0].title))" }
+        let which = kings.count == 1 ? "Step \(named[0]) is" : "Steps \(named.dropLast().joined(separator: ", ")) and \(named.last!) are"
+        return " \(which) the King's own to do: do not do \(kings.count == 1 ? "it" : "them") yourself. Leave the work ready for "
+            + "the King, and say in your report what the King must do. The King is asked to do \(kings.count == 1 ? "it" : "them") once your work is merged."
+    }
+
     /// The answer in one line, as the task's activity and its card's thread show it.
     static func answerLine(_ question: CourtQuestion, _ answer: QuestionAnswer) -> String {
         switch question.kind {
@@ -275,7 +339,8 @@ extension CourtCore {
                 if let option = choice.option, item.options.indices.contains(option) { return "“\(item.options[option].label)”" }
                 return "“\(choice.other ?? "")” (your own words)"
             }
-            return "Picked " + picks.joined(separator: ", ") + (answer.note.map { ". \($0)" } ?? "")
+            let who = answer.byItself == true ? "Took the recommended answer by itself: " : "Picked "
+            return who + picks.joined(separator: ", ") + (answer.note.map { ". \($0)" } ?? "")
         case .plan:
             switch answer.verdict ?? .approve {
             case .approve: return "Approved the plan" + (answer.note.map { ". \($0)" } ?? "")

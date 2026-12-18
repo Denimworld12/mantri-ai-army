@@ -1,0 +1,41 @@
+/* What is new, and what the Mac is short of (notify.js). */
+
+/* ---------- New on a card ---------- */
+.new-tag {
+  display: inline-flex;
+  align-items: center;
+  font: 600 10.5px var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cyan) 16%, transparent);
+  color: var(--cyan);
+  flex: none;
+}
+
+/* ---------- A decision's row breathes with its figure ---------- */
+/* One breath in about 3.2 s, as the figure's ring in the scene (MOTION.asks in scene.js). */
+.dot.breathes {
+  animation: asks-breath 3.2s ease-in-out infinite;
+}
+@keyframes asks-breath {
+  0%,
+  100% {
+    transform: scale(0.8);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+}
+
+/* ---------- What the Mac is short of ---------- */
+.state-notice.machine.warm > svg {
+  color: var(--warm);
+}
+.state-notice.machine .button {
+  align-self: center;
+  flex: none;
+}

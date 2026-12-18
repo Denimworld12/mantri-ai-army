@@ -65,7 +65,11 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
                 + "out), critique (the King's words say what to change; propose again or follow them) or abandon (do not "
                 + "carry it out; hand back saying so). This call returns with the verdict, which may take a while. The rest "
                 + "of the court works on meanwhile. Use it before work that is large, risky or hard to undo, not for a go-ahead "
-                + "on work the brief already asks for."
+                + "on work the brief already asks for. Mark a step `king` when only the King can do it (a sign-in, a secret, a "
+                + "payment, a word with someone): you leave it for the King, who is asked to do it once your work is merged. "
+                + "Give a step `after` (the numbers of the earlier steps it waits for; empty when it can start at once) to "
+                + "show which steps start together, and mark `careful` a step whose work should be looked at closely before "
+                + "it is merged."
         case .github:
             "Ask the King to have the app run one GitHub action for you. Your own commands cannot reach GitHub. "
                 + "The King sees the exact command, and the app runs it with the King's own GitHub sign-in only after "
@@ -173,6 +177,13 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
                     "properties": [
                         "title": ["type": "string", "description": "The step, in a few words."],
                         "detail": ["type": "string", "description": "What the step does, in a line or two."],
+                        "king": ["type": "boolean", "description": "Only the King can do this step; you leave it for the King."],
+                        "after": [
+                            "type": "array", "items": ["type": "integer", "minimum": 1],
+                            "description": "The numbers of the earlier steps it waits for, from 1. Empty: it starts at once. "
+                                + "Left out: it follows the step before it.",
+                        ] as [String: Any],
+                        "careful": ["type": "boolean", "description": "Its work should be looked at closely before it is merged."],
                     ],
                     "required": ["title"],
                 ] as [String: Any],
@@ -269,7 +280,21 @@ enum KingsQuestion {
                 guard let object = entry as? [String: Any], let title = text(object["title"]), !title.isEmpty else {
                     return .failure(Refusal("Step \(number + 1) has no title."))
                 }
-                steps.append(PlanStep(title: title, detail: text(object["detail"])))
+                var after: [Int]?
+                if let waits = object["after"], !(waits is NSNull) {
+                    guard let numbers = stepNumbers(waits) else {
+                        return .failure(Refusal("Step \(number + 1): \"after\" is a list of step numbers, such as [1, 2]."))
+                    }
+                    guard numbers.allSatisfy({ $0 >= 1 && $0 <= number }) else {
+                        return .failure(
+                            Refusal("Step \(number + 1) can wait only for steps before it\(number == 0 ? "; it is the first" : ", 1 to \(number)")."))
+                    }
+                    after = Array(Set(numbers)).sorted()
+                }
+                steps.append(
+                    PlanStep(
+                        title: title, detail: text(object["detail"]), byKing: flag(object["king"] ?? object["byKing"]), after: after,
+                        careful: flag(object["careful"])))
             }
             return .success(Asked(title: title, context: text(arguments["summary"]), items: [], steps: steps))
         default:
@@ -294,6 +319,22 @@ enum KingsQuestion {
         if let list = value as? [Any] { return list }
         guard let text = value as? String, let data = text.data(using: .utf8) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [Any]
+    }
+
+    /// Whole step numbers, given as a list or as the JSON text of one. `nil` when it is not that.
+    private static func stepNumbers(_ value: Any) -> [Int]? {
+        guard let list = array(value) else { return nil }
+        var numbers: [Int] = []
+        for entry in list {
+            if let number = entry as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == number.doubleValue.rounded() {
+                numbers.append(number.intValue)
+            } else if let words = entry as? String, let number = Int(words.trimmingCharacters(in: .whitespaces)) {
+                numbers.append(number)
+            } else {
+                return nil
+            }
+        }
+        return numbers
     }
 
     private static func flag(_ value: Any?) -> Bool {

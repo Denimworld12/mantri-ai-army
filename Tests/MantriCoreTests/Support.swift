@@ -93,6 +93,13 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     private var _onRun: (@Sendable (SessionRequest) -> Void)?
     private var _ordinaryFolder: URL?
     private var _defaultModel: String?
+    private var _copilotToolNames = false
+
+    /// Names the court's tools as Copilot does (`court-ask`) instead of as Claude does.
+    var copilotToolNames: Bool {
+        get { lock.withLock { _copilotToolNames } }
+        set { lock.withLock { _copilotToolNames = newValue } }
+    }
 
     var readiness: BackendReadiness {
         get { lock.withLock { _readiness } }
@@ -170,7 +177,8 @@ final class FakeBackend: SessionBackend, @unchecked Sendable {
     }
 
     func courtToolNames(for persona: CourtDefinition.Persona) -> Set<String> {
-        Set(persona.courtTools.map(\.sessionName))
+        copilotToolNames
+            ? Set(persona.courtTools.map(CopilotACPBackend.courtToolName)) : Set(persona.courtTools.map(\.sessionName))
     }
 
     struct Refused: Error, CustomStringConvertible {
@@ -376,6 +384,14 @@ actor EventLog {
             case .notice(let text), .settingRefused(let text), .orderRefused(_, let text): return text
             default: return nil
             }
+        }
+    }
+
+    /// Refusals of a setting command alone, which the window says beside that setting.
+    var settingRefusals: [String] {
+        events.compactMap {
+            if case .settingRefused(let text) = $0 { return text }
+            return nil
         }
     }
 

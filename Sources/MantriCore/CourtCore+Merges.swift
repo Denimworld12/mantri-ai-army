@@ -104,6 +104,17 @@ extension CourtCore {
         emit(.waitingMergesChanged(waitingMerges()))
     }
 
+    /// DOOT carries word of work ready to merge out of the window, as of a report.
+    func deliverMerge(_ merge: WaitingMerge) async {
+        let posted = await dispatch.deliverMerge(merge, from: name(merge.persona))
+        note(
+            .doot,
+            posted
+                ? "Posted a notification that \(name(merge.persona))'s work is ready to merge."
+                : "Could not post a notification; the work to merge is on its card in the window.",
+            orderID: merge.orderID)
+    }
+
     /// Holds what a task handed back for the King's word: what it changes,
     /// and what its member said it checked and did not.
     func recordWaitingMerge(of delegation: Delegation, commit: String, files: [ChangedFile], result: String) {
