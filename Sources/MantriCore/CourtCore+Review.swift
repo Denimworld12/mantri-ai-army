@@ -235,7 +235,7 @@ extension CourtCore {
             persist { try store.forgetSessionProcess(id: token.uuidString) }
             return finishReview(session, of: id, exitCode: exitCode, errorOutput: errorOutput)
 
-        case .said, .toolUsed, .delegateStarted, .delegateRejected, .delegateFinished, .toolStarted, .toolReturned, .toolRefused,
+        case .said, .saying, .toolUsed, .delegateStarted, .delegateRejected, .delegateFinished, .toolStarted, .toolReturned, .toolRefused,
             .inputAcknowledged, .heartbeat, .conversationLost:
             break
         }
