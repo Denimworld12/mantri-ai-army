@@ -23,6 +23,8 @@ extension CourtCore {
                 standing.directions = try store.directions(in: path)
                 standing.history = try store.directionHistory(in: path)
                 standing.stepMode = try store.stepMode(in: path)
+                standing.stepRules = try store.stepRules(in: path)
+                standing.decisionMode = try store.decisionMode(in: path)
             }
         }
         if let path = workspace?.path { standing.folderRules = folderRules(in: path) }
@@ -125,6 +127,46 @@ extension CourtCore {
             return emit(.settingRefused("The choice could not be written to the court's records."))
         }
         emitStanding()
+    }
+
+    /// Sets the working folder's switch for one kind of step. A step that
+    /// does more than read cannot be set to run without a click, and none can
+    /// in a folder the King has not trusted.
+    func setStepRule(_ rule: StepRule, for kind: GitHubAction.Kind) {
+        guard let path = changeableFolder() else { return }
+        if let refusal = stepRuleRefusal(rule, for: kind, in: path) { return emit(.settingRefused(refusal)) }
+        guard persist({ try store.setStepRule(rule, for: kind, in: path) }) else {
+            return emit(.settingRefused("The choice could not be written to the court's records."))
+        }
+        emitStanding()
+    }
+
+    /// Why `rule` cannot be set for `kind` in the folder at `path`, or `nil` when it can.
+    func stepRuleRefusal(_ rule: StepRule, for kind: GitHubAction.Kind, in path: String) -> String? {
+        guard rule == .runs else { return nil }
+        guard kind.onlyReads else {
+            return "Only a step that reads from GitHub can run without your click. Copying or making a repository always asks."
+        }
+        guard givesFolderRules(in: path) else {
+            return "A step runs without your click only in a folder you trust. Trust this folder first, then choose it again."
+        }
+        return nil
+    }
+
+    /// Sets how the working folder's court members' questions are answered.
+    func setDecisionMode(_ mode: DecisionMode) {
+        guard let path = changeableFolder() else { return }
+        guard persist({ try store.setDecisionMode(mode, in: path) }) else {
+            return emit(.settingRefused("The choice could not be written to the court's records."))
+        }
+        emitStanding()
+    }
+
+    /// How the folder at `path` answers its court members' questions.
+    func decisionMode(in path: String) -> DecisionMode {
+        var mode = DecisionMode.bringToKing
+        persist { mode = try store.decisionMode(in: path) }
+        return mode
     }
 
     func saveTemplate(name: String, text: String) {

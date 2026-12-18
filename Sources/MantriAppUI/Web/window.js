@@ -57,6 +57,9 @@ const ui = {
   showsAside: false, // the fold of what was kept for later is open
   front: null, // the key, in the stack, of the card in front
   slide: null, // "next" or "previous": the card in front came by paging, and slides in from that side
+  freshCard: null, // the card in front came there with something new on it, and says New (notify.js)
+  cameUnread: null, // the order whose card was just opened from a report not yet read: it comes to the front New
+  isAway: false, // the app is in the background or its window in the Dock: nothing is seen meanwhile (notify.js)
 };
 
 /** What `ui.card` holds, before a task's id, while that task's held work is on show. */
@@ -97,7 +100,8 @@ document.addEventListener("visibilitychange", () => {
 
 /** The menu bar's commands that can be used now: each exactly when its button can. */
 function usableCommands() {
-  if (!court.isLoaded || ui.dialog) return [];
+  // A dialog, or a file open in the viewer, stands in front of everything.
+  if (!court.isLoaded || ui.dialog || sent.view) return [];
   // The search stands in front of everything; its own key closes it.
   if (ui.search) return ["commandSearch"];
   if (!showsCourt()) return ["tools", "commandSearch", "terminal"];
@@ -324,7 +328,8 @@ function bringCard(orderID) {
   const bring = () => {
     // An order whose card is open, or that follows it up, is seen in that card.
     if (!recordOf(orderID) || ui.card === orderID || isInThreadOf(ui.card, orderID)) return;
-    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member || finder.isOpen || ui.search;
+    // A report that comes while the King is away waits with the rest, new, until the King is back (notify.js).
+    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member || finder.isOpen || ui.search || ui.isAway;
     if (isBusy) ui.unread = [...ui.unread.filter((id) => id !== orderID), orderID];
     else Object.assign(ui, { card: orderID, cardOpener: null });
     draw();
@@ -454,6 +459,7 @@ document.addEventListener("focusin", ({ target }) => {
 /** Every `data-action` in the window. The window is drawn again after each. */
 const ACTIONS = {
   ...ALLOWANCE_ACTIONS,
+  ...VIEWER_ACTIONS,
   toggleActivity() {
     ui.showsActivity = !ui.showsActivity;
     if (isNarrow() && ui.showsActivity) ui.showsOrders = false;
@@ -527,6 +533,7 @@ const ACTIONS = {
     if (ui.card !== orderID) ui.cardOpener = placeOf(pressed);
     if (ui.card !== orderID) Object.assign(ui, { cardTask: null, replyError: null });
     Object.assign(ui, { card: orderID, task: null, page: null, member: null });
+    ui.cameUnread = ui.unread.includes(orderID) ? orderID : null;
     ui.unread = ui.unread.filter((id) => id !== orderID);
   },
   openMerge(delegationID) {
@@ -648,6 +655,12 @@ const ACTIONS = {
   runGitHubAction(actionID) {
     send({ runGitHubAction: { actionID } });
   },
+  runGitHubActionForTask(actionID) {
+    send({ runGitHubAction: { actionID, scope: "thisTask" } });
+  },
+  runGitHubActionStanding(actionID) {
+    send({ runGitHubAction: { actionID, scope: "thisFolder" } });
+  },
   declineGitHubAction(actionID) {
     send({ declineGitHubAction: { actionID } });
   },
@@ -709,6 +722,14 @@ document.addEventListener("change", (event) => {
   if (event.target.matches("#page select[data-key]")) awaitAnswer(event.target.dataset.key);
   if (event.target.dataset.steps !== undefined) {
     send({ setStepMode: { mode: event.target.value } });
+    return;
+  }
+  if (event.target.dataset.stepRule !== undefined) {
+    send({ setStepRule: { kind: event.target.dataset.stepRule, rule: event.target.value } });
+    return;
+  }
+  if (event.target.dataset.decisions !== undefined) {
+    send({ setDecisionMode: { mode: event.target.value } });
     return;
   }
   if (event.target.dataset.switching !== undefined) {
