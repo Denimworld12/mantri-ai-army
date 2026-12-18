@@ -36,6 +36,8 @@ final class CopilotSession: @unchecked Sendable {
     private var promptRunning = false
     /// Messages to give Copilot once it can take them, in order. The first is the request's own.
     private var queued: [String]
+    /// The first message with its attachments, when it has any. Used once.
+    private var opening: [[String: Any]]?
     private var stopRequested = false
     private var inputClosed = false
     private var finished = false
@@ -66,6 +68,8 @@ final class CopilotSession: @unchecked Sendable {
         self.evidenceTimeout = evidenceTimeout
         self.continuation = continuation
         self.queued = [request.message]
+        // The first message carries the attachments, in place of its words alone.
+        self.opening = request.attachments.isEmpty ? nil : AttachmentInput.copilotPrompt(request.opening(.copilot))
     }
 
     func failedToStart(_ reason: String) {
@@ -591,7 +595,12 @@ final class CopilotSession: @unchecked Sendable {
         verified = false
         folder?.markStretch()
         promptRunning = true
-        send(.prompt, "session/prompt", ["sessionId": sessionID, "prompt": Self.prompt(messages)])
+        var prompt = Self.prompt(messages)
+        if let opening {
+            prompt = opening + Self.prompt(Array(messages.dropFirst()))
+            self.opening = nil
+        }
+        send(.prompt, "session/prompt", ["sessionId": sessionID, "prompt": prompt])
         // Acknowledged once Copilot has the message: the prompt went out on its input.
         held.append(contentsOf: Array(repeating: .inputAcknowledged, count: messages.count))
         awaitEvidence(stretch: stretch)

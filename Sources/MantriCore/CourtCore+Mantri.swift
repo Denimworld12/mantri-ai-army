@@ -99,10 +99,18 @@ extension CourtCore {
                 + "given out for it still stands, and its results will be brought to you. Do not give it out again.\n\n"
                 + message
         }
+        // The King's directions come with each order the King gives, not with what the court hands back.
+        if items.contains(where: { $0.delegationID == nil }), let directions = directionsForMantri(in: order.workspacePath) {
+            message = directions + "\n\n" + message
+        }
+        let attached = attachmentsForMantri(of: order, items: items)
+        if let attached { message = attached.words + "\n\n" + message }
         if let handoff { message = handoff.text + "\n\n" + message }
-        let request = SessionRequest(
+        var request = SessionRequest(
             persona: court.orchestrator, message: message, folder: URL(fileURLWithPath: order.workspacePath),
             resumeSessionID: sessionID, account: place.account, model: chosenModel(on: place.backend.id))
+        request.attachments = attached?.files ?? []
+        request.attachmentPolicy = .orchestrator
         let run: SessionRun
         do {
             run = try place.backend.run(request)
@@ -120,7 +128,9 @@ extension CourtCore {
         supervisor.begin(
             key: Supervisor.orchestratorKey, orderID: order.id, delegationID: nil, persona: .mantri, at: moment())
         let hearsResults = items.contains { $0.delegationID != nil }
-        set(.mantri, .working, hearsResults ? "Reading what the court handed back" : "Considering the order")
+        set(
+            .mantri, .working, hearsResults ? "Reading what the court handed back" : "Considering the order",
+            orderID: order.id)
         refreshCourt()
 
         let token = started.token
@@ -421,8 +431,12 @@ extension CourtCore {
         case .steer:
             let (text, isError) = steer(taskID: argument("task"), instruction: argument("instruction"))
             answer(text, isError)
-        case .report:
+        case .report, .ask, .propose:
             answer("That tool is for the members of the court, not for \(name(.mantri)).", true)
+        case .github:
+            answer(
+                "That tool is for the members of the court, not for \(name(.mantri)). Give the GitHub work to a member: "
+                    + "they can ask the King to run it.", true)
         }
     }
 
@@ -511,12 +525,15 @@ extension CourtCore {
         let (id, orderID) = (delegation.id, delegation.orderID)
         let workspace = Workspace(url: URL(fileURLWithPath: order.workspacePath))
         let (folder, git) = (worktreesFolder, git)
+        // A later task of an order whose earlier work waits for the King builds on it.
+        let held = heldWorkToBuildOn(for: order)
+        let base = held.map { HeldBase(branch: $0.merge.branch, startedFrom: $0.startedFrom.map(CheckedOut.init(recorded:))) }
         // Told as it happens, and in order: the first commit of a large folder takes long.
         let (news, teller) = AsyncStream<Workspace.FirstCommitNews>.makeStream()
         async let making = offActor {
             defer { teller.finish() }
             return Result {
-                try workspace.prepareWorktree(taskID: id, under: folder, git: git, stop: stop) { teller.yield($0) }
+                try workspace.prepareWorktree(taskID: id, under: folder, git: git, stop: stop, buildingOn: base) { teller.yield($0) }
             }
         }
         for await item in news { note(.sarathi, Self.words(for: item), orderID: orderID) }
@@ -547,7 +564,12 @@ extension CourtCore {
         var delegation = delegation
         delegation.folder = worktree.url.path
         delegation.branch = worktree.branch
-        let (text, isError) = begin(delegation, in: worktree, with: persona)
+        let builtOn = held.flatMap { held in
+            worktree.builtOn.map { BuiltOn(delegationID: held.merge.delegationID, commit: $0) }
+        }
+        // Held work it could not start from, so MANTRI does not take it for there.
+        let missed = held.flatMap { worktree.builtOn == nil ? $0.merge.delegationID : nil }
+        let (text, isError) = begin(delegation, in: worktree, builtOn: builtOn, notBuiltOn: missed, with: persona)
         answer(text, isError)
     }
 
@@ -595,15 +617,24 @@ extension CourtCore {
 
     /// Puts a task on record and starts its session. Returns what MANTRI is told.
     private func begin(
-        _ delegation: Delegation, in worktree: TaskWorktree?, with persona: CourtDefinition.Persona
+        _ delegation: Delegation, in worktree: TaskWorktree?, builtOn: BuiltOn? = nil, notBuiltOn missed: String? = nil,
+        with persona: CourtDefinition.Persona
     ) -> (String, isError: Bool) {
         let (id, orderID, personaID) = (delegation.id, delegation.orderID, delegation.persona)
-        guard persist({ try store.save(delegation, worktreeRoot: worktree?.root.path, startedFrom: worktree?.startedFrom?.recorded) }) else {
+        guard
+            persist({
+                try store.save(
+                    delegation, worktreeRoot: worktree?.root.path, startedFrom: worktree?.startedFrom?.recorded,
+                    builtOn: builtOn?.recorded)
+            })
+        else {
             return ("The task could not be written to the court's records, so it was not started.", true)
         }
         delegations[id] = delegation
         worktreeRoots[id] = worktree?.root.path
         startPoints[id] = worktree?.startedFrom
+        builtOns[id] = builtOn
+        if builtOn != nil, let count = worktree?.commitsNotInCopy, count > 0 { commitsNotInCopy[id] = count }
         if let empty = worktree?.repositoriesLeftEmpty, !empty.isEmpty { repositoriesLeftEmpty[id] = empty }
         dependencies[id] = worktree?.dependencies
         emit(.delegationChanged(delegation))
@@ -617,6 +648,14 @@ extension CourtCore {
         var answer =
             "Task \(id) is with \(persona.info.name), who works on it alone from here. "
             + "The result will be brought to you as a message when it is ready; there is no need to wait or to check."
+        if let count = commitsNotInCopy[id], let below = builtOn?.delegationID {
+            answer += " Its copy starts from task \(below)'s work, which waits for the King. " + Self.commitsNotInCopySentence(count)
+        }
+        if let missed {
+            answer +=
+                " Task \(missed)'s work, which waits for the King, is not in this task's copy: what is checked out in the "
+                + "King's folder is no longer what it started from."
+        }
         if worktree?.leftUncommittedChangesBehind == true {
             let warning =
                 "The working folder has changes that are not committed. This task starts from the last commit and does not see them."
@@ -643,7 +682,8 @@ extension CourtCore {
         let beingBroughtIn = landing.compactMap { delegations[$0] }
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         let betweenTries = tasksBetweenTries()
-        guard !atWork.isEmpty || !beingBroughtIn.isEmpty || !betweenTries.isEmpty else { return "No task is running." }
+        let parked = delegations.values.filter { isParked($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        guard !atWork.isEmpty || !beingBroughtIn.isEmpty || !betweenTries.isEmpty || !parked.isEmpty else { return "No task is running." }
 
         let flagged = Dictionary(
             supervisor.flags.compactMap { flag in flag.delegationID.map { ($0, flag) } }, uniquingKeysWith: { first, _ in first })
@@ -655,6 +695,11 @@ extension CourtCore {
             lines.append(
                 "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", about to be tried again after an error")
         }
+        for delegation in parked {
+            lines.append(
+                "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", waiting for the King's answer to "
+                    + "\"\(openQuestion(of: delegation.id)?.title ?? "")\"; it carries on once the King answers")
+        }
         for delegation in atWork {
             var line =
                 "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", "
@@ -662,7 +707,9 @@ extension CourtCore {
             if let order = orders[delegation.orderID] {
                 line += ", for the order \"\(ClaudeStreamParser.shorten(order.text, to: 80))\""
             }
-            if let flag = flagged[delegation.id] {
+            if let question = openQuestion(of: delegation.id) {
+                line += ". It is waiting for the King's answer to \"\(question.title)\", asked on its card"
+            } else if let flag = flagged[delegation.id] {
                 line += ". \(name(.sarathi)) has flagged it: no word for \(flag.quietSeconds) seconds"
             } else if let latest = latestLine[delegation.id], latest != delegation.summary {
                 line += ". Latest: \(latest)"
@@ -681,6 +728,11 @@ extension CourtCore {
         }
         guard taskRetryWaits[taskID] == nil else {
             return ("Task \(taskID) is about to be tried again after an error. Send the instruction again in a minute.", true)
+        }
+        if isParked(taskID), let question = openQuestion(of: taskID) {
+            return (
+                "Task \(taskID) is waiting for the King's answer to \"\(question.title)\", with no session at work. It "
+                    + "carries on once the King answers on its card; send the instruction again then.", true)
         }
         guard let session = tasks[taskID], let delegation = delegations[taskID], endings[delegation.orderID] == nil else {
             return ("No running task has the id \"\(taskID)\". \(courtStatus())", true)

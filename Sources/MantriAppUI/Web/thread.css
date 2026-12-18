@@ -1,0 +1,572 @@
+/* The thread beside an order's card, its reply box, a task's own work, and
+   the chips above the order box. thread.js draws them. */
+
+/* ---------- The card with its thread ---------- */
+.card.has-thread {
+  max-width: 1180px;
+  min-height: min(560px, 100%);
+}
+.card-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 36%);
+  min-height: 0;
+  border-top: 1px solid transparent;
+}
+.card-main > #card-scroll {
+  min-height: 0;
+}
+#card-thread {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: color-mix(in srgb, var(--well) 45%, transparent);
+}
+@media (max-width: 960px) {
+  .card-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(200px, 45%);
+  }
+  #card-thread {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+#thread-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 8px 2px 16px;
+  color: var(--mute);
+}
+#thread-head .icon-button {
+  width: 28px;
+  height: 26px;
+}
+#thread-head .icon-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Folded, the proceedings are one line across the foot of the card: the newest
+   entry and how many there are. Pressed, or on anything new said, they open again. */
+.card-main.is-folded {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+#card-thread.is-folded {
+  grid-template-rows: auto;
+  border-left: 0;
+  border-top: 1px solid var(--line);
+}
+#card-thread.is-folded #thread-head {
+  padding: 4px 8px;
+}
+.thread-fold {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  color: var(--soft);
+  font-size: 13px;
+  text-align: left;
+}
+.thread-fold:hover {
+  background: var(--raise);
+}
+.thread-fold .caps,
+.thread-fold .mono {
+  flex: none;
+}
+.thread-fold .mono {
+  font-size: 11px;
+  color: var(--mute);
+}
+.thread-fold .clip {
+  flex: 1;
+  min-width: 0;
+}
+.thread-fold svg {
+  flex: none;
+  align-self: center;
+  width: 14px;
+  height: 14px;
+  color: var(--mute);
+}
+
+/* While the King reads further up, new entries are counted at the foot, and the mark goes to them. */
+.thread-new {
+  position: absolute;
+  left: 50%;
+  bottom: 74px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 11px 3px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--cyan);
+  font-size: 12px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+.thread-new[hidden] {
+  display: none;
+}
+.thread-new svg {
+  width: 12px;
+  height: 12px;
+}
+.thread-new:hover {
+  color: var(--text);
+}
+#thread-rows {
+  padding: 2px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* One row: the speaker in small monospace letters, the message, and its time. */
+.trow {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.trow .who {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trow time {
+  font-size: 10.5px;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.trow .msg {
+  min-width: 0;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.trow .msg p {
+  white-space: pre-line;
+}
+.trow .msg .prose {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.trow .msg .cut {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.trow .msg .text-button {
+  padding-left: 0;
+  margin-top: 2px;
+}
+.trow .to {
+  display: block;
+  font-size: 10.5px;
+  color: var(--mute);
+  letter-spacing: 0.03em;
+}
+.trow.is-you .who {
+  color: var(--cyan);
+}
+.trow.is-you .msg {
+  color: var(--text);
+}
+.trow.is-member .who {
+  color: var(--text);
+}
+.trow.is-app .msg {
+  color: var(--mute);
+}
+.trow.bad .msg {
+  color: var(--red);
+}
+.trow.is-working {
+  background: color-mix(in srgb, var(--warm) 8%, transparent);
+}
+.trow.is-working .who,
+.trow.is-working time {
+  color: var(--warm);
+}
+.trow.is-working b {
+  color: var(--text);
+  font-weight: 500;
+}
+.trow.is-working .who::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--warm);
+  vertical-align: 1px;
+  animation: thread-beat 1.4s ease-in-out infinite;
+}
+.still .trow.is-working .who::before {
+  animation: none;
+}
+@keyframes thread-beat {
+  50% {
+    opacity: 0.35;
+  }
+}
+.link-button {
+  color: var(--soft);
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+  text-align: left;
+}
+.link-button:hover {
+  color: var(--text);
+}
+
+/* ---------- The reply box ---------- */
+#card-reply {
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--line);
+}
+#reply-note {
+  padding: 4px 6px;
+}
+#reply-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--bg);
+}
+#reply-field:focus-within {
+  border-color: #7287b5;
+  box-shadow: 0 0 18px rgba(var(--glow), 0.16);
+}
+#reply-text {
+  resize: none;
+  border: 0;
+  background: none;
+  padding: 6px 0;
+  line-height: 1.45;
+  min-height: 36px;
+  max-height: 140px;
+}
+#reply-text::placeholder {
+  color: var(--mute);
+}
+#reply-text:focus-visible {
+  outline: none;
+}
+#reply-error {
+  font-size: 12.5px;
+  padding: 6px 6px 0;
+}
+
+/* ---------- A task's own work ---------- */
+.session {
+  display: grid;
+  gap: 12px;
+}
+.session-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--soft);
+}
+.session-top .back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 0;
+}
+.session-top .back svg {
+  width: 14px;
+  height: 14px;
+}
+.session-top .emblem svg {
+  width: 20px;
+  height: 20px;
+}
+.session-top b {
+  font-weight: 500;
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+.work-steps {
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.work-step {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.work-step .cmd {
+  font-size: 12px;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+.work-step .cmd::before {
+  content: "● ";
+  color: var(--cyan);
+}
+.work-step .branch {
+  font-size: 11.5px;
+  color: var(--mute);
+  padding-left: 2px;
+}
+.work-step.is-refused .mono:not(.branch) {
+  font-size: 11.5px;
+  color: var(--mute);
+  white-space: pre-wrap;
+}
+.work-step.is-said p,
+.work-step.is-told,
+.work-step.is-note {
+  font-size: 13px;
+  color: var(--soft);
+  white-space: pre-line;
+}
+.work-step.is-note {
+  color: var(--mute);
+}
+.report-block {
+  display: grid;
+  gap: 8px;
+  padding: 10px 13px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.report-block .chip {
+  justify-self: start;
+}
+.session details summary {
+  cursor: pointer;
+  list-style: none;
+}
+.session details summary::-webkit-details-marker {
+  display: none;
+}
+
+/* ---------- The chips above the order box ---------- */
+.echoes {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+.echo {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 48%;
+  min-width: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--soft);
+  font-size: 12.5px;
+}
+.echo .mono {
+  font-size: 10.5px;
+  color: var(--mute);
+  flex: none;
+}
+.echo:hover {
+  background: rgba(141, 148, 171, 0.12);
+}
+
+/* ---------- The view switch in the bar: List, Card, Chronicle (⌃⌘1–3) ---------- */
+.view-switch {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin-right: 6px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--well) 70%, transparent);
+}
+.view-part {
+  height: 18px;
+  padding: 0 9px;
+  border-radius: 6px;
+  color: var(--mute);
+  font-size: 12px;
+  line-height: 18px;
+  transition:
+    color var(--quick),
+    background var(--quick);
+}
+.view-part:hover:not([aria-disabled="true"]) {
+  color: var(--text);
+}
+.view-part[aria-pressed="true"] {
+  background: var(--raise);
+  color: var(--text);
+  box-shadow: inset 0 -1px 0 var(--cyan);
+}
+.view-part[aria-disabled="true"] {
+  opacity: 0.45;
+}
+
+/* ---------- The chronicle: an order's whole exchange, in full, by day ---------- */
+.card-main.reads {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+#card-chronicle {
+  min-height: 0;
+  padding: 4px 20px 22px;
+}
+.chron-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 0 6px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+  color: var(--mute);
+}
+.chron-head .text-button .mono {
+  margin-left: 4px;
+  color: var(--mute);
+  font-size: 11px;
+}
+.chron-waits {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--cyan-dim);
+  border-radius: 10px;
+  color: var(--soft);
+}
+.chron-waits svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--cyan);
+}
+.chron-waits span {
+  flex: 1;
+}
+.chron-day h3 {
+  margin: 18px 0 6px;
+  color: var(--mute);
+  font-size: 11px;
+  font-weight: 500;
+}
+.chron-day ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* Who and when on the left, as in a court's own record; what was said, whole, beside them. */
+.chron-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 14px;
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+.chron-who {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.chron-who .who {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chron-who time {
+  font-size: 10.5px;
+  color: var(--mute);
+}
+.chron-row .msg {
+  min-width: 0;
+  color: var(--soft);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.chron-row .msg p {
+  margin: 0;
+  white-space: pre-line;
+}
+.chron-row .msg .prose {
+  max-width: 72ch;
+}
+.chron-row .to {
+  display: block;
+  font-size: 10.5px;
+  color: var(--mute);
+  letter-spacing: 0.03em;
+}
+.chron-row .msg .text-button {
+  padding-left: 0;
+  margin-top: 2px;
+}
+.chron-row.is-you {
+  background: color-mix(in srgb, var(--cyan) 6%, transparent);
+}
+.chron-row.is-you .who {
+  color: var(--cyan);
+}
+.chron-row.is-you .msg,
+.chron-row.is-member .who {
+  color: var(--text);
+}
+.chron-row.is-app .msg {
+  color: var(--mute);
+}
+.chron-row.bad .msg {
+  color: var(--red);
+}
+.chron-row.is-working .who,
+.chron-row.is-working time {
+  color: var(--warm);
+}
+/* An open question's note points to the card's own box; the chronicle says it once, at its head. */
+.chron-row.is-ask .note {
+  display: none;
+}

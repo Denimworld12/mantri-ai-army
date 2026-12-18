@@ -57,7 +57,9 @@ function inline(text, depth = 0) {
       const address = link && (link[2] || link[1]);
       if (link && isSafeLink(address)) {
         const label = link[2] ? inline(link[1], depth + 1) : escape(address);
-        draw(i, `<a href="${escape(address)}" title="${escape(address)}">${label}</a>`, i + link[0].length);
+        // Where it goes is a fact shown on hover and on focus, and read out after the words.
+        const where = link[2] ? `<span class="spoken"> (${escape(address)})</span>` : "";
+        draw(i, `<a href="${escape(address)}" data-tip="${escape(address)}">${label}${where}</a>`, i + link[0].length);
         continue;
       }
     }

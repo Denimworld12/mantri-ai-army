@@ -3,7 +3,11 @@ import SwiftUI
 /// What the menu bar's own commands do. The raw values are the names the new
 /// window's page knows them by.
 enum MenuCommand: String, Codable, CaseIterable {
-    case tools, newOrder, stopOrder, chooseFolder, keptFolders
+    case tools, newOrder, orderBox, stopOrder, chooseFolder, keptFolders, findPastWork
+    /// Shows or hides the King's own terminal under the court. The new window only.
+    case terminal
+    /// The command search (⌘K). Only the app's window has it.
+    case commandSearch
 }
 
 /// The window the menu bar's commands go to.
@@ -19,10 +23,14 @@ extension CourtViewModel: CourtMenuTarget {
     func canDo(_ command: MenuCommand) -> Bool {
         switch command {
         case .tools: canShowTools
-        case .newOrder: canGoToOrderBox
+        case .newOrder, .orderBox: canGoToOrderBox
         case .stopOrder: canStopSelectedOrder
         case .chooseFolder: canChooseFolder
         case .keptFolders: canShowKeptFolders
+        case .terminal: false
+        // Only the app's window can look through past work.
+        case .findPastWork: false
+        case .commandSearch: false
         }
     }
 
@@ -30,10 +38,13 @@ extension CourtViewModel: CourtMenuTarget {
         guard canDo(command) else { return }
         switch command {
         case .tools: sheet = .tools
-        case .newOrder: goToOrderBox()
+        case .newOrder, .orderBox: goToOrderBox()
         case .stopOrder: stopSelectedOrder()
         case .chooseFolder: isChoosingFolder = true
         case .keptFolders: sheet = .keptFolders
+        case .terminal: break
+        case .findPastWork: break
+        case .commandSearch: break
         }
     }
 
@@ -52,11 +63,14 @@ public struct CourtCommands: Commands {
 
     /// `nil` when the court could not open: every command is then disabled.
     private let target: (any CourtMenuTarget)?
+    /// The page whose size the View menu changes; the fallback window has none.
+    private let page: WebCourt?
     @Binding private var usesFallbackWindow: Bool
 
     /// For the window on show: `WebCourtWindow`, or `CourtWindow` when the fallback is turned on.
     public init(model: CourtViewModel?, webCourt: WebCourt?, usesFallbackWindow: Binding<Bool>) {
         target = Self.target(model: model, webCourt: webCourt, usesFallbackWindow: usesFallbackWindow.wrappedValue)
+        page = usesFallbackWindow.wrappedValue ? nil : webCourt
         _usesFallbackWindow = usesFallbackWindow
     }
 
@@ -80,12 +94,21 @@ public struct CourtCommands: Commands {
         }
         CommandGroup(replacing: .newItem) {
             CourtCommandButton("New Order", key: "n", .newOrder, target: target)
+            CourtCommandButton("Go to Order Box", key: "l", .orderBox, target: target)
             CourtCommandButton("Stop Order", key: ".", .stopOrder, target: target, showsWindow: false)
             Divider()
             CourtCommandButton("Choose Folder…", key: "o", .chooseFolder, target: target)
             CourtCommandButton("Kept Folders…", key: "k", modifiers: [.command, .shift], .keptFolders, target: target)
         }
+        CommandGroup(after: .textEditing) {
+            CourtCommandButton("Find Past Work…", key: "f", modifiers: [.command, .shift], .findPastWork, target: target)
+        }
+        CommandGroup(before: .toolbar) {
+            PageSizeCommands(page: page)
+        }
         CommandGroup(after: .toolbar) {
+            CourtCommandButton("Terminal", key: "`", modifiers: .control, .terminal, target: target)
+            CourtCommandButton("Find a Command…", key: "k", .commandSearch, target: target)
             // The fallback window is hidden: it is turned on with
             // `defaults write com.mantri.ai-army usesFallbackWindow -bool true`,
             // or from the screen shown when the page cannot open. While it is

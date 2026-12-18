@@ -23,14 +23,55 @@ import Testing
         #expect(!mantri.worksInOwnCopy)
     }
 
+    /// The captain asked "is that done" and the court stopped to wait for "go", though the King had already
+    /// asked for the work and the plan said ACHARYA would review it. The court's instructions now carry an
+    /// order through, and ask to confirm only on concrete evidence the target may be wrong, said in one line.
+    @Test func theCourtCarriesAnOrderOnWithoutWaitingForGo() throws {
+        let court = try TestSupport.court()
+        let mantri = try #require(court.orchestrator.prompt)
+        #expect(mantri.contains("without waiting for the King to say go"))
+        #expect(mantri.contains("answer in your own words and carry on in the same turn with what was already asked for"))
+        #expect(mantri.contains("only when there is concrete evidence the target may be wrong"))
+        #expect(mantri.contains("say that evidence in one line"))
+        // Carrying on never outruns an ask-first: that step still waits for the King.
+        #expect(mantri.contains("Carrying on never skips a go-ahead"))
+        #expect(mantri.contains("unless the King lets safe steps run by themselves in that folder (Auto for safe steps)"))
+        for member in [PersonaID.senapati, .acharya] {
+            let prompt = try #require(court.persona(member)?.prompt)
+            #expect(prompt.contains("go-ahead on work the brief already asks for"), "\(member)")
+            #expect(prompt.contains("concrete evidence the target may be wrong"), "\(member)")
+        }
+        #expect(CourtTool.ask.summary.contains("Never ask only for a go-ahead on work you were already given"))
+        #expect(CourtTool.propose.summary.contains("not for a go-ahead on work the brief already asks for"))
+        // Gated steps stay gated: the members are still told what cannot be asked for at all.
+        #expect(CourtTool.github.summary.contains("Nothing else can be asked for: no push, merge or delete."))
+    }
+
     @Test func courtMembersHandBackWithReportAndCannotGiveOutWork() throws {
         let court = try TestSupport.court()
         for member in court.agents {
-            #expect(member.courtTools == [.report])
+            // `github` only asks the King: the app runs the action on the King's click.
+            #expect(member.courtTools == [.report, .ask, .propose, .github])
             // No session may start a helper of the runtime's own.
             #expect(!ClaudeCLIBackend.tools(for: member).contains { $0.hasPrefix("Agent") || $0.hasPrefix("Task") })
         }
         #expect(court.persona(.sarathi)?.courtTools.isEmpty == true)
+    }
+
+    /// The owner's report: a go-ahead asked in a report's words has no button to press, so the court is told to ask
+    /// for one with `ask` and its options, which become buttons the King picks from and sends.
+    @Test func theCourtIsToldToAskForAGoAheadWithOptionsNotInAReport() throws {
+        let court = try TestSupport.court()
+        for member in court.agents {
+            let prompt = try #require(member.prompt)
+            #expect(prompt.contains("When you need the King's go-ahead or a choice, ask with the `ask` tool and its options"), "\(member.info.name)")
+            // A step MANTRI hands down to be asked about first must wait for the King's go-ahead.
+            #expect(prompt.contains("When MANTRI's brief says to ask the King first, call `ask` before you change anything, and if the answer is not a go-ahead, do not do that step: report what you found."), "\(member.info.name)")
+        }
+        let mantri = try #require(court.orchestrator.prompt)
+        #expect(mantri.contains("tell them in the brief to ask the King first with their `ask` tool, with options"))
+        #expect(CourtTool.ask.summary.hasPrefix("When you need the King's go-ahead or a choice, ask it here, with options"))
+        #expect(CourtTool.report.summary.contains("When you need the King's go-ahead or a choice, ask with the `ask` tool, with options"))
     }
 
     @Test func onlyThePersonaThatChangesFilesWorksInItsOwnCopy() throws {
@@ -92,10 +133,10 @@ import Testing
         // SENAPATI with no way to hand work back.
         #expect(throws: CourtDefinitionError.self) {
             try court(
-                replacing: "\"courtTools\": [\"report\"],\n      \"worksInOwnCopy\": true", with: "\"worksInOwnCopy\": true")
+                replacing: "\"courtTools\": [\"report\", \"ask\", \"propose\", \"github\"],\n      \"worksInOwnCopy\": true", with: "\"worksInOwnCopy\": true")
         }
         #expect(throws: CourtDefinitionError.self) {
-            try court(replacing: #""courtTools": ["report"]"#, with: #""courtTools": ["no_such_tool"]"#)
+            try court(replacing: #""courtTools": ["report", "ask", "propose", "github"]"#, with: #""courtTools": ["no_such_tool"]"#)
         }
     }
 }
@@ -239,7 +280,11 @@ import Testing
 
         let agents = try agents(in: arguments)
         #expect(Array(agents.keys) == ["senapati"])
-        #expect(agents["senapati"]?["tools"] as? [String] == ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "mcp__court__report"])
+        #expect(
+            agents["senapati"]?["tools"] as? [String] == [
+                "Read", "Glob", "Grep", "Edit", "Write", "Bash", "mcp__court__report", "mcp__court__ask", "mcp__court__propose",
+                "mcp__court__github",
+            ])
         #expect(agents["senapati"]?["model"] as? String == "claude-sonnet-5-5")
         #expect((agents["senapati"]?["prompt"] as? String)?.contains("SENAPATI") == true)
     }
@@ -259,7 +304,7 @@ import Testing
         let senapati = try ClaudeCLIBackend.arguments(for: request(.senapati))
         #expect(value(after: "--tools", in: senapati) == "Read,Glob,Grep,Edit,Write,Bash")
         // Edit and Write are not approved outright: the permission mode confines them to the folder.
-        #expect(value(after: "--allowedTools", in: senapati) == "Read,Glob,Grep,Bash,mcp__court__report")
+        #expect(value(after: "--allowedTools", in: senapati) == "Read,Glob,Grep,Bash,mcp__court__report,mcp__court__ask,mcp__court__propose,mcp__court__github")
         let acharya = try ClaudeCLIBackend.arguments(for: request(.acharya))
         #expect(value(after: "--tools", in: acharya) == "Read,Glob,Grep,WebSearch,WebFetch")
         for arguments in [senapati, acharya] {

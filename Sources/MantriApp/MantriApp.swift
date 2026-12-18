@@ -37,9 +37,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     override init() {
         do {
-            let core = try CourtCore(configuration: .standard(), notifier: notifier)
+            let configuration = CourtCore.Configuration.standard()
+            let core = try CourtCore(configuration: configuration, notifier: notifier, desktop: MacDesktop())
             self.core = core
-            launch = .ready(CourtViewModel(client: core), WebCourt(client: core))
+            // Beside the records, which the core has made sure are there.
+            let memory = configuration.databaseURL.deletingLastPathComponent().appendingPathComponent("window.json")
+            launch = .ready(CourtViewModel(client: core), WebCourt(client: core, memoryFile: memory))
         } catch {
             core = nil
             launch = .failed("\(error)")
@@ -69,11 +72,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
-    /// Waits for the core to stop its `claude` process, so none is left behind.
+    /// Waits for the core to stop its `claude` process, and for the King's own
+    /// shells in the terminal pane to be hung up, so none is left behind.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let core else { return .terminateNow }
+        let webCourt = launch.webCourt
         Task {
+            async let shells: Void = webCourt?.closeTerminals() ?? ()
             await core.shutdown()
+            await shells
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

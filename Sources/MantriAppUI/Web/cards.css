@@ -1,0 +1,399 @@
+/* What waits on the King, and the cards it is answered on (cards.js). */
+
+/* ---------- Kinds ---------- */
+.kind {
+  display: inline-flex;
+  align-items: center;
+  font: 500 10.5px var(--sans);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid currentColor;
+  flex: none;
+  color: var(--soft);
+}
+.kind.for-decision {
+  color: var(--cyan);
+}
+.kind.for-attention {
+  color: var(--red);
+}
+.kind.for-note {
+  color: var(--soft);
+}
+
+/* ---------- Awaits your word ---------- */
+.waiting {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card) 85%, transparent);
+}
+#news .waiting {
+  border: 0;
+  padding: 0;
+  background: none;
+}
+/* The strip stops at a fixed height and scrolls (window.css): the head stays at its top, so what
+   waits, what is new and what was kept for later stay in reach while the rows go by under it. */
+#news .wait-head {
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  padding-block: 4px;
+  background: var(--raise);
+}
+.wait-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 4px;
+}
+.wait-head .caps {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.wait-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  text-align: left;
+  color: var(--soft);
+}
+.wait-row:hover {
+  background: var(--raise);
+}
+.wait-row b {
+  font-weight: 500;
+  color: var(--text);
+  flex: none;
+}
+.wait-row .clip {
+  min-width: 0;
+}
+.wait-row time {
+  color: var(--mute);
+}
+.dot.unread {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 22%, transparent);
+}
+.dot.working {
+  animation: thread-beat 1.4s ease-in-out infinite;
+}
+.still .dot.working {
+  animation: none;
+}
+.aside-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 2px 8px;
+  color: var(--mute);
+  font-size: 13px;
+  min-width: 0;
+}
+.new-pill {
+  font: 600 10.5px var(--mono);
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--cyan);
+  color: var(--cyan-ink);
+  flex: none;
+}
+.new-pill:hover {
+  background: #a5e5ff;
+}
+
+/* ---------- The stack, and its pager ---------- */
+.pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--soft);
+  flex: none;
+}
+.pager .mono {
+  font-size: 12px;
+  min-width: 44px;
+  text-align: center;
+}
+/* The edges of the cards behind the one in front. */
+.card.stacked {
+  box-shadow:
+    0 6px 0 -3px var(--raise),
+    0 6px 0 -2px var(--line),
+    0 12px 0 -6px var(--well),
+    0 12px 0 -5px var(--line),
+    0 24px 90px rgba(0, 0, 0, 0.6);
+}
+.card.slides-next {
+  animation: slide-next var(--move) var(--ease) both;
+}
+.card.slides-previous {
+  animation: slide-previous var(--move) var(--ease) both;
+}
+@keyframes slide-next {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+@keyframes slide-previous {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+}
+
+/* ---------- A decision card ---------- */
+#card-ask:empty {
+  display: none;
+}
+#card-ask {
+  display: grid;
+  gap: 14px;
+  margin: 2px 0 18px;
+}
+.decision {
+  border: 1px solid color-mix(in srgb, var(--cyan) 45%, var(--line));
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--cyan) 5%, var(--card));
+  padding: 14px 16px 12px;
+  display: grid;
+  gap: 10px;
+}
+.decision.active {
+  border-color: var(--cyan);
+}
+.decision-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.decision-top b {
+  font-weight: 500;
+}
+.decision h3 {
+  font-size: 16.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  margin: 0;
+}
+.decision .context {
+  font-size: 14px;
+}
+.ask-items,
+.plan-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 14px;
+}
+.ask-item .prompt {
+  margin: 0 0 8px;
+  color: var(--text);
+}
+.ask-item.active .prompt::before {
+  content: "›";
+  color: var(--cyan);
+  margin-right: 6px;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 8px;
+}
+.tile {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--soft);
+  transition:
+    background var(--quick),
+    border-color var(--quick);
+}
+.tile:hover {
+  background: var(--raise);
+}
+.tile.picked {
+  border-color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 14%, var(--card));
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--cyan);
+}
+.tile[disabled] {
+  cursor: default;
+  opacity: 0.7;
+}
+.tile-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tile-top b {
+  font-weight: 500;
+  color: var(--text);
+  flex: 1;
+}
+.tile-detail {
+  font-size: 13px;
+  color: var(--mute);
+  line-height: 1.4;
+}
+.tags {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.tag {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+.tag.recommended {
+  color: var(--cyan);
+  border-color: color-mix(in srgb, var(--cyan) 50%, transparent);
+}
+.tile.other b {
+  color: var(--soft);
+}
+.other-text {
+  margin-top: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--cyan);
+  border-radius: 9px;
+  background: var(--well);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.tradeoff {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.tradeoff summary {
+  color: var(--mute);
+  cursor: default;
+}
+.tradeoff table {
+  border-collapse: collapse;
+  margin-top: 6px;
+  width: 100%;
+}
+.tradeoff th,
+.tradeoff td {
+  border-bottom: 1px solid var(--line);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.tradeoff thead th {
+  color: var(--mute);
+  font-weight: 500;
+}
+.tradeoff tbody th {
+  color: var(--text);
+  font-weight: 500;
+}
+.plan-steps {
+  counter-reset: step;
+  gap: 8px;
+}
+.plan-steps li {
+  counter-increment: step;
+  position: relative;
+  padding-left: 30px;
+}
+.plan-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 1px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  font: 11px/18px var(--mono);
+  text-align: center;
+  color: var(--soft);
+}
+.plan-steps b {
+  font-weight: 500;
+}
+.plan-steps .note {
+  margin: 2px 0 0;
+}
+.decision-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+.decision [role="alert"] {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* ---------- In the thread ---------- */
+.trow.is-ask .who {
+  color: var(--cyan);
+}
+.trow.is-ask .msg p {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.trow.is-waits {
+  background: color-mix(in srgb, var(--cyan) 8%, transparent);
+}
+.trow.is-waits .who,
+.trow.is-waits time {
+  color: var(--cyan);
+}
+.trow.is-waits b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* ---------- MANTRI's closing question, and an ask that could not show its buttons ---------- */
+#card-ask > .ask.closing {
+  margin-bottom: 16px;
+}
+.ask.closing .ask-what {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.ask.broken {
+  border-color: color-mix(in srgb, var(--red) 55%, transparent);
+}
+.ask.broken svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+}

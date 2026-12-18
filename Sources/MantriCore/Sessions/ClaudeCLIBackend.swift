@@ -99,7 +99,7 @@ struct ClaudeCLIBackend: SessionBackend {
         let io = SessionIO()
         // Held until the process exists, then written in this order.
         io.write(CourtToolBridge.openingLine())
-        _ = io.send(request.message)
+        _ = io.send(CourtToolBridge.messageLine(content: AttachmentInput.claudeContent(request.opening(.claude))))
 
         let task = Task {
             guard let program = await locator.locate() else {
@@ -273,11 +273,15 @@ struct ClaudeCLIBackend: SessionBackend {
         }
 
         func send(_ message: String) -> Bool {
+            send(CourtToolBridge.messageLine(message))
+        }
+
+        /// Sends one message, already written as a line.
+        func send(_ line: Data) -> Bool {
             lock.lock()
             defer { lock.unlock() }
             guard !inputClosed else { return false }
             messagesSent += 1
-            let line = CourtToolBridge.messageLine(message)
             if let process { process.write(line) } else { held.append(line) }
             return true
         }

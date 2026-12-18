@@ -57,9 +57,14 @@ enum CourtToolBridge {
 
     /// A message for the session, as one line of input.
     static func messageLine(_ text: String) -> Data {
+        messageLine(content: [["type": "text", "text": text]])
+    }
+
+    /// A message of several content blocks: words, pictures, documents.
+    static func messageLine(content: [[String: Any]]) -> Data {
         line([
             "type": "user",
-            "message": ["role": "user", "content": [["type": "text", "text": text]]],
+            "message": ["role": "user", "content": content],
         ])
     }
 
@@ -106,10 +111,7 @@ enum CourtToolBridge {
             guard let tool = CourtTool(rawValue: name), tools.contains(tool) else {
                 return .reply(answer(requestID: requestID, messageID: messageID, text: "There is no tool named \(name).", isError: true))
             }
-            var arguments: [String: String] = [:]
-            for (key, value) in parameters["arguments"] as? [String: Any] ?? [:] {
-                arguments[key] = value as? String ?? "\(value)"
-            }
+            let arguments = CourtTool.arguments(parameters["arguments"] as? [String: Any] ?? [:])
             return .call(Call(requestID: requestID, messageID: messageID, tool: tool, arguments: arguments))
         default:
             // Notifications and anything else the court has nothing to say to.
