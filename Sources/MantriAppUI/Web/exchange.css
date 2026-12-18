@@ -18,6 +18,38 @@
 #lines:is(:hover, :focus-within) .round {
   opacity: 1;
 }
+.round.ended.reads-whole {
+  opacity: 1;
+}
+/* MANTRI's line on an ended order opens to the whole of it. */
+.answer-line {
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  border-radius: 5px;
+  text-decoration: underline dotted transparent;
+  text-underline-offset: 3px;
+}
+.answer-line:hover {
+  text-decoration-color: currentColor;
+}
+.whole {
+  max-height: min(42vh, 360px);
+  overflow: auto;
+  margin-left: 26px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 4px 12px 12px 12px;
+  background: var(--card);
+  color: var(--soft);
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.whole > p {
+  white-space: pre-line;
+}
 /* MANTRI's answer to talk, read in full where it was asked (exchange.js). */
 .round.talk {
   opacity: 1;
