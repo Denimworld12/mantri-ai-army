@@ -233,6 +233,9 @@ public actor CourtCore: CourtClient {
     var endings: [String: Ending] = [:]
     /// What each running task is doing right now, by task id.
     var latestLine: [String: String] = [:]
+    /// The message each session is part-way through writing, as last told
+    /// to the clients, by session key: the orchestrator's, or a task id.
+    var drafts: [String: ReplyDraft] = [:]
     /// The task each court member was last seen working on.
     var lastActiveTask: [PersonaID: String] = [:]
     /// Work left by the last launch has been taken up again.
@@ -1250,6 +1253,23 @@ public actor CourtCore: CourtClient {
             text: text, at: now())
         persist { try store.save(activity) }
         emit(.activity(activity))
+    }
+
+    /// Tells the clients what a session has written so far of the message
+    /// it is writing. Kept nowhere: only the finished message is recorded.
+    func showDraft(_ text: String, key: String, persona: PersonaID, orderID: String, delegationID: String? = nil) {
+        let draft = ReplyDraft(orderID: orderID, persona: persona, delegationID: delegationID, text: text)
+        guard !text.isEmpty, drafts[key] != draft else { return }
+        drafts[key] = draft
+        emit(.replyWriting(draft))
+    }
+
+    /// The session's message being written is over: it was said in full,
+    /// or the session ended first. Clients drop what they showed of it.
+    func endDraft(key: String) {
+        guard var draft = drafts.removeValue(forKey: key) else { return }
+        draft.text = ""
+        emit(.replyWriting(draft))
     }
 
     func note(_ persona: PersonaID, _ text: String, orderID: String, delegationID: String? = nil) {
