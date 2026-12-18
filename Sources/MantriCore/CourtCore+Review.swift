@@ -150,6 +150,8 @@ extension CourtCore {
         case nil: why = "\(reviewer) has not reviewed \(what)"
         case .underway?: why = "\(reviewer) is still reviewing \(what)"
         case .unfinished?: why = "\(reviewer)'s review of \(what) did not finish"
+        case .given? where merge.review?.verdict == .sound:
+            why = "\(reviewer)'s word on \(what) was on an earlier commit"
         case .given?:
             why = merge.review?.verdict == nil ? "\(reviewer) gave no clear word on \(what)" : "\(reviewer) did not find \(what) fit to merge as it is"
         }

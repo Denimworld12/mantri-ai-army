@@ -1426,6 +1426,19 @@ private let kept = KeptWorktree(
         try await page.say(snapshot(orders: [done], asksBeforeMerging: true, merges: [merge]))
         try await page.run("ACTIONS.openMerge('t1'); draw()")
         #expect(try await page.bool("!!$('#card-foot [data-action=mergeWork]') && !$('#card-foot [data-action=askToMergeWithoutReview]')"))
+
+        // Later work ACHARYA passed, built on this piece with no word, waits too, and the dialog names the earlier work.
+        merge.review = nil
+        merge.awaitsReview = true
+        var later = WaitingMerge(
+            delegationID: "t2", orderID: "a", persona: .senapati, summary: "Sign the greeting", orderText: "Greet the King",
+            why: "Done.", workspacePath: "/work/almanac", branch: "mantri/task-t2", commit: "def5678", files: [], createdAt: start,
+            builtOn: "t1", awaitsReview: true)
+        later.review = MergeReview(state: .given, commit: "def5678", verdict: .sound, startedAt: start, endedAt: start)
+        try await page.say(snapshot(orders: [done], asksBeforeMerging: true, merges: [merge, later]))
+        try await page.run("ACTIONS.openMerge('t2'); draw()")
+        try await page.press("#card-foot [data-action=askToMergeWithoutReview]")
+        #expect(try await page.text("#scrim").contains("ACHARYA has not reviewed the earlier work it was built on, \"Write the greeting\", which comes in with it"))
     }
 
     @Test func besideTheMergeButtonItSaysWhetherMergingEndsTheOrderOrItCarriesOn() async throws {

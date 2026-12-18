@@ -71,6 +71,11 @@ extension CourtCore {
             records[index].merge.review = standing(reviews[id], of: id)
             records[index].merge.awaitsReview = awaitsReview(records[index].merge)
         }
+        // Held work below comes in with a piece, so the piece waits while any of it does.
+        let own = records
+        for index in records.indices where !records[index].merge.awaitsReview {
+            records[index].merge.awaitsReview = Self.held(under: own[index], in: own).contains { $0.merge.awaitsReview }
+        }
         return records
     }
 
@@ -160,7 +165,7 @@ extension CourtCore {
         guard merging.isDisjoint(with: ids) else { return }
         // A folder that asks for ACHARYA's word holds the work until a review
         // passes it, or the King chooses to merge without it.
-        if !withoutReview, let unpassed = ([record] + below).first(where: { $0.merge.awaitsReview }) {
+        if !withoutReview, let unpassed = ([record] + below).first(where: { awaitsReview($0.merge) }) {
             keepWaiting(record.merge, problem: unpassedWords(unpassed.merge, carried: unpassed.merge.delegationID != id))
             return
         }

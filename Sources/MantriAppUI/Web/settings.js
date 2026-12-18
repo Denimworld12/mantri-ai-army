@@ -439,18 +439,24 @@ function dialogWords({ kind, id }) {
     };
   }
   if (kind === "mergeWithoutReview") {
-    const merge = mergeOf(id);
+    const top = mergeOf(id);
+    // The piece itself, or the earlier work under it that would come in with it.
+    const passes = (m) => m.review?.state === "given" && m.review.verdict === "sound" && m.review.commit === m.commit;
+    const merge = [top, ...mergesUnder(top)].find((m) => m && !passes(m)) || top;
     const reviewer = nameOf(merge?.review?.reviewer || "acharya");
     const review = merge?.review;
+    const what = merge === top ? "this work" : `the earlier work it was built on, "${merge.summary}", which comes in with it`;
     const state = !review
-      ? `${reviewer} has not reviewed this work`
+      ? `${reviewer} has not reviewed ${what}`
       : review.state === "underway"
-        ? `${reviewer} is still reading this work, and merging now stops its review`
+        ? `${reviewer} is still reading ${what}, and merging now stops its review`
         : review.state === "unfinished"
-          ? `${reviewer}'s review of this work did not finish`
-          : review.verdict
-            ? `${reviewer} did not find this work fit to merge as it is`
-            : `${reviewer} gave no clear word on this work`;
+          ? `${reviewer}'s review of ${what} did not finish`
+          : review.verdict === "sound"
+            ? `${reviewer}'s word on ${what} was on an earlier commit`
+            : review.verdict
+              ? `${reviewer} did not find ${what} fit to merge as it is`
+              : `${reviewer} gave no clear word on ${what}`;
     return {
       title: `Merge without ${reviewer}'s word?`,
       text: `This folder asks for ${reviewer}'s word before merging, and ${state}. Merging now goes ahead on your word alone.`,

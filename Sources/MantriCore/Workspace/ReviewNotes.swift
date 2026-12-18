@@ -60,6 +60,11 @@ struct ReviewNotes: Equatable, Sendable {
     /// followed only by a stop or a reason ("sound.", "needs changes: …").
     /// Anything else, a paraphrase such as "unfit to merge" or "it isn't fit
     /// to merge" among them, is no clear word, and so never taken as sound.
+    ///
+    /// "Sound" passes work, so it is read the strictest: alone, or followed by
+    /// a full stop or "!" and words that name no other verdict and hold no
+    /// negation or hedge ("sound. Nothing to put right."). "Sound - but do not
+    /// merge", "sound (not really)" or "sound if it is tested" is no clear word.
     private static func verdict(in words: String) -> MergeReview.Verdict? {
         let said = words.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
         let named: [(String, MergeReview.Verdict)] = [
@@ -70,9 +75,22 @@ struct ReviewNotes: Equatable, Sendable {
         for (phrase, verdict) in named where said.hasPrefix(phrase) {
             let rest = said.dropFirst(phrase.count)
             guard let next = rest.first else { return verdict }
+            if verdict == .sound { return soundStandsAlone(rest) ? .sound : nil }
             return ".,;:!-\u{2013}\u{2014}(".contains(next) || (next == " " && rest.dropFirst().first.map { "-\u{2013}\u{2014}(".contains($0) } == true)
                 ? verdict : nil
         }
         return nil
+    }
+
+    /// Words after "sound" that leave it sound: a full stop or "!", then
+    /// nothing that names another verdict, negates or hedges.
+    private static func soundStandsAlone(_ rest: Substring) -> Bool {
+        guard let stop = rest.first, stop == "." || stop == "!" else { return false }
+        let after = rest.dropFirst()
+        for phrase in ["do not merge", "don't merge", "needs changes", "need changes", "n't"] where after.contains(phrase) {
+            return false
+        }
+        let words = after.split { !$0.isLetter }
+        return !words.contains { ["not", "no", "never", "but", "unless", "if", "unfit", "unsound"].contains($0) }
     }
 }
