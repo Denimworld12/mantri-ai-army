@@ -381,16 +381,27 @@ extension WebCourtTests {
         let today = Date()
         try await page.say(everyState(older: 40, olderAt: today))
         try await page.run("ui.isHeld = true; setStillness(); ACTIONS.toggleOrders(); draw()")
-        // The King Tabs onto the top row, then scrolls the list down with the trackpad.
-        try await page.run("usesKeys = true; $('#orders .row').focus()")
-        try await page.run("window.list = $('#orders .row').closest('.scroll'); list.scrollTop = list.scrollHeight")
-        let before = try await page.number("list.scrollTop")
+        // The King Tabs onto the top row, then scrolls the list down with the trackpad. The page shows the
+        // focus ring whole once more on a timer after a focus (access.js), which scrolls back up to the row:
+        // the King's scroll comes after it, as a hand's always does. A timer of the test's own, set after the
+        // page's, fires after it; without it a loaded machine could run the scroll first (the test's next
+        // call need not wait for the page's timers) and the page then rightly put the row back in sight.
+        try await page.run("usesKeys = true; $('#orders .row').focus(); await new Promise((done) => setTimeout(done, 0))")
+        // The list is read where it is now, never through an element a redraw may have taken off the page,
+        // which reads as scrolled to the top. On GitHub's loaded runner the list once read as not scrolled at
+        // all: the scroll is given again until the list has been laid out and has somewhere to scroll to.
+        let ordersList = "$('#orders .row').closest('.scroll')"
+        try await waitUntil("the list to scroll down") {
+            try await page.number("(() => { const list = \(ordersList); list.scrollTop = list.scrollHeight; return list.scrollTop })()") > 0
+        }
+        let before = try await page.number("\(ordersList).scrollTop")
         #expect(before > 0)
-        // An order changes state and the list is drawn again, with the focus put back on its row.
+        // An order changes state and the list is drawn again, with the focus put back on its row. Anything
+        // that focus sets off on a timer, as the ring's second look does, has run by the time the test's own
+        // timer fires.
         try await page.say(everyState(older: 40, failed: "old20", olderAt: today))
-        try await page.run("draw()")
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(try await page.number("$('#orders .row').closest('.scroll').scrollTop") == before)
+        try await page.run("draw(); await new Promise((done) => setTimeout(done, 0))")
+        #expect(try await page.number("\(ordersList).scrollTop") == before)
     }
 
     @Test func aFactAPointerBroughtOutStillComesWithTheKeyboardsFocus() async throws {

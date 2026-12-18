@@ -295,6 +295,8 @@ import Testing
         backend.script(.mantri, fixture.turn(saying: "My King, it is built."))
         await core.send(.issueOrder(text: "Build it"))
         let task = try await log.delegation(.running, persona: .senapati)
+        // Said to be at work in the same step as its session starts, which may still be under way.
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 1 }
         try fixture.write("built", to: "app.txt", in: try folder(of: task))
         try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
 
