@@ -1,0 +1,121 @@
+# MANTRI for Windows: the window (windows/frame), built and proved on Windows.
+#
+# - frame: build, the unit and engine tests, and a smoke run of the real
+#   window (WebView2) against the stand-in engine started on Windows itself.
+# - wsl-route: the same smoke run on the WSL route, with the stand-in engine
+#   installed in a WSL distribution and started through wsl.exe, as on a PC.
+#
+# A smoke run types an order into the page, waits for its report, opens it,
+# reads the page, closes the window, and fails unless the page showed the
+# report and the engine ended by itself once its input closed. See
+# windows/frame/src/smoke.rs.
+name: Windows frame
+
+on:
+  push:
+    branches: ['main']
+    paths:
+      - 'windows/frame/**'
+      - 'Sources/MantriAppUI/Web/**'
+      - 'Sources/CourtContract/**'
+      - '.github/workflows/windows-frame.yml'
+  pull_request:
+    paths:
+      - 'windows/frame/**'
+      - 'Sources/MantriAppUI/Web/**'
+      - 'Sources/CourtContract/**'
+      - '.github/workflows/windows-frame.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-frame-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+    working-directory: windows/frame
+
+jobs:
+  frame:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustc --version
+          python --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/frame
+
+      - name: Build
+        run: cargo build --locked
+
+      - name: Unit and engine tests
+        run: cargo test --locked
+
+      - name: Smoke run, local engine
+        run: |
+          $work = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\work"
+          $engine = "$env:RUNNER_TEMP\fake-engine.cmd"
+          Set-Content $engine "@python `"$PWD\tests\fake-engine.py`" %*"
+          $env:MANTRI_FRAME_ENGINE = "local"
+          $env:MANTRI_FRAME_ENGINE_PATH = $engine
+          $env:MANTRI_FRAME_SMOKE = $work.FullName
+          $env:MANTRI_FRAME_SMOKE_RESULT = "$env:RUNNER_TEMP\smoke-local.json"
+          $run = Start-Process target\debug\mantri-frame.exe -PassThru -Wait -NoNewWindow
+          Get-Content $env:MANTRI_FRAME_SMOKE_RESULT
+          if ($run.ExitCode -ne 0) { throw "The smoke run failed: exit $($run.ExitCode)" }
+
+  wsl-route:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Vampire/setup-wsl@v7
+        with:
+          distribution: Ubuntu-24.04
+          additional-packages: python3
+
+      - name: Put the stand-in engine where the installer puts the engine
+        run: |
+          # Checked out on Windows the script may have CRLF line ends; Linux wants LF.
+          wsl.exe -d Ubuntu-24.04 -u root --cd "$PWD" --exec sh -c "mkdir -p /opt/mantri/bin && sed 's/\r$//' tests/fake-engine.py > /opt/mantri/bin/mantri-court && chmod 755 /opt/mantri/bin/mantri-court"
+          if ($LASTEXITCODE -ne 0) { throw "The stand-in engine could not be installed" }
+
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/frame
+
+      - name: Build
+        run: cargo build --locked
+
+      - name: Smoke run, WSL route
+        run: |
+          # The working folder is inside the Linux system, by its Windows name;
+          # Windows-drive folders are refused on this route.
+          wsl.exe -d Ubuntu-24.04 --exec mkdir -p /tmp/mantri-work
+          if ($LASTEXITCODE -ne 0) { throw "The working folder could not be made" }
+          $env:MANTRI_FRAME_ENGINE = "wsl"
+          $env:MANTRI_FRAME_DISTRO = "Ubuntu-24.04"
+          $env:MANTRI_FRAME_SMOKE = "\\wsl.localhost\Ubuntu-24.04\tmp\mantri-work"
+          $env:MANTRI_FRAME_SMOKE_RESULT = "$env:RUNNER_TEMP\smoke-wsl.json"
+          $run = Start-Process target\debug\mantri-frame.exe -PassThru -Wait -NoNewWindow
+          Get-Content $env:MANTRI_FRAME_SMOKE_RESULT
+          if ($run.ExitCode -ne 0) { throw "The smoke run failed: exit $($run.ExitCode)" }
+          # The folder chosen on Windows reached the engine by its Linux name.
+          $outcome = Get-Content $env:MANTRI_FRAME_SMOKE_RESULT | ConvertFrom-Json
+          if (-not ($outcome.steps -match '/tmp/mantri-work')) { throw "The working folder did not reach the engine as /tmp/mantri-work" }
