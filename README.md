@@ -470,7 +470,7 @@ The window has not yet been tried with VoiceOver by a person; what it says, and 
 
 ## Contributing and security
 
-Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and send a pull request. To report a security problem, follow [SECURITY.md](SECURITY.md); please do not open a public issue for it.
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and send a pull request. To report a security problem, follow [SECURITY.md](SECURITY.md); please do not open a public issue for it. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). What is known about accessibility is in [ACCESSIBILITY.md](ACCESSIBILITY.md).
 
 ## Where it comes from
 
