@@ -16,8 +16,11 @@ public enum CourtContract {
     /// (`PersonaState.orderID`); 15 the question a report ends on
     /// (`Report.asks`); 16 how a task's work was delivered
     /// (`Delegation.delivery`) and held work's changes read line by line
-    /// (`readHeldChanges`).
-    public static let version = 16
+    /// (`readHeldChanges`); 17 a folder's directions, rules and trust, and safe steps that run by
+    /// themselves (`CourtState.standing`, `GitHubAction.ranByItself`); 18 plan steps only the
+    /// King can do, what each waits for, and those to look at closely (`PlanStep.byKing`,
+    /// `after`, `careful`).
+    public static let version = 18
 }
 
 // MARK: - The court
@@ -474,10 +477,35 @@ public struct QuestionItem: Codable, Sendable, Hashable {
 public struct PlanStep: Codable, Sendable, Hashable {
     public var title: String
     public var detail: String?
+    /// Only the King can do it (a sign-in, a secret, a payment, a word with
+    /// someone): the member leaves it for the King, who is asked to do it
+    /// once the work is merged.
+    public var byKing: Bool
+    /// The steps it waits for, by number from 1, all before it. `nil` when
+    /// the member said nothing: it follows the step before it. Empty: it
+    /// starts at once.
+    public var after: [Int]?
+    /// The member asks for a careful look at this step's work before it is merged.
+    public var careful: Bool
 
-    public init(title: String, detail: String? = nil) {
+    public init(title: String, detail: String? = nil, byKing: Bool = false, after: [Int]? = nil, careful: Bool = false) {
         self.title = title
         self.detail = detail
+        self.byKing = byKing
+        self.after = after
+        self.careful = careful
+    }
+
+    private enum CodingKeys: String, CodingKey { case title, detail, byKing, after, careful }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decode(String.self, forKey: .title)
+        detail = try container.decodeIfPresent(String.self, forKey: .detail)
+        // Steps recorded before these were kept read as the plain, in-order steps they were.
+        byKing = try container.decodeIfPresent(Bool.self, forKey: .byKing) ?? false
+        after = try container.decodeIfPresent([Int].self, forKey: .after)
+        careful = try container.decodeIfPresent(Bool.self, forKey: .careful) ?? false
     }
 }
 
@@ -947,7 +975,7 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
     public enum Status: String, Codable, Sendable {
         /// Shown to the King; nothing has been run.
         case waiting
-        /// The King clicked; `gh` is running.
+        /// The King clicked, or it runs by itself; `gh` is running.
         case running
         case done
         /// `gh` ran and did not succeed.
@@ -965,13 +993,19 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
     public var kind: Kind
     /// The exact command that runs on the King's click, as one line.
     public var command: String
-    /// What it does, in a few plain words: "Copy Denimworld12/lead-finder
-    /// into your working folder, as lead-finder".
+    /// What it does, in a few plain words: "Copy Denimworld12/finder
+    /// into your working folder, as finder".
     public var summary: String
     /// Why the member asked, in its own words.
     public var reason: String
     /// The folder a clone goes into, when it is a clone.
     public var folder: String?
+    /// It ran without the King's click, because the folder runs safe steps
+    /// by themselves (`StepMode.autoForSafeSteps`).
+    public var ranByItself: Bool
+    /// In a folder set to run safe steps by themselves, why this one still
+    /// waits for the King's click. `nil` in a folder that asks every time.
+    public var whyItWaits: String?
     public var status: Status
     /// What `gh` said, when it ran, or why it did not.
     public var result: String?
@@ -980,8 +1014,9 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
 
     public init(
         id: String, orderID: String, delegationID: String, persona: PersonaID, kind: Kind, command: String,
-        summary: String, reason: String, folder: String? = nil, status: Status = .waiting, result: String? = nil,
-        createdAt: Date, endedAt: Date? = nil
+        summary: String, reason: String, folder: String? = nil, ranByItself: Bool = false, whyItWaits: String? = nil,
+        status: Status = .waiting,
+        result: String? = nil, createdAt: Date, endedAt: Date? = nil
     ) {
         self.id = id
         self.orderID = orderID
@@ -992,6 +1027,8 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
         self.summary = summary
         self.reason = reason
         self.folder = folder
+        self.ranByItself = ranByItself
+        self.whyItWaits = whyItWaits
         self.status = status
         self.result = result
         self.createdAt = createdAt
@@ -1082,6 +1119,9 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var githubActions: [GitHubAction]
     /// The sign-ins the King started from the window, by account id.
     public var signIns: [SignInProgress]
+    /// The working folder's directions and rules, and the King's saved
+    /// orders. `nil` from a court that does not keep them.
+    public var standing: Standing?
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
@@ -1090,7 +1130,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         runningOrderIDs: [String], waitingOrderIDs: [String] = [], stalls: [StallFlag],
         keptWorktrees: [KeptWorktree] = [], asksBeforeMerging: Bool = false, waitingMerges: [WaitingMerge] = [],
         reviewsBeforeMerging: Bool = false, github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [],
-        signIns: [SignInProgress] = []
+        signIns: [SignInProgress] = [], standing: Standing? = nil
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -1110,6 +1150,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.asksBeforeMerging = asksBeforeMerging
         self.waitingMerges = waitingMerges
         self.reviewsBeforeMerging = reviewsBeforeMerging
+        self.standing = standing
     }
 }
 
@@ -1163,13 +1204,19 @@ public struct WaitingMerge: Codable, Sendable, Hashable, Identifiable {
     /// ACHARYA's careful read of the work, asked for by the King or by the
     /// folder, under way or given. `nil` when none was asked for.
     public var review: MergeReview?
+    /// Whether the work waits on ACHARYA before it may be merged: its folder
+    /// has each piece reviewed before merging, and no review has passed it
+    /// (none given, one under way or unfinished, or a verdict other than
+    /// sound). It is then merged only with `mergeWithoutReview`.
+    public var awaitsReview: Bool
 
     public var id: String { delegationID }
 
     public init(
         delegationID: String, orderID: String, persona: PersonaID, summary: String, orderText: String, why: String,
         workspacePath: String, branch: String, commit: String, files: [ChangedFile], checked: [String] = [],
-        notChecked: [String] = [], problem: String? = nil, createdAt: Date, builtOn: String? = nil, review: MergeReview? = nil
+        notChecked: [String] = [], problem: String? = nil, createdAt: Date, builtOn: String? = nil, review: MergeReview? = nil,
+        awaitsReview: Bool = false
     ) {
         self.delegationID = delegationID
         self.orderID = orderID
@@ -1187,6 +1234,7 @@ public struct WaitingMerge: Codable, Sendable, Hashable, Identifiable {
         self.createdAt = createdAt
         self.builtOn = builtOn
         self.review = review
+        self.awaitsReview = awaitsReview
     }
 }
 
@@ -1416,8 +1464,13 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case setAskBeforeMerging(asks: Bool)
     /// Merge held work into its folder, the way work that does not wait is.
     /// If it cannot go through it stays held, and says why. Held work it was
-    /// built on (`WaitingMerge.builtOn`) comes in with it.
+    /// built on (`WaitingMerge.builtOn`) comes in with it. Work that
+    /// `awaitsReview` is not merged by it, and stays held, saying why.
     case mergeWork(delegationID: String)
+    /// Merge held work as `mergeWork` does, though its folder asks for
+    /// ACHARYA's word first and no review has passed it: the King's own
+    /// choice to go ahead without it.
+    case mergeWithoutReview(delegationID: String)
     /// Do not merge held work. Its folder and branch stay, under the kept
     /// folders. Held work built on it is not merged either, since its branch
     /// holds this work too.
@@ -1449,6 +1502,30 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case runGitHubAction(actionID: String)
     /// Do not run a GitHub action a court member asked for. The member is told.
     case declineGitHubAction(actionID: String)
+    /// Add a standing direction to the working folder's, within
+    /// `DirectionLimits`. MANTRI is given it with every later order there,
+    /// and every task with its brief. Answered with `standingChanged`, or
+    /// `settingRefused` with the reason.
+    case addDirection(text: String)
+    /// Change the words of one of the working folder's directions.
+    case changeDirection(id: String, text: String)
+    /// Take one of the working folder's directions out of force. It stays in the history.
+    case removeDirection(id: String)
+    /// Look at the working folder's own rules again, and report `standingChanged`.
+    case checkFolderRules
+    /// Whether each task in the working folder is given the folder's own rules with its brief.
+    case giveFolderRules(gives: Bool)
+    /// Whether the working folder asks before every step the app runs for a
+    /// member, or runs the safe ones by itself (see `StepMode`). Auto is
+    /// refused in a folder the King has not trusted. Answered with
+    /// `standingChanged`, or `settingRefused` with the reason.
+    case setStepMode(mode: StepMode)
+    /// Save an order to give again, within `TemplateLimits`.
+    case saveTemplate(name: String, text: String)
+    /// Change a saved order's name and words.
+    case changeTemplate(id: String, name: String, text: String)
+    /// Forget a saved order.
+    case removeTemplate(id: String)
 }
 
 /// Everything the core tells its clients.
@@ -1510,6 +1587,9 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case questionChanged(CourtQuestion)
     /// An answer the King gave on a card was refused, and why. The card keeps the King's picks.
     case answerRefused(questionID: String, reason: String)
+    /// The working folder's directions or rules, or the King's saved orders,
+    /// changed, or another folder was chosen. Always the whole of them.
+    case standingChanged(Standing)
 }
 
 /// The one seam between a client and the core: commands in, events out.

@@ -787,14 +787,14 @@ private let kept = KeptWorktree(
         // control the focus leaves the page, and comes back in at the top.
         try await page.run("$('#order-text').focus()")
         var round: [String] = []
-        for _ in 0..<21 {
+        for _ in 0..<24 {
             try await press(tab.0, tab.1)
             round.append(try await focused())
         }
         #expect(
             round == [
                 "order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:",
-                "bar-right/findCommand:", "bar-right/findPastWork:", "bar-right/hold:", "bar-right/toggleTerminal:",
+                "bar-right/showView:list", "bar-right/showView:card", "bar-right/showView:chronicle", "bar-right/findCommand:", "bar-right/findPastWork:", "bar-right/hold:", "bar-right/toggleTerminal:",
                 "bar-right/openPage:general", "bodies/showDetails:mantri", "bodies/showDetails:acharya", "bodies/showDetails:sarathi",
                 "bodies/showDetails:t1", "bodies/showDetails:doot", "lines/stopOrder:a", "lines/openCard:a", "lines/answer:a", "order-box/order-text",
                 "order-box/clip",
@@ -1393,6 +1393,40 @@ private let kept = KeptWorktree(
         #expect(try await page.text("#page").contains("ACHARYA reviews each piece of work as soon as it waits"))
     }
 
+    @Test func workAFolderHoldsForAcharyasWordIsMergedOnlyAfterTheKingSaysToGoAheadWithoutIt() async throws {
+        let page = try await OpenPage()
+        var merge = WaitingMerge(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Write the greeting", orderText: "Greet the King",
+            why: "Done.", workspacePath: "/work/almanac", branch: "mantri/task-t1", commit: "abc1234",
+            files: [ChangedFile(path: "hello.txt", added: 1, removed: 0)], createdAt: start, awaitsReview: true)
+        let done = OrderRecord(order: order("a", "Greet the King", .reported), delegations: [task("t1", of: "a", "Work t1", .completed)])
+        try await page.say(snapshot(orders: [done], asksBeforeMerging: true, merges: [merge]))
+        try await page.run("ACTIONS.openMerge('t1'); draw()")
+        // No plain Merge button: going ahead is a choice the King says out loud.
+        #expect(try await page.bool("!$('#card-foot [data-action=mergeWork]')"))
+        #expect(try await page.text("#card-foot").contains("This folder waits for ACHARYA's word before merging."))
+        #expect(try await page.text("#card-foot [data-action=askToMergeWithoutReview]") == "Merge without ACHARYA's word")
+        try await page.press("#card-foot [data-action=askToMergeWithoutReview]")
+        #expect(try await page.text("#scrim").contains("ACHARYA has not reviewed this work"))
+        try await page.press("#scrim [data-action=cancel]")
+        #expect(await !page.court.commands.contains(.mergeWithoutReview(delegationID: "t1")))
+
+        merge.review = MergeReview(state: .unfinished, commit: "abc1234", problem: "You stopped the review.", startedAt: start, endedAt: start)
+        try await page.say(.waitingMergesChanged([merge]))
+        try await page.press("#card-foot [data-action=askToMergeWithoutReview]")
+        #expect(try await page.text("#scrim").contains("ACHARYA's review of this work did not finish"))
+        try await page.press("#scrim [data-action=confirm]")
+        try await page.waitForCommand(.mergeWithoutReview(delegationID: "t1"))
+        #expect(await !page.court.commands.contains(.mergeWork(delegationID: "t1")))
+
+        // Once ACHARYA passes it, the Merge button is the plain one again.
+        merge.review = MergeReview(state: .given, commit: "abc1234", verdict: .sound, startedAt: start, endedAt: start)
+        merge.awaitsReview = false
+        try await page.say(snapshot(orders: [done], asksBeforeMerging: true, merges: [merge]))
+        try await page.run("ACTIONS.openMerge('t1'); draw()")
+        #expect(try await page.bool("!!$('#card-foot [data-action=mergeWork]') && !$('#card-foot [data-action=askToMergeWithoutReview]')"))
+    }
+
     @Test func besideTheMergeButtonItSaysWhetherMergingEndsTheOrderOrItCarriesOn() async throws {
         let page = try await OpenPage()
         func merge(_ id: String, of orderID: String, builtOn: String? = nil) -> WaitingMerge {
@@ -1481,6 +1515,111 @@ private let kept = KeptWorktree(
         try await page.say(.delegationChanged(task("t4", of: "a", "Held", .completed)), .waitingMergesChanged([held]))
         try await page.run("ui.opened.t4 = true; draw()")
         #expect(try await page.text("#card-tasks [data-opens=t4] .delivered") == "Not delivered yet · it waits for your word on its Merge card")
+    }
+
+    @Test func aPlanMarksTheKingsStepsAndThoseToLookAtAndChartsWhenEachStarts() async throws {
+        let page = try await OpenPage()
+        var shipping = plan("p1", of: "a", task: "t1")
+        shipping.steps = [
+            PlanStep(title: "Build"), PlanStep(title: "Write the notes", after: []),
+            PlanStep(title: "Sign in to the store", detail: "Your account", byKing: true, after: [1, 2]),
+            PlanStep(title: "Upload", careful: true),
+        ]
+        let record = OrderRecord(order: order("a", "Ship it"), delegations: [task("t1", of: "a")], questions: [shipping])
+        try await page.say(snapshot(orders: [record]))
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        #expect(
+            try await page.string("[...document.querySelectorAll('#card-ask .plan-steps li')].map((l) => l.textContent).join(' | ')")
+                == "Build | Write the notes | Sign in to the store Yours to doYour account | Upload Look closely before merging")
+        #expect(try await page.text("#card-ask .decision-foot .count") == "4 steps · 1 yours")
+        #expect(
+            try await page.text("#card-ask").contains(
+                "One step is yours: SENAPATI leaves it for you, and you are asked to do it once the work is merged."))
+        // Steps 1 and 2 start together, step 3 waits for both, step 4 follows step 3.
+        #expect(
+            try await page.string("[...document.querySelectorAll('#card-ask .start-chart li')].map((l) => l.textContent).join(' | ')")
+                == "1BuildStarts at once | 2Write the notesStarts at once | 3Sign in to the store · yoursStarts when steps 1 and 2 are done"
+                + " | 4Upload · look closelyStarts when step 3 is done")
+        #expect(
+            try await page.string("[...document.querySelectorAll('#card-ask .start-chart .bar')].map((b) => b.style.gridColumn).join(' | ')")
+                == "2 / -1 | 2 / -1 | 3 / -1 | 4 / -1")
+        #expect(try await page.text("#card-ask .start-chart .note").hasSuffix("Steps in one column start together: 3 rounds in all."))
+
+        // A plan of steps one after another, as the member gave it, is its list and no chart.
+        let plain = OrderRecord(order: order("b", "Rename it"), delegations: [task("t2", of: "b")], questions: [plan("p2", of: "b", task: "t2")])
+        try await page.say(snapshot(orders: [plain]))
+        try await page.run("ACTIONS.openCard('b'); draw()")
+        #expect(try await page.number("document.querySelectorAll('#card-ask .plan-steps li').length") == 2)
+        #expect(try await page.number("document.querySelectorAll('#card-ask .start-chart, #card-ask .step-mark').length") == 0)
+        #expect(try await page.text("#card-ask .decision-foot .count") == "2 steps")
+    }
+
+    @Test func afterTheMergeTheKingIsAskedToDoTheStepsOnlyTheKingCanDo() async throws {
+        let page = try await OpenPage()
+        var approved = plan("p1", of: "a", task: "t1")
+        approved.steps = [
+            PlanStep(title: "Build"), PlanStep(title: "Sign in to the store", detail: "With your own account", byKing: true),
+            PlanStep(title: "Upload"), PlanStep(title: "Tell the testers", byKing: true),
+        ]
+        approved.status = .answered
+        approved.answer = QuestionAnswer(verdict: .approve, answeredAt: start.addingTimeInterval(40))
+        // A plan sent back, with a step of the King's, no longer counts.
+        var sentBack = plan("p0", of: "a", task: "t1")
+        sentBack.steps = [PlanStep(title: "Pay for it", byKing: true)]
+        sentBack.askedAt = start.addingTimeInterval(10)
+        sentBack.status = .answered
+        sentBack.answer = QuestionAnswer(verdict: .critique, note: "Not that.", answeredAt: start.addingTimeInterval(20))
+        let record = OrderRecord(
+            order: order("a", "Ship it"), delegations: [task("t1", of: "a", "Ship the app", .completed)], questions: [sentBack, approved])
+        let held = WaitingMerge(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Ship the app", orderText: "Ship it", why: "Done.",
+            workspacePath: "/work/almanac", branch: "mantri/task-t1", commit: "abc1234", files: [], createdAt: start)
+        try await page.say(snapshot(orders: [record], asksBeforeMerging: true, merges: [held]))
+
+        // The Merge card says what will be left for the King.
+        try await page.run("ACTIONS.openMerge('t1'); draw()")
+        #expect(try await page.text("#card-body .kings-steps h3") == "Yours to do once it is merged")
+        #expect(
+            try await page.string("[...document.querySelectorAll('#card-body .kings-steps li')].map((l) => l.textContent).join(' | ')")
+                == "2Sign in to the storeWith your own account | 4Tell the testers")
+        #expect(try await page.number("document.querySelectorAll('#lines .says.yours').length") == 0)
+
+        // Merged, a row above the order box asks the King to do them, until they are done.
+        var merged = task("t1", of: "a", "Ship the app", .completed, result: "Shipped.")
+        merged.delivery = Delivery(
+            way: .merged, byKing: true, workspacePath: "/work/almanac", branch: "mantri/task-t1", commit: "abc1234", files: [], at: start)
+        try await page.say(.waitingMergesChanged([]), .delegationChanged(merged))
+        try await page.run("ACTIONS.closeCard(); draw()")
+        #expect(try await page.text("#lines .says.yours p") == "Merged, 2 steps are yours to do: Ship the app")
+        // The King merged it on its card, so there is no note of a merge on its own.
+        #expect(try await page.number("document.querySelectorAll('#lines .says:not(.yours) [data-action=openDelivery]').length") == 0)
+
+        try await page.press("#lines .says.yours [data-action=openDelivery]")
+        #expect(try await page.text("#card-title") == "Merged by you: Ship the app")
+        #expect(try await page.text("#card-body .kings-steps h3") == "Yours to do now")
+        #expect(try await page.number("document.querySelectorAll('#card-body .kings-steps li').length") == 2)
+        // Read, the row stays: it goes only when the King has done them.
+        try await page.press("#card-foot [data-action=closeCard]")
+        #expect(try await page.number("document.querySelectorAll('#lines .says.yours').length") == 1)
+        try await page.press("#lines .says.yours [data-action=openDelivery]")
+        try await page.press("#card-foot [data-action=doneKingsSteps]")
+        #expect(try await page.number("document.querySelectorAll('#lines .says.yours').length") == 0)
+        #expect(try await page.string("ui.card") == "null")
+
+        // The task keeps them: its delivered row and its note still list them.
+        try await page.run("ACTIONS.openCard('a'); ui.opened.t1 = true; draw()")
+        #expect(try await page.text("#card-tasks .delivered").contains("SENAPATI did not say what it checked · 2 steps left for you"))
+
+        // Work that was kept, not merged, asks nothing of the King.
+        var kept = task("t2", of: "a", "Ship again", .completed)
+        var again = approved
+        again.id = "p2"
+        again.delegationID = "t2"
+        kept.delivery = Delivery(
+            way: .kept, byKing: true, workspacePath: "/work/almanac", branch: "mantri/task-t2", commit: "def5678", files: [], at: start)
+        try await page.say(.questionChanged(again), .delegationChanged(task("t2", of: "a", "Ship again")), .delegationChanged(kept))
+        try await page.run("ACTIONS.closeCard(); draw()")
+        #expect(try await page.number("document.querySelectorAll('#lines .says.yours').length") == 0)
     }
 
     @Test func theWindowComesBackAfterItsPageIsLost() async throws {
@@ -2279,30 +2418,30 @@ private func githubAction(
 ) -> GitHubAction {
     GitHubAction(
         id: id, orderID: "a", delegationID: "t1", persona: .senapati, kind: kind,
-        command: kind == .createRepo ? "gh repo create lead-finder --private" : "gh repo clone Denimworld12/lead-finder /work/almanac/lead-finder",
-        summary: kind == .createRepo ? "Make a new, empty private repository lead-finder on GitHub" : "Copy Denimworld12/lead-finder into your working folder, as lead-finder",
-        reason: "The King asked for a local copy.", folder: "/work/almanac/lead-finder", status: status, result: result, createdAt: start)
+        command: kind == .createRepo ? "gh repo create finder --private" : "gh repo clone Denimworld12/finder /work/almanac/finder",
+        summary: kind == .createRepo ? "Make a new, empty private repository finder on GitHub" : "Copy Denimworld12/finder into your working folder, as finder",
+        reason: "The King asked for a local copy.", folder: "/work/almanac/finder", status: status, result: result, createdAt: start)
 }
 
 private let signedIn = GitHubStatus(
     state: .signedIn, version: "2.96.0", path: "/opt/homebrew/bin/gh",
     logins: [
         GitHubStatus.Login(host: "github.com", login: "Denimworld12", isActive: true, works: true, scopes: "repo"),
-        GitHubStatus.Login(host: "github.com", login: "nikhil-periscope", isActive: false, works: false),
+        GitHubStatus.Login(host: "github.com", login: "other-account", isActive: false, works: false),
     ])
 
 extension WebCourtTests {
     @Test func aGitHubActionWaitsForTheKingsClickWhereverTheKingIs() async throws {
         let page = try await OpenPage()
-        let running = OrderRecord(order: order("a", "Copy lead-finder here"), delegations: [task("t1", of: "a")])
+        let running = OrderRecord(order: order("a", "Copy finder here"), delegations: [task("t1", of: "a")])
         try await page.say(snapshot(orders: [running]), .githubChanged(signedIn), .githubActionChanged(githubAction("g1")))
 
         // Above the order box, with the exact command, and nothing sent.
         let ask = try await page.text("#lines .ask")
         #expect(ask.contains("SENAPATI asks you to run, on GitHub"))
-        #expect(ask.contains("Copy Denimworld12/lead-finder into your working folder, as lead-finder"))
+        #expect(ask.contains("Copy Denimworld12/finder into your working folder, as finder"))
         #expect(ask.contains("The King asked for a local copy."))
-        #expect(ask.contains("gh repo clone Denimworld12/lead-finder /work/almanac/lead-finder"))
+        #expect(ask.contains("gh repo clone Denimworld12/finder /work/almanac/finder"))
         #expect(ask.contains("Nothing is run before your click. The app runs it once, as you, with your own GitHub sign-in, Denimworld12"))
         #expect(ask.contains("No token is given to any model."))
         #expect(await !page.court.commands.contains { if case .runGitHubAction = $0 { true } else { false } })
@@ -2313,26 +2452,51 @@ extension WebCourtTests {
         try await page.say(.githubActionChanged(githubAction("g2", kind: .createRepo)))
         #expect(try await page.text("#lines .ask.writes").contains("Your click changes GitHub, once"))
         try await page.press("#lines .ask.writes [data-action=openCard]")
-        #expect(try await page.text("#card-asks").contains("gh repo create lead-finder --private"))
+        #expect(try await page.text("#card-asks").contains("gh repo create finder --private"))
         #expect(try await page.text("#card-asks [data-action=runGitHubAction][data-value=g2]") == "Make it on GitHub")
         try await page.press("#card-asks [data-action=declineGitHubAction][data-value=g2]")
         try await page.waitForCommand(.declineGitHubAction(actionID: "g2"))
 
         // Once ended, it leaves the box and stays under its task with what gh said.
         try await page.say(
-            .githubActionChanged(githubAction("g1", .done, result: "Cloning into '/work/almanac/lead-finder'...")),
+            .githubActionChanged(githubAction("g1", .done, result: "Cloning into '/work/almanac/finder'...")),
             .githubActionChanged(githubAction("g2", .declined, kind: .createRepo, result: "You chose not to run it. Nothing was run.")))
         #expect(try await !page.bool("$('#lines .ask')"))
         #expect(try await page.text("#card-asks") == "")
         try await page.press("#card-tasks summary")
         let facts = try await page.text("#card-tasks .task-body")
-        #expect(facts.contains("GitHub · Copy Denimworld12/lead-finder into your working folder, as lead-finder done"))
+        #expect(facts.contains("GitHub · Copy Denimworld12/finder into your working folder, as finder done"))
         #expect(facts.contains("not run"))
+    }
+
+    /// A step that ran by itself (Auto for safe steps) is never a card to click: it shows under its task,
+    /// marked as having run by itself. One that still waits in such a folder says why.
+    @Test func aStepThatRanByItselfIsShownUnderItsTaskNotAsAClick() async throws {
+        let page = try await OpenPage()
+        let running = OrderRecord(order: order("a", "Copy Denimworld12/finder here"), delegations: [task("t1", of: "a")])
+        var auto = githubAction("g1", .running)
+        auto.ranByItself = true
+        try await page.say(snapshot(orders: [running]), .githubChanged(signedIn), .githubActionChanged(auto))
+        #expect(try await !page.bool("$('#lines .ask')"))
+        auto.status = .done
+        auto.result = "Cloning into '/work/almanac/finder'..."
+        var waits = githubAction("g2", kind: .createRepo)
+        waits.whyItWaits = "It makes something on GitHub, and that always waits for your click."
+        try await page.say(.githubActionChanged(auto), .githubActionChanged(waits))
+        #expect(
+            try await page.text("#lines .ask.writes").contains(
+                "Auto for safe steps is on here. It makes something on GitHub, and that always waits for your click."))
+        try await page.press("#lines .ask.writes [data-action=openCard]")
+        #expect(try await !page.text("#card-asks").contains("finder /work"))
+        try await page.press("#card-tasks summary")
+        #expect(
+            try await page.text("#card-tasks .task-body").contains(
+                "GitHub · Copy Denimworld12/finder into your working folder, as finder done, by itself"))
     }
 
     @Test func aWarningShowsWhenGitHubCannotRunTheAction() async throws {
         let page = try await OpenPage()
-        let running = OrderRecord(order: order("a", "Copy lead-finder here"), delegations: [task("t1", of: "a")])
+        let running = OrderRecord(order: order("a", "Copy finder here"), delegations: [task("t1", of: "a")])
         try await page.say(
             snapshot(orders: [running]), .githubChanged(GitHubStatus(state: .signedOut, version: "2.96.0")),
             .githubActionChanged(githubAction("g1")))
@@ -2357,7 +2521,7 @@ extension WebCourtTests {
         #expect(github.contains("GitHub CLI (gh) 2.96.0"))
         #expect(github.contains("Signed in"))
         #expect(github.contains("Denimworld12 on github.com · in use"))
-        #expect(github.contains("nikhil-periscope on github.com · failed its check"))
+        #expect(github.contains("other-account on github.com · failed its check"))
         #expect(github.contains("No token is given to any model."))
         try await page.press("#page [data-action=signInToGitHub]")
         try await page.waitForCommand(.signInToGitHub)
@@ -2416,13 +2580,16 @@ extension WebCourtTests {
         #expect(try await page.string("document.activeElement.id") == "search-text")
         let rows = try await foundRows(page)
         #expect(
-            Array(rows.prefix(12)) == [
+            Array(rows.prefix(15)) == [
                 "New order | ⌘N | ",
                 "Go to the order box | ⌘L | ",
                 "Find past work… | ⇧⌘F | ",
                 "Open your terminal | ⌃` | ",
                 "Stop order | ⌘. | ",
                 "Copy report | ⇧⌘C | No card is open. Open an order's card first.",
+                "Show the list | ⌃⌘1 | ",
+                "Show the card | ⌃⌘2 | ",
+                "Read the chronicle | ⌃⌘3 | ",
                 "Choose folder… | ⌘O | The working folder cannot change while an order is running.",
                 "Kept folders… | ⇧⌘K | No task folder is kept aside.",
                 "Show the Activity panel | ⌥⌘1 | ",
@@ -2606,11 +2773,11 @@ extension WebCourtTests {
         try await page.say(snapshot())
         try await page.run("ui.isHeld = true; setStillness()")
         try await page.press("#bar-right [data-action=openPage]")
-        #expect(try await page.string(Self.pageList) == "General|Working folder|Tools|Accounts|Integrations|Kept folders|Orders")
+        #expect(try await page.string(Self.pageList) == "General|Working folder|Directions|Tools|Accounts|Integrations|Kept folders|Saved orders|Orders")
         #expect(try await page.string("ui.page") == "general")
         #expect(try await page.string("document.activeElement.dataset.key") == "openPage:general")
         // Each entry has its own picture, and the list sits to the left of the page it opens.
-        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 7)
+        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 9)
         #expect(try await page.bool("$('#page-list').getBoundingClientRect().right <= $('#page-body').getBoundingClientRect().left"))
         #expect(try await page.string("$('#page-list [aria-current=true]').textContent") == "General")
         try await page.press("#page-list [data-value=accounts]")
@@ -2650,7 +2817,7 @@ extension WebCourtTests {
         #expect(try await page.string("ui.page") == "tools")
         #expect(try await page.string("document.activeElement.dataset.key") == "switching")
         #expect(try await page.bool("document.activeElement.closest('[data-setting=switching]').classList.contains('sought')"))
-        #expect(try await page.string(Self.pageList) == "General|Working folder|Tools|Accounts|Integrations|Kept folders|Orders")
+        #expect(try await page.string(Self.pageList) == "General|Working folder|Directions|Tools|Accounts|Integrations|Kept folders|Saved orders|Orders")
         #expect(try await page.string("$('#find-setting').value") == "")
 
         // A click on one found does the same; one with no control of its own takes the focus itself.
@@ -2819,7 +2986,7 @@ extension WebCourtTests {
         try await page.press(key: "ArrowDown")
         #expect(try await focusedPage() == "folder/openPage:folder")
         try await page.press(key: "ArrowDown")
-        #expect(try await focusedPage() == "tools/openPage:tools")
+        #expect(try await focusedPage() == "directions/openPage:directions")
         try await page.press(key: "ArrowUp")
         #expect(try await focusedPage() == "folder/openPage:folder")
         // Right and left too, and the ends of the list are ends.
@@ -2828,7 +2995,7 @@ extension WebCourtTests {
         #expect(try await focusedPage() == "general/openPage:general")
         try await page.press(key: "ArrowRight")
         #expect(try await focusedPage() == "folder/openPage:folder")
-        try await page.run("for (let i = 0; i < 9; i++) arrowInPage('ArrowRight'); draw()")
+        try await page.run("for (let i = 0; i < 11; i++) arrowInPage('ArrowRight'); draw()")
         #expect(try await page.string("ui.page") == "orders")
 
         // From a button on the page, right and left still turn it, and the focus stays in the settings.
@@ -3260,11 +3427,11 @@ extension WebCourtTests {
 
 // MARK: - What asks the King always has a way to answer, bound to what it asks
 
-/// MANTRI's report on the King's order to copy callynix-leads, as it ended (the owner's records, 2026-12-17).
+/// MANTRI's report on the King's order to copy leads, as it ended (the owner's records, 2026-12-17).
 private let goAheadReport = """
-    My King, `callynix-leads` is now on your machine, but it's in the folder **`callynix-leads-repo/`**.
+    My King, `leads` is now on your machine, but it's in the folder **`leads-repo/`**.
 
-    **Please confirm this is the right repo.** GitHub describes it as team tasks and outreach.
+    **Please confirm this is the right repo.** GitHub describes it as notes and lists.
 
     **Next step:** tell me to go ahead and ACHARYA will review this code as planned.
     """
@@ -3290,7 +3457,7 @@ extension WebCourtTests {
     /// Type a reply, and what the King writes goes to MANTRI on that very order. No Go ahead is guessed for it.
     @Test func aReportThatEndsOnAQuestionRisesWithThatQuestionAndItsAnswers() async throws {
         let page = try await OpenPage()
-        let given = order("a", "Now lets then put that callynix-leads project put in local")
+        let given = order("a", "Now lets then put that leads project put in local")
         try await page.say(snapshot(orders: [OrderRecord(order: given, delegations: [task("t1", of: "a")])]))
         try await page.run("ui.isHeld = true; setStillness()")
         var ended = given
@@ -3449,7 +3616,7 @@ extension WebCourtTests {
     /// A question read from MANTRI's report never gets a guessed Go ahead or No, whatever its form, on the card
     /// and in the talk: only Type a reply. A pressed "yes" sends nothing.
     @Test(arguments: [
-        "Two repos match.\n\nWhich one should ACHARYA review, callynix-leads or callynix-web?",
+        "Two repos match.\n\nWhich one should ACHARYA review, leads or web?",
         "It is cloned.\n\nShall I start the review?",
         "It is cloned.\n\nMay I ask which branch you would like me to use?",
         "It is cloned.\n\nPlease confirm the branch you want me to use.",
@@ -3477,10 +3644,10 @@ extension WebCourtTests {
     /// Not this repo, is a button the King can press, and pressing one and sending answers that very question.
     @Test func anAsksOptionsAreAlwaysButtonsToPress() async throws {
         let page = try await OpenPage()
-        let asking = OrderRecord(order: order("a", "Put callynix-leads in local"), delegations: [task("t1", of: "a", by: .acharya, "Review it")])
+        let asking = OrderRecord(order: order("a", "Put leads in local"), delegations: [task("t1", of: "a", by: .acharya, "Review it")])
         let items = [
             QuestionItem(
-                prompt: "Is callynixai/callynix-leads the repo you meant? GitHub calls it a team-tasks tool.",
+                prompt: "Is acme/leads the repo you meant? GitHub calls it a notes tool.",
                 options: [QuestionOption(label: "Go ahead", isRecommended: true), QuestionOption(label: "Not this repo")])
         ]
         try await page.say(snapshot(orders: [asking]), .questionChanged(choice("q1", of: "a", task: "t1", by: .acharya, "The right repo?", items: items)))
@@ -3588,5 +3755,157 @@ extension WebCourtTests {
         #expect(try await page.text("#card-ask .ask.broken").hasPrefix("This could not show its buttons: nothing on it can be pressed now"))
         try await page.run("choiceCard = window.realChoiceCard; draw()")
         #expect(try await !page.bool("$('#card-ask .ask.broken')"))
+    }
+}
+
+// MARK: - The chronicle and the view switch
+
+extension OpenPage {
+    /// ⌃⌘ and a digit: the view switch's keys.
+    func controlCommand(_ digit: Int) async throws {
+        try await run(
+            "document.dispatchEvent(new KeyboardEvent('keydown', {key: '\(digit)', code: 'Digit\(digit)', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true}))"
+        )
+    }
+    /// The entries the chronicle shows, by id, in the order it shows them.
+    func chronicleRows() async throws -> String {
+        try await string("[...document.querySelectorAll('#card-chronicle .chron-row')].map((r) => r.dataset.row).join(' ')")
+    }
+}
+
+extension WebCourtTests {
+    @Test func theChronicleReadsAnOrdersWholeExchangeInFullByDay() async throws {
+        let page = try await OpenPage()
+        let long = String(repeating: "Use the long flag, and keep the old one working. ", count: 6).trimmingCharacters(in: .whitespaces)
+        let answered = choice(
+            "q1", of: "a", task: "t1", "How to install", .answered,
+            answer: QuestionAnswer(choices: [QuestionChoice(option: 1), QuestionChoice(option: 0)], answeredAt: start.addingTimeInterval(60)))
+        let report = "The flag is in.\n\nEvery test of it passes, and the README says how to use it."
+        var first = OrderRecord(
+            order: order("a", "Build it", .reported), delegations: [task("t1", of: "a", "Add the flag", .completed, result: "Added.")],
+            report: Report(id: "r1", orderID: "a", text: report, createdAt: start.addingTimeInterval(120)), questions: [answered])
+        first.activity = [
+            Activity(id: "told1", orderID: "a", persona: .senapati, delegationID: "t1", kind: .told, text: long, at: start.addingTimeInterval(40))
+        ]
+        let nextDay = start.addingTimeInterval(86_400)
+        let next = OrderRecord(
+            order: Order(
+                id: "b", text: "Now the notes", workspacePath: "/work/almanac", status: .reported, createdAt: nextDay, followUpOf: "a"),
+            report: Report(id: "r2", orderID: "b", text: "The notes are written.", createdAt: nextDay.addingTimeInterval(30)))
+        try await page.say(snapshot(orders: [first, next]))
+        try await openLoaded(first, on: page)
+        try await page.waitForCommand(.loadOrder(orderID: "b"))
+        try await page.say(.orderLoaded(next))
+
+        // On the card, the proceedings point to the report and cut a long word short.
+        #expect(try await page.string("currentView()") == "card")
+        #expect(try await page.text("#thread-rows [data-row='report:a'] .msg") == "MANTRI reported. The report is on this card.")
+        #expect(try await page.bool("$('#thread-rows [data-row=told1] [data-action=toggleRow]')"))
+        #expect(try await page.string("$('#bar-right [data-value=card]').getAttribute('aria-pressed')") == "true")
+
+        // The switch in the bar turns the card into its chronicle, in place of the report and the proceedings.
+        try await page.press("#bar-right [data-action=showView][data-value=chronicle]")
+        #expect(try await page.string("currentView()") == "chronicle")
+        #expect(try await page.canUse("$('#card-chronicle')"))
+        #expect(try await page.bool("!$('#card-scroll').checkVisibility() && !$('#card-thread').checkVisibility()"))
+        #expect(try await page.string("$('#bar-right [data-value=chronicle]').getAttribute('aria-pressed')") == "true")
+        #expect(try await page.string("$('#bar-right [data-value=card]').getAttribute('aria-pressed')") == "false")
+
+        // Every entry, by day: the order, the work, the decision and its answer, the report in full, then the next day's follow-up.
+        #expect(try await page.number("document.querySelectorAll('#card-chronicle .chron-day').length") == 2)
+        let days = try await page.string("[...document.querySelectorAll('#card-chronicle .chron-day h3')].map((h) => h.textContent).join('|')")
+        let named = try await page.string("[dayName(toDate(\(start.timeIntervalSinceReferenceDate))), dayName(toDate(\(nextDay.timeIntervalSinceReferenceDate)))].join('|')")
+        #expect(days == named)
+        #expect(
+            try await page.chronicleRows()
+                == "order:a given:t1 result:t1 asked:q1 told1 answered:q1 report:a order:b report:b")
+        #expect(try await page.text("#card-chronicle [data-row='report:a'] .who") == "MANTRI")
+        #expect(try await page.text("#card-chronicle [data-row='report:a'] .prose p:last-child") == "Every test of it passes, and the README says how to use it.")
+        // Nothing is cut short, so nothing needs opening.
+        #expect(try await page.text("#card-chronicle [data-row=told1] .to") == "to SENAPATI")
+        #expect(try await page.text("#card-chronicle [data-row=told1] .msg p") == long)
+        #expect(try await page.bool("!$('#card-chronicle [data-action=toggleRow]') && !$('#card-chronicle .cut')"))
+        #expect(try await page.text("#card-chronicle [data-row='answered:q1'] .who") == "King")
+
+        // Only the decisions, and back to every entry.
+        #expect(try await page.text("#card-chronicle [data-action=toggleDecisionsOnly]") == "Only your decisions 1")
+        try await page.press("#card-chronicle [data-action=toggleDecisionsOnly]")
+        #expect(try await page.chronicleRows() == "asked:q1 answered:q1")
+        #expect(try await page.string("$('#card-chronicle [data-action=toggleDecisionsOnly]').getAttribute('aria-pressed')") == "true")
+        try await page.press("#card-chronicle [data-action=toggleDecisionsOnly]")
+        #expect(try await page.number("document.querySelectorAll('#card-chronicle .chron-row').length") == 9)
+
+        // ⌃⌘2 is the card again, with its proceedings; ⌃⌘3 the chronicle.
+        try await page.controlCommand(2)
+        #expect(try await page.string("currentView()") == "card")
+        #expect(try await page.bool("$('#card-thread').checkVisibility() && $('#card-scroll').checkVisibility() && !$('#card-chronicle').checkVisibility()"))
+        try await page.controlCommand(3)
+        #expect(try await page.string("currentView()") == "chronicle")
+
+        // Escape goes back to the list, and a card opened after that is a card.
+        try await page.press(key: "Escape")
+        #expect(try await page.string("currentView()") == "list")
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        #expect(try await page.string("currentView()") == "card")
+
+        // With no card open and nothing waiting, the chronicle opens the newest order's thread from its start.
+        try await page.controlCommand(1)
+        try await page.controlCommand(3)
+        #expect(try await page.string("ui.card") == "a")
+        #expect(try await page.string("currentView()") == "chronicle")
+    }
+
+    @Test func theViewSwitchGoesBetweenTheListTheCardAndTheChronicleWithKeys() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot())
+        // With no order on record there is no card to show: only the list.
+        #expect(try await page.string("$('#bar-right [data-value=list]').getAttribute('aria-pressed')") == "true")
+        #expect(try await page.string("$('#bar-right [data-value=chronicle]').getAttribute('aria-disabled')") == "true")
+        try await page.controlCommand(3)
+        #expect(try await page.string("ui.card") == "null")
+        #expect(try await page.string("COMMANDS.find((c) => c.id === 'view-chronicle').why()") == "There is no order to show yet.")
+
+        // A decision waits on the King, on an order at work; another order has ended.
+        // The newest order is not the one that asks, so the stack, not the newest, decides what opens.
+        var given = order("a", "Build it")
+        given.createdAt = start.addingTimeInterval(-60)
+        let asking = OrderRecord(order: given, delegations: [task("t1", of: "a", "Add the flag")], questions: [choice("q1", of: "a", task: "t1")])
+        let newest = OrderRecord(order: order("b", "Write the notes", .reported), report: Report(id: "r", orderID: "b", text: "Written.", createdAt: start))
+        try await page.say(snapshot(orders: [asking, newest]))
+        try await page.run("ui.isHeld = true; setStillness(); draw()")
+        #expect(try await page.string("ui.card") == "null")
+
+        // ⌃⌘3 opens the first card of the stack as its chronicle; what it asks is one press from the card.
+        try await page.controlCommand(3)
+        #expect(try await page.string("ui.card") == "a")
+        #expect(try await page.string("currentView()") == "chronicle")
+        #expect(try await page.text("#card-chronicle .chron-waits") == "1 decision awaits your word on the card. Answer on the card (⌃⌘2)")
+        try await page.press("#card-chronicle .chron-waits [data-action=showView]")
+        #expect(try await page.string("currentView()") == "card")
+        #expect(try await page.canUse("$('#card-ask .decision')"))
+
+        // ⌃⌘1 is the list: the card is put away.
+        try await page.controlCommand(1)
+        #expect(try await page.string("ui.card") == "null")
+        #expect(try await page.string("currentView()") == "list")
+        // ⌃⌘2 brings the first card of the stack back.
+        try await page.controlCommand(2)
+        #expect(try await page.string("ui.card") == "a")
+        #expect(try await page.string("currentView()") == "card")
+
+        // A task's work opened from the chronicle is shown on the card; back from it, the chronicle again.
+        try await page.controlCommand(3)
+        try await page.press("#card-chronicle [data-action=openTask]")
+        #expect(try await page.string("currentView()") == "card")
+        #expect(try await page.bool("$('#card-body .session')?.checkVisibility()"))
+        try await page.press("#card-body [data-action=closeTask]")
+        #expect(try await page.string("currentView()") == "chronicle")
+
+        // The command search knows the three, with their keys.
+        #expect(
+            try await page.string("['view-list', 'view-card', 'view-chronicle'].map((id) => COMMANDS.find((c) => c.id === id)).map((c) => `${c.name()} ${c.keys}`).join('|')")
+                == "Show the list ⌃⌘1|Show the card ⌃⌘2|Read the chronicle ⌃⌘3")
+        try await page.run("COMMANDS.find((c) => c.id === 'view-list').run(); draw()")
+        #expect(try await page.string("currentView()") == "list")
     }
 }

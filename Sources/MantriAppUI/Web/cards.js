@@ -398,16 +398,63 @@ function planCard(q, isOneOfMany) {
   const isActive = activeQuestionID() === q.id;
   const isSent = ui.sentAnswers[q.id] !== undefined;
   const k = (n) => (isActive ? ` <kbd>⌘${n}</kbd>` : "");
-  const steps = q.steps.map((s) => `<li><b>${escape(s.title)}</b>${s.detail ? `<p class="note">${escape(s.detail)}</p>` : ""}</li>`).join("");
+  const steps = q.steps.map((s) => `<li><b>${escape(s.title)}</b>${stepMarks(s)}${s.detail ? `<p class="note">${escape(s.detail)}</p>` : ""}</li>`).join("");
+  const yours = q.steps.filter((s) => s.byKing).length;
   const off = isSent ? "disabled" : "";
   const buttons =
     button("judgePlan", `${q.id}|abandon`, `Let it go${k(3)}`, { look: "button bad", name: "Let the plan go", more: off }) +
     button("putAside", `task:${q.delegationID}`, `Set aside for later${k(4)}`, { look: "button ghost", name: "Set aside for later: the plan returns when it changes" }) +
     button("judgePlan", `${q.id}|critique`, `Send back${k(2)}`, { name: "Send back, with what is written in the box below", more: off }) +
     button("judgePlan", `${q.id}|approve`, isSent ? "Sending…" : `Approve and carry out${k(1)}`, { look: "button main", name: "Approve the plan and carry it out", more: off });
-  return `<section class="decision plan${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="plan-steps">${steps}</ol>
+  return `<section class="decision plan${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="plan-steps">${steps}</ol>${startChart(q.steps)}
+  ${yours ? `<p class="note">${yours === 1 ? "One step is yours" : `${yours} steps are yours`}: ${escape(nameOf(q.persona))} leaves ${yours === 1 ? "it" : "them"} for you, and you are asked to do ${yours === 1 ? "it" : "them"} once the work is merged.</p>` : ""}
   <p class="note">To send it back, write what should change in the box below the thread.</p>${askError(q)}
-  <footer class="decision-foot"><span class="mono mute count">${plural(q.steps.length, "step")}</span><span class="spacer"></span>${buttons}</footer></section>`;
+  <footer class="decision-foot"><span class="mono mute count">${plural(q.steps.length, "step")}${yours ? ` · ${yours} yours` : ""}</span><span class="spacer"></span>${buttons}</footer></section>`;
+}
+
+/* ---------- A plan's steps: whose they are, when each starts ---------- */
+
+/** What marks a step: only the King can do it, or its work is to be looked at closely before it is merged. */
+function stepMarks(s) {
+  const marks = [];
+  if (s.byKing) marks.push('<span class="chip step-mark yours">Yours to do</span>');
+  if (s.careful) marks.push('<span class="chip step-mark careful">Look closely before merging</span>');
+  return marks.length ? ` ${marks.join(" ")}` : "";
+}
+
+/** The steps a step waits for, by number: those it names, or else the one before it. */
+const waitsOf = (s, i) => s.after ?? (i ? [i] : []);
+
+/** For each step, how many waits come before it starts: 0 starts at once. Steps wait only for steps before them. */
+function startColumns(steps) {
+  const columns = [];
+  steps.forEach((s, i) => {
+    const waits = waitsOf(s, i).filter((n) => n >= 1 && n <= i);
+    columns.push(waits.length ? Math.max(...waits.map((n) => columns[n - 1])) + 1 : 0);
+  });
+  return columns;
+}
+
+function startWords(s, i) {
+  const waits = waitsOf(s, i);
+  if (!waits.length) return "Starts at once";
+  return waits.length === 1 ? `Starts when step ${waits[0]} is done` : `Starts when steps ${listWords(waits.map(String))} are done`;
+}
+
+/** When each step starts, as a chart: steps in one column start together. Drawn only when the member said
+    which steps wait for which; a plan of steps one after another is its list. */
+function startChart(steps) {
+  if (!steps.some((s) => s.after !== undefined && s.after !== null)) return "";
+  const columns = startColumns(steps);
+  const count = Math.max(...columns) + 1;
+  const rows = steps
+    .map((s, i) => {
+      const bar = `<span class="bar${s.byKing ? " yours" : ""}${s.careful ? " careful" : ""}" style="grid-column: ${columns[i] + 2} / -1">${escape(s.title)}${s.byKing ? " · yours" : ""}${s.careful ? " · look closely" : ""}</span>`;
+      return `<li style="grid-template-columns: 26px repeat(${count}, minmax(0, 1fr))"><span class="num">${i + 1}</span>${bar}<span class="when">${startWords(s, i)}</span></li>`;
+    })
+    .join("");
+  const together = count < steps.length ? ` Steps in one column start together: ${plural(count, "round")} in all.` : "";
+  return `<figure class="start-chart"><figcaption class="label">When each step starts</figcaption><ol>${rows}</ol><p class="note">Each step starts once the steps it waits for are done.${together}</p></figure>`;
 }
 
 const activeQuestionID = () => {

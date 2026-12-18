@@ -100,6 +100,9 @@ extension CourtCore {
         if let switched, handoff == nil {
             note(delegation.persona, switched, orderID: delegation.orderID, delegationID: delegation.id)
         }
+        if sessionID == nil, let given = standingNote(for: delegation) {
+            note(delegation.persona, given, orderID: delegation.orderID, delegationID: delegation.id)
+        }
         // The King's answer to a question its last session could not be told.
         if let answer = takePendingAnswer(for: delegation.id) { message += "\n\n" + answer }
         var request = SessionRequest(
@@ -149,13 +152,20 @@ extension CourtCore {
         !switchedTools.contains(Self.switchKey(task: delegation.id))
     }
 
-    /// What a task's session is first told: the brief, and for a member that
-    /// works in a copy of the King's folder, where it is and what that means
-    /// for the paths in the brief and in its answer.
+    /// What a task's session is first told: for a member that works in a
+    /// copy of the King's folder, where it is and what that means for the
+    /// paths in the brief and in its answer; the folder's rules and the
+    /// King's directions (see `standingForTask`); and the brief.
     func openingMessage(for delegation: Delegation) -> String {
+        ([placeNote(for: delegation)].compactMap { $0 } + standingForTask(delegation) + [delegation.brief])
+            .joined(separator: "\n\n")
+    }
+
+    /// Where a task in its own copy works, and how its work is handed back. `nil` for a task in the King's folder.
+    private func placeNote(for delegation: Delegation) -> String? {
         guard court.persona(delegation.persona)?.worksInOwnCopy == true, let folder = delegation.folder,
             let kingsFolder = orders[delegation.orderID]?.workspacePath, folder != kingsFolder
-        else { return delegation.brief }
+        else { return nil }
         let handingBack =
             asksBeforeMerging(in: kingsFolder)
             ? "When you hand back, the court commits your changes on your own branch, and the King reviews them before "
@@ -175,8 +185,6 @@ extension CourtCore {
             \(handingBack)\
             \(repositoriesLeftEmpty[delegation.id].map { " " + Self.emptyRepositoriesNote($0) } ?? "")\
             \(dependencies[delegation.id].flatMap(Self.words(for:)).map { " " + $0 } ?? "")
-
-            \(delegation.brief)
             """
     }
 

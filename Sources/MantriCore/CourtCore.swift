@@ -610,6 +610,8 @@ public actor CourtCore: CourtClient {
             setAskBeforeMerging(asks)
         case .mergeWork(let delegationID):
             await mergeWork(delegationID: delegationID)
+        case .mergeWithoutReview(let delegationID):
+            await mergeWork(delegationID: delegationID, withoutReview: true)
         case .discardWork(let delegationID):
             discardWork(delegationID: delegationID)
         case .readHeldChanges(let delegationID):
@@ -630,6 +632,24 @@ public actor CourtCore: CourtClient {
             await runGitHubAction(actionID: actionID)
         case .declineGitHubAction(let actionID):
             declineGitHubAction(actionID: actionID)
+        case .addDirection(let text):
+            addDirection(text)
+        case .changeDirection(let id, let text):
+            changeDirection(id: id, to: text)
+        case .removeDirection(let id):
+            removeDirection(id: id)
+        case .checkFolderRules:
+            emitStanding()
+        case .giveFolderRules(let gives):
+            giveFolderRules(gives)
+        case .setStepMode(let mode):
+            setStepMode(mode)
+        case .saveTemplate(let name, let text):
+            saveTemplate(name: name, text: text)
+        case .changeTemplate(let id, let name, let text):
+            changeTemplate(id: id, name: name, text: text)
+        case .removeTemplate(let id):
+            removeTemplate(id: id)
         }
     }
 
@@ -718,7 +738,8 @@ public actor CourtCore: CourtClient {
             reviewsBeforeMerging: workspaceReviewsBeforeMerging(),
             github: github,
             githubActions: githubActionList(),
-            signIns: signIns.values.sorted { $0.id < $1.id })
+            signIns: signIns.values.sorted { $0.id < $1.id },
+            standing: standing())
     }
 
     // MARK: - Commands
@@ -744,6 +765,7 @@ public actor CourtCore: CourtClient {
             persist { try store.setWorkspacePath(chosen.path) }
             emit(.workspaceChanged(path: chosen.path))
             emit(.askBeforeMergingChanged(asks: asksBeforeMerging(in: chosen.path)))
+            emitStanding()
             emit(.reviewBeforeMergingChanged(reviews: reviewsBeforeMerging(in: chosen.path)))
         } catch {
             emit(.folderRefused("\(error)"))

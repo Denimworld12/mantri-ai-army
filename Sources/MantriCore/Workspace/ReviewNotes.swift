@@ -55,17 +55,24 @@ struct ReviewNotes: Equatable, Sendable {
         return rest.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "*_")))
     }
 
-    /// Which of the three a verdict line names. "Do not merge" is looked
-    /// for first: it holds the word "merge", as "sound to merge" does.
+    /// Which of the three a verdict line names, read strictly: the line must
+    /// begin with one of the words the brief asks for, standing alone or
+    /// followed only by a stop or a reason ("sound.", "needs changes: …").
+    /// Anything else, a paraphrase such as "unfit to merge" or "it isn't fit
+    /// to merge" among them, is no clear word, and so never taken as sound.
     private static func verdict(in words: String) -> MergeReview.Verdict? {
-        let said = words.lowercased().replacingOccurrences(of: "’", with: "'")
-        if said.contains("do not merge") || said.contains("don't merge") || said.contains("not fit") { return .doNotMerge }
-        if said.contains("needs changes") || said.contains("need changes") || said.contains("changes first")
-            || said.contains("after changes")
-        {
-            return .needsChanges
+        let said = words.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+        let named: [(String, MergeReview.Verdict)] = [
+            ("do not merge", .doNotMerge), ("don't merge", .doNotMerge),
+            ("needs changes", .needsChanges), ("need changes", .needsChanges),
+            ("sound", .sound),
+        ]
+        for (phrase, verdict) in named where said.hasPrefix(phrase) {
+            let rest = said.dropFirst(phrase.count)
+            guard let next = rest.first else { return verdict }
+            return ".,;:!-\u{2013}\u{2014}(".contains(next) || (next == " " && rest.dropFirst().first.map { "-\u{2013}\u{2014}(".contains($0) } == true)
+                ? verdict : nil
         }
-        if said.hasPrefix("sound") || said.contains("fit to merge") { return .sound }
         return nil
     }
 }

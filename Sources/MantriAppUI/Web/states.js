@@ -30,7 +30,7 @@ function greeting() {
   if (ui.draft || ui.unread.length) return "";
   const starters = STARTERS.map(({ label, text }, i) =>
     stateButton("useStarter", i, escape(label), { look: "starter", name: `${label}: puts “${text.trim()}” in the order box` }),
-  );
+  ).concat(savedStarters());
   return (
     `<div class="greeting"><div class="says first">${emblem("mantri")}<p>The court is assembled. What is your order?</p></div>` +
     `<div class="starters" role="group" aria-label="Ways to begin">${starters.join("")}</div></div>`

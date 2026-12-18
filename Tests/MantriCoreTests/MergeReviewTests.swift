@@ -127,6 +127,58 @@ import Testing
         #expect(await core.shutdown())
     }
 
+    @Test func aFolderThatAsksHoldsTheMergeUntilAcharyaPassesTheWorkOrTheKingGoesAheadWithoutIt() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let task = try await heldWork(core, log)
+        let greeting = workspace.appendingPathComponent("hello.txt").path
+        #expect(try await held(task.id, core, log)?.awaitsReview == false)
+        await core.send(.setReviewBeforeMerging(reviews: true))
+        #expect(try await held(task.id, core, log)?.awaitsReview == true)
+
+        /// Merging is refused, saying why, and the work stays held with the folder untouched.
+        func refused(_ why: String) async throws {
+            await core.send(.mergeWork(delegationID: task.id))
+            try await TestSupport.eventually { try await held(task.id, core, log)?.problem?.contains(why) == true }
+            #expect(!FileManager.default.fileExists(atPath: greeting))
+        }
+        // No review at all.
+        try await refused("ACHARYA has not reviewed it")
+        // A review that did not finish.
+        backend.script(.acharya, [fixture.starts(.acharya, session: "r-1"), .turnResult(text: "I read it.", isError: false), fixture.ends])
+        await core.send(.reviewWork(delegationID: task.id))
+        _ = try await review(task.id, .unfinished, core, log)
+        try await refused("ACHARYA's review of it did not finish")
+        // A word that is not sound, and one that is no clear word.
+        backend.script(.acharya, [fixture.starts(.acharya, session: "r-2")] + fixture.reports("Verdict: needs changes"))
+        await core.send(.reviewWork(delegationID: task.id))
+        _ = try await review(task.id, .given, core, log)
+        try await refused("ACHARYA did not find it fit to merge as it is")
+        backend.script(.acharya, [fixture.starts(.acharya, session: "r-3")] + fixture.reports("Verdict: unfit to merge"))
+        await core.send(.reviewWork(delegationID: task.id))
+        try await TestSupport.eventually { backend.sessions(of: .acharya).count == 3 }
+        try await TestSupport.eventually { try await held(task.id, core, log)?.review.map { $0.state == .given && $0.verdict == nil } == true }
+        try await refused("ACHARYA gave no clear word on it")
+
+        // The King goes ahead without its word.
+        await core.send(.mergeWithoutReview(delegationID: task.id))
+        try await TestSupport.eventually { try await held(task.id, core, log) == nil }
+        #expect(FileManager.default.fileExists(atPath: greeting))
+        #expect(await core.shutdown())
+    }
+
+    @Test func workAcharyaFindsSoundIsMergedAsTheKingAsks() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        await core.send(.setReviewBeforeMerging(reviews: true))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "r-1")] + fixture.reports("Verdict: sound"))
+        let task = try await heldWork(core, log)
+        _ = try await review(task.id, .given, core, log)
+        #expect(try await held(task.id, core, log)?.awaitsReview == false)
+        await core.send(.mergeWork(delegationID: task.id))
+        try await TestSupport.eventually { try await held(task.id, core, log) == nil }
+        #expect(FileManager.default.fileExists(atPath: workspace.appendingPathComponent("hello.txt").path))
+        #expect(await core.shutdown())
+    }
+
     @Test func aReviewTheKingStopsOrThatHandsNothingBackSaysWhyAndCanBeAskedAgain() async throws {
         let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
         let task = try await heldWork(core, log)
@@ -202,8 +254,16 @@ import Testing
 
         #expect(ReviewNotes(reading: "**Verdict:** Sound").verdict == .sound)
         #expect(ReviewNotes(reading: "Verdict: do not merge").verdict == .doNotMerge)
-        #expect(ReviewNotes(reading: "Verdict: not fit to merge").verdict == .doNotMerge)
+        #expect(ReviewNotes(reading: "Verdict: needs changes: the path is wrong").verdict == .needsChanges)
+        #expect(ReviewNotes(reading: "Verdict: sound. Nothing to put right.").verdict == .sound)
         #expect(ReviewNotes(reading: "Verdict: maybe").verdict == nil)
+        // Only the asked-for words are taken: a paraphrase or a negation is no clear word, never sound.
+        for unclear in [
+            "unfit to merge", "it isn't fit to merge", "not yet fit to merge", "not fit to merge", "fit to merge",
+            "not sound", "unsound", "soundness is doubtful", "sound if the tests pass, which they do not",
+        ] {
+            #expect(ReviewNotes(reading: "Verdict: \(unclear)").verdict == nil, "\(unclear)")
+        }
         #expect(ReviewNotes(reading: "Verdict: sound\nVerdict: do not merge").verdict == .doNotMerge)
         #expect(ReviewNotes(reading: "1. Finding: a; b").findings == ["a; b"])
         // A line that only speaks of findings is the reviewer's words, not a finding.

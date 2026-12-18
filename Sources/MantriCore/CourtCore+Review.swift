@@ -132,6 +132,30 @@ extension CourtCore {
         }
     }
 
+    /// Whether held work waits on ACHARYA before it may be merged: its folder
+    /// asks for a review before merging, and none has passed the work.
+    func awaitsReview(_ merge: WaitingMerge) -> Bool {
+        guard reviewsBeforeMerging(in: merge.workspacePath) else { return false }
+        // A word on an earlier commit than the one held is no word on this work.
+        return !(merge.review?.state == .given && merge.review?.verdict == .sound && merge.review?.commit == merge.commit)
+    }
+
+    /// Why held work was not merged for want of ACHARYA's word. `carried`
+    /// when it is the earlier work this was built on that has not passed.
+    func unpassedWords(_ merge: WaitingMerge, carried: Bool) -> String {
+        let reviewer = name(merge.review?.reviewer ?? Self.reviewer)
+        let what = carried ? "the work this was built on, which would come in with it" : "it"
+        let why: String
+        switch merge.review?.state {
+        case nil: why = "\(reviewer) has not reviewed \(what)"
+        case .underway?: why = "\(reviewer) is still reviewing \(what)"
+        case .unfinished?: why = "\(reviewer)'s review of \(what) did not finish"
+        case .given?:
+            why = merge.review?.verdict == nil ? "\(reviewer) gave no clear word on \(what)" : "\(reviewer) did not find \(what) fit to merge as it is"
+        }
+        return "This folder asks for \(reviewer)'s word before merging, and \(why). Not merged: you may merge without its word."
+    }
+
     /// Stops a review under way at the King's word. The work stays held.
     func stopReview(delegationID id: String) {
         guard takesUpWork, var session = reviewSessions[id], !session.stoppedByKing else { return }
@@ -337,7 +361,8 @@ extension CourtCore {
             each problem on a line of its own that starts "Finding:", most serious first, naming the file and saying what \
             is wrong and why it matters. Then a few plain sentences, if they help. End with one line that starts \
             "Verdict:" followed by exactly one of: sound (fit to merge as it is), needs changes (fit once the findings are \
-            put right), do not merge.
+            put right), do not merge. Write those words as they stand here: a verdict in other words is taken as no clear \
+            word, and the work is not taken as sound.
             """
     }
 }

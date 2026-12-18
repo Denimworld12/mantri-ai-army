@@ -7,10 +7,12 @@
 const PAGES = {
   general: { title: "General", icon: "settings", draw: generalPage },
   folder: { title: "Working folder", icon: "folder", draw: folderPage },
+  directions: { title: "Directions", icon: "signpost", draw: directionsPage },
   tools: { title: "Tools", icon: "tools", draw: toolsPage },
   accounts: { title: "Accounts", icon: "person", draw: accountsPage },
   integrations: { title: "Integrations", icon: "plug", draw: integrationsPage },
   kept: { title: "Kept folders", icon: "tray", draw: keptPage },
+  saved: { title: "Saved orders", icon: "bookmark", draw: savedOrdersPage },
   orders: { title: "Orders", icon: "list", draw: ordersPage },
 };
 const PAGE_ORDER = Object.keys(PAGES);
@@ -24,6 +26,10 @@ const SETTINGS = [
   { page: "folder", id: "folder", name: "Working folder", words: "workspace project directory repository change choose" },
   { page: "folder", id: "merging", name: "Hold for my seal", words: "merge merging card branch hold seal before ask review discard approve" },
   { page: "folder", id: "reviewing", name: "A second reading by ACHARYA", words: "review reviewer acharya careful second read verdict findings rigour" },
+  { page: "folder", id: "rules", name: "The folder's own rules", words: "agents.md claude.md copilot instructions skills rules file check" },
+  { page: "directions", id: "directions", name: "Directions", words: "standing preferences always never rules instructions every order brief" },
+  { page: "directions", id: "directionHistory", name: "History of directions", words: "changes past removed changed added when" },
+  { page: "saved", id: "saved", name: "Saved orders", words: "templates reuse again repeat give use" },
   { page: "tools", id: "courtDefault", name: "Court default tool", words: "backend claude code codex copilot" },
   { page: "tools", id: "memberTools", name: "Each member's tool", words: "mantri acharya senapati persona backend who runs" },
   { page: "tools", id: "switching", name: "When a tool runs out", words: "switch switching limit allowance fallback another tool" },
@@ -83,6 +89,7 @@ function drawPage() {
     $("#page > .scroll").scrollTop = 0;
   }
   put(body, PAGES[ui.page].draw());
+  fillStandingFields(body);
   if (wasHidden) $("#page nav [aria-current=true]").focus();
   if (ui.sought) showSought();
 }
@@ -171,7 +178,7 @@ function folderPage() {
     `<p>The court works in one folder at a time and keeps to it.</p>${item(
       `<div class="item-row">${ICONS.folder}<div class="words"><span>${path ? escape(lastFolder(path)) : "None chosen"}</span><span class="path">${escape(path || "")}</span></div>${choose}</div>${isBusy ? '<p class="note">It cannot change while an order is running.</p>' : ""}`,
       "folder",
-    )}${path ? mergingSetting() : ""}`,
+    )}${path ? mergingSetting() + folderRulesSetting() + stepModeSetting() : ""}`,
   );
 }
 
@@ -189,8 +196,26 @@ function reviewSetting(asks) {
   const reviews = court.reviewsBeforeMerging;
   const reviewer = nameOf("acharya");
   const menu = `<select data-reviewing data-key="reviewing" aria-label="A second reading by ${escape(reviewer)}"><option value="on" ${reviews ? "selected" : ""}>Every piece of work</option><option value="off" ${reviews ? "" : "selected"}>Only when I ask</option></select>`;
-  return `${item(`<div class="item-row"><div class="words"><span>A second reading by ${escape(reviewer)}</span><span class="note">${reviews ? `${escape(reviewer)} reviews each piece of work as soon as it waits` : "Ask for it from a Merge card"}</span></div>${menu}</div>`, "reviewing")}
-  <p class="note">${escape(reviewer)} reads the work and what it changes, changes nothing, and gives its word on the Merge card: whether it is fit to merge, and what it found. It only advises; the work still waits for your seal. Each reading uses ${escape(reviewer)}'s tool and its allowance.${asks ? "" : " It applies only while this folder holds work for your seal."}</p>`;
+  return `${item(`<div class="item-row"><div class="words"><span>A second reading by ${escape(reviewer)}</span><span class="note">${reviews ? `${escape(reviewer)} reviews each piece of work as soon as it waits, and it is merged only once it has passed` : "Ask for it from a Merge card"}</span></div>${menu}</div>`, "reviewing")}
+  <p class="note">${escape(reviewer)} reads the work and what it changes, changes nothing, and gives its word on the Merge card: whether it is fit to merge, and what it found. The work still waits for your seal. With every piece of work reviewed, merging waits until ${escape(reviewer)} finds the work sound; you can still merge without its word, after saying so. Each reading uses ${escape(reviewer)}'s tool and its allowance.${asks ? "" : " It applies only while this folder holds work for your seal."}</p>`;
+}
+
+/**
+ * Whether the working folder asks before every step the app runs for a member (a GitHub action), or runs the safe ones
+ * by themselves. Each folder keeps its own choice; Auto works only in a folder the King trusts.
+ */
+function stepModeSetting() {
+  const { stepMode, folderRules } = court.standing;
+  const isAuto = stepMode === "autoForSafeSteps";
+  const trusted = !!folderRules?.given;
+  const menu = `<select data-steps data-key="steps" aria-label="Steps the app runs for the court"><option value="askEveryTime" ${isAuto ? "" : "selected"}>Ask every time</option><option value="autoForSafeSteps" ${isAuto ? "selected" : ""} ${trusted || isAuto ? "" : "disabled"}>Auto for safe steps</option></select>`;
+  const summary = !isAuto
+    ? "Every step waits for your click"
+    : trusted
+      ? "Safe steps run without a click; each one is written in the task's activity"
+      : "Set to Auto, but nothing runs by itself until you trust this folder";
+  return `${item(`<div class="item-row"><div class="words"><span>Steps the app runs for the court</span><span class="note">${escape(summary)}</span></div>${menu}</div>${refusalOf("steps")}`, "steps")}
+  <p class="note">Auto for safe steps works only in a folder you trust. Then a step runs without a click when it only reads from GitHub, or copies a repository you named in your order into a new or empty folder inside this one. Making anything on GitHub, a repository you did not name, and anything outside this folder still wait for your click. Pushing, merging and deleting cannot be asked for at all. The court's own commands stay in their sandbox, with no network, either way.</p>`;
 }
 
 /** A menu of tools for one member, or for the court's default when `persona` is empty. */
@@ -354,6 +379,25 @@ function dialogWords({ kind, id }) {
       title: one ? "Discard this and the work built on it?" : `Discard this and the ${over.length} pieces of work built on it?`,
       text: `Later work of this order was built on this work, so ${one ? "its branch holds" : "their branches hold"} it too: ${named}. Merging ${one ? "it" : "any of them"} would bring this work in, so ${one ? "it is" : "they are"} discarded with it and not merged. All of it stays on its branches, under Kept folders.`,
       yes: one ? "Discard both" : "Discard all",
+    };
+  }
+  if (kind === "mergeWithoutReview") {
+    const merge = mergeOf(id);
+    const reviewer = nameOf(merge?.review?.reviewer || "acharya");
+    const review = merge?.review;
+    const state = !review
+      ? `${reviewer} has not reviewed this work`
+      : review.state === "underway"
+        ? `${reviewer} is still reading this work, and merging now stops its review`
+        : review.state === "unfinished"
+          ? `${reviewer}'s review of this work did not finish`
+          : review.verdict
+            ? `${reviewer} did not find this work fit to merge as it is`
+            : `${reviewer} gave no clear word on this work`;
+    return {
+      title: `Merge without ${reviewer}'s word?`,
+      text: `This folder asks for ${reviewer}'s word before merging, and ${state}. Merging now goes ahead on your word alone.`,
+      yes: "Merge anyway",
     };
   }
   if (kind === "removeKept") {

@@ -34,6 +34,8 @@ const court = {
   githubActions: [],
   /** The sign-ins the King started from the window, by account id ("github" for gh). */
   signIns: {},
+  /** The working folder's directions with their history and its own rules, and the King's saved orders (standing.js). */
+  standing: { directions: [], history: [], folderRules: null, templates: [], stepMode: "askEveryTime" },
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -179,6 +181,15 @@ function setBackends(backends, choice) {
   court.backendChoice = { courtDefault: choice.courtDefault, overrides, switchesTools: choice.switchesTools !== false };
 }
 
+/** The court's Standing as the window holds it: every part there, even from a court that sends none. */
+const standingOf = (s) => ({
+  directions: s?.directions ?? [],
+  history: s?.history ?? [],
+  folderRules: s?.folderRules ?? null,
+  templates: s?.templates ?? [],
+  stepMode: s?.stepMode ?? "askEveryTime",
+});
+
 const newRecord = (order) => ({ order, delegations: [], activity: [], report: null, toolUses: [], questions: [] });
 
 /** Whether an order's activity is held: the loaded order's, or a follow-up's that began on the open card. */
@@ -215,6 +226,7 @@ const TAKE = {
       github: s.github ?? { state: "unknown", logins: [] },
       githubActions: s.githubActions ?? [],
       signIns: Object.fromEntries((s.signIns ?? []).map((p) => [p.id, p])),
+      standing: standingOf(s.standing),
       loadedOrderID: null,
     });
     court.askedFor.clear();
@@ -381,6 +393,10 @@ const TAKE = {
   },
   answerRefused(refusal) {
     answerRefused(refusal);
+  },
+  standingChanged({ _0: standing }) {
+    court.standing = standingOf(standing);
+    settingsAnswered();
   },
   orderRefused({ text, reason }) {
     addNotice(reason);

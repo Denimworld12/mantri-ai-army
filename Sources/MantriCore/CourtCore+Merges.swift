@@ -69,6 +69,7 @@ extension CourtCore {
             records[index].merge.builtOn = records[index].builtOn.flatMap(BuiltOn.init(recorded:))
                 .map(\.delegationID).flatMap { held.contains($0) ? $0 : nil }
             records[index].merge.review = standing(reviews[id], of: id)
+            records[index].merge.awaitsReview = awaitsReview(records[index].merge)
         }
         return records
     }
@@ -133,7 +134,7 @@ extension CourtCore {
     ///
     /// Work that is already in the folder (merged by hand, or by a merge the
     /// app was killed in the middle of) is taken as merged.
-    func mergeWork(delegationID id: String) async {
+    func mergeWork(delegationID id: String, withoutReview: Bool = false) async {
         guard takesUpWork else {
             emit(.notice("This court is only looking at the records, so it cannot merge anything."))
             return
@@ -146,6 +147,12 @@ extension CourtCore {
         let below = Self.held(under: record, in: records)
         let ids = [id] + below.map(\.merge.delegationID)
         guard merging.isDisjoint(with: ids) else { return }
+        // A folder that asks for ACHARYA's word holds the work until a review
+        // passes it, or the King chooses to merge without it.
+        if !withoutReview, let unpassed = ([record] + below).first(where: { $0.merge.awaitsReview }) {
+            keepWaiting(record.merge, problem: unpassedWords(unpassed.merge, carried: unpassed.merge.delegationID != id))
+            return
+        }
         merging.formUnion(ids)
         defer { merging.subtract(ids) }
         guard await merge(record, carriedBy: nil) else { return }

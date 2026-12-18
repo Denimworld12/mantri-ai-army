@@ -39,6 +39,8 @@ const ui = {
   replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
   echoes: [], // the King's last words on cards, newest last (see echoRow)
   foldsThread: false, // the King has folded the proceedings beside a card into its head (⌥⌘3)
+  reads: false, // the open card is read as its chronicle: the whole exchange, in full, by day (⌃⌘3; thread.js); drawCard ends it once no card is open
+  decisionsOnly: false, // the chronicle shows only what the King was asked to decide
   givenAgain: new Set(), // orders that came to nothing and were given to MANTRI again, until the follow-up comes
   readsWhole: null, // the order whose whole word from MANTRI is open above the order box (exchange.js)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
@@ -46,6 +48,7 @@ const ui = {
   askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
   askedReview: new Set(), // held work the King asked ACHARYA to review, until the court says it has begun or why not
   deliveryNotes: [], // tasks whose work the court merged on its own in this launch, not yet read, oldest first
+  kingsSteps: [], // tasks merged in this launch whose approved plan left steps only the King can do, not yet marked done, oldest first
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
   sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
   answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
@@ -300,9 +303,12 @@ function changesRead(id) {
     with a note of the same facts, for the King to read. */
 function delivered(task) {
   const { way, byKing } = task.delivery;
-  if (byKing || way !== "merged") return;
-  ui.deliveryNotes.push(task.id);
-  tell(`Merged on its own: ${task.summary}`);
+  if (way !== "merged") return;
+  const yours = kingsStepsOf(task).length;
+  const left = yours ? ` ${yours === 1 ? "One step is" : `${yours} steps are`} left for you to do.` : "";
+  if (yours) ui.kingsSteps.push(task.id);
+  if (!byKing) ui.deliveryNotes.push(task.id);
+  if (!byKing || yours) tell(`${byKing ? "Merged" : "Merged on its own"}: ${task.summary}.${left}`);
 }
 
 function orderForgotten(orderID) {
@@ -312,6 +318,7 @@ function orderForgotten(orderID) {
   ui.unread = ui.unread.filter((id) => id !== orderID);
   ui.echoes = ui.echoes.filter((e) => e.orderID !== orderID);
   ui.deliveryNotes = ui.deliveryNotes.filter(taskOf);
+  ui.kingsSteps = ui.kingsSteps.filter(taskOf);
 }
 
 /** Opens the card of an order that has ended, or says so quietly if the King is in the middle of something. */
@@ -420,7 +427,7 @@ function keepFocus() {
 function mainPlace() {
   if (finder.isOpen) return $("#finder-text");
   if (ui.page) return $("#page nav [aria-current=true]");
-  if (ui.card) return $("#card-scroll");
+  if (ui.card) return readsChronicle() ? $("#card-chronicle") : $("#card-scroll");
   if (!showsCourt()) return $("#setup .button.main:not([disabled])");
   return court.workspacePath ? $("#order-text") : $("#lines .button");
 }
@@ -533,6 +540,11 @@ const ACTIONS = {
   dropDeliveryNote(delegationID) {
     ui.deliveryNotes = ui.deliveryNotes.filter((id) => id !== delegationID);
   },
+  doneKingsSteps(delegationID) {
+    ui.kingsSteps = ui.kingsSteps.filter((id) => id !== delegationID);
+    if (ui.card === DELIVERY_CARD + delegationID) ACTIONS.closeCard();
+    tell("Marked done. The steps stay listed on the task.");
+  },
   toggleChanges(delegationID) {
     ui.showsChanges[delegationID] = !ui.showsChanges[delegationID];
     if (ui.showsChanges[delegationID]) readChanges(delegationID);
@@ -603,6 +615,9 @@ const ACTIONS = {
   askToRemove(delegationID) {
     ui.dialog = { kind: "removeKept", id: delegationID };
   },
+  askToMergeWithoutReview(delegationID) {
+    ui.dialog = { kind: "mergeWithoutReview", id: delegationID };
+  },
   askToDiscard(delegationID) {
     ui.dialog = { kind: "discardWork", id: delegationID };
   },
@@ -613,6 +628,10 @@ const ACTIONS = {
     const { kind, id } = ui.dialog;
     ui.dialog = null;
     if (kind === "discardWork") return ACTIONS.discardWork(id);
+    if (kind === "mergeWithoutReview") {
+      ui.answered.set(id, "merge");
+      return send({ mergeWithoutReview: { delegationID: id } });
+    }
     send(kind === "removeKept" ? { removeKeptWorktree: { delegationID: id } } : { deleteOrder: { orderID: id } });
   },
   dismiss(index) {
@@ -649,7 +668,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -701,6 +720,10 @@ document.addEventListener("change", (event) => {
   }
   // A menu's choice is sent at once; what is typed in a field is not, until its form is.
   if (event.target.matches("#page select[data-key]")) awaitAnswer(event.target.dataset.key);
+  if (event.target.dataset.steps !== undefined) {
+    send({ setStepMode: { mode: event.target.value } });
+    return;
+  }
   if (event.target.dataset.switching !== undefined) {
     send({ allowToolSwitching: { allowed: event.target.value === "on" } });
     return;
@@ -722,6 +745,7 @@ document.addEventListener("change", (event) => {
 document.addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.target;
+  if (form.dataset.form) return submitStanding(form);
   const { backend } = form.dataset;
   const configPath = form.folder.value.trim();
   if (!configPath) return form.folder.focus();
@@ -897,6 +921,7 @@ document.addEventListener("keydown", (event) => {
   else if (metaKey && altKey && code === "Digit1" && showsCourt()) ACTIONS.toggleActivity();
   else if (metaKey && altKey && code === "Digit2" && showsCourt()) ACTIONS.toggleOrders();
   else if (metaKey && altKey && code === "Digit3" && canFoldThread()) ACTIONS.toggleThread();
+  else if (metaKey && event.ctrlKey && !altKey && !shiftKey && /^Digit[1-3]$/.test(code)) ACTIONS.showView(VIEWS[Number(code.slice(5)) - 1].id);
   else if (metaKey && shiftKey && code === "KeyC" && !ui.page && !ui.dialog && recordOf(ui.card)?.report) ACTIONS.copyReport(ui.card);
   else isHandled = cardKey(event);
   if (!isHandled) return;
