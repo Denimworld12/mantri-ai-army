@@ -176,6 +176,14 @@ extension OpenPage {
         try await waitUntil("the merged sound") { page.rung.count == 5 }
         #expect(page.rung == [.waiting, .waiting, .waiting, .waiting, .merged])
 
+        // An order the King set aside waits on no one: nothing rings for it, but the next report does.
+        try await page.say(.orderChanged(order("c", "Tidy the docs")))
+        try await page.say(.orderChanged(order("c", "Tidy the docs", .setAside)))
+        try await page.say(.orderChanged(order("d", "Then write the notes")))
+        try await page.say(.orderChanged(order("d", "Then write the notes", .reported)))
+        try await waitUntil("the chime for the next report") { page.rung.count >= 6 }
+        #expect(page.rung == [.waiting, .waiting, .waiting, .waiting, .merged, .waiting])
+
         // ⌘K and Find a setting both know it.
         #expect(try await page.string("COMMANDS.find((c) => c.id === 'sounds').name()") == "Turn sounds off")
         #expect(try await page.string("findSettings('chime')[0].id") == "sounds")

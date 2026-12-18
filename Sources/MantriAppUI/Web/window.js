@@ -215,11 +215,13 @@ function taskChanged(task) {
 function orderEnded(record) {
   const { id, status, text } = record.order;
   ui.lastEnded = id;
-  Scene.pulse({ failed: "fail", stopped: "stop" }[status]);
-  tell(`${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped" }[status]}: ${text}`);
-  caption({ reported: "Report ready", failed: "The order failed", stopped: "Order stopped" }[status]);
-  // A report or a failure waits on the King; an order the King stopped does not.
-  if (status !== "stopped") chime("waiting");
+  Scene.pulse({ failed: "fail", stopped: "stop", setAside: "stop" }[status]);
+  tell(
+    `${{ reported: "MANTRI has reported on", failed: "The order failed", stopped: "The order was stopped", setAside: "The order was set aside" }[status]}: ${text}`,
+  );
+  caption({ reported: "Report ready", failed: "The order failed", stopped: "Order stopped", setAside: "Order set aside" }[status]);
+  // A report or a failure waits on the King; an order the King stopped or set aside does not.
+  if (status !== "stopped" && status !== "setAside") chime("waiting");
   if (status === "failed") workFailed(record, null);
   if (status === "failed") bringCard(id);
 }
@@ -588,6 +590,12 @@ const ACTIONS = {
   },
   stopOrder(orderID) {
     send({ stopOrder: { orderID } });
+  },
+  setOrderAside(orderID) {
+    send({ setOrderAside: { orderID } });
+  },
+  takeUpOrder(orderID) {
+    send({ takeUpOrder: { orderID } });
   },
   toggleLine(id) {
     ui.opened[id] = !ui.opened[id];

@@ -30,7 +30,7 @@ const MARK_SHAPES = {
 /** The shape for each way the scene shows a member (Scene's looks). */
 const LOOK_MARKS = { work: "dot", wait: "ring", ask: "ring", done: "check", fail: "cross", flag: "triangle", stop: "square", idle: "dash", off: "dash" };
 /** The shape for each of ORDER_STATES. */
-const ORDER_MARKS = { waiting: "ring", running: "dot", reported: "check", stopped: "square", failed: "cross" };
+const ORDER_MARKS = { waiting: "ring", running: "dot", reported: "check", stopped: "square", failed: "cross", setAside: "dash" };
 
 /** A state's mark. The words beside it name the state; the mark is a picture of it, so it is not read out. */
 const statusMark = (shape, colour = "") =>

@@ -294,7 +294,7 @@ function drawDetails() {
   const actions = !record
     ? ""
     : button("openWork", `${record.order.id}|${task?.id || ""}`, task ? "Open its work" : "Open the order", { look: "button small" }) +
-      (task?.status === "running" ? stopTaskButton(task) : "");
+      (task?.status === "running" && record.order.status === "running" ? stopTaskButton(task) : "");
   put(
     el,
     `<div class="stem"></div>
@@ -752,10 +752,14 @@ function cardFoot(record) {
   const { order, delegations, report } = record;
   const state = orderState(record);
   const count = delegations.length ? ` <span class="mute">· ${plural(delegations.length, "task")}</span>` : "";
+  // An order at work can be set aside to come back to later; one set aside is taken up again, not deleted.
   const end =
     order.status === "running"
-      ? button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
-      : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
+      ? button("setOrderAside", order.id, "Set aside", { look: "button", name: "Set aside: stop for now, keep each task's copy and conversation" }) +
+        button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
+      : order.status === "setAside"
+        ? button("takeUpOrder", order.id, "Take up again", { look: "button main", name: "Take up again: each task goes on from where it stopped" })
+        : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
   const activity = ui.showsActivity ? "" : button("toggleActivity", "", "Activity", { name: "Activity: show what happened, line by line", tip: "Show what happened, line by line" });
   // Every ended order's card can be put down: Got it, at the right. It is the one main button, unless
   // MANTRI's report asks something, when the answers are, and it only leaves the question for later.
@@ -766,7 +770,7 @@ function cardFoot(record) {
     ? ""
     : asks
       ? button("gotIt", order.id, "Answer later <kbd>⌘1</kbd>", { look: "button", name: "Answer later, above the order box or on this card" })
-      : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: "button main", name: "Got it: on to what is next" });
+      : button("gotIt", order.id, "Got it <kbd>⌘1</kbd>", { look: order.status === "setAside" ? "button" : "button main", name: "Got it: on to what is next" });
   return `<span class="outcome">${orderMark(record)}<span>${state.ending}${count}</span></span>${end}${reuseButtons(record)}${activity}${copy}${gotIt}`;
 }
 
