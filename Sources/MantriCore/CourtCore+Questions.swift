@@ -253,6 +253,7 @@ extension CourtCore {
                 return "The King approved your plan \"\(question.title)\"."
                     + (answer.note.map { " The King adds: \($0)" } ?? "")
                     + " Carry it out now, step by step, and hand back with the report tool when it is done."
+                    + kingsStepsWords(question.steps)
             case .critique:
                 return "The King does not approve your plan \"\(question.title)\" as it stands. The King's reasons:\n\n"
                     + (answer.note ?? "")
@@ -264,6 +265,16 @@ extension CourtCore {
                     + " Stop now and hand back with the report tool, saying that the plan was abandoned and what, if anything, was done before."
             }
         }
+    }
+
+    /// What the member is told of the steps it marked as the King's own. Empty when there are none.
+    static func kingsStepsWords(_ steps: [PlanStep]) -> String {
+        let kings = steps.indices.filter { steps[$0].byKing }
+        guard !kings.isEmpty else { return "" }
+        let named = kings.map { "\($0 + 1) (\(steps[$0].title))" }
+        let which = kings.count == 1 ? "Step \(named[0]) is" : "Steps \(named.dropLast().joined(separator: ", ")) and \(named.last!) are"
+        return " \(which) the King's own to do: do not do \(kings.count == 1 ? "it" : "them") yourself. Leave the work ready for "
+            + "the King, and say in your report what the King must do. The King is asked to do \(kings.count == 1 ? "it" : "them") once your work is merged."
     }
 
     /// The answer in one line, as the task's activity and its card's thread show it.

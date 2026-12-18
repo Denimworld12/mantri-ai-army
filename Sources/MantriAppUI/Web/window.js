@@ -45,6 +45,7 @@ const ui = {
   showsChanges: {}, // held work whose changes are open, line by line, on its Merge card, by task id
   askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
   deliveryNotes: [], // tasks whose work the court merged on its own in this launch, not yet read, oldest first
+  kingsSteps: [], // tasks merged in this launch whose approved plan left steps only the King can do, not yet marked done, oldest first
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
   sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
   answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
@@ -284,7 +285,13 @@ function changesRead(id) {
     with a note of the same facts, for the King to read. */
 function delivered(task) {
   const { way, byKing } = task.delivery;
-  if (byKing || way !== "merged") return;
+  if (way !== "merged") return;
+  const yours = kingsStepsOf(task).length;
+  if (yours) {
+    ui.kingsSteps.push(task.id);
+    tell(`Merged: ${task.summary}. ${yours === 1 ? "One step is" : `${yours} steps are`} left for you to do.`);
+  }
+  if (byKing) return;
   ui.deliveryNotes.push(task.id);
   tell(`Merged on its own: ${task.summary}`);
 }
@@ -296,6 +303,7 @@ function orderForgotten(orderID) {
   ui.unread = ui.unread.filter((id) => id !== orderID);
   ui.echoes = ui.echoes.filter((e) => e.orderID !== orderID);
   ui.deliveryNotes = ui.deliveryNotes.filter(taskOf);
+  ui.kingsSteps = ui.kingsSteps.filter(taskOf);
 }
 
 /** Opens the card of an order that has ended, or says so quietly if the King is in the middle of something. */
@@ -516,6 +524,11 @@ const ACTIONS = {
   },
   dropDeliveryNote(delegationID) {
     ui.deliveryNotes = ui.deliveryNotes.filter((id) => id !== delegationID);
+  },
+  doneKingsSteps(delegationID) {
+    ui.kingsSteps = ui.kingsSteps.filter((id) => id !== delegationID);
+    if (ui.card === DELIVERY_CARD + delegationID) ACTIONS.closeCard();
+    tell("Marked done. The steps stay listed on the task.");
   },
   toggleChanges(delegationID) {
     ui.showsChanges[delegationID] = !ui.showsChanges[delegationID];
