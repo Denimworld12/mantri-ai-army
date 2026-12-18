@@ -313,6 +313,39 @@ import Testing
         await core.shutdown()
     }
 
+    /// Copilot names the court's tool `court-ask`, and may report it after
+    /// the call itself: that report is not the session moving on.
+    @Test func aCopilotAskReportedAfterTheCallIsNotTakenAsMovingOn() async throws {
+        backend.copilotToolNames = true
+        let clock = StillClock()
+        let (core, log) = try await fixture.readyCore(stallAfter: 0.2, awake: { clock.read() })
+        let (acharya, senapati) = try await twoAtWork(core, log)
+        senapati.push([asks("ask-1", "How to install"), .toolUsed(.orchestrator, tool: "court-ask", detail: "")])
+        let asked = try await question(log, .open)
+        try await TestSupport.eventually {
+            try await log.snapshot(from: core).personas.first { $0.persona == .senapati }?.detail.hasPrefix("Awaits your word") == true
+        }
+        try await Task.sleep(for: .milliseconds(100))
+
+        // Still waiting on the King, so only the other silent task is flagged.
+        clock.advance(by: 1)
+        let flags = try await log.first { event -> [StallFlag]? in
+            if case .stallsChanged(let flags) = event, !flags.isEmpty { return flags }
+            return nil
+        }
+        #expect(flags.map(\.persona) == [.acharya])
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await log.snapshot(from: core).stalls.map(\.persona) == [.acharya])
+        acharya.push([.heartbeat])
+
+        // The answer goes back once, as the call's result, and not again as a message.
+        await core.send(.answerQuestion(questionID: asked.id, choices: [QuestionChoice(option: 0), QuestionChoice(option: 0)], verdict: nil, note: nil))
+        try await TestSupport.eventually { senapati.answer(to: "ask-1") != nil }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(senapati.sent.isEmpty)
+        await core.shutdown()
+    }
+
     // MARK: Across a relaunch
 
     @Test func anOpenQuestionSurvivesARelaunchAndItsAnswerTakesTheTaskUpAgain() async throws {
