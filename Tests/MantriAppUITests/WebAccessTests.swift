@@ -190,7 +190,7 @@ extension WebCourtTests {
         let steps = [
             "ACTIONS.toggleActivity(); ACTIONS.toggleOrders()", "ACTIONS.openCard('b')", "ACTIONS.openCard('c')", "ACTIONS.openCard('a')",
             "ACTIONS.openPage('folder')", "ACTIONS.openPage('tools')", "ACTIONS.openPage('accounts')", "ACTIONS.openPage('kept')",
-            "ACTIONS.openPage('orders')", "ACTIONS.closePage(); ACTIONS.closeCard(); ui.draft = 'Rename it'",
+            "ACTIONS.openPage('orders')", "ACTIONS.openPage('keyboard')", "ACTIONS.closePage(); ACTIONS.closeCard(); ui.draft = 'Rename it'",
         ]
         for step in steps {
             try await page.run("\(step); draw()")
@@ -329,7 +329,7 @@ extension WebCourtTests {
         var problems = try await goRound(from: "$('#order-text')", in: "the court")
         try await page.run("ACTIONS.openCard('b'); ui.opened.t2 = true; draw()")
         problems += try await goRound(from: "$('#card-scroll')", in: "a report")
-        for name in ["folder", "tools", "accounts", "kept", "orders"] {
+        for name in ["folder", "tools", "accounts", "keyboard", "kept", "orders"] {
             try await page.run("ACTIONS.openPage('\(name)'); draw()")
             problems += try await goRound(from: "$('#page nav [aria-current=true]')", in: "settings, \(name)")
         }

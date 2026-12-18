@@ -140,10 +140,10 @@ function drawBar() {
     "#bar-right",
     stillBadge() +
       (showsCourt() ? viewSwitch() : "") +
-      iconButton("findCommand", "", "Find a command (⌘K)", "search") +
-      iconButton("findPastWork", "", "Find past work (⇧⌘F)", "findPast") +
-      iconButton("hold", "", ui.isHeld ? "Let the court move" : "Hold the court still", ui.isHeld ? "play" : "pause") +
-      iconButton("toggleTerminal", "", `${pane.isOpen ? "Hide" : "Open"} Your Terminal (Control-\`)`, "terminal") +
+      iconButton("findCommand", "", withKeys("Find a command", "commandSearch"), "search") +
+      iconButton("findPastWork", "", withKeys("Find past work", "findPastWork"), "findPast") +
+      iconButton("hold", "", withKeys(ui.isHeld ? "Let the court move" : "Hold the court still", "hold"), ui.isHeld ? "play" : "pause") +
+      iconButton("toggleTerminal", "", withKeys(`${pane.isOpen ? "Hide" : "Open"} Your Terminal`, "terminal"), "terminal") +
       iconButton("openPage", "general", "Settings", "settings"),
   );
   $("#bar-left").hidden = $("#bar-right").hidden = !!ui.page;
@@ -621,7 +621,7 @@ function drawOrders() {
   const more = total > list.shown ? button("openPage", "orders", `All ${total} orders`, { look: "text-button" }) : "";
   put(
     "#orders",
-    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${ordersSummary(groups)}</span><span class="spacer"></span>${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("toggleOrders", "", ui.showsOrders ? "Close the orders panel" : "Open the orders panel", ui.showsOrders ? "down" : "up", `aria-expanded="${ui.showsOrders}"`)}</div>${ui.showsOrders ? `<div class="scroll" data-scroll="orders">${rows}${more}</div>` : ""}</div>`,
+    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${ordersSummary(groups)}</span><span class="spacer"></span>${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("toggleOrders", "", ui.showsOrders ? "Close the orders panel" : "Open the orders panel", ui.showsOrders ? "down" : "up", `aria-expanded="${ui.showsOrders}"`)}</div>${ui.showsOrders ? `<div class="scroll" data-scroll="orders" data-list>${rows}${more}</div>` : ""}</div>`,
   );
   $("#orders").classList.toggle("has-kept", kept > 0);
 }
@@ -756,7 +756,7 @@ function cardFoot(record) {
   const end =
     order.status === "running"
       ? button("setOrderAside", order.id, "Set aside", { look: "button", name: "Set aside: stop for now, keep each task's copy and conversation" }) +
-        button("stopOrder", order.id, "Stop order <kbd>⌘.</kbd>", { look: "button bad", name: "Stop order" })
+        button("stopOrder", order.id, `Stop order${keyCap("stopOrder")}`, { look: "button bad", name: "Stop order" })
       : order.status === "setAside"
         ? button("takeUpOrder", order.id, "Take up again", { look: "button main", name: "Take up again: each task goes on from where it stopped" })
         : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
@@ -765,7 +765,7 @@ function cardFoot(record) {
   // MANTRI's report asks something, when the answers are, and it only leaves the question for later.
   const isEnded = order.status !== "running";
   const asks = isEnded && !!closingAsk(record);
-  const copy = report ? button("copyReport", order.id, "Copy report <kbd>⇧⌘C</kbd>", { look: isEnded ? "button" : "button main", name: "Copy report" }) : "";
+  const copy = report ? button("copyReport", order.id, `Copy report${keyCap("copyReport")}`, { look: isEnded ? "button" : "button main", name: "Copy report" }) : "";
   const gotIt = !isEnded
     ? ""
     : asks

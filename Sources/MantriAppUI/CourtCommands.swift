@@ -8,6 +8,53 @@ enum MenuCommand: String, Codable, CaseIterable {
     case terminal
     /// The command search (⌘K). Only the app's window has it.
     case commandSearch
+
+    /// The keys it came with, written as the page writes them (`KEY_COMMANDS` in keys.js).
+    var defaultKeys: String {
+        switch self {
+        case .tools: "⌘,"
+        case .newOrder: "⌘N"
+        case .orderBox: "⌘L"
+        case .stopOrder: "⌘."
+        case .chooseFolder: "⌘O"
+        case .keptFolders: "⇧⌘K"
+        case .findPastWork: "⇧⌘F"
+        case .terminal: "⌃`"
+        case .commandSearch: "⌘K"
+        }
+    }
+}
+
+/// Keys written as a menu on the Mac writes them, and as the page does: ⌃⌥⇧⌘
+/// in that order, then the key itself ("⇧⌘K", "F6", "⌃`", "⌘↩").
+enum WrittenKeys {
+    private static let modifiers: [Character: EventModifiers] = ["⌃": .control, "⌥": .option, "⇧": .shift, "⌘": .command]
+    private static let named: [String: KeyEquivalent] = [
+        "↩": .return, "Space": .space, "⌫": .delete, "↑": .upArrow, "↓": .downArrow, "←": .leftArrow, "→": .rightArrow,
+    ]
+
+    /// The shortcut the keys make, or nil for none: an empty string, or keys it cannot read.
+    static func shortcut(_ text: String) -> KeyboardShortcut? {
+        let mods = text.prefix { modifiers[$0] != nil }
+        let key = String(text.dropFirst(mods.count))
+        let flags = mods.reduce(into: EventModifiers()) { $0.insert(modifiers[$1]!) }
+        if let equivalent = named[key] { return KeyboardShortcut(equivalent, modifiers: flags) }
+        if key.count == 1, let character = key.lowercased().first { return KeyboardShortcut(KeyEquivalent(character), modifiers: flags) }
+        // F1 to F19, which the Mac gives characters of their own.
+        if key.first == "F", let number = Int(key.dropFirst()), (1...19).contains(number),
+            let scalar = Unicode.Scalar(UInt32(0xF704 + number - 1))
+        {
+            return KeyboardShortcut(KeyEquivalent(Character(scalar)), modifiers: flags)
+        }
+        return nil
+    }
+}
+
+extension WebCourt {
+    /// The shortcut a menu command has now: the King's, from Settings > Keyboard, or the one it came with.
+    func shortcut(for command: MenuCommand) -> KeyboardShortcut? {
+        WrittenKeys.shortcut(keys[command.rawValue] ?? command.defaultKeys)
+    }
 }
 
 /// The window the menu bar's commands go to.
@@ -65,12 +112,15 @@ public struct CourtCommands: Commands {
     private let target: (any CourtMenuTarget)?
     /// The page whose size the View menu changes; the fallback window has none.
     private let page: WebCourt?
+    /// Where the keys the King gave the commands are kept. The fallback window uses them too.
+    private let keys: WebCourt?
     @Binding private var usesFallbackWindow: Bool
 
     /// For the window on show: `WebCourtWindow`, or `CourtWindow` when the fallback is turned on.
     public init(model: CourtViewModel?, webCourt: WebCourt?, usesFallbackWindow: Binding<Bool>) {
         target = Self.target(model: model, webCourt: webCourt, usesFallbackWindow: usesFallbackWindow.wrappedValue)
         page = usesFallbackWindow.wrappedValue ? nil : webCourt
+        keys = webCourt
         _usesFallbackWindow = usesFallbackWindow
     }
 
@@ -90,25 +140,25 @@ public struct CourtCommands: Commands {
 
     public var body: some Commands {
         CommandGroup(replacing: .appSettings) {
-            CourtCommandButton("Tools and Accounts…", key: ",", .tools, target: target)
+            CourtCommandButton("Tools and Accounts…", .tools, target: target, keys: keys)
         }
         CommandGroup(replacing: .newItem) {
-            CourtCommandButton("New Order", key: "n", .newOrder, target: target)
-            CourtCommandButton("Go to Order Box", key: "l", .orderBox, target: target)
-            CourtCommandButton("Stop Order", key: ".", .stopOrder, target: target, showsWindow: false)
+            CourtCommandButton("New Order", .newOrder, target: target, keys: keys)
+            CourtCommandButton("Go to Order Box", .orderBox, target: target, keys: keys)
+            CourtCommandButton("Stop Order", .stopOrder, target: target, keys: keys, showsWindow: false)
             Divider()
-            CourtCommandButton("Choose Folder…", key: "o", .chooseFolder, target: target)
-            CourtCommandButton("Kept Folders…", key: "k", modifiers: [.command, .shift], .keptFolders, target: target)
+            CourtCommandButton("Choose Folder…", .chooseFolder, target: target, keys: keys)
+            CourtCommandButton("Kept Folders…", .keptFolders, target: target, keys: keys)
         }
         CommandGroup(after: .textEditing) {
-            CourtCommandButton("Find Past Work…", key: "f", modifiers: [.command, .shift], .findPastWork, target: target)
+            CourtCommandButton("Find Past Work…", .findPastWork, target: target, keys: keys)
         }
         CommandGroup(before: .toolbar) {
             PageSizeCommands(page: page)
         }
         CommandGroup(after: .toolbar) {
-            CourtCommandButton("Terminal", key: "`", modifiers: .control, .terminal, target: target)
-            CourtCommandButton("Find a Command…", key: "k", .commandSearch, target: target)
+            CourtCommandButton("Terminal", .terminal, target: target, keys: keys)
+            CourtCommandButton("Find a Command…", .commandSearch, target: target, keys: keys)
             // The fallback window is hidden: it is turned on with
             // `defaults write com.mantri.ai-army usesFallbackWindow -bool true`,
             // or from the screen shown when the page cannot open. While it is
@@ -121,30 +171,32 @@ public struct CourtCommands: Commands {
     }
 }
 
-/// One menu command. A view of its own, so the menu follows the window.
+/// One menu command, on the keys the King gave it. A view of its own, so the
+/// menu follows the window and the keys.
 private struct CourtCommandButton: View {
     var title: String
-    var key: KeyEquivalent
-    var modifiers: EventModifiers
     var command: MenuCommand
     var target: (any CourtMenuTarget)?
+    /// Where the King's keys are kept; with none, each command has the key it came with.
+    var keys: WebCourt?
     /// The command continues in the window, which may be minimized.
     var showsWindow: Bool
     @Environment(\.openWindow) private var openWindow
 
-    init(
-        _ title: String, key: KeyEquivalent, modifiers: EventModifiers = .command, _ command: MenuCommand,
-        target: (any CourtMenuTarget)?, showsWindow: Bool = true
-    ) {
+    init(_ title: String, _ command: MenuCommand, target: (any CourtMenuTarget)?, keys: WebCourt?, showsWindow: Bool = true) {
         self.title = title
-        self.key = key
-        self.modifiers = modifiers
         self.command = command
         self.target = target
+        self.keys = keys
         self.showsWindow = showsWindow
     }
 
     private var isEnabled: Bool { target?.canDo(command) == true }
+    /// A command the King left with no key has none in the menu either.
+    private var shortcut: KeyboardShortcut? {
+        guard let keys else { return WrittenKeys.shortcut(command.defaultKeys) }
+        return keys.shortcut(for: command)
+    }
 
     var body: some View {
         Button(title) {
@@ -153,7 +205,7 @@ private struct CourtCommandButton: View {
             if showsWindow { openWindow(id: CourtCommands.windowID) }
             target?.perform(command)
         }
-        .keyboardShortcut(key, modifiers: modifiers)
+        .keyboardShortcut(shortcut)
         .disabled(!isEnabled)
     }
 }

@@ -3,7 +3,8 @@ import os
 
 /// What the window keeps from one launch to the next: the words the King has
 /// typed and not yet given, for each box they were typed in, the size the
-/// page is shown at, whether it chimes, and what shows under each figure.
+/// page is shown at, whether it chimes, what shows under each figure, and
+/// the keys the King gave its commands.
 ///
 /// It is a small file beside the court's records, so a trial run with a
 /// `MANTRI_DATA_DIR` of its own keeps its own. With no file it is kept for as
@@ -17,12 +18,20 @@ struct WindowMemory: Codable, Equatable {
     var sounds = true
     /// What each figure in the court has under it.
     var figureLabel = FigureLabel.doing
+    /// The keys the King changed, by command: the page's names for both, as
+    /// keys.js writes them ("⇧⌘K"); an empty string for a command left with no
+    /// key. A command not here has the key it came with.
+    var keys: [String: String] = [:]
 
-    init(drafts: [String: String] = [:], pageSize: Double = 1, sounds: Bool = true, figureLabel: FigureLabel = .doing) {
+    init(
+        drafts: [String: String] = [:], pageSize: Double = 1, sounds: Bool = true, figureLabel: FigureLabel = .doing,
+        keys: [String: String] = [:]
+    ) {
         self.drafts = drafts
         self.pageSize = pageSize
         self.sounds = sounds
         self.figureLabel = figureLabel
+        self.keys = keys
     }
 
     /// A file from a later or earlier app may lack a part, or hold one it
@@ -33,6 +42,7 @@ struct WindowMemory: Codable, Equatable {
         pageSize = PageSize.nearest(to: (try? values.decodeIfPresent(Double.self, forKey: .pageSize)) ?? 1)
         sounds = (try? values.decodeIfPresent(Bool.self, forKey: .sounds)) ?? true
         figureLabel = (try? values.decodeIfPresent(FigureLabel.self, forKey: .figureLabel)) ?? .doing
+        keys = (try? values.decodeIfPresent([String: String].self, forKey: .keys)) ?? [:]
     }
 
     private static let log = Logger(subsystem: "MantriAppUI", category: "WindowMemory")
