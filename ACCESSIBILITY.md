@@ -4,14 +4,20 @@ MANTRI AI Army runs on macOS 15 or later.
 
 ## What is known
 
-Accessibility has not been systematically tested. In particular, none of these has been checked from start to finish:
+The [README's section on the window](README.md#the-window) describes what is in place:
 
-- use with VoiceOver,
-- use with the keyboard alone,
-- colour contrast,
-- the Reduce Motion setting.
+- Everything in the window can be reached with the keyboard, and the focus goes back where it came from when something closes.
+- VoiceOver reads each figure's name, role and what it is doing, and says aloud when a task starts or ends, an order ends, or a session goes quiet.
+- The court stops moving when Reduce Motion is on in System Settings.
 
-Some parts of the window carry accessibility labels in the code, but that is not the same as having tested them, so this project does not claim that any of the above works. Expect gaps.
+Where the keyboard goes and what VoiceOver is told are checked by automated tests and in a browser.
+
+What has not been done:
+
+- No person has yet used the app from start to finish with VoiceOver, or with the keyboard alone.
+- Colour contrast has not been checked.
+
+So expect gaps. Nothing beyond what is listed here is claimed.
 
 ## Reporting a barrier
 
