@@ -2368,6 +2368,43 @@ extension WebCourtTests {
         #expect(facts.contains("not run"))
     }
 
+    /// A reading step's card offers a click that reaches further: for the rest of the task, and, only in a
+    /// trusted folder, as a standing word for the folder. A copy or a make offers only the one click.
+    @Test func aReadingStepsCardOffersForThisTaskAndAStandingWord() async throws {
+        let page = try await OpenPage()
+        let running = OrderRecord(order: order("a", "Look at acme/leads"), delegations: [task("t1", of: "a")])
+        let view = GitHubAction(
+            id: "v1", orderID: "a", delegationID: "t1", persona: .senapati, kind: .viewRepo, command: "gh repo view acme/leads",
+            summary: "Show acme/leads and its README", reason: "To read it.", createdAt: start)
+        try await page.say(snapshot(orders: [running]), .githubChanged(signedIn), .githubActionChanged(view))
+        #expect(try await page.text("#lines .ask [data-action=runGitHubActionForTask]") == "Run for this task")
+        // Not trusted: no standing word is offered.
+        #expect(try await !page.bool("$('#lines .ask [data-action=runGitHubActionStanding]')"))
+        try await page.say(.standingChanged(Standing(folderRules: FolderRules(given: true, isDecided: true, checkedAt: start))))
+        #expect(try await page.text("#lines .ask [data-action=runGitHubActionStanding]") == "Make it standing")
+        try await page.press("#lines .ask [data-action=runGitHubActionForTask]")
+        try await page.waitForCommand(.runGitHubAction(actionID: "v1", scope: .thisTask))
+        try await page.press("#lines .ask [data-action=runGitHubActionStanding]")
+        try await page.waitForCommand(.runGitHubAction(actionID: "v1", scope: .thisFolder))
+
+        // A copy has only the one click.
+        try await page.say(.githubActionChanged(githubAction("g1")))
+        #expect(try await !page.bool("$('[data-key=\"ask:g1\"] [data-action=runGitHubActionForTask]')"))
+        #expect(try await !page.bool("$('[data-key=\"ask:g1\"] [data-action=runGitHubActionStanding]')"))
+        #expect(try await page.bool("$('[data-key=\"ask:g1\"] [data-action=runGitHubAction]')"))
+
+        // What let a step run by itself is said as it runs.
+        var ran = view
+        ran.id = "v2"
+        ran.ranByItself = true
+        ran.ranBecause = "your standing word for this folder"
+        ran.status = .running
+        try await page.run("window.toldWords = []; tell = (words) => toldWords.push(words)")
+        try await page.say(.githubActionChanged(ran))
+        #expect(
+            try await page.string("toldWords.join('|')").contains("Running by itself (your standing word for this folder): Show acme/leads and its README"))
+    }
+
     /// A step that ran by itself (Auto for safe steps) is never a card to click: it shows under its task,
     /// marked as having run by itself. One that still waits in such a folder says why.
     @Test func aStepThatRanByItselfIsShownUnderItsTaskNotAsAClick() async throws {

@@ -81,7 +81,8 @@ function answerLine(q) {
     const c = (answer.choices || [])[i] || {};
     return c.option != null && item.options[c.option] ? `“${item.options[c.option].label}”` : `“${c.other || ""}” (your own words)`;
   });
-  return `Picked ${picks.join(", ")}${answer.note ? `. ${answer.note}` : ""}`;
+  const who = answer.byItself ? "Took the recommended answer by itself: " : "Picked ";
+  return `${who}${picks.join(", ")}${answer.note ? `. ${answer.note}` : ""}`;
 }
 
 function deliverAnswer(q, answer) {
@@ -539,7 +540,9 @@ function questionRows(record, taskID = null) {
       }`,
     });
     if (q.status === "answered" && q.answer) {
-      rows.push({ id: `answered:${q.id}`, kind: "you", who: "King", at: toDate(q.answer.answeredAt), to: nameOf(q.persona), text: answerLine(q) });
+      // In a folder that takes the recommended answer, the court answered, not the King.
+      const byCourt = !!q.answer.byItself;
+      rows.push({ id: `answered:${q.id}`, kind: byCourt ? "app" : "you", who: byCourt ? "court" : "King", at: toDate(q.answer.answeredAt), to: nameOf(q.persona), text: answerLine(q) });
     } else if (q.status === "withdrawn") {
       rows.push({ id: `withdrawn:${q.id}`, kind: "app", who: "court", at: toDate(q.endedAt), text: `Not answered: ${q.withdrawnBecause || "withdrawn."}` });
     }

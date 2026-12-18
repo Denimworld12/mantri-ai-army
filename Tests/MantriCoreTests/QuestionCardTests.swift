@@ -76,6 +76,96 @@ import Testing
         return (try #require(backend.sessions(of: .acharya).first), try #require(backend.sessions(of: .senapati).first))
     }
 
+    // MARK: The folder's decision mode
+
+    /// Every part has a recommended or default option.
+    private static let answerableQuestions = """
+        [{"question": "Which package manager?", "options": [
+            {"label": "npm", "default": true}, {"label": "pnpm", "recommended": true}]},
+         {"question": "Keep the lock file?", "options": [{"label": "Yes", "default": true}, "No"]}]
+        """
+
+    /// In a folder that takes the recommended answer, a question whose every part has one is answered at
+    /// once, by the court and not the King, and nothing is posted; one with a part that has neither waits.
+    /// A plan waits in every mode.
+    @Test func aFolderThatTakesTheRecommendedAnswerAnswersAtOnce() async throws {
+        let (core, log) = try await fixture.readyCore()
+        await core.send(.setDecisionMode(mode: .takeRecommended))
+        _ = try await log.first { event -> Bool? in
+            if case .standingChanged(let standing) = event, standing.decisionMode == .takeRecommended { return true }
+            return nil
+        }
+        let (_, senapati) = try await twoAtWork(core, log)
+        senapati.push([asks("ask-1", "How to install", questions: Self.answerableQuestions)])
+        let answered = try await question(log, .answered)
+        // It was never shown as waiting on the King.
+        #expect(await questions(log, .open).isEmpty)
+        #expect(answered.answer?.choices == [QuestionChoice(option: 1), QuestionChoice(option: 0)])
+        #expect(answered.answer?.byItself == true)
+        let words = try #require(senapati.answer(to: "ask-1"))
+        #expect(!words.isError)
+        #expect(words.text.hasPrefix("\"How to install\" was not put to the King: in this folder the King takes the answer you recommended"))
+        #expect(words.text.contains("1. Which package manager?\nThe court took: pnpm (the option you recommended)"))
+        #expect(words.text.contains("2. Keep the lock file?\nThe court took: Yes (your default)"))
+        #expect(words.text.hasSuffix("Carry on with the work with these answers."))
+        #expect(!words.text.contains("The King chose") && !words.text.contains("as the King has chosen"))
+        try await TestSupport.eventually {
+            await log.activity.contains { $0.text == "Took the recommended answer by itself: “pnpm”, “Yes”" }
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!fixture.notifier.posted.contains { $0.title == "SENAPATI asks you" })
+
+        // "Keep the lock file?" has neither in the usual questions: it waits on the King.
+        senapati.push([asks("ask-2", "How to install, again")])
+        let open = try await question(log, .open)
+        #expect(open.title == "How to install, again")
+        #expect(senapati.answer(to: "ask-2") == nil)
+        await core.send(.answerQuestion(questionID: open.id, choices: [QuestionChoice(option: 0), QuestionChoice(option: 1)], verdict: nil, note: nil))
+        try await TestSupport.eventually { senapati.answer(to: "ask-2") != nil }
+        #expect(senapati.answer(to: "ask-2")?.text.hasPrefix("The King has answered") == true)
+
+        senapati.push([proposes("plan-1", "Rename it")])
+        let plan = try await log.first { event -> CourtQuestion? in
+            if case .questionChanged(let q) = event, q.kind == .plan, q.status == .open { return q }
+            return nil
+        }
+        #expect(plan.title == "Rename it")
+        #expect(senapati.answer(to: "plan-1") == nil)
+        await core.shutdown()
+    }
+
+    /// In a folder that leaves questions to the member, it is told at once to choose and say what it chose;
+    /// no card is raised. A plan still waits. Each folder keeps its own mode.
+    @Test func aFolderThatLeavesQuestionsToTheMemberTellsItToChoose() async throws {
+        let (core, log) = try await fixture.readyCore()
+        #expect(try await log.snapshot(from: core).standing?.decisionMode == .bringToKing)
+        await core.send(.setDecisionMode(mode: .leaveToMember))
+        _ = try await log.first { event -> Bool? in
+            if case .standingChanged(let standing) = event, standing.decisionMode == .leaveToMember { return true }
+            return nil
+        }
+        let (_, senapati) = try await twoAtWork(core, log)
+        senapati.push([asks("ask-1", "How to install")])
+        try await TestSupport.eventually { senapati.answer(to: "ask-1") != nil }
+        let words = try #require(senapati.answer(to: "ask-1"))
+        #expect(!words.isError)
+        #expect(words.text.hasPrefix("The King leaves questions like \"How to install\" to you in this folder"))
+        #expect(words.text.contains("say in your report what you chose and why"))
+        #expect(await questions(log).isEmpty)
+        try await TestSupport.eventually {
+            await log.activity.contains {
+                $0.text == "Asked \"How to install\", and decided it without you: this folder lets the court decide its own questions."
+            }
+        }
+
+        senapati.push([proposes("plan-1", "Rename it")])
+        let plan = try await question(log, .open)
+        #expect(plan.kind == .plan)
+        #expect(await core.decisionMode(in: fixture.workspace.path) == .leaveToMember)
+        #expect(await core.decisionMode(in: fixture.records.path) == .bringToKing)
+        await core.shutdown()
+    }
+
     // MARK: Asking and answering
 
     @Test func aMemberAsksAndWaitsWhileTheRestWorkAndTheAnswerGoesBackIntoItsSession() async throws {

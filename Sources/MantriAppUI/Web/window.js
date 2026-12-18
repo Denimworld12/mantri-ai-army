@@ -638,6 +638,12 @@ const ACTIONS = {
   runGitHubAction(actionID) {
     send({ runGitHubAction: { actionID } });
   },
+  runGitHubActionForTask(actionID) {
+    send({ runGitHubAction: { actionID, scope: "thisTask" } });
+  },
+  runGitHubActionStanding(actionID) {
+    send({ runGitHubAction: { actionID, scope: "thisFolder" } });
+  },
   declineGitHubAction(actionID) {
     send({ declineGitHubAction: { actionID } });
   },
@@ -693,6 +699,14 @@ document.addEventListener("change", (event) => {
   if (event.target.matches("#page select[data-key]")) awaitAnswer(event.target.dataset.key);
   if (event.target.dataset.steps !== undefined) {
     send({ setStepMode: { mode: event.target.value } });
+    return;
+  }
+  if (event.target.dataset.stepRule !== undefined) {
+    send({ setStepRule: { kind: event.target.dataset.stepRule, rule: event.target.value } });
+    return;
+  }
+  if (event.target.dataset.decisions !== undefined) {
+    send({ setDecisionMode: { mode: event.target.value } });
     return;
   }
   if (event.target.dataset.switching !== undefined) {

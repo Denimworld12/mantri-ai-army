@@ -20,8 +20,10 @@ public enum CourtContract {
     /// themselves (`CourtState.standing`, `GitHubAction.ranByItself`); 18 plan steps only the
     /// King can do, what each waits for, and those to look at closely (`PlanStep.byKing`,
     /// `after`, `careful`); 19 replies shown as they are written (`CourtEvent.replyWriting`,
-    /// `BackendAbilities.streamsReplies`).
-    public static let version = 19
+    /// `BackendAbilities.streamsReplies`); 20 a switch per step, how far a click reaches, and how
+    /// questions are answered (`Standing.stepRules`, `Standing.decisionMode`, `ApprovalScope`,
+    /// `GitHubAction.ranBecause`, `QuestionAnswer.byItself`).
+    public static let version = 20
 }
 
 // MARK: - The court
@@ -562,12 +564,18 @@ public struct QuestionAnswer: Codable, Sendable, Hashable {
     /// Words the King added: the critique of a plan, or a note with a choice.
     public var note: String?
     public var answeredAt: Date
+    /// The court answered for the King, because the folder takes the
+    /// recommended answer (`DecisionMode.takeRecommended`). `nil` when the King answered.
+    public var byItself: Bool?
 
-    public init(choices: [QuestionChoice] = [], verdict: PlanVerdict? = nil, note: String? = nil, answeredAt: Date) {
+    public init(
+        choices: [QuestionChoice] = [], verdict: PlanVerdict? = nil, note: String? = nil, answeredAt: Date, byItself: Bool? = nil
+    ) {
         self.choices = choices
         self.verdict = verdict
         self.note = note
         self.answeredAt = answeredAt
+        self.byItself = byItself
     }
 }
 
@@ -1014,6 +1022,10 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
         case cloneRepo = "clone_repo"
         /// Make a new, empty repository on GitHub.
         case createRepo = "create_repo"
+
+        /// Whether the step only reads from GitHub: only such a step can be
+        /// let run without a click by a `StepRule` or an `ApprovalScope`.
+        public var onlyReads: Bool { self == .listRepos || self == .viewRepo }
     }
 
     public enum Status: String, Codable, Sendable {
@@ -1047,6 +1059,9 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
     /// It ran without the King's click, because the folder runs safe steps
     /// by themselves (`StepMode.autoForSafeSteps`).
     public var ranByItself: Bool
+    /// For one that ran by itself, what let it, in a few words: "Auto for
+    /// safe steps", or the King's word for the task or the folder.
+    public var ranBecause: String?
     /// In a folder set to run safe steps by themselves, why this one still
     /// waits for the King's click. `nil` in a folder that asks every time.
     public var whyItWaits: String?
@@ -1058,8 +1073,8 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
 
     public init(
         id: String, orderID: String, delegationID: String, persona: PersonaID, kind: Kind, command: String,
-        summary: String, reason: String, folder: String? = nil, ranByItself: Bool = false, whyItWaits: String? = nil,
-        status: Status = .waiting,
+        summary: String, reason: String, folder: String? = nil, ranByItself: Bool = false, ranBecause: String? = nil,
+        whyItWaits: String? = nil, status: Status = .waiting,
         result: String? = nil, createdAt: Date, endedAt: Date? = nil
     ) {
         self.id = id
@@ -1072,6 +1087,7 @@ public struct GitHubAction: Codable, Sendable, Hashable, Identifiable {
         self.reason = reason
         self.folder = folder
         self.ranByItself = ranByItself
+        self.ranBecause = ranBecause
         self.whyItWaits = whyItWaits
         self.status = status
         self.result = result
@@ -1455,7 +1471,8 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case signInToGitHub
     /// Run a GitHub action a court member asked for, exactly as its card
     /// shows it, with the King's own `gh` sign-in. Nothing is run before this.
-    case runGitHubAction(actionID: String)
+    /// `scope` says how far the click reaches (`ApprovalScope`); none is `once`.
+    case runGitHubAction(actionID: String, scope: ApprovalScope? = nil)
     /// Do not run a GitHub action a court member asked for. The member is told.
     case declineGitHubAction(actionID: String)
     /// Add a standing direction to the working folder's, within
@@ -1476,6 +1493,12 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// refused in a folder the King has not trusted. Answered with
     /// `standingChanged`, or `settingRefused` with the reason.
     case setStepMode(mode: StepMode)
+    /// The working folder's switch for one kind of step (`StepRule`). `runs`
+    /// is refused for a step that does more than read, and in a folder the
+    /// King has not trusted. Answered with `standingChanged`, or `settingRefused`.
+    case setStepRule(kind: GitHubAction.Kind, rule: StepRule)
+    /// How the working folder's court members' questions are answered (`DecisionMode`).
+    case setDecisionMode(mode: DecisionMode)
     /// Save an order to give again, within `TemplateLimits`.
     case saveTemplate(name: String, text: String)
     /// Change a saved order's name and words.
