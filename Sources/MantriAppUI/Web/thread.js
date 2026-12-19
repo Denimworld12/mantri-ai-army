@@ -461,7 +461,7 @@ function sessionView(record, task) {
   const earlier = lines.length > STEP_LIMIT ? `<p class="note">${plural(lines.length - STEP_LIMIT, "earlier step")} are in the Activity panel.</p>` : "";
   const nothing = isLoaded ? (isLive && !task.interruptedAt ? "Starting…" : "Nothing was recorded.") : "Fetching what happened…";
   const report = task.result
-    ? proseOrPlain(task.result)
+    ? proseOrPlain(task.result, { folder: record.order.workspacePath })
     : `<p class="note">${
         !isLive
           ? "Nothing was handed back."
