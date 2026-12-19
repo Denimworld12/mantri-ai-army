@@ -333,6 +333,49 @@ import Testing
         #expect(snapshot.orders.first?.delegations.first?.delivery?.way == .merged)
     }
 
+    @Test func mantriHearsWithItsNextTurnWhatTheKingDidWithHeldWorkAndHearsItOnce() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let merged = try #require(try await order(core, log, text: "Greet").first)
+        let discarded = try #require(try await order(core, log, text: "Wave", files: [("wave.txt", "wave\n")]).first)
+        let turns = backend.sessions(of: .mantri).count
+
+        try await send(.mergeWork(delegationID: merged.id), to: core, log)
+        try await send(.discardWork(delegationID: discarded.id), to: core, log)
+        // Neither wakes MANTRI: both orders are over.
+        #expect(backend.sessions(of: .mantri).count == turns)
+
+        // The next order comes with what the King did, after the order itself.
+        try await reported(core, log, "Next", saying: "My King, yes.")
+        let told = try #require(backend.sessions(of: .mantri).last?.request.message)
+        #expect(told.hasPrefix("Next\n\n[Court news] "))
+        #expect(
+            told.contains(
+                "- Task \(merged.id) (\"Write hello.txt\"), given under the order \"Greet\": The King merged the work. "
+                    + "The work is recorded as commit"))
+        #expect(told.contains("is now in the King's working folder"))
+        #expect(
+            told.contains(
+                "- Task \(discarded.id) (\"Write wave.txt\"), given under the order \"Wave\": The King chose not to merge this work. "
+                    + "It is kept as commit"))
+        let mergedAt = try #require(told.range(of: merged.id)).lowerBound
+        #expect(mergedAt < (try #require(told.range(of: discarded.id))).lowerBound)
+
+        // It is told once.
+        try await reported(core, log, "Again", saying: "My King, again.")
+        #expect(backend.sessions(of: .mantri).last?.request.message == "Again")
+    }
+
+    /// Gives an order that MANTRI answers at once, and waits for its report.
+    private func reported(_ core: CourtCore, _ log: EventLog, _ text: String, saying words: String) async throws {
+        backend.script(.mantri, fixture.turn(saying: words))
+        let seen = await log.events.count
+        await core.send(.issueOrder(text: text))
+        _ = try await log.first(after: seen) { event -> Bool? in
+            if case .orderChanged(let order) = event, order.text == text, order.status == .reported { return true }
+            return nil
+        }
+    }
+
     @Test func workThatCannotMergeStaysWaitingAndSaysWhy() async throws {
         let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
         try fixture.write("original\n", to: "a.txt", in: workspace)
