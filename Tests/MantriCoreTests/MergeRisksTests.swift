@@ -49,8 +49,17 @@ import Testing
             ChangedFile(path: "Sources/App/Main.swift", added: 3, removed: 1),
             ChangedFile(path: "Tests/AppTests/MainTests.swift", added: 10, removed: 0),
         ]).isEmpty)
-        // A member that says there is none names none.
-        #expect(read([ChangedFile(path: "notes.txt", added: 1, removed: 0)], MergeNotes(risks: ["none"])).isEmpty)
+        // A member that says there is none names none, however it puts it.
+        for none in [
+            "none", "None.", "No known risks", "None identified", "None expected", "nothing notable", "N/A", "Nothing of note",
+            "no risk to speak of", "none that I know of",
+        ] {
+            #expect(read([ChangedFile(path: "notes.txt", added: 1, removed: 0)], MergeNotes(risks: [none])).isEmpty, "\(none)")
+        }
+        // A risk that only starts like "none" is still one.
+        for risk in ["None of the old links work", "Nothing is saved until a restart - drafts are lost", "No rollback if the copy fails"] {
+            #expect(!MergeRisks.saysNone(risk), "\(risk)")
+        }
         #expect(read([]).isEmpty)
     }
 
@@ -66,6 +75,25 @@ import Testing
         ])
         // "the latest build" does not speak of tests.
         #expect(read(code, MergeNotes(notChecked: ["the latest build"])).map(\.level) == [.medium])
+    }
+
+    @Test func aFileThatMayHoldASecretIsNamedFirst() {
+        let risks = read([
+            ChangedFile(path: "README.md", added: 2, removed: 0), ChangedFile(path: ".env", added: 3, removed: 0),
+            ChangedFile(path: "deploy/server.pem", added: 20, removed: 0),
+        ])
+        #expect(risks == [
+            MergeRisk(
+                name: "May hold a secret",
+                reason: "It adds or changes .env and deploy/server.pem, a kind of file that often holds passwords or keys; once merged, "
+                    + "it stays in the history.", level: .high)
+        ])
+        for secret in [".env.production", "config/credentials.json", "secrets.yaml", "keys/id_ed25519", "app.p12", "release.keystore"] {
+            #expect(MergeRisks.looksSecret(secret), "\(secret)")
+        }
+        for plain in [".env.example", "keys/id_ed25519.pub", "docs/secretary.md", "Sources/Keyboard.swift", "env.swift"] {
+            #expect(!MergeRisks.looksSecret(plain), "\(plain)")
+        }
     }
 
     @Test func aLargeChangeIsNamedByItsLines() {
@@ -85,6 +113,10 @@ import Testing
             == MergeRisk(name: "The colours change", reason: "SENAPATI named it, with no reason given.", level: .medium, byMember: true))
         // A word that only starts like a weight is not one.
         #expect(MergeRisks.named(by: "SENAPATI", "lowercase names break").level == .medium)
+        #expect(MergeRisks.named(by: "SENAPATI", "Medium-sized tables load slowly")
+            == MergeRisk(name: "Medium-sized tables load slowly", reason: "SENAPATI named it, with no reason given.", level: .medium, byMember: true))
+        #expect(MergeRisks.named(by: "SENAPATI", "low-level calls change - old plugins break").name == "Low-level calls change")
+        #expect(MergeRisks.named(by: "SENAPATI", "High - slower start").level == .high)
     }
 
     @Test func aFileKeptBeforeDeletionsWereToldReadsAsNotDeleted() throws {
@@ -106,6 +138,10 @@ import Testing
         #expect(MergeRisks.isInterface("proto/users.proto") && MergeRisks.isInterface("types/index.d.ts"))
         #expect(MergeRisks.isInterface("openapi.yaml") && MergeRisks.isInterface("include/court.h"))
         #expect(!MergeRisks.isInterface("docs/api/intro.md"))
+        // A schema for settings, or one served to clients, is not stored data; `public/` on the web is what a site serves.
+        #expect(!MergeRisks.shapesStoredData("schema.graphql") && !MergeRisks.shapesStoredData("config/schema.json"))
+        #expect(MergeRisks.shapesStoredData("db/schema.rb") && MergeRisks.shapesStoredData("db/structure.sql"))
+        #expect(!MergeRisks.isInterface("public/app.js"))
         #expect(MergeRisks.namesDependencies("web/package.json") && MergeRisks.namesDependencies("requirements-dev.txt"))
         #expect(MergeRisks.listed(["a", "b", "c", "d"]) == "a, b and 2 more")
     }

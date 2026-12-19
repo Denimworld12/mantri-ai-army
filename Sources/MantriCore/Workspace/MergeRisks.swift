@@ -22,6 +22,9 @@ enum MergeRisks {
             risks.append(MergeRisk(name: name, reason: why(Self.listed(paths)), level: level))
         }
 
+        add("May hold a secret", .high, kept.map(\.path).filter(Self.looksSecret)) {
+            "It adds or changes \($0), a kind of file that often holds passwords or keys; once merged, it stays in the history."
+        }
         add("Changes stored data", .high, kept.map(\.path).filter(Self.shapesStoredData)) {
             "It changes \($0), which shapes data already kept, so what is stored may be read or written differently."
         }
@@ -71,7 +74,8 @@ enum MergeRisks {
             let bare = text.hasPrefix("(") ? text.dropFirst() : text
             guard bare.lowercased().hasPrefix(word) else { continue }
             let after = bare.dropFirst(word.count)
-            guard let mark = after.first, ":)-–—".contains(mark) || mark == " " else { continue }
+            // A dash marks a weight only with a space after it: "Medium-sized tables" names no weight.
+            guard let mark = after.first, ":) ".contains(mark) || ("-–—".contains(mark) && after.dropFirst().first == " ") else { continue }
             level = candidate
             text = after.drop { ":)-–— ".contains($0) }
             break
@@ -116,19 +120,35 @@ enum MergeRisks {
     static func shapesStoredData(_ path: String) -> Bool {
         let (folders, _, stem, ext) = parts(path)
         let lowered = folders.map { $0.lowercased() }
-        return ["sql", "prisma"].contains(ext) || stem.lowercased() == "schema"
+        return ["sql", "prisma"].contains(ext) || (stem.lowercased() == "schema" && ext == "rb")
             || lowered.contains { $0.contains("migration") || $0 == "migrate" || $0.hasSuffix(".xcdatamodeld") }
             || stem.lowercased().contains("migration")
     }
 
     /// Interface descriptions, and code kept under a folder named for an API
-    /// or for what is public.
+    /// or for headers others include. (`public/` is left out: on the web it
+    /// holds what a site serves, not an interface.)
     static func isInterface(_ path: String) -> Bool {
         let (folders, name, stem, ext) = parts(path)
         let lowered = folders.map { $0.lowercased() }
         return ["proto", "graphql", "gql", "thrift", "avsc"].contains(ext) || name.lowercased().hasSuffix(".d.ts")
             || ["openapi", "swagger"].contains { stem.lowercased().hasPrefix($0) }
-            || (isCode(path) && lowered.contains { ["api", "apis", "public", "include"].contains($0) })
+            || (isCode(path) && lowered.contains { ["api", "apis", "include"].contains($0) })
+    }
+
+    /// Files of the kinds that hold passwords and keys: `.env`, keys and
+    /// certificates, SSH keys, credentials and secrets files. Examples and
+    /// templates of them, and public keys, do not. Only names are read, so a
+    /// secret pasted into an ordinary file is not seen.
+    static func looksSecret(_ path: String) -> Bool {
+        let (_, name, stem, ext) = parts(path)
+        let lowered = name.lowercased()
+        let sample = ["example", "sample", "template", "dist"].contains { lowered.hasSuffix(".\($0)") }
+        guard !sample, ext != "pub" else { return false }
+        return lowered == ".env" || lowered.hasPrefix(".env.") || [".netrc", ".pgpass", ".npmrc", ".pypirc"].contains(lowered)
+            || ["pem", "key", "p12", "pfx", "keystore", "jks"].contains(ext)
+            || ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].contains { lowered.hasPrefix($0) }
+            || ["credentials", "secrets", "secret"].contains(stem.lowercased().split { !$0.isLetter }.first.map(String.init) ?? "")
     }
 
     /// The files a project names what it is built with in.
@@ -166,9 +186,23 @@ enum MergeRisks {
         said.lowercased().split { !$0.isLetter }.contains { $0.hasPrefix("test") }
     }
 
-    /// A member's "Risks: none", which names no risk.
-    private static func saysNone(_ item: String) -> Bool {
+    /// A member's "Risks: none", in the words members use for it: "None",
+    /// "None identified", "Nothing notable", "N/A", "No known risks". A risk
+    /// that only starts with such a word ("None of the old links work") is
+    /// still one.
+    static func saysNone(_ item: String) -> Bool {
         let bare = item.lowercased().trimmingCharacters(in: CharacterSet.letters.inverted)
-        return ["none", "nothing", "no risk", "no risks", "n/a", "none known", "none that i know of"].contains(bare)
+        let words = bare.split(separator: " ").map { $0.trimmingCharacters(in: CharacterSet.letters.inverted) }
+        guard let first = words.first else { return true }
+        let after: Set<String> = [
+            "known", "identified", "expected", "notable", "significant", "found", "seen", "major", "obvious", "foreseen",
+            "that", "to", "i", "really", "in", "beyond", "worth", "particular", "special",
+        ]
+        if ["none", "nothing", "n/a", "na", "nil"].contains(first) {
+            return words.count == 1 || after.contains(words[1]) || words.dropFirst().starts(with: ["of", "note"])
+        }
+        // "No known risks", "no risk to speak of": "no" with "risk" in a few words and no reason after a dash.
+        let separated = [" - ", " — ", " – ", " because "].contains { item.contains($0) }
+        return first == "no" && words.contains { $0.hasPrefix("risk") } && words.count <= 6 && !separated
     }
 }
