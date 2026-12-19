@@ -377,7 +377,8 @@ struct FakeClaude {
         let posted = try #require(fixture.notifier.posted.first)
         #expect(posted.body.contains("Think hard"))
         #expect(posted.body.contains(Self.unreachable))
-        #expect(await log.activity.contains { $0.persona == .doot })
+        // DOOT notes the post after the notifier has it: wait for the note, not a fixed time.
+        try await TestSupport.eventually { await log.activity.contains { $0.persona == .doot } }
 
         try claude.plan(.mantri, [["error": Self.unreachable], ["error": Self.unreachable]])
         await core.send(.issueOrder(text: "Stop this"))
