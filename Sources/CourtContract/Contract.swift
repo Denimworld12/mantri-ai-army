@@ -149,6 +149,9 @@ public struct Order: Codable, Sendable, Hashable, Identifiable {
 
 public enum DelegationStatus: String, Codable, Sendable {
     case running, completed, failed, stopped
+    /// Given out but not started: one part of an approved plan, it starts by
+    /// itself once every task in `Delegation.waitsFor` has been merged.
+    case waiting
 }
 
 /// One piece of work MANTRI handed to a court member: a task. Each task
@@ -188,12 +191,19 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
     /// King's word with no session at work. `nil` when it is not
     /// interrupted. See `CourtCommand.interruptTask`.
     public var interruptedAt: Date?
+    /// The task whose approved plan this task is one part of. `nil` for a
+    /// task MANTRI gave out.
+    public var partOf: String?
+    /// The tasks of the same plan this one waits for, by id: it starts once
+    /// each of them has been merged. Kept after it starts, as a record of
+    /// what held it. `nil` or empty for a task that waited for nothing.
+    public var waitsFor: [String]?
 
     public init(
         id: String, orderID: String, persona: PersonaID, summary: String, brief: String,
         status: DelegationStatus, result: String? = nil, folder: String? = nil, branch: String? = nil,
         outcome: String? = nil, startedAt: Date, endedAt: Date? = nil, key: String? = nil,
-        delivery: Delivery? = nil, interruptedAt: Date? = nil
+        delivery: Delivery? = nil, interruptedAt: Date? = nil, partOf: String? = nil, waitsFor: [String]? = nil
     ) {
         self.id = id
         self.orderID = orderID
@@ -210,6 +220,8 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
         self.key = key
         self.interruptedAt = interruptedAt
         self.delivery = delivery
+        self.partOf = partOf
+        self.waitsFor = waitsFor
     }
 }
 
@@ -1563,7 +1575,8 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Takes up again an order the King set aside, in the folder it was given in.
     case takeUpOrder(orderID: String)
     /// Stop one running task and leave the rest of its order at work.
-    /// MANTRI is told the task did not finish.
+    /// MANTRI is told the task did not finish. A waiting part of a plan is
+    /// dropped before it starts, and the parts that wait for it ask the King.
     case stopTask(delegationID: String)
     /// End one running task as done at the King's word, before its member
     /// has handed the work back: its session is stopped, and what it wrote
@@ -1576,6 +1589,11 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// its conversation where it can, and MANTRI hears of it when it ends.
     /// Refused with a `notice` when it cannot start again now.
     case retryTask(delegationID: String)
+    /// Start a waiting part of a plan now, at the King's word, though a task
+    /// it waits for was stopped, failed or was not merged. It starts from the
+    /// King's folder as it is. To drop it instead, `stopTask` it. Refused
+    /// with a `notice` when it cannot start now.
+    case startWaitingTask(delegationID: String)
     /// Say something to one running task, from its card: it goes straight
     /// into the task's session, without waiting for MANTRI, who hears of it
     /// with the task's result. Other tasks are not told. Refused with

@@ -527,9 +527,11 @@ extension CourtCore {
         return refusal
     }
 
-    /// Makes the task's own copy of the King's folder, then starts the task in it.
-    private func giveOwnCopy(
-        to delegation: Delegation, with persona: CourtDefinition.Persona, of order: Order, turn token: UUID,
+    /// Makes the task's own copy of the King's folder, then starts the task
+    /// in it. `token` is the turn of MANTRI's that gave it out; `nil` for a
+    /// part of a plan, which starts only while it is still waiting.
+    func giveOwnCopy(
+        to delegation: Delegation, with persona: CourtDefinition.Persona, of order: Order, turn token: UUID?,
         stop: GitStop, answer: ToolAnswer
     ) async {
         let (id, orderID) = (delegation.id, delegation.orderID)
@@ -566,7 +568,8 @@ extension CourtCore {
         // While git worked the order may have been stopped or the court may
         // have begun to close. Then the task is not started, and the copy,
         // which nothing has been written to, is taken away again.
-        guard turn?.token == token, orders[orderID] != nil, endings[orderID] == nil, !shuttingDown else {
+        let stillWanted = token.map { turn?.token == $0 } ?? (delegations[id]?.status == .waiting)
+        guard stillWanted, orders[orderID] != nil, endings[orderID] == nil, !shuttingDown else {
             await offActor { workspace.abandon(worktree.root, branch: worktree.branch, git: git) }
             return answer(Self.orderStoppedAnswer, true)
         }
@@ -579,7 +582,8 @@ extension CourtCore {
         }
         // Held work it could not start from, so MANTRI does not take it for there.
         let missed = held.flatMap { worktree.builtOn == nil ? $0.merge.delegationID : nil }
-        let (text, isError) = begin(delegation, in: worktree, builtOn: builtOn, notBuiltOn: missed, with: persona)
+        let (text, isError) = begin(
+            delegation, in: worktree, builtOn: builtOn, notBuiltOn: missed, with: persona, tellsMantriOfFailure: token == nil)
         answer(text, isError)
     }
 
@@ -625,10 +629,12 @@ extension CourtCore {
         return sentences.isEmpty ? nil : sentences.joined(separator: " ")
     }
 
-    /// Puts a task on record and starts its session. Returns what MANTRI is told.
-    private func begin(
+    /// Puts a task on record and starts its session. Returns what MANTRI is
+    /// told. With `tellsMantriOfFailure`, for a task no call of MANTRI's is
+    /// waiting on, a task that cannot start ends telling MANTRI so.
+    func begin(
         _ delegation: Delegation, in worktree: TaskWorktree?, builtOn: BuiltOn? = nil, notBuiltOn missed: String? = nil,
-        with persona: CourtDefinition.Persona
+        with persona: CourtDefinition.Persona, tellsMantriOfFailure: Bool = false
     ) -> (String, isError: Bool) {
         let (id, orderID, personaID) = (delegation.id, delegation.orderID, delegation.persona)
         guard
@@ -651,7 +657,7 @@ extension CourtCore {
         record(personaID, .assigned, delegation.summary, orderID: orderID, delegationID: id)
 
         if let failure = startTask(delegation, after: nil) {
-            closeDelegation(delegation, as: .failed, result: failure, tellMantri: false)
+            closeDelegation(delegation, as: .failed, result: failure, tellMantri: tellsMantriOfFailure)
             return ("\(persona.info.name) could not be started on the task: \(failure)", true)
         }
 
@@ -699,7 +705,11 @@ extension CourtCore {
         let betweenTries = tasksBetweenTries()
         let parked = delegations.values.filter { isParked($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         let interrupted = delegations.values.filter { isInterrupted($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
-        guard !atWork.isEmpty || !beingBroughtIn.isEmpty || !betweenTries.isEmpty || !parked.isEmpty || !interrupted.isEmpty else {
+        let waitingParts = delegations.values.filter { $0.status == .waiting }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        guard
+            !atWork.isEmpty || !beingBroughtIn.isEmpty || !betweenTries.isEmpty || !parked.isEmpty || !interrupted.isEmpty
+                || !waitingParts.isEmpty
+        else {
             return "No task is running."
         }
 
@@ -722,6 +732,11 @@ extension CourtCore {
             lines.append(
                 "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", interrupted by the King, with no "
                     + "session at work; it carries on at the King's word")
+        }
+        for delegation in waitingParts {
+            lines.append(
+                "- task \(delegation.id)\(Self.kingsName(delegation)): \(name(delegation.persona)), \"\(delegation.summary)\", a step of "
+                    + "an approved plan, not started: it starts by itself once \(waitWords(delegation) ?? "what it waits for") is merged")
         }
         for delegation in atWork {
             var line =
@@ -763,6 +778,11 @@ extension CourtCore {
                 "Task \(taskID) was interrupted by the King and waits for the King's word. It carries on once the King "
                     + "tells it something on its card; send the instruction again then.", true)
         }
+        if let part = delegations[taskID], part.status == .waiting {
+            return (
+                "Task \(taskID) has not started: it waits for \(waitWords(part) ?? "earlier steps") to be merged. It is told "
+                    + "its brief when it starts; send the instruction again then.", true)
+        }
         guard let session = tasks[taskID], let delegation = delegations[taskID], endings[delegation.orderID] == nil else {
             return ("No running task has the id \"\(taskID)\". \(courtStatus())", true)
         }
@@ -774,7 +794,7 @@ extension CourtCore {
     }
 
     /// A short id that no task has had.
-    private func newTaskID() -> String {
+    func newTaskID() -> String {
         while true {
             let id = String(UUID().uuidString.prefix(8)).lowercased()
             var taken = delegations[id] != nil || preparing[id] != nil

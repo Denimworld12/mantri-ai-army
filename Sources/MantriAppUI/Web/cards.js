@@ -415,7 +415,7 @@ function planCard(q, isOneOfMany) {
     button("putAside", `task:${q.delegationID}`, `Set aside for later${k(4)}`, { look: "button ghost", name: "Set aside for later: the plan returns when it changes" }) +
     button("judgePlan", `${q.id}|critique`, `Send back${k(2)}`, { name: "Send back, with what is written in the box below", more: off }) +
     button("judgePlan", `${q.id}|approve`, isSent ? "Sending…" : `Approve and carry out${k(1)}`, { look: "button main", name: "Approve the plan and carry it out", more: off });
-  return `<section class="decision plan${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="plan-steps">${steps}</ol>${startChart(q.steps)}
+  return `<section class="decision plan${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="plan-steps">${steps}</ol>${startChart(q.steps)}${splitsNote(q.steps)}
   ${yours ? `<p class="note">${yours === 1 ? "One step is yours" : `${yours} steps are yours`}: ${escape(nameOf(q.persona))} leaves ${yours === 1 ? "it" : "them"} for you, and you are asked to do ${yours === 1 ? "it" : "them"} once the work is merged.</p>` : ""}
   <p class="note">To send it back, write what should change in the box below the thread.</p>${askError(q)}
   <footer class="decision-foot"><span class="mono mute count">${plural(q.steps.length, "step")}${yours ? ` · ${yours} yours` : ""}</span><span class="spacer"></span>${buttons}</footer></section>`;
@@ -448,6 +448,16 @@ function startWords(s, i) {
   const waits = waitsOf(s, i);
   if (!waits.length) return "Starts at once";
   return waits.length === 1 ? `Starts when step ${waits[0]} is done` : `Starts when steps ${listWords(waits.map(String))} are done`;
+}
+
+/** Whether approving gives each step a task of its own, as the court decides it: the member said what some step
+    waits for, and more than one step is not the King's. */
+const planSplits = (steps) => steps.some((s) => s.after !== undefined && s.after !== null) && steps.filter((s) => !s.byKing).length > 1;
+
+function splitsNote(steps) {
+  if (!planSplits(steps)) return "";
+  const count = steps.filter((s) => !s.byKing).length;
+  return `<p class="note splits">Approved, its ${count} steps${steps.some((s) => s.byKing) ? " that are not yours" : ""} each go to a task of their own, and each starts by itself once the steps it waits for are merged.</p>`;
 }
 
 /** When each step starts, as a chart: steps in one column start together. Drawn only when the member said

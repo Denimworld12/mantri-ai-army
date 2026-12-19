@@ -22,6 +22,11 @@ extension CourtCore {
     func stopTask(delegationID id: String) {
         // A court that only looks is not the one running the task. A task
         // whose work is being brought in has already finished.
+        if takesUpWork, let part = delegations[id], part.status == .waiting, orders[part.orderID] != nil,
+            endings[part.orderID] == nil
+        {
+            return dropWaitingPart(part)
+        }
         guard takesUpWork, let delegation = delegations[id], delegation.status == .running,
             orders[delegation.orderID] != nil, endings[delegation.orderID] == nil, !landing.contains(id)
         else { return }
@@ -823,7 +828,7 @@ extension CourtCore {
         case .completed: record(persona, .finished, "Handed the work back to \(name(.mantri)).", orderID: orderID, delegationID: id)
         case .failed: record(persona, .refused, result ?? "The work did not finish.", orderID: orderID, delegationID: id)
         case .stopped: note(persona, "Stopped before finishing: \(delegation.summary)", orderID: orderID, delegationID: id)
-        case .running: break
+        case .running, .waiting: break
         }
         if let outcome = delegation.outcome {
             note(persona, outcome, orderID: orderID, delegationID: id)
@@ -838,6 +843,8 @@ extension CourtCore {
             }
         }
         refreshCourt()
+        // A part of a plan that waited for this one may start now, or ask the King.
+        startReadyParts()
         if tellMantri { pump() }
     }
 
@@ -863,6 +870,7 @@ extension CourtCore {
         if retriedByKing.remove(delegation.id) != nil {
             parts.append("The King had \(who) try this task again after it had ended without finishing, so this is how the new try ended.")
         }
+        if let plan = planWords(for: delegation) { parts.append(plan) }
         if let told = toldWords(for: delegation) { parts.append(told) }
         if let asked = askedWords(for: delegation) { parts.append(asked) }
         // The copy is gone once its work is in the King's folder, and the member's words may still name it.
@@ -900,6 +908,8 @@ extension CourtCore {
         for order in stranded {
             end(order.id, as: .failed, reason: "The app closed while this order was running.")
         }
+        // Parts of plans whose tasks were merged while the app was closed start now.
+        startReadyParts()
         // A task waiting on the King's answer shows so.
         refreshCourt()
     }

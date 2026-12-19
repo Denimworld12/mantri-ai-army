@@ -223,7 +223,9 @@ extension CourtCore {
         emit(.questionChanged(question))
         record(delegation.persona, .answered, Self.answerLine(question, answer), orderID: delegation.orderID, delegationID: id)
 
-        let words = Self.answerWords(question, answer)
+        // An approved plan whose steps wait on each other is given out a task to a step.
+        let parts = question.kind == .plan && answer.verdict == .approve ? split(question, of: delegation) : []
+        let words = parts.isEmpty ? Self.answerWords(question, answer) : Self.splitWords(question, answer, parts: parts)
         if let session = tasks[id] {
             if let call, call.token == session.token {
                 session.run.answer(call.callID, words, false)
@@ -245,6 +247,7 @@ extension CourtCore {
             }
         }
         refreshCourt()
+        if !parts.isEmpty { startReadyParts() }
     }
 
     /// Ends a question that can no longer be answered, and says why.
@@ -267,7 +270,7 @@ extension CourtCore {
             switch delegation.status {
             case .completed: "the task handed its work back before the King answered."
             case .stopped: "the task was stopped before the King answered."
-            case .failed, .running: "the task ended before the King answered."
+            case .failed, .running, .waiting: "the task ended before the King answered."
             }
         for question in questions.values.filter({ $0.delegationID == delegation.id }).sorted(by: { $0.askedAt < $1.askedAt }) {
             withdraw(question, because: reason.prefix(1).uppercased() + reason.dropFirst())
