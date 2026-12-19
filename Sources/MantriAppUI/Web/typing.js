@@ -99,9 +99,8 @@ orderText.addEventListener("keydown", (event) => {
   const last = court.records.at(-1)?.order.text;
   if (!last) return;
   event.preventDefault();
-  ui.draft = last;
-  drawOrderBox();
-  orderText.setSelectionRange(last.length, last.length);
+  // As an edit of the King's own, which ⌘Z takes back (orderbox.js).
+  putInBox(last);
 });
 
 // ⌘= makes the page larger, as ⌘+ in the View menu does, for a keyboard where + needs Shift.
