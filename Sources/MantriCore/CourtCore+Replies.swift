@@ -26,7 +26,8 @@ extension CourtCore {
             return refuse("\(who) has already handed this work back. Its result is on its way to \(name(.mantri)).")
         }
         // Interrupted: the King's words take it up again.
-        if delegation.interruptedAt != nil {
+        // One waiting for a sign-in keeps them instead, below.
+        if delegation.interruptedAt != nil, signInHolds[id] == nil {
             return tellInterrupted(delegation, text: text)
         }
         if isParked(id), let question = openQuestion(of: id) {

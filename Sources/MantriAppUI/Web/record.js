@@ -154,8 +154,8 @@ function taskRecord(record, task, activity) {
   }).join("");
   const panel = shown === "info" ? taskInfo(record, task) : activity;
   const actions = taskActionButtons(record, task);
-  // Interrupt its turn, or let an interrupted one carry on (thread.js); not while it waits on the King's answer.
-  const control = !isLive ? "" : task.interruptedAt ? carryOnButton(task) : questionOf(task.id) ? "" : interruptButton(task);
+  // Interrupt its turn, or let an interrupted one carry on (thread.js); not while it waits on the King's answer or a sign-in.
+  const control = !isLive || signInWaitOf(task.id) ? "" : task.interruptedAt ? carryOnButton(task) : questionOf(task.id) ? "" : interruptButton(task);
   return `<section class="session task-record" aria-label="${escape(`${who}'s task ${taskKey(task)}`)}">
     <div class="session-top">${button("closeTask", "", `${ICONS.back}<span>The order</span>`, { look: "text-button back", name: "Back to the order" })}<span class="emblem ${standing.colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="key mono">${escape(taskKey(task))}</span><span class="clip">${escape(task.summary)}</span><span class="spacer"></span>${control}<span class="mono ${standing.colour}">${standing.word.toLowerCase()} ${isLive ? running(toDate(task.interruptedAt || task.startedAt)) : ""}</span></div>
     <div class="task-tabs" role="tablist" aria-label="${escape(`The record of ${taskKey(task)}`)}">${tabs}</div>

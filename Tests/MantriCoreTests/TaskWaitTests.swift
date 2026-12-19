@@ -153,6 +153,52 @@ import Testing
         _ = codex
     }
 
+    @Test func anInterruptedTaskWhoseToolIsSignedOutMeanwhileWaitsForASignInWithTheKingsWordsHeld() async throws {
+        let codex = FakeBackend(id: .codex, displayName: "Codex")
+        let core = try TestSupport.core(in: fixture.records, registry: BackendRegistry([backend, codex]), turnRetryDelays: [600])
+        let log = await EventLog(core)
+        await core.send(.allowToolSwitching(allowed: false))
+        await core.send(.checkBackends)
+        await core.send(.chooseWorkspace(path: fixture.workspace.path))
+        await core.send(.chooseBackend(persona: .acharya, backend: .codex))
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it", brief: "Plan the thing."), saying: "At work."))
+        codex.script(.acharya, [fixture.starts(.acharya, session: "a-1")])
+        await core.send(.issueOrder(text: "Plan"))
+        let task = try await log.delegation(.running, persona: .acharya)
+        try await TestSupport.eventually { codex.sessions(of: .acharya).count == 1 }
+
+        await core.send(.interruptTask(delegationID: task.id))
+        try await TestSupport.eventually { codex.sessions(of: .acharya).first?.hasEnded == true }
+        _ = try await log.first { event -> Bool? in
+            if case .delegationChanged(let changed) = event, changed.id == task.id, changed.interruptedAt != nil { return true }
+            return nil
+        }
+
+        // Codex is signed out while the task waits; the King's words then take it up again.
+        codex.readiness = .notSignedIn(version: "test", path: "/fake/codex")
+        await core.send(.checkBackendsAgain)
+        await core.send(.tellTask(delegationID: task.id, text: "Keep it to one page."))
+
+        // It is not failed: it waits for a sign-in, with the King's words held for it.
+        let wait = try await log.first { event -> SignInWait? in
+            if case .signInWaitsChanged(let waits) = event { return waits.first { $0.delegationID == task.id } }
+            return nil
+        }
+        #expect(wait.backend == .codex)
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.orders.first?.delegations.first { $0.id == task.id }?.status == .running)
+        #expect(snapshot.heldWords.map(\.text) == ["Keep it to one page."])
+        #expect(snapshot.personas.first { $0.persona == .acharya }?.detail == "Waiting for a sign-in to Codex")
+        #expect(codex.sessions(of: .acharya).count == 1)
+        #expect(await refusals(log).isEmpty)
+
+        // It cannot be interrupted again while it waits for the sign-in.
+        await core.send(.interruptTask(delegationID: task.id))
+        try await TestSupport.eventually {
+            await log.notices.contains { $0.hasPrefix("ACHARYA is waiting for a sign-in to Codex, so there is no work going on to interrupt.") }
+        }
+    }
+
     @Test func choosingAnotherToolForTheMemberLetsAWaitingTaskCarryOnThere() async throws {
         let (core, log, _, wait) = try await taskWaitingForCodex()
         backend.script(.acharya, fixture.work(.acharya, session: "c-1", reporting: "Planned."))

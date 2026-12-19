@@ -58,10 +58,10 @@ function replyTarget(record) {
     kind: "task",
     task: t,
     key: `task:${t.id}`,
-    hint: t.interruptedAt
-      ? `Tell ${nameOf(t.persona)} what to do instead`
-      : isHeldTask(t)
-        ? `Write to ${nameOf(t.persona)}; it reads it when it carries on`
+    hint: isHeldTask(t)
+      ? `Write to ${nameOf(t.persona)}; it reads it when it carries on`
+      : t.interruptedAt
+        ? `Tell ${nameOf(t.persona)} what to do instead`
         : stallOf(t.id)
           ? `Prompt ${nameOf(t.persona)} in your own words`
           : `Your command to ${nameOf(t.persona)}`,
@@ -606,10 +606,10 @@ function drawReply(record) {
     text.placeholder = target.hint;
     $("#reply-label").textContent =
       target.kind === "task"
-        ? target.task.interruptedAt
-          ? `${target.hint}. ${nameOf(target.task.persona)} takes up its work again with your words.`
-          : isHeldTask(target.task)
-            ? `${target.hint}. ${nameOf(target.task.persona)} has no session now, so it is saved and told to it first.`
+        ? isHeldTask(target.task)
+          ? `${target.hint}. ${nameOf(target.task.persona)} has no session now, so it is saved and told to it first.`
+          : target.task.interruptedAt
+            ? `${target.hint}. ${nameOf(target.task.persona)} takes up its work again with your words.`
             : `${target.hint}. It goes straight to ${nameOf(target.task.persona)}, without waiting for MANTRI.`
         : target.kind === "answer"
           ? `${target.hint}. It goes straight to ${nameOf(target.question.persona)} as your answer.`
