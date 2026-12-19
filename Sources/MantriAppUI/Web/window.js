@@ -45,7 +45,7 @@ const ui = {
   givenAgain: new Set(), // orders that came to nothing and were given to MANTRI again, until the follow-up comes
   readsWhole: null, // the order whose whole word from MANTRI is open above the order box (exchange.js)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
-  puttingBack: new Set(), // kept work the King has asked to put back on a Merge card: its card opens once it is there
+  puttingBack: new Set(), // kept work the King has asked to put back on a Merge card: its card opens once it is there; let go if the court says it is still kept
   showsChanges: {}, // held work whose changes are open, line by line, on its Merge card, by task id
   askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
   askedReview: new Set(), // held work the King asked ACHARYA to review, until the court says it has begun or why not

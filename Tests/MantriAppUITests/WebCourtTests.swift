@@ -1363,6 +1363,32 @@ private let kept = KeptWorktree(
         try await page.waitForCommand(.mergeWork(delegationID: "t1"))
     }
 
+    @Test func keptWorkTheCourtDidNotPutBackDoesNotOpenItsCardLater() async throws {
+        let page = try await OpenPage()
+        let finished = KeptWorktree(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Write the greeting", status: .completed, path: "/kept/t1",
+            branch: "mantri/task-t1", endedAt: start, mergeable: true)
+        try await page.say(snapshot(kept: [finished]))
+        try await page.run("ACTIONS.openPage('kept'); draw()")
+        try await page.press("#page [data-action=putBackOnMergeCard]")
+        try await page.waitForCommand(.putBackOnMergeCard(delegationID: "t1"))
+        #expect(try await page.bool("ui.puttingBack.has('t1')"))
+
+        // The court could not put it back (its branch could not be read), says so, and tells the folder as still kept.
+        try await page.say(.notice("The work could not be put back on a Merge card: its branch mantri/task-t1 could not be read."))
+        try await page.say(.keptWorktreesChanged([finished]))
+        #expect(try await page.bool("!ui.puttingBack.has('t1')"))
+
+        // Should it reach a card some other way later, the card does not open by itself.
+        let merge = WaitingMerge(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Write the greeting", orderText: "Greet the King",
+            why: "Done.", workspacePath: "/work/almanac", branch: "mantri/task-t1", commit: "abc1234",
+            files: [ChangedFile(path: "hello.txt", added: 1, removed: 0)], createdAt: start)
+        try await page.say(.waitingMergesChanged([merge]))
+        #expect(try await page.string("ui.page") == "kept")
+        #expect(try await page.bool("ui.card === null"))
+    }
+
     @Test func heldWorkIsReadLineByLineOnItsMergeCardAndNothingInItIsRun() async throws {
         let page = try await OpenPage()
         let merge = WaitingMerge(

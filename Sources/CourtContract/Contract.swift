@@ -39,8 +39,8 @@ public enum CourtContract {
     /// 28 a task's timeline lanes (`TimeLane`, `Activity.lane`); 29 held tasks and a task's processes
     /// (`StuckTask`, `stuckTasksChanged`, `waitOnStuckTask`, `SwitchReason.keptFailing`, `TaskProcesses`,
     /// `readTaskProcesses`, `endTaskProcesses`, `taskProcessesRead`);
-    /// TODO-contract kept work put back on a Merge card (`KeptWorktree.mergeable`, `putBackOnMergeCard`).
-    public static let version = 29
+    /// 30 kept work put back on a Merge card (`KeptWorktree.mergeable`, `putBackOnMergeCard`).
+    public static let version = 30
 }
 
 // MARK: - The court

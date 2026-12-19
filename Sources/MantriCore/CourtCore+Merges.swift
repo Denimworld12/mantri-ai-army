@@ -330,6 +330,7 @@ extension CourtCore {
         persist { recorded = try store.delegation(id: id) }
         guard task.kept.mergeable, let delegation = recorded, let delivery = delegation.delivery else {
             emit(.notice("Only the work of a task that finished can go on a Merge card. This folder can be looked at or removed."))
+            announceKeptWorktrees()
             return
         }
         // Held first, so that its record says where the task began and what it was built on.
