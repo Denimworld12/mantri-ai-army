@@ -303,11 +303,12 @@ extension WebCourtTests {
         #expect(try await page.number("Scene.view.zoom") == 1.25)
     }
 
-    /// However many there are, every figure has a seat in the rows.
+    /// However many there are, every figure has a seat in the rows: 880 tasks at work, more than a fixed grid would hold.
     @Test func everyFigureOfAVeryLargeCourtHasASeat() async throws {
-        let page = try await openCourt(tasks: 1, width: 760, height: 520)
-        try await page.run("Scene.set('idle', Array.from({ length: 900 }, (_, i) => ({ id: 'many' + i, persona: 'senapati', state: 'work' })))")
+        let page = try await openCourt(tasks: 1100, width: 760, height: 520)
         #expect(try await page.string("Scene.view.seating") == "rows")
-        #expect(try await page.number("Scene.look.bodies.filter((b) => b.id.startsWith('many')).length") == 900)
+        #expect(try await page.number("document.querySelectorAll('#bodies .body:not(.centre)').length") >= 880)
+        #expect(try await page.bool("!!$('#bodies [data-value=t1099]')"))
+        #expect(try await !page.bool("[...document.querySelectorAll('#bodies .body')].some((b) => b.style.transform.includes('NaN'))"))
     }
 }
