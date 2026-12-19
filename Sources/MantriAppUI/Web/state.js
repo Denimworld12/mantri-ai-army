@@ -329,7 +329,9 @@ const TAKE = {
       }
       // A new order has no activity yet, so it is all here.
       holdActivity(added);
-      filesSent(order.id, attachmentsGiven(order.text));
+      const given = attachmentsGiven(order.text);
+      filesSent(order.id, given);
+      keepGivenFiles(order.id, given);
       orderGiven();
       return;
     }
@@ -410,6 +412,7 @@ const TAKE = {
     fileCame(loaded);
   },
   orderDeleted({ orderID }) {
+    const taken = recordOf(orderID);
     court.records = court.records.filter((r) => r.order.id !== orderID);
     court.waitingOrderIDs = court.waitingOrderIDs.filter((id) => id !== orderID);
     court.stalls = court.stalls.filter((s) => s.orderID !== orderID);
@@ -423,6 +426,7 @@ const TAKE = {
     if (court.loadedOrderID === orderID) court.loadedOrderID = null;
     filesForgotten(orderID);
     orderForgotten(orderID);
+    orderTakenBack(taken);
   },
   keptWorktreesChanged({ _0: kept }) {
     court.keptWorktrees = kept;

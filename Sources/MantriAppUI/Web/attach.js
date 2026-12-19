@@ -189,13 +189,31 @@ function attachmentsGiven(text) {
   return i >= 0 ? attached.sent.splice(i, 1)[0].items : [];
 }
 
+/** What went with each of the last orders given, by order id, while it may still be taken back to change (exchange.js). */
+const givenFiles = new Map();
+function keepGivenFiles(orderID, items) {
+  if (!items.length) return;
+  givenFiles.set(orderID, items);
+  if (givenFiles.size > 5) givenFiles.delete(givenFiles.keys().next().value);
+}
+function takeGivenFiles(orderID) {
+  const items = givenFiles.get(orderID) || [];
+  givenFiles.delete(orderID);
+  return items;
+}
+/** Files back into the box, before anything added since. */
+function filesBack(items) {
+  if (!items.length) return;
+  attached.items = [...items, ...attached.items];
+  attachmentsChanged();
+}
+
 /** An order was refused: what went with it comes back into the box, before anything added since. */
 function attachmentsBack(text) {
   const i = attached.sent.findIndex((s) => s.text === text);
   if (i < 0) return;
   const [{ items }] = attached.sent.splice(i, 1);
-  attached.items = [...items, ...attached.items];
-  attachmentsChanged();
+  filesBack(items);
 }
 
 function attachmentsChanged(note = "") {
@@ -281,11 +299,72 @@ function stepPicture(by) {
   drawAttachmentView();
 }
 
+/* ---------- A folder dropped on the window ---------- */
+
+/** A folder the King dropped, offered as the working folder until taken or let go: {path, files}.
+    The page is never told where a dropped folder is, so the app tells it (`folderDropped` in WebCourt+Files.swift). */
+let droppedFolder = null;
+
+/** The app says a folder was dropped, with how many files came with it. */
+function folderDropped(path, files) {
+  endDropLook();
+  if (!takesDrops()) return;
+  if (path === court.workspacePath) {
+    droppedFolder = null;
+    toast("That is the working folder already");
+    tell(`${folderName(path)} is the working folder already.`);
+    return draw();
+  }
+  droppedFolder = { path, files };
+  draw();
+  $("[data-key^='useDroppedFolder:']")?.focus();
+  tell(`Make ${folderName(path)} the working folder?`);
+}
+
+const folderName = (path) => path.split("/").filter(Boolean).at(-1) || path;
+
+/** The offer, above the order box. While an order is at work the folder cannot change, and it says so. */
+function folderOfferRows() {
+  if (!droppedFolder) return [];
+  const { path, files } = droppedFolder;
+  const name = escape(folderName(path));
+  const left = files ? ` The ${files === 1 ? "file" : `${files} files`} dropped with it ${files === 1 ? "was" : "were"} not added: drop files on their own to send them.` : "";
+  const isBusy = runningRecords().length > 0;
+  const asks = isBusy
+    ? `<b>${name}</b> can be the working folder once the orders at work have ended.`
+    : `Make <b>${name}</b> the working folder?`;
+  const use = isBusy ? "" : button("useDroppedFolder", "", "Use this folder", { look: "button small main", name: `Make ${folderName(path)} the working folder` });
+  const no = button("dropFolderOffer", "", isBusy ? "Dismiss" : "Leave it", { look: "button small" });
+  return [
+    `<div class="says wraps folder-offer">${ICONS.folder}<p>${asks} <span class="mono mute">${escape(path)}</span>${escape(left)}</p><span class="spacer"></span>${use}${no}</div>`,
+  ];
+}
+
+const FOLDER_ACTIONS = {
+  useDroppedFolder() {
+    if (!droppedFolder) return;
+    send({ chooseWorkspace: { path: droppedFolder.path } });
+    droppedFolder = null;
+    $("#order-text").focus();
+  },
+  dropFolderOffer() {
+    droppedFolder = null;
+    $("#order-text").focus();
+  },
+};
+
 /* ---------- The King's hands ---------- */
 
 /** Files may be dropped while the order box is on show: nothing covers the court. */
 const takesDrops = () => showsCourt() && !$("#court").classList.contains("covered") && !ui.dialog;
 const carriesFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
+/** How deep a drag is over the window, and the box's look while it is. A dropped folder never reaches the page as a drop. */
+let dragsOver = 0;
+const showDrop = (isOn) => $("#order-box").classList.toggle("dropping", isOn && takesDrops());
+function endDropLook() {
+  dragsOver = 0;
+  showDrop(false);
+}
 
 function startAttaching() {
   $("#clip").innerHTML = ICONS.clip;
@@ -347,17 +426,15 @@ function startAttaching() {
   });
 
   // Dropped anywhere on the window, files go into the order box.
-  let over = 0;
-  const showDrop = (isOn) => $("#order-box").classList.toggle("dropping", isOn && takesDrops());
   document.addEventListener("dragenter", (event) => {
     if (!carriesFiles(event)) return;
-    over++;
+    dragsOver++;
     showDrop(true);
   });
   document.addEventListener("dragleave", (event) => {
     if (!carriesFiles(event)) return;
-    over = Math.max(0, over - 1);
-    if (!over) showDrop(false);
+    dragsOver = Math.max(0, dragsOver - 1);
+    if (!dragsOver) showDrop(false);
   });
   document.addEventListener("dragover", (event) => {
     if (!carriesFiles(event)) return;
@@ -368,8 +445,7 @@ function startAttaching() {
   document.addEventListener("drop", (event) => {
     if (!carriesFiles(event)) return;
     event.preventDefault();
-    over = 0;
-    showDrop(false);
+    endDropLook();
     if (!takesDrops()) return;
     addFiles(event.dataTransfer.files).then(() => $("#order-text").focus());
   });

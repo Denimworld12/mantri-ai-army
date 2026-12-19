@@ -413,6 +413,7 @@ function drawTalk() {
   rows.push(...askRows());
   rows.push(...rulesAskRows());
   if (!isCovered) rows.push(...ready);
+  rows.push(...folderOfferRows());
   // The last exchange, chat-style: see exchange.js.
   const exchange = exchangeRows();
   rows.push(...exchange.rows);
@@ -549,6 +550,12 @@ function drawOrderBox() {
   box.classList.toggle("long", text.scrollHeight > 44);
   text.style.height = `${Math.min(158, Math.max(38, text.scrollHeight))}px`;
   if (!give.firstChild) give.innerHTML = ICONS.give;
+  // The hint and the button's name follow the key chosen to give an order (keys.js).
+  const { keys, name, newLine } = SEND_KEYS[sendKey];
+  const hint = `<kbd>${keys}</kbd> give · <kbd>${newLine[0]}</kbd> new line`;
+  if (box.querySelector(".keys").innerHTML !== hint) box.querySelector(".keys").innerHTML = hint;
+  give.ariaLabel = `Give Order (${name})`;
+  give.dataset.tip = `Give Order (${name})`;
   give.disabled = isBlocked || !ui.draft.trim();
   give.tabIndex = ui.draft ? 0 : -1;
   fit();

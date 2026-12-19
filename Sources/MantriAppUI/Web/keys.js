@@ -38,11 +38,46 @@ const KEY_COMMANDS = [
 ];
 const KEY_COMMAND = Object.fromEntries(KEY_COMMANDS.map((c) => [c.id, c]));
 
-/** Keys the window keeps as they are, to show beside the ones that change: what each does, and its keys. */
-const FIXED_KEYS = [
+/* ---------- The key that gives an order ---------- */
+
+/** The keys that give an order from the order box, by the King's choice, which the app keeps
+    (`SendKey` in WindowMemory.swift). The other one makes a new line there. */
+const SEND_KEYS = {
+  return: { keys: "⏎", name: "Return", newLine: ["⌥⏎"] },
+  command: { keys: "⌘⏎", name: "Command-Return", newLine: ["⏎", "⌥⏎"] },
+};
+let sendKey = SEND_KEYS[window.launchLooks?.sendKey] ? window.launchLooks.sendKey : "return";
+
+/** Whether this Return, pressed in the order box, gives the order. Option-Return never does, and with
+    Return chosen, neither does Shift-Return. */
+const givesOrder = (event) => !event.altKey && (sendKey === "command" ? event.metaKey : !event.shiftKey);
+
+function chooseSendKey(value) {
+  if (!SEND_KEYS[value] || value === sendKey) return;
+  sendKey = value;
+  post("setSendKey", { _0: value });
+  tell(`${SEND_KEYS[value].name} gives an order now.`);
+}
+
+function sendKeyPart() {
+  const options = Object.entries(SEND_KEYS)
+    .map(([value, { keys, name }]) => `<option value="${value}" ${value === sendKey ? "selected" : ""}>${escape(keys)} ${escape(name)}</option>`)
+    .join("");
+  const other = sendKey === "command" ? "Return makes a new line." : "Option-Return makes a new line.";
+  return item(
+    `<div class="item-row"><div class="words"><span id="send-key-name">Give an order with</span><span class="note">In the order box. ${other}</span></div><select data-send-key aria-labelledby="send-key-name">${options}</select></div>`,
+    "sendKey",
+  );
+}
+
+/** Keys the window keeps as they are, to show beside the ones that change: what each does, and its keys.
+    The order box's follow the key chosen to give an order. */
+const fixedKeys = () => [
   ["Close what is in front", ["Esc"]],
-  ["Give the order, or send what you wrote on a card", ["⏎"]],
-  ["A new line in a box", ["⌥⏎"]],
+  ["Give the order", [SEND_KEYS[sendKey].keys]],
+  ["A new line in the order box", SEND_KEYS[sendKey].newLine],
+  ["Send what you wrote on a card", ["⏎"]],
+  ["A new line in a card's box", ["⌥⏎"]],
   ["Your last order again, in the empty order box", ["↑"]],
   ["Choose an answer on a card", ["⌘1", "⌘2", "⌘3", "⌘4"]],
   ["Show the list, the card or the chronicle", ["⌃⌘1", "⌃⌘2", "⌃⌘3"]],
@@ -301,7 +336,7 @@ function keyRow(c) {
 function keyboardPage() {
   const rows = (group) => KEY_COMMANDS.filter((c) => c.group === group).map(keyRow).join("");
   const reset = button("askToResetKeys", "", "Reset all…", { look: "button small", more: keysChanged() ? "" : "disabled" });
-  const fixed = FIXED_KEYS.map(
+  const fixed = fixedKeys().map(
     ([what, keys]) => `<div class="item-row key-row"><div class="words"><span>${escape(what)}</span></div><span class="keys">${keys.map((k) => `<kbd>${escape(k)}</kbd>`).join("")}</span></div>`,
   ).join("");
   return (
@@ -311,7 +346,9 @@ function keyboardPage() {
       `<p>Each command below runs on the keys shown, here, in the menu bar and in Find a command. Change one by pressing the new keys, take it away, or restore the one it came with. Keys another command already has are named first, and move only if you say so.</p>
       <h3 class="label">Anywhere in the window</h3>${rows("window")}<h3 class="label">On a card</h3>${rows("card")}`,
       "keys",
-    ) + group("Keys that stay as they are", "", item(fixed), "fixedKeys")
+    ) +
+    group("Giving an order", "", sendKeyPart()) +
+    group("Keys that stay as they are", "", item(fixed), "fixedKeys")
   );
 }
 

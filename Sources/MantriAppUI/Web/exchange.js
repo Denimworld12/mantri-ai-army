@@ -9,6 +9,11 @@
    order that has ended opens, when pressed, to the whole of it: the report or
    why the order ended, under the line, in front of the court.
 
+   For a few seconds after it is given, while no court member has work for it,
+   the King's newest order can be taken back, or taken back to be changed, its
+   words and files going back into the box. Then the way goes, and for a few
+   seconds more the line says why.
+
    Under a card's title, a grey bubble says when the King gave the order, or, for
    a follow-up written on another card, which card that was. */
 
@@ -142,12 +147,89 @@ function roundRow(record, { isOlder, asking }) {
     escape(order.text),
     // When it was given, to the second, for the keyboard as for the pointer (access.js).
     { look: "bubble clip", name: `${order.text} (your order, given ${exactTime(created)}; open it)`, tip: `${order.text}\ngiven ${exactTime(created)}` },
-  )}</div>${sentStrip(record, { limit: SENT.SHOWN_ABOVE_BOX, where: "round" })}${said}${asks}</div>`;
+  )}</div>${takeBackPart(record)}${sentStrip(record, { limit: SENT.SHOWN_ABOVE_BOX, where: "round" })}${said}${asks}</div>`;
+}
+
+/* ---------- Taking an order back ---------- */
+
+/** How long after it is given an order may be taken back: `CourtContract.takeBackSeconds`, which the court keeps to. */
+const TAKE_BACK_SECONDS = 10;
+/** How long after that the line says why it can no longer be. */
+const TAKE_BACK_WHY_SECONDS = 10;
+/** Orders the King is taking back, by id: true when their words go back into the box to be changed. */
+const takingBack = new Map();
+
+/** Whether an order given from the box can be taken back now: {left} seconds; {why} not, for a while
+    after the time is up; or null, with nothing to say. An order MANTRI answered at once has ended, and its answer says enough. */
+function takeBackState(record) {
+  const { order } = record;
+  if (order.followUpOf || order.status !== "running") return null;
+  const age = (Date.now() - toDate(order.createdAt).getTime()) / 1000;
+  if (age > TAKE_BACK_SECONDS + TAKE_BACK_WHY_SECONDS) return null;
+  if (record.delegations.length) return { why: "MANTRI has given out work for it" };
+  if (age > TAKE_BACK_SECONDS) return { why: `it was given more than ${TAKE_BACK_SECONDS} seconds ago` };
+  return { left: Math.max(1, Math.ceil(TAKE_BACK_SECONDS - age)) };
+}
+
+/** The line under an order with the way to take it back, or why there is none now; or "". */
+function takeBackPart(record) {
+  const state = takeBackState(record);
+  if (!state) return "";
+  const { id, text } = record.order;
+  if (state.why) return `<p class="take-back gone mute">Too late to take back: ${escape(state.why)}. Stop it instead.</p>`;
+  if (takingBack.has(id)) return '<p class="take-back mute" role="status">Taking it back…</p>';
+  const left = `${state.left} ${state.left === 1 ? "second" : "seconds"} left`;
+  return `<p class="take-back">${button("takeBack", id, "Take back", { look: "text-button", name: `Take back your order: ${text}. ${left}` })}${button(
+    "changeOrder",
+    id,
+    "Change",
+    { look: "text-button", name: `Take back your order to change it in the box: ${text}. ${left}` },
+  )}<span class="mono mute" aria-hidden="true">${state.left}s</span></p>`;
+}
+
+/** Whether the line under an order moves with the clock now, or has just stopped: the window draws again each second while it does. */
+let takeBackWasShown = false;
+function takeBackMoves() {
+  const isShown = court.records.some((r) => takeBackState(r));
+  const moves = isShown || takeBackWasShown;
+  takeBackWasShown = isShown;
+  return moves;
+}
+
+function takeBack(orderID, isChange) {
+  if (!recordOf(orderID) || !takeBackState(recordOf(orderID))?.left) return;
+  takingBack.set(orderID, isChange);
+  send({ takeBackOrder: { orderID } });
+  tell("Taking your order back.");
+}
+
+/** The court let a taken-back order go: to change it, its words and files are back in the box, before anything written since. */
+function orderTakenBack(record) {
+  const id = record?.order.id;
+  if (!takingBack.has(id)) return;
+  const isChange = takingBack.get(id);
+  takingBack.delete(id);
+  const files = takeGivenFiles(id);
+  if (!isChange) return toast("Order taken back");
+  const { text } = record.order;
+  ui.draft = ui.draft.trim() ? `${text}\n${ui.draft}` : text;
+  filesBack(files);
+  drawOrderBox();
+  const box = $("#order-text");
+  box.focus();
+  box.setSelectionRange(text.length, text.length);
+  tell("Order taken back. Its words are in the box to change.");
 }
 
 const EXCHANGE_ACTIONS = {
   readWhole(orderID) {
     ui.readsWhole = ui.readsWhole === orderID ? null : orderID;
+  },
+  takeBack(orderID) {
+    takeBack(orderID, false);
+  },
+  changeOrder(orderID) {
+    takeBack(orderID, true);
   },
 };
 

@@ -11,7 +11,7 @@ extension WebCourt {
         func json(_ value: some Encodable) -> String {
             (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         }
-        let looks = Looks(sounds: memory.sounds, figureLabel: memory.figureLabel)
+        let looks = Looks(sounds: memory.sounds, figureLabel: memory.figureLabel, sendKey: memory.sendKey)
         let controller = view.configuration.userContentController
         controller.removeAllUserScripts()
         controller.addUserScript(
@@ -24,6 +24,7 @@ extension WebCourt {
     private struct Looks: Encodable {
         var sounds: Bool
         var figureLabel: FigureLabel
+        var sendKey: SendKey
     }
 
     /// Keeps a change to the window's own choices. The page is given them again whenever it loads again.
