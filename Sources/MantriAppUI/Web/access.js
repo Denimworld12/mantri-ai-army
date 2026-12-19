@@ -142,14 +142,43 @@ const Tip = (() => {
 
 /* ---------- Long lists: one Tab stop, and the arrow keys within ---------- */
 
+/** The part of the window `el` is seen in: its box, cut by each list around it that scrolls, and by the window. */
+function seenBox(el) {
+  let { top, bottom } = el.getBoundingClientRect();
+  bottom = Math.min(bottom, innerHeight);
+  for (let around = el; around && around !== document.body; around = around.parentElement) {
+    if (!/auto|scroll|hidden/.test(getComputedStyle(around).overflowY)) continue;
+    const box = around.getBoundingClientRect();
+    top = Math.max(top, box.top + around.clientTop);
+    bottom = Math.min(bottom, box.top + around.clientTop + around.clientHeight);
+  }
+  return { top: Math.max(top, 0), bottom };
+}
+
+/** The newest of the list's items in sight, which is where the arrow keys start from the list itself:
+    a log sits at its newest lines, and a step taken from there stays among what is seen. */
+function newestInSight(list, items) {
+  const seen = seenBox(list);
+  const inSight = items.filter((el) => {
+    const { top, bottom } = el.getBoundingClientRect();
+    return bottom > seen.top && top < seen.bottom;
+  });
+  return items.indexOf(inSight.at(-1) || items.at(-1));
+}
+
 /** In a list marked `data-roves="selector"`, which Tab reaches, the arrow keys go from one of the items the
-    selector names to the next; Home and End go to the first and the last. Each item has tabindex -1. */
+    selector names to the next, starting from the list itself at the newest one in sight; Home and End go to
+    the first and the last. Each item has tabindex -1. Anything else in the list keeps its own keys, so from
+    a line's button the arrow keys scroll the list as they would anywhere. */
 document.addEventListener("keydown", (event) => {
   const list = event.target.closest?.("[data-roves]");
   if (!list || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+  const isList = event.target === list;
+  if (!isList && !event.target.matches(list.dataset.roves)) return;
   const items = [...list.querySelectorAll(list.dataset.roves)].filter((el) => el.checkVisibility());
-  const at = items.indexOf(event.target);
-  const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? items.length - 1 : at - 1, Home: 0, End: items.length - 1 }[event.key];
+  const at = isList ? null : items.indexOf(event.target);
+  const step = (by) => (at === null ? newestInSight(list, items) : at + by);
+  const to = { ArrowDown: step(1), ArrowUp: step(-1), Home: 0, End: items.length - 1 }[event.key];
   if (to === undefined || !items[to]) return;
   event.preventDefault();
   usesKeys = true;
