@@ -10,6 +10,10 @@
    work kept, and gets a Sign-in card in plain words: sign in, check again,
    or move the task to another tool that is signed in.
 
+   A task whose member runs commands waits to start while this Mac is short
+   of memory or its processors are busy, and gets a Room card: what the Mac
+   is short of, that it starts by itself once there is room, and Start now.
+
    A task the court stopped trying, because its tool answered every try with
    an error, cut its reply off at its length limit, or its member's session
    kept ending abruptly, gets a Held card: which tool, what it said last, how
@@ -63,6 +67,13 @@ function signInWaitsInView(record, task) {
   return court.signInWaits.filter((w) => ids.includes(w.orderID));
 }
 
+/** The waits for room on this Mac of what the card shows. */
+function roomWaitsInView(record, task) {
+  if (task) return court.roomWaits.filter((w) => w.delegationID === task.id);
+  const ids = threadOrderIDs(record);
+  return court.roomWaits.filter((w) => ids.includes(w.orderID));
+}
+
 /** The tasks held by what the card shows. */
 function stuckInView(record, task) {
   if (task) return court.stuckTasks.filter((s) => s.delegationID === task.id);
@@ -70,13 +81,14 @@ function stuckInView(record, task) {
   return court.stuckTasks.filter((s) => ids.includes(s.orderID));
 }
 
-/** The Sign-in, Held and Stuck cards at the top of an order's card, or of a task's own work. The first has the card's
-    keys, unless a question on the card has them. */
+/** The Sign-in, Held, Room and Stuck cards at the top of an order's card, or of a task's own work. The first has the
+    card's keys, unless a question on the card has them. */
 function waitCards(record, task) {
   const isKeyed = !activeQuestion(record);
   const cards = [
     ...signInWaitsInView(record, task).map((w) => (i) => signInCard(w, isKeyed && i === 0)),
     ...stuckInView(record, task).map((s) => (i) => heldCard(s, isKeyed && i === 0)),
+    ...roomWaitsInView(record, task).map((w) => (i) => roomCard(w, isKeyed && i === 0)),
     ...stallsInView(record, task).map((s) => (i) => stuckCard(s, isKeyed && i === 0)),
   ];
   return cards.map((card, i) => card(i)).join("");
@@ -264,6 +276,25 @@ function signInCard(wait, isKeyed) {
   <footer class="decision-foot"><span class="spacer"></span>${button("stopTask", wait.delegationID, `Stop the task${k(3)}`, { look: "button bad", name: `Stop ${who}'s task` })}${moves}${check}${signIn}</footer></section>`;
 }
 
+/* ---------- The Room card ---------- */
+
+function roomCard(wait, isKeyed) {
+  const who = nameOf(wait.persona);
+  const k = (n) => (isKeyed ? ` <kbd>⌘${n}</kbd>` : "");
+  const id = `room-${escape(wait.delegationID)}`;
+  const start = button("startWithoutRoom", wait.delegationID, `Start now${k(1)}`, {
+    look: "button main",
+    name: `Start ${who} now, without waiting for room`,
+  });
+  const stop = button("stopTask", wait.delegationID, `Stop the task${k(2)}`, { look: "button bad", name: `Stop ${who}'s task` });
+  return `<section class="decision wait-card room" data-wait="room:${escape(wait.delegationID)}" aria-labelledby="${id}">
+  <div class="decision-top"><span class="kind">Room</span> <span class="emblem warm">${emblem(wait.persona, 0.1)}</span><b>${escape(who)}</b> <span class="mute">waits to start</span><span class="spacer"></span> <span class="mono mute">${clock(toDate(wait.since))}</span></div>
+  <h3 id="${id}">${escape(who)} waits for room on this Mac before it starts.</h3>
+  <dl class="wait-facts"><dt>Why</dt><dd>${escape(wait.short)}</dd></dl>
+  <p class="note">${escape(who)} runs commands such as builds, which slow everything on a busy Mac, so heavy tasks start one at a time. It starts by itself once there is room, or start it now.</p>
+  <footer class="decision-foot"><span class="spacer"></span>${stop}${start}</footer></section>`;
+}
+
 /* ---------- The saved line ---------- */
 
 /** What the King's newest words in a thread wait on and who reads them next, or null when nothing of the King's waits:
@@ -281,9 +312,11 @@ function savedLine(record, task) {
       ? `a sign-in to ${toolName(wait.backend)}`
       : stuck
         ? `your word on ${who}'s held task`
-        : court.retryingTaskIDs.includes(own.id)
-          ? `${who}, starting again after an error`
-          : `${who}'s next session`;
+        : roomWaitOf(own.id)
+          ? `room on this Mac for ${who} to start`
+          : court.retryingTaskIDs.includes(own.id)
+            ? `${who}, starting again after an error`
+            : `${who}'s next session`;
     return { on, next: `${who} reads ${held.length > 1 ? "them" : "it"} first when it carries on` };
   }
   if (task) return null;
@@ -359,6 +392,13 @@ function waitKey(record, n) {
     act();
     return true;
   }
+  const room = roomWaitsInView(record, task)[0];
+  if (room) {
+    const act = [() => ACTIONS.startWithoutRoom(room.delegationID), () => ACTIONS.stopTask(room.delegationID)][n - 1];
+    if (!act) return false;
+    act();
+    return true;
+  }
   const stall = stallsInView(record, task)[0];
   if (!stall) return false;
   const acts = stall.delegationID
@@ -394,6 +434,11 @@ Object.assign(ACTIONS, {
   discardTask(taskID) {
     send({ stopTask: { delegationID: taskID, intent: "discard" } });
     toast("Discarded. Its work so far is kept aside.");
+  },
+  startWithoutRoom(taskID) {
+    const task = taskOf(taskID);
+    send({ startWithoutRoom: { delegationID: taskID } });
+    toast(`Starting ${task ? nameOf(task.persona) : "the task"} now`);
   },
   waitOnStuckTask(taskID) {
     const stuck = stuckOf(taskID);

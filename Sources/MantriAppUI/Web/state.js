@@ -44,6 +44,8 @@ const court = {
   heldWords: [],
   /** Tasks whose failed session waits to be tried again, oldest first. */
   retryingTaskIDs: [],
+  /** Tasks that wait for room on this Mac before they start, oldest first (waits.js). They are among retryingTaskIDs too. */
+  roomWaits: [],
   /** Tasks the court stopped trying, held for the King to move, wait on or stop, oldest first (waits.js). */
   stuckTasks: [],
   /** Each task's processes as last read, by task id (record.js). */
@@ -92,6 +94,8 @@ const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === de
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
 /** The sign-in a task waits for, if it waits for one. */
 const signInWaitOf = (delegationID) => court.signInWaits.find((w) => w.delegationID === delegationID) || null;
+/** The room on this Mac a task waits for before it starts, if it waits for it. */
+const roomWaitOf = (delegationID) => court.roomWaits.find((w) => w.delegationID === delegationID) || null;
 /** Whether a task waits for the King's word after an interruption. One whose tool was signed out meanwhile waits for
     a sign-in instead, and carries on by itself once it has one. */
 const isInterruptedTask = (task) => !!task.interruptedAt && !signInWaitOf(task.id) && !stuckOf(task.id);
@@ -298,6 +302,7 @@ const TAKE = {
       signInWaits: s.signInWaits ?? [],
       heldWords: s.heldWords ?? [],
       retryingTaskIDs: s.retryingTaskIDs ?? [],
+      roomWaits: s.roomWaits ?? [],
       stuckTasks: s.stuckTasks ?? [],
       taskProcesses: {},
       keepForDays: s.keepForDays ?? null,
@@ -423,6 +428,7 @@ const TAKE = {
     court.waitingMerges = court.waitingMerges.filter((m) => m.orderID !== orderID);
     court.githubActions = court.githubActions.filter((a) => a.orderID !== orderID || a.status === "running");
     court.signInWaits = court.signInWaits.filter((w) => w.orderID !== orderID);
+    court.roomWaits = court.roomWaits.filter((w) => w.orderID !== orderID);
     court.heldWords = court.heldWords.filter((w) => w.orderID !== orderID);
     court.stuckTasks = court.stuckTasks.filter((s) => s.orderID !== orderID);
     court.askedFor.delete(orderID);
@@ -486,6 +492,9 @@ const TAKE = {
   },
   retryingTasksChanged({ _0: ids }) {
     court.retryingTaskIDs = ids;
+  },
+  roomWaitsChanged({ _0: waits }) {
+    court.roomWaits = waits;
   },
   stuckTasksChanged({ _0: stuck }) {
     const before = court.stuckTasks;

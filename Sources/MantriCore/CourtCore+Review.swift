@@ -238,7 +238,7 @@ extension CourtCore {
             return finishReview(session, of: id, exitCode: exitCode, errorOutput: errorOutput)
 
         case .said, .saying, .toolUsed, .delegateStarted, .delegateRejected, .delegateFinished, .toolStarted, .toolReturned, .toolRefused,
-            .inputAcknowledged, .heartbeat, .conversationLost:
+            .inputAcknowledged, .heartbeat, .conversationLost, .summarised, .contextFull:
             break
         }
         reviewSessions[id] = session

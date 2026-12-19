@@ -1,0 +1,74 @@
+/* The list over the order box (commands after a slash, members after an at-sign) and its short hint. orderbox.js fills them. */
+#box-list {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: calc(100% + 8px);
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: var(--bg);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  z-index: 5;
+}
+#box-list .box-head {
+  color: var(--mute);
+  font-size: 12px;
+  padding: 2px 8px 6px;
+}
+.box-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.box-item b {
+  font: 600 13px var(--mono);
+  color: var(--text);
+  flex: none;
+}
+.box-item span {
+  color: var(--soft);
+  min-width: 0;
+}
+.box-item .why {
+  color: var(--mute);
+  font-size: 12px;
+  margin-left: auto;
+  text-align: right;
+}
+.box-item[aria-selected="true"] {
+  background: var(--raise);
+}
+.box-item.cannot b,
+.box-item.cannot span:not(.why) {
+  color: var(--mute);
+}
+#box-tip {
+  position: absolute;
+  left: 26px;
+  right: 26px;
+  bottom: calc(100% + 6px);
+  color: var(--mute);
+  font-size: 13px;
+  line-height: 18px;
+  pointer-events: none;
+}
+
+/* The hint the empty box turns through keeps clear of the buttons on its right, and stays centred under
+   them as "Your order for MANTRI" always was; one too long for the box is cut short, never run under them. */
+#order-box .hint {
+  padding-inline: 98px;
+}
+#order-box .hint > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -317,7 +317,7 @@ public struct CourtState: Equatable, Sendable {
         // This window shows a reply only once it is finished (.replyWriting).
         case .githubChanged, .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .taskChangesRead, .replyWriting,
              .reviewBeforeMergingChanged, .signInWaitsChanged, .heldWordsChanged, .retryingTasksChanged, .stuckTasksChanged,
-             .taskProcessesRead,
+             .taskProcessesRead, .roomWaitsChanged,
              // A reset is followed by a snapshot, which this window takes whole.
              .keepForChanged, .courtReset:
             break

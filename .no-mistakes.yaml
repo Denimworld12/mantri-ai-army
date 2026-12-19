@@ -16,7 +16,8 @@
 # no setup-go step, and a first job, `changes`, that runs
 # Scripts/ci-needs-macos.sh so the macOS job runs on a pull request only when
 # the change needs it or carries the `full-macos-tests` label (and always on
-# main), with superseded pull request runs cancelled. After
-# `no-mistakes ci-workflow --force`, reapply all three.
+# main), with superseded pull request runs cancelled; and a job,
+# `linux-contract`, that builds the court contract on Linux in the official
+# Swift image. After `no-mistakes ci-workflow --force`, reapply all four.
 commands:
   test: 'swift build && Scripts/test-leaves-nothing.sh'

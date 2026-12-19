@@ -29,6 +29,7 @@
 <link rel="stylesheet" href="keys.css">
 <link rel="stylesheet" href="waits.css">
 <link rel="stylesheet" href="watch.css">
+<link rel="stylesheet" href="orderbox.css">
 <link rel="stylesheet" href="records.css">
 </head>
 <body>
@@ -47,7 +48,9 @@
         <label class="spoken" for="order-text">Your order for MANTRI</label>
         <span class="hint" aria-hidden="true"><span class="roomy">Your order for MANTRI</span><span class="narrow">Your order</span></span>
         <div id="attached" hidden></div>
-        <textarea id="order-text" rows="1" aria-describedby="blocker"></textarea>
+        <div id="box-list" role="listbox" hidden></div>
+        <p id="box-tip" aria-live="polite" hidden></p>
+        <textarea id="order-text" rows="1" aria-describedby="blocker" aria-controls="box-list" aria-expanded="false"></textarea>
         <button id="clip" aria-label="Add files: pictures, text, PDFs. Or drop or paste them here." data-tip="Add files: pictures, text, PDFs. Or drop or paste them here."></button>
         <input id="files" type="file" multiple hidden tabindex="-1">
         <button id="give" aria-label="Give Order (Return)" data-tip="Give Order (Return)"></button>
@@ -86,6 +89,7 @@
   <header></header>
   <div id="terminal-screen"></div>
 </section>
+<script src="transport.js"></script>
 <script src="state.js"></script>
 <script src="markdown.js"></script>
 <script src="words.js"></script>
@@ -122,6 +126,7 @@
 <script src="timeline.js"></script>
 <script src="taskpages.js"></script>
 <script src="typing.js"></script>
+<script src="orderbox.js"></script>
 <script src="waits.js"></script>
 <script src="watch.js"></script>
 </body>
