@@ -19,6 +19,7 @@ struct MantriApp: App {
         .defaultSize(width: 1180, height: 760)
         // One window, always there at launch: without these, quitting with the
         // window closed makes the next launch come up with no window at all.
+        // `WindowAtLaunch` covers the launches these do not.
         .defaultLaunchBehavior(.presented)
         .restorationBehavior(.disabled)
         .commands {
@@ -54,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notifier.openOrder = { [weak self] orderID in self?.showOrder(orderID) }
         notifier.prepare()
         NSApp.activate()
+        Task { await WindowAtLaunch.check() }
     }
 
     /// Brings the window forward, out of the Dock if need be, with the order on show.

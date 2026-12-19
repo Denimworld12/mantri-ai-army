@@ -79,12 +79,17 @@ extension CourtCore {
         return records
     }
 
-    /// The held work a new task of `order` is to start from: the newest of
-    /// the order's, while its folder asks before merging. `nil` when there is
-    /// none, and the task starts from the King's folder.
+    /// The held work a new task of `order` is to start from, while its folder
+    /// asks before merging: the newest of the order's own, else of the order
+    /// it follows up, and so on back. `nil` when there is none, and the task
+    /// starts from the King's folder.
     func heldWorkToBuildOn(for order: Order) -> CourtStore.WaitingMergeRecord? {
         guard asksBeforeMerging(in: order.workspacePath) else { return nil }
-        return waitingMergeRecords().last { $0.merge.orderID == order.id && $0.merge.workspacePath == order.workspacePath }
+        let held = waitingMergeRecords().filter { $0.merge.workspacePath == order.workspacePath }
+        for earlier in ordersFollowedUp(by: order) {
+            if let newest = held.last(where: { $0.merge.orderID == earlier.id }) { return newest }
+        }
+        return nil
     }
 
     /// The held work `record` was built on, and what that was built on in

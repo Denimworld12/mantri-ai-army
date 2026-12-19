@@ -29,6 +29,8 @@ extension CourtCore {
             case limit
             /// No account of the chosen tool is signed in.
             case signedOut
+            /// The chosen tool kept failing the task, and the King moved it (see `CourtCore+Stuck`).
+            case keptFailing
         }
         /// The tool chosen for the persona, and the one it runs on instead.
         var from: BackendID
@@ -452,6 +454,7 @@ extension CourtCore {
         emit(.backendsChanged(backendStatuses(), effectiveChoice))
         // Where a task waiting for a sign-in could be moved follows the accounts.
         if !signInHolds.isEmpty { announceSignInWaits() }
+        if !stuckHolds.isEmpty { announceStuckTasks() }
     }
 
     // MARK: - Where a session runs
@@ -616,6 +619,8 @@ extension CourtCore {
             "every \(toolName(away.from)) account has reached its usage limit, so \(persona) continues on \(toolName(away.to))"
         case .signedOut:
             "no \(toolName(away.from)) account is signed in, so \(persona) continues on \(toolName(away.to))"
+        case .keptFailing:
+            "\(toolName(away.from)) kept failing the task, so the King moved \(persona) on to \(toolName(away.to))"
         }
     }
 
@@ -624,6 +629,7 @@ extension CourtCore {
         switch away.why {
         case .limit: "\(toolName(away.from)) reached its limit; \(name(persona)) continues on \(toolName(away.to))."
         case .signedOut: "No \(toolName(away.from)) account is signed in; \(name(persona)) continues on \(toolName(away.to))."
+        case .keptFailing: "\(toolName(away.from)) kept failing; the King moved \(name(persona)) on to \(toolName(away.to))."
         }
     }
 
@@ -639,6 +645,7 @@ extension CourtCore {
         switch away.why {
         case .limit: told = "\(toolName(away.from)) reached its limit, so \(name(persona)) continued on \(toolName(away.to))."
         case .signedOut: told = "No \(toolName(away.from)) account was signed in, so \(name(persona)) continued on \(toolName(away.to))."
+        case .keptFailing: told = "\(toolName(away.from)) kept failing, so the King moved \(name(persona)) on to \(toolName(away.to))."
         }
         if toolSwitches[orderID, default: []].contains(told) == false { toolSwitches[orderID, default: []].append(told) }
         return switchWords(for: away, persona: persona)
@@ -663,6 +670,7 @@ extension CourtCore {
                 switch $0.why {
                 case .limit: .limit
                 case .signedOut: .signedOut
+                case .keptFailing: .keptFailing
                 }
             }, at: now())
         var recorded = false
