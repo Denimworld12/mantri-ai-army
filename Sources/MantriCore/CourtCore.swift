@@ -327,6 +327,10 @@ public actor CourtCore: CourtClient {
     /// those still running once the task has stopped can be found again.
     /// See `CourtCore+Processes`.
     var seenProcesses: [String: [ProcessTree.Entry]] = [:]
+    /// When each process group led by one of those was last seen with
+    /// something in it, by task id and the leader's id, in seconds since
+    /// 1970. See `ProcessStatus.find`.
+    var seenGroups: [String: [pid_t: TimeInterval]] = [:]
     /// When that was last looked at.
     var lastProcessLook = Date.distantPast
 
@@ -723,6 +727,8 @@ public actor CourtCore: CourtClient {
             await deleteOrder(orderID: orderID)
         case .removeKeptWorktree(let delegationID):
             await removeKeptWorktree(delegationID: delegationID)
+        case .putBackOnMergeCard(let delegationID):
+            await putBackOnMergeCard(delegationID: delegationID)
         case .setAskBeforeMerging(let asks):
             setAskBeforeMerging(asks)
         case .mergeWork(let delegationID):

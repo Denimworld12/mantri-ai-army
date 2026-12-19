@@ -391,13 +391,13 @@ function keptPage() {
     const state = TASK_STATES[kept.status];
     return item(
       `<div class="item-row">${emblem(kept.persona, 0.08)}<div class="words"><span>${escape(kept.summary)}</span><span class="note">${escape(nameOf(kept.persona))}</span></div><span class="chip ${state.colour}">${state.word}</span></div><p class="path">${escape(kept.path)}<br>Branch ${escape(kept.branch)}</p>
-      <div class="actions">${button("reveal", kept.path, "Show in Finder", { look: "button small", name: `Show in Finder: ${kept.summary}` })}${button("askToRemove", kept.delegationID, "Remove…", { look: "button small bad", name: `Remove… the kept folder of: ${kept.summary}` })}</div>`,
+      <div class="actions">${kept.mergeable ? button("putBackOnMergeCard", kept.delegationID, "Merge…", { look: "button small main", name: `Merge… the kept work of: ${kept.summary}`, tip: "Put this work back on a Merge card, where Seal and merge brings it in with the same checks as any other work, or Discard keeps it here again." }) : ""}${button("reveal", kept.path, "Show in Finder", { look: "button small", name: `Show in Finder: ${kept.summary}` })}${button("askToRemove", kept.delegationID, "Remove…", { look: "button small bad", name: `Remove… the kept folder of: ${kept.summary}` })}</div>`,
     );
   });
   return group(
     "Kept folders",
     `<span class="mono">${rows.length}</span>`,
-    `<p>The work of a task that was stopped, failed, could not be merged into your folder, was not merged at your word, or wrote inside another repository is kept in its own folder and on its own branch. Removing one deletes both.</p>${rows.join("") || '<p class="note">No task folders are kept.</p>'}`,
+    `<p>The work of a task that was stopped, failed, could not be merged into your folder, was not merged at your word, or wrote inside another repository is kept in its own folder and on its own branch. Removing one deletes both. The work of a task that finished can be merged from here: Merge… puts it back on a Merge card.</p>${rows.join("") || '<p class="note">No task folders are kept.</p>'}`,
     "kept",
   );
 }
