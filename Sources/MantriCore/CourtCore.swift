@@ -353,6 +353,8 @@ public actor CourtCore: CourtClient {
         var orderID: String
         /// What the turn was started to tell MANTRI. Marked delivered only if the turn ends well.
         var items: [CourtStore.InboxItem]
+        /// What the King did in the folder that the turn told MANTRI too. Marked delivered with `items`.
+        var news: [CourtStore.FolderNews] = []
         var run: SessionRun
         /// The tool and account the turn runs on.
         var backend: BackendID
@@ -998,7 +1000,37 @@ public actor CourtCore: CourtClient {
         // A court that only looks is not the one running the order.
         guard takesUpWork, orders[orderID] != nil, endings[orderID] == nil else { return }
         note(.sarathi, "Stopping the order.", orderID: orderID)
+        tellMantriOfStop(orderID)
         end(orderID, as: .stopped, reason: "Stopped before it finished.")
+    }
+
+    /// Keeps word for MANTRI that the King stopped an order it had taken
+    /// up, so that it does not take the order's work for still at work.
+    /// A turn that failed and waits to be tried again may have reached
+    /// MANTRI's conversation in part, so it counts as taken up.
+    private func tellMantriOfStop(_ orderID: String) {
+        guard let order = orders[orderID],
+            turn?.orderID == orderID || turnRetries[orderID] != nil || retryWaits[orderID] != nil
+                || delegations.values.contains(where: { $0.orderID == orderID })
+        else { return }
+        func named(_ tasks: [(id: String, summary: String)]) -> String {
+            tasks.map { "task \($0.id) (\"\($0.summary)\")" }.joined(separator: ", ")
+        }
+        var words =
+            "The King stopped the order \"\(ClaudeStreamParser.shorten(order.text, to: 200))\" before it finished. "
+            + "It is over, and nothing more will come of it."
+        // Work being brought in is not cut short: what became of it is told once git is done (`bringInAndClose`).
+        let atWork = tasksAtWork(on: orderID).filter { !landing.contains($0.id) }.map { (id: $0.id, summary: $0.summary) }
+        if !atWork.isEmpty {
+            words +=
+                " Its tasks still at work were stopped, and nothing they wrote was merged; it is kept in their own copies: "
+                + named(atWork) + "."
+        }
+        let held = waitingMerges().filter { $0.orderID == orderID }.map { (id: $0.delegationID, summary: $0.summary) }
+        if !held.isEmpty {
+            words += " Its work that waits on a Merge card still waits there for the King: " + named(held) + "."
+        }
+        tellMantriLater(words, in: order.workspacePath)
     }
 
     // MARK: - Ending an order
