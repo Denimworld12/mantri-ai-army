@@ -154,7 +154,7 @@ function threadRow(row) {
   if (row.text != null) {
     const isLong = row.text.length > 5 * THREAD_WIDTH || row.text.split("\n").length > 5;
     const isOpen = !!ui.opened[row.id];
-    const body = row.isMarkdown ? `<div class="prose">${richMarkdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`;
+    const body = row.isMarkdown ? proseOrPlain(row.text) : `<p>${inline(row.text)}</p>`;
     message =
       (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") +
       `<div class="${isLong && !isOpen ? "cut" : ""}">${body}</div>` +
@@ -461,7 +461,7 @@ function sessionView(record, task) {
   const earlier = lines.length > STEP_LIMIT ? `<p class="note">${plural(lines.length - STEP_LIMIT, "earlier step")} are in the Activity panel.</p>` : "";
   const nothing = isLoaded ? (isLive && !task.interruptedAt ? "Starting…" : "Nothing was recorded.") : "Fetching what happened…";
   const report = task.result
-    ? `<div class="prose">${richMarkdown(task.result)}</div>`
+    ? proseOrPlain(task.result)
     : `<p class="note">${
         !isLive
           ? "Nothing was handed back."
@@ -653,8 +653,21 @@ function drawReply(record) {
   }
   text.style.height = "auto";
   text.style.height = `${Math.min(140, Math.max(36, text.scrollHeight))}px`;
-  $("#reply-send").disabled = !draft.trim();
+  // With nothing written, Give is off and says why, as every button that cannot be used does (draw.js button).
+  const give = $("#reply-send");
+  const isEmpty = !draft.trim();
+  give.toggleAttribute("data-off", isEmpty);
+  if (isEmpty) {
+    give.setAttribute("aria-disabled", "true");
+    give.dataset.tip = NOTHING_TO_GIVE;
+  } else {
+    give.removeAttribute("aria-disabled");
+    delete give.dataset.tip;
+  }
+  give.setAttribute("aria-label", isEmpty ? `Give (Return). ${NOTHING_TO_GIVE}` : "Give (Return)");
 }
+
+const NOTHING_TO_GIVE = "Write something in the box first.";
 
 /** The parts of the card the thread needs, put in place with the card. */
 const THREAD_PARTS = `<aside id="card-thread" aria-labelledby="thread-title"><header id="thread-head"></header>
@@ -709,7 +722,7 @@ function chronicleRow(row) {
   const said =
     row.text == null
       ? row.html
-      : (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") + (row.isMarkdown ? `<div class="prose">${richMarkdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`);
+      : (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") + (row.isMarkdown ? proseOrPlain(row.text) : `<p>${inline(row.text)}</p>`);
   return `<li class="chron-row is-${row.kind}${row.isBad ? " bad" : ""}${row.isWriting ? " is-writing" : ""}" data-row="${escape(row.id)}"><div class="chron-who"><span class="who mono">${escape(row.who)}</span><time class="mono">${time}</time></div><div class="msg">${said}${row.after || ""}</div></li>`;
 }
 
@@ -874,5 +887,7 @@ document.addEventListener("keydown", (event) => {
   else sendReply();
 });
 document.addEventListener("click", (event) => {
-  if (event.target.closest("#reply-send")) sendReply();
+  const give = event.target.closest("#reply-send");
+  if (give?.dataset.off !== undefined) tell(NOTHING_TO_GIVE);
+  else if (give) sendReply();
 });

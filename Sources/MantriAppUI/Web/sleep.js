@@ -93,7 +93,8 @@ function putToSleep(key, until) {
   if (ui.card === item.orderID || isInThreadOf(ui.card, item.orderID)) {
     const next = stack()[0];
     if (next) openWaiting(next.key);
-    else ACTIONS.closeCard();
+    // What was chosen on it sleeps with it, so closing asks nothing.
+    else ACTIONS.shutCard();
   }
   scheduleWake();
   return true;

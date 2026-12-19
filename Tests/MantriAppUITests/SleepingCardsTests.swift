@@ -198,6 +198,25 @@ private let inStack = "stack().some((i) => i.key === 'task:t1')"
         #expect(try await page.bool("ui.sleeping['task:t1'].until === new Date(2026, 11, 21, 8, 15).getTime()"))
     }
 
+    @Test func choicesMadeOnACardSleepWithItAndClosingItAsksNothing() async throws {
+        let page = try await OpenPage()
+        try await page.say(
+            snapshot(orders: [
+                OrderRecord(
+                    order: order("a", "Build it"), delegations: [task("t1", of: "a")],
+                    questions: [question("q1", of: "a", task: "t1", "Which manager")])
+            ]))
+        try await page.run("openWaiting('task:t1'); draw()")
+        try await page.press("[data-action=pickOption][data-value='q1|0|1']")
+        #expect(try await page.number("unsentChoices().length") == 1)
+        // The only card goes to sleep: it closes without asking, and what was chosen sleeps with it.
+        #expect(try await page.bool("putToSleep('task:t1', new Date(Date.now() + 86400000))"))
+        try await page.run("draw()")
+        #expect(try await page.bool("ui.dialog === null"))
+        #expect(try await page.bool("ui.card === null"))
+        #expect(try await page.number("ui.answers.q1.picks[0]") == 1)
+    }
+
     @Test func aCardThatChangesWhileItSleepsComesBackAtOnce() async throws {
         let page = try await OpenPage()
         try await page.say(twoAsks)
