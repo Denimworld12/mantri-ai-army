@@ -207,6 +207,44 @@ extension WebCourtTests {
         #expect(try await page.string("$('#task-panel').getAttribute('aria-labelledby')") == "task-tab-activity")
     }
 
+    @Test func theKingsWordsEndAWaitStillOpenWhenTheTaskWasTakenUpAgain() async throws {
+        let page = try await OpenPage()
+        let task = Delegation(
+            id: "t1", orderID: "a", persona: .senapati, summary: "Add the flag", brief: "Add it.", status: .completed,
+            branch: "mantri/task-t1", startedAt: given, endedAt: at(500), key: "ALM-9")
+        let order = Order(id: "a", text: "Add a loud flag", workspacePath: "/work/almanac", status: .reported, createdAt: given, endedAt: at(500))
+        let record = OrderRecord(order: order, delegations: [task])
+        func line(_ id: String, _ seconds: TimeInterval, _ kind: ActivityKind, _ text: String, lane: TimeLane? = nil) -> Activity {
+            Activity(id: id, orderID: "a", persona: .senapati, delegationID: "t1", kind: kind, text: text, at: at(seconds), lane: lane)
+        }
+        var loaded = record
+        loaded.activity = [
+            line("l1", 100, .interrupted, "The King interrupted the work."),
+            // Its order was set aside, and taken up again: the court's note says the task still waits for the King's word.
+            Activity(
+                id: "l2", orderID: "a", persona: .sarathi, kind: .note,
+                text: "Setting the order aside. Each task keeps its copy of the folder and its conversation.", at: at(150), lane: .queued),
+            line(
+                "l2b", 200, .note,
+                "The King had interrupted this task when the order was set aside. It carries on at the King's word on its card.",
+                lane: .waiting),
+            line("l3", 300, .told, "Go on."),
+            line("l4", 400, .tool, "Bash: ls"),
+            // A step that is no more than its command is read whole.
+            line("l5", 420, .tool, "pytest"),
+        ]
+        try await page.openRecord(record, loaded: loaded, on: "timeline")
+
+        // His words at 300 end the wait, not the member's first step after them; the last 80 seconds are testing.
+        // Waiting: 100 to 150, and 200 to 300; in line while set aside, 150 to 200.
+        let totals = try await page.string(
+            "[...document.querySelectorAll('.timeline .lane')].map((l) => l.querySelector('.lane-name').textContent + '=' + l.querySelector('.lane-total').textContent).join(' | ')"
+        )
+        #expect(
+            totals
+                == "At work=3m 40s | Testing=1m 20s | ACHARYA's review=none | Awaiting your word=2m 30s | In line=50s | Bringing in=none")
+    }
+
     @Test func aTaskAtWorkHasATimelineThatRunsToNow() async throws {
         let page = try await OpenPage()
         let task = Delegation(

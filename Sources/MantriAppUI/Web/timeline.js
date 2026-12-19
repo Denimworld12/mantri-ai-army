@@ -38,7 +38,12 @@ const TIME_LANES = [
 /** A step that runs the work's tests, build or linter, as the member wrote it ("Bash: swift test"). */
 const TESTING_STEP =
   /(^|[\s;&|(])(swift (test|build)|xcodebuild|(npm|pnpm|yarn|bun)( run)? (test|lint|build|check|typecheck)|npx (jest|vitest|eslint|tsc)|jest|vitest|pytest|python3? -m (pytest|unittest)|go (test|vet|build)|cargo (test|check|clippy|build)|make (test|check|lint)|\.?\/?gradlew? (test|check|build)|mvn (test|verify)|rspec|phpunit|tsc|eslint|ruff|mypy|flake8|shellcheck|node --check)(\s|$)/;
-const isTestingStep = (line) => line.kind === "tool" && TESTING_STEP.test(line.text.slice(line.text.indexOf(": ") + 2));
+/** A step's command: what follows its tool's name, or the whole line when it has no more than the name. */
+const stepCommand = (text) => {
+  const after = text.indexOf(": ");
+  return after < 0 ? text : text.slice(after + 2);
+};
+const isTestingStep = (line) => line.kind === "tool" && TESTING_STEP.test(stepCommand(line.text));
 
 /** How long a stretch of `ms` lasted, in the words the window uses for time that runs on (`elapsed`). */
 function lasted(ms) {
@@ -111,9 +116,10 @@ function laneOfLine(line, task, open) {
       return "waiting";
     case "answered":
       return "working";
-    // The King's words after an interruption set it to work again; while it works they change nothing.
+    // The King's words after an interruption set it to work again, also after the court's note, on taking
+    // it up after a relaunch or a set-aside, that it still waits for them; while it works they change nothing.
     case "told":
-      return open.kind === "interrupted" ? "working" : null;
+      return open.kind === "interrupted" || (open.kind === "note" && open.lane === "waiting") ? "working" : null;
     case "said":
     case "tool":
     case "refused":
