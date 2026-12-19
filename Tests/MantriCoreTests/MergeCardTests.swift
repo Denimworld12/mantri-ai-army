@@ -339,6 +339,85 @@ import Testing
         #expect(!folderHas(file: "hello.txt"))
     }
 
+    // MARK: - From the kept folders
+
+    @Test func discardedWorkGoesBackOnItsMergeCardFromKeptFoldersAndIsMergedThere() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let task = try #require(try await order(core, log).first)
+        let held = try #require(await latestWaiting(log).first)
+        try await send(.discardWork(delegationID: task.id), to: core, log)
+        let kept = try #require(try await log.snapshot(from: core).keptWorktrees.first)
+        #expect(kept.delegationID == task.id && kept.mergeable)
+
+        try await send(.putBackOnMergeCard(delegationID: task.id), to: core, log)
+
+        // It waits on its card again, as it did, and nothing was merged by it.
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.keptWorktrees.isEmpty)
+        let merge = try #require(snapshot.waitingMerges.first)
+        #expect(snapshot.waitingMerges.count == 1)
+        #expect(merge.delegationID == task.id && merge.commit == held.commit && merge.branch == held.branch)
+        #expect(merge.files == [ChangedFile(path: "hello.txt", added: 1, removed: 0)])
+        #expect(merge.checked == ["ran the tests", "read the diff"] && merge.notChecked == ["how it looks on a phone"])
+        #expect(merge.problem == nil)
+        #expect(!folderHas(file: "hello.txt"))
+        let waiting = try #require(snapshot.orders.first?.delegations.first)
+        #expect(waiting.delivery?.way == .kept)
+        #expect(waiting.outcome?.hasPrefix("The King put this work back on a Merge card, from the kept folders.") == true)
+        #expect(await log.activity.contains { $0.delegationID == task.id && $0.text.hasPrefix("The King put this work back on a Merge card") })
+
+        // Asked again, it is on its card already: nothing changes.
+        try await send(.putBackOnMergeCard(delegationID: task.id), to: core, log)
+        #expect(await latestWaiting(log).map(\.delegationID) == [task.id])
+
+        try await send(.mergeWork(delegationID: task.id), to: core, log)
+        #expect(fixture.read("hello.txt", in: workspace) == "hello\n")
+        let after = try await log.snapshot(from: core)
+        #expect(after.waitingMerges.isEmpty && after.keptWorktrees.isEmpty)
+        #expect(!branchExists("mantri/task-\(task.id)"))
+        let delivery = try #require(after.orders.first?.delegations.first?.delivery)
+        #expect(delivery.way == .merged && delivery.byKing)
+    }
+
+    @Test func workThatCouldNotMergeByItselfIsMergedFromKeptFoldersWithTheSameChecks() async throws {
+        // The King's folder has a.txt, and an edit to it that is not committed.
+        try git.run(["init"], in: workspace)
+        try fixture.write("original\n", to: "a.txt", in: workspace)
+        try kingCommits("First")
+        try fixture.write("the King's edit\n", to: "a.txt", in: workspace)
+        let (core, log) = try await fixture.readyCore()
+        #expect(try await !log.snapshot(from: core).asksBeforeMerging)
+
+        let task = try #require(try await order(core, log, files: [("a.txt", "the task's version\n")]).first)
+        // Merging by itself was refused, and the King's edit was left as it was.
+        var snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.waitingMerges.isEmpty)
+        #expect(snapshot.orders.first?.delegations.first?.delivery?.way == .kept)
+        #expect(fixture.read("a.txt", in: workspace) == "the King's edit\n")
+        let kept = try #require(snapshot.keptWorktrees.first)
+        #expect(kept.delegationID == task.id && kept.status == .completed && kept.mergeable)
+
+        try await send(.putBackOnMergeCard(delegationID: task.id), to: core, log)
+        #expect(await latestWaiting(log).map(\.delegationID) == [task.id])
+        #expect(await latestWaiting(log).first?.files == [ChangedFile(path: "a.txt", added: 1, removed: 1)])
+
+        // Seal and merge checks the folder as it does for any work: the edit is still in the way.
+        try await send(.mergeWork(delegationID: task.id), to: core, log)
+        let refused = try #require(await latestWaiting(log).first)
+        #expect(refused.delegationID == task.id)
+        #expect(refused.problem?.contains("would be overwritten by merge") == true)
+        #expect(fixture.read("a.txt", in: workspace) == "the King's edit\n")
+
+        // With the edit put away, it merges.
+        try git.run(["checkout", "--", "a.txt"], in: workspace)
+        try await send(.mergeWork(delegationID: task.id), to: core, log)
+        snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.waitingMerges.isEmpty && snapshot.keptWorktrees.isEmpty)
+        #expect(fixture.read("a.txt", in: workspace) == "the task's version\n")
+        #expect(try git.run(["status", "--porcelain"], in: workspace).isEmpty)
+        #expect(snapshot.orders.first?.delegations.first?.delivery?.way == .merged)
+    }
+
     @Test func mantriHearsWithItsNextTurnWhatTheKingDidWithHeldWorkAndHearsItOnce() async throws {
         let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
         let merged = try #require(try await order(core, log, text: "Greet").first)
