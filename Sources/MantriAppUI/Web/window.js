@@ -20,7 +20,7 @@ const ui = {
   general: null, // the Mac's own settings, as the app last said: see MacSettings.swift
   refusals: {}, // what the court said of a setting just changed, by the key of its control
   saving: null, // {key, until}: the setting whose answer from the court is awaited
-  dialog: null, // {kind: "deleteOrder", "removeKept", "discardWork", "closeTask" or "resetKeys", id}
+  dialog: null, // {kind: "deleteOrder", "removeKept", "discardWork", "closeTask", "resetKeys" or "unsentChoices", id}
   dialogOpener: null,
   search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
@@ -53,6 +53,7 @@ const ui = {
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
   sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
   answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
+  ended: {}, // questions withdrawn while open in this launch, whose ended cards stay in view until the King dismisses them, by id
   activeQuestion: null, // the question the card's keys act on, when the card shows more than one
   aside: {}, // what was kept for later, by its key in the stack: the stamp it had then (see waitingItems)
   seen: {}, // what the King has seen on a card, the same way
@@ -597,6 +598,12 @@ const ACTIONS = {
     send({ discardWork: { delegationID } });
   },
   closeCard() {
+    // Choices made on the card and not yet sent are never dropped unasked (cards.js).
+    if (asksBeforeClosing()) return;
+    ACTIONS.shutCard();
+  },
+  /** Closes the card with no question asked. */
+  shutCard() {
     // An ended order's tasks leave the court once its card has been read.
     if (ui.card === ui.lastEnded) ui.lastEnded = null;
     ui.card = null;
@@ -667,6 +674,7 @@ const ACTIONS = {
   confirm() {
     const { kind, id } = ui.dialog;
     ui.dialog = null;
+    if (kind === "unsentChoices") return sendBeforeClosing(id);
     if (kind === "resetKeys") return resetKeys();
     if (kind === "discardWork") return ACTIONS.discardWork(id);
     if (kind === "mergeWithoutReview") {
@@ -750,6 +758,12 @@ document.addEventListener("click", (event) => {
   }
   pressed = event.target.closest("[data-action]");
   if (!pressed) return;
+  // A button that cannot be used now only says why (draw.js button).
+  if (pressed.dataset.off !== undefined) {
+    tell(pressed.dataset.tip || "That cannot be used now.");
+    pressed = null;
+    return;
+  }
   const isOpen = !!ui.dialog;
   ACTIONS[pressed.dataset.action](pressed.dataset.value);
   if (!isOpen && ui.dialog) ui.dialogOpener = placeOf(pressed);

@@ -85,7 +85,8 @@ const Tip = (() => {
     return true;
   }
 
-  /** Below what it is about, or above it when there is no room below; always inside the window. */
+  /** Below what it is about, or above it when there is no room below; always inside the window.
+      Why a button cannot be used is shown above it, where the eye already is, unless there is no room above. */
   function place() {
     const app = $("#app").getBoundingClientRect();
     const at = anchor.getBoundingClientRect();
@@ -95,7 +96,10 @@ const Tip = (() => {
     const height = box.offsetHeight;
     const left = Math.max(8, Math.min(app.width - width - 8, at.left - app.left + at.width / 2 - width / 2));
     const below = at.bottom - app.top + GAP;
-    const top = below + height <= app.height - 8 ? below : Math.max(8, at.top - app.top - GAP - height);
+    const above = at.top - app.top - GAP - height;
+    const isWhy = anchor.dataset.off !== undefined;
+    box.classList.toggle("why", isWhy);
+    const top = isWhy && above >= 8 ? above : below + height <= app.height - 8 ? below : Math.max(8, above);
     box.style.transform = `translate(${Math.round(left)}px,${Math.round(top)}px)`;
   }
 

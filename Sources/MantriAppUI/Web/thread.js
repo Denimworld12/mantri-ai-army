@@ -653,8 +653,21 @@ function drawReply(record) {
   }
   text.style.height = "auto";
   text.style.height = `${Math.min(140, Math.max(36, text.scrollHeight))}px`;
-  $("#reply-send").disabled = !draft.trim();
+  // With nothing written, Give is off and says why, as every button that cannot be used does (draw.js button).
+  const give = $("#reply-send");
+  const isEmpty = !draft.trim();
+  give.toggleAttribute("data-off", isEmpty);
+  if (isEmpty) {
+    give.setAttribute("aria-disabled", "true");
+    give.dataset.tip = NOTHING_TO_GIVE;
+  } else {
+    give.removeAttribute("aria-disabled");
+    delete give.dataset.tip;
+  }
+  give.setAttribute("aria-label", isEmpty ? `Give (Return). ${NOTHING_TO_GIVE}` : "Give (Return)");
 }
+
+const NOTHING_TO_GIVE = "Write something in the box first.";
 
 /** The parts of the card the thread needs, put in place with the card. */
 const THREAD_PARTS = `<aside id="card-thread" aria-labelledby="thread-title"><header id="thread-head"></header>
@@ -874,5 +887,7 @@ document.addEventListener("keydown", (event) => {
   else sendReply();
 });
 document.addEventListener("click", (event) => {
-  if (event.target.closest("#reply-send")) sendReply();
+  const give = event.target.closest("#reply-send");
+  if (give?.dataset.off !== undefined) tell(NOTHING_TO_GIVE);
+  else if (give) sendReply();
 });
