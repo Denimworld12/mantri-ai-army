@@ -27,10 +27,11 @@ import Testing
 
     /// An order whose SENAPATI tasks each write one file and hand back, and
     /// which MANTRI then reports on. Returns the tasks, in the order given out.
+    /// With `followingUp`, it is the King's follow-up on that order's card.
     @discardableResult
     private func order(
         _ core: CourtCore, _ log: EventLog, text: String = "Greet", files: [(name: String, text: String)] = [("hello.txt", "hello\n")],
-        report: String = MergeCardTests.report
+        report: String = MergeCardTests.report, followingUp earlier: String? = nil
     ) async throws -> [Delegation] {
         let delegations = files.indices.flatMap { fixture.delegates("c\($0)", to: "senapati", "Write \(files[$0].name)") }
         backend.script(.mantri, fixture.turn(delegations, saying: "My King, SENAPATI is at work."))
@@ -38,7 +39,7 @@ import Testing
         let seen = await log.events.count
         let sessionsBefore = backend.sessions(of: .senapati).count
         let turnsBefore = backend.sessions(of: .mantri).count
-        await core.send(.issueOrder(text: text))
+        await core.send(earlier.map { .followUp(orderID: $0, text: text) } ?? .issueOrder(text: text))
         try await TestSupport.eventually { backend.sessions(of: .senapati).count == sessionsBefore + files.count }
         _ = try await log.settled(core)
         let tasks = await Array(log.tasksGivenOut.filter { $0.persona == .senapati }.suffix(files.count))
@@ -478,6 +479,37 @@ import Testing
         #expect(waiting.map(\.delegationID) == [held.id, other.id])
         #expect(waiting.map(\.builtOn) == [nil, nil])
         #expect(waiting.last?.files.map(\.path) == ["other.txt"])
+    }
+
+    @Test func aFollowUpBuildsOnTheWaitingWorkOfTheOrdersItFollowsUpAndMergingItBringsAllIn() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let first = try #require(try await order(core, log).first)
+        let second = try #require(
+            try await order(core, log, text: "Document it", files: [("readme.txt", "readme\n")], followingUp: first.orderID).first)
+        // A follow-up of the follow-up builds on the newest held work along the chain.
+        let third = try #require(
+            try await order(core, log, text: "Test it", files: [("test.txt", "test\n")], followingUp: second.orderID).first)
+
+        #expect(Set([first.orderID, second.orderID, third.orderID]).count == 3)
+        for (task, below) in [(second, ["hello.txt"]), (third, ["hello.txt", "readme.txt"])] {
+            let copy = URL(fileURLWithPath: try #require(task.folder))
+            #expect(below.allSatisfy { fixture.read($0, in: copy) != nil })
+        }
+        let opening = try #require(backend.sessions(of: .senapati).last).request.message
+        #expect(opening.contains("Your copy starts from the work of an earlier task of this order, or of an order it follows up"))
+        let waiting = await latestWaiting(log)
+        #expect(waiting.map(\.delegationID) == [first.id, second.id, third.id])
+        #expect(waiting.map(\.builtOn) == [nil, first.id, second.id])
+        #expect(waiting.last?.files.map(\.path) == ["hello.txt", "readme.txt", "test.txt"])
+        #expect(!folderHas(file: "hello.txt") && !folderHas(file: "readme.txt") && !folderHas(file: "test.txt"))
+
+        // Merging the last follow-up's work brings in what it was built on too.
+        try await send(.mergeWork(delegationID: third.id), to: core, log)
+        #expect(await latestWaiting(log).isEmpty)
+        #expect(fixture.read("hello.txt", in: workspace) == "hello\n")
+        #expect(fixture.read("readme.txt", in: workspace) == "readme\n")
+        #expect(fixture.read("test.txt", in: workspace) == "test\n")
+        #expect(try git.run(["status", "--porcelain"], in: workspace).isEmpty)
     }
 
     @Test func discardingWorkDiscardsTheWorkBuiltOnIt() async throws {

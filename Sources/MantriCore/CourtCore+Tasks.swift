@@ -310,8 +310,8 @@ extension CourtCore {
         let builtOn =
             builtOns[delegation.id] == nil
             ? ""
-            : " Your copy starts from the work of an earlier task of this order, which waits for the King to merge it: that "
-                + "work is in your copy, but not yet in the King's folder."
+            : " Your copy starts from the work of an earlier task of this order, or of an order it follows up, which waits "
+                + "for the King to merge it: that work is in your copy, but not yet in the King's folder."
                 + (commitsNotInCopy[delegation.id].map { " " + Self.commitsNotInCopySentence($0) } ?? "")
         return """
             [Court note] You are working in \(folder). It is your own copy of the King's working folder, \(kingsFolder), \
@@ -807,7 +807,8 @@ extension CourtCore {
                 + "King's working folder: the folder asks before merging, so it waits on a Merge card for the King to merge "
                 + "or discard it. It is kept in \(worktree.root.path) until then. Until it is merged, and while the folder asks, "
                 + "the next task you give out for this order starts from the newest work of this order that waits like "
-                + "this, so it builds on it; tasks of other orders start from the King's folder and do not see it."
+                + "this, so it builds on it, and so does a task of a follow-up the King adds to this order; tasks of other "
+                + "orders start from the King's folder and do not see it."
         case .leftInCopy(let folders, let rest):
             let apart =
                 "Changes were made in \(Workspace.examples(of: folders)), which is or holds a separate git repository, so they "
