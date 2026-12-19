@@ -275,6 +275,55 @@ private final class PageWithTerminal {
         #expect(try await !page.screen().contains("The shell was ended"))
     }
 
+    @Test func whileVoiceOverRunsWhatTheShellPrintsCanBeRead() async throws {
+        let shells = Shells()
+        let page = try await PageWithTerminal(room: shells.room(home: folder))
+        page.web.screenReaderChanged(isOn: true)
+        try await waitUntil("the page to hear of it") { try await page.bool("pane.screenReader") }
+        page.web.perform(.terminal)
+        try await waitUntil("a shell") { shells.started.count == 1 }
+        let shell = shells.started[0]
+
+        // Its lines are kept where VoiceOver reads them, and what comes is read aloud.
+        shell.say("$ ls\r\nprinted-by-ls\r\n")
+        let lines = "[...document.querySelectorAll('#terminal .xterm-accessibility-tree > [role=listitem]')].map((row) => row.textContent).join('\\n')"
+        try await waitUntil("the lines for VoiceOver") { try await page.string(lines).contains("printed-by-ls") }
+        #expect(try await page.string(lines).contains("This is your own terminal, not the court's"))
+        #expect(try await page.string("$('#terminal .xterm-accessibility-tree').getAttribute('role')") == "list")
+        try await waitUntil("it to be read aloud") {
+            try await page.string("$('#terminal .live-region[aria-live]')?.textContent").contains("printed-by-ls")
+        }
+        // Far more than is read aloud: it says so, in the court's own words.
+        shell.say((1...30).map { "row \($0)\r\n" }.joined())
+        try await waitUntil("the rest left to the lines") {
+            try await page.string("$('#terminal .live-region').textContent").contains("More came than can be read aloud; move through the lines to read it.")
+        }
+
+        // Turned off, the pane keeps no copy; turned on again, it has the lines on the screen at once.
+        page.web.screenReaderChanged(isOn: false)
+        try await waitUntil("no copy") { try await !page.bool("$('#terminal .xterm-accessibility')") }
+        page.web.screenReaderChanged(isOn: true)
+        try await waitUntil("the lines again") { try await page.string(lines).contains("row 30") }
+
+        // A page that loads again is told at once.
+        page.web.webView.reload()
+        try await waitUntil("the page to ask again") { await page.court.commands.filter { $0 == .refresh }.count == 2 }
+        try await waitUntil("the page to hear of it again") { try await page.bool("typeof pane === 'object' && pane.screenReader") }
+    }
+
+    @Test func withNoScreenReaderThePaneKeepsNoCopyOfItsLines() async throws {
+        let shells = Shells()
+        let page = try await PageWithTerminal(room: shells.room(home: folder))
+        page.web.screenReaderChanged(isOn: false)
+        page.web.perform(.terminal)
+        try await waitUntil("a shell") { shells.started.count == 1 }
+        shells.started[0].say("plain\r\n")
+        try await page.waitForScreen(containing: "plain")
+        // Keeping one would cost time on every line drawn.
+        #expect(try await page.bool("pane.term.options.screenReaderMode === false"))
+        #expect(try await !page.bool("$('#terminal .xterm-accessibility')"))
+    }
+
     @Test func aShellThatCannotStartIsSaid() async throws {
         let shells = Shells()
         shells.refuses = true
