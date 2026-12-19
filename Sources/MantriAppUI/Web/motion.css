@@ -4,7 +4,7 @@
 
 /* ---------- Under each figure ---------- */
 .body .state.under {
-  max-width: 176px;
+  max-width: min(176px, var(--seat, 176px));
   overflow: hidden;
   text-overflow: ellipsis;
 }
