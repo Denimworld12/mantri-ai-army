@@ -428,7 +428,7 @@ Things to know:
 
 ### Room on this Mac, and long sessions
 
-A task whose member runs commands (SENAPATI: builds, test runs) does not start while this Mac is short of room: under 2 GB of memory free, or a load over 1.5 for each processor over the last minute. It waits with no session, and its card says what the Mac is short of. The room is measured again every 15 seconds; once there is room the task that has waited longest starts, and the next one looks again 15 seconds later, so they do not all start into the same room. **Start now** on its card starts it at once. ACHARYA's tasks, which only read, are not measured.
+A task whose member runs commands (SENAPATI: builds, test runs) does not start while this Mac is short of room: under 2 GB of memory free, or a load over 1.5 for each processor over the last minute. It waits with no session, and its card says what the Mac is short of. The room is measured again every 15 seconds; once there is room the task that has waited longest starts, and the next one looks again 15 seconds later, so they do not all start into the same room. A new task waits behind those already waiting, and no heavy task starts within 15 seconds of another, because the load a start adds takes a while to show. **Start now** on its card starts it at once. ACHARYA's tasks, which only read, are not measured.
 
 Long sessions are kept within their model's limits:
 
