@@ -204,6 +204,91 @@ import Testing
         #expect(told.contains { if case .waitingMergesChanged = $0 { true } else { false } })
     }
 
+    /// Asks the court what a task's work changes, and returns its one answer.
+    private func readTaskChanges(_ id: String, _ core: CourtCore, _ log: EventLog) async throws -> TaskChanges {
+        let seen = await log.events.count
+        try await send(.readTaskChanges(delegationID: id), to: core, log)
+        let read = await log.events.dropFirst(seen).compactMap { event -> TaskChanges? in
+            if case .taskChangesRead(let changes) = event { return changes }
+            return nil
+        }
+        #expect(read.count == 1)
+        return try #require(read.first)
+    }
+
+    @Test func aTasksChangesAreReadWhileItWorksWhileItsWorkIsHeldAndOnceItIsMerged() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        try git.run(["init", "--quiet"], in: workspace)
+        try fixture.write("one\ntwo\n", to: "notes.txt", in: workspace)
+        try kingCommits("Notes")
+        backend.script(.mantri, fixture.turn(fixture.delegates("c0", to: "senapati", "Edit the notes"), saying: "My King, SENAPATI is at work."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-notes")])
+        let seen = await log.events.count
+        await core.send(.issueOrder(text: "Notes"))
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 1 }
+        _ = try await log.settled(core)
+        let task = try #require(await log.tasksGivenOut.first { $0.persona == .senapati })
+        let copy = URL(fileURLWithPath: try #require(task.folder))
+        try fixture.write("one\n2\n", to: "notes.txt", in: copy)
+        try fixture.write("new\n", to: "new.txt", in: copy)
+        let counts = [ChangedFile(path: "new.txt", added: 1, removed: 0), ChangedFile(path: "notes.txt", added: 1, removed: 1)]
+        let lines = [FileChanges(path: "new.txt", lines: "@@ -0,0 +1 @@\n+new"), FileChanges(path: "notes.txt", lines: "@@ -1,2 +1,2 @@\n one\n-two\n+2")]
+
+        // While it works: what it has written in its copy so far, with the new file git has not been told of.
+        let soFar = try await readTaskChanges(task.id, core, log)
+        #expect(soFar.source == .soFar && soFar.problem == nil && !soFar.isCut)
+        #expect(soFar.counts == counts && soFar.files == lines)
+        // Only read: the new file is still one git has not been told of.
+        #expect(try git.output(of: ["ls-files", "--others", "--exclude-standard"], in: copy) == "new.txt\n")
+
+        // Handed back and held: what merging it would bring.
+        backend.script(.mantri, fixture.turn(saying: "My King, it is done."))
+        try #require(backend.sessions(of: .senapati).last).push(fixture.reports(Self.report))
+        _ = try await log.delegation(.completed, persona: .senapati, after: seen)
+        try await TestSupport.eventually { await waitingCount(log) == 1 }
+        let held = try await readTaskChanges(task.id, core, log)
+        #expect(held.source == .held && held.problem == nil && held.counts == counts && held.files == lines)
+
+        // Merged: what its own commits changed, though its copy and branch are gone.
+        try await send(.mergeWork(delegationID: task.id), to: core, log)
+        #expect(folderHas(file: "new.txt"))
+        let branch = try #require(task.branch)
+        try await TestSupport.eventually { !branchExists(branch) }
+        let delivered = try await readTaskChanges(task.id, core, log)
+        #expect(delivered.source == .delivered && delivered.problem == nil && delivered.counts == counts && delivered.files == lines)
+
+        // A task the court has no record of has nothing to read, and says so.
+        let none = try await readTaskChanges("nobody", core, log)
+        #expect(none.problem != nil && none.counts.isEmpty)
+    }
+
+    @Test func aMemberWithNoCopyOfItsOwnIsToldToHaveNoFilesOfItsOwnAndNoProblem() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        try git.run(["init", "--quiet"], in: workspace)
+        try fixture.write("one\n", to: "notes.txt", in: workspace)
+        try kingCommits("Notes")
+        backend.script(.mantri, fixture.turn(fixture.delegates("c0", to: "acharya", "Read the notes"), saying: "My King, ACHARYA reads."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "s-read")])
+        let seen = await log.events.count
+        await core.send(.issueOrder(text: "Read"))
+        try await TestSupport.eventually { backend.sessions(of: .acharya).count == 1 }
+        _ = try await log.settled(core)
+        let task = try #require(await log.tasksGivenOut.first { $0.persona == .acharya })
+        #expect(task.branch == nil)
+
+        // At work in the King's own folder: no files of its own, which is no fault.
+        let atWork = try await readTaskChanges(task.id, core, log)
+        #expect(atWork.source == .noCopy && atWork.problem == nil && atWork.counts.isEmpty && atWork.files.isEmpty)
+
+        // Handed back: still none, and still no fault.
+        backend.script(.mantri, fixture.turn(saying: "My King, it is read."))
+        try #require(backend.sessions(of: .acharya).last).push(fixture.reports(Self.report))
+        _ = try await log.delegation(.completed, persona: .acharya, after: seen)
+        _ = try await log.settled(core)
+        let ended = try await readTaskChanges(task.id, core, log)
+        #expect(ended.source == .noCopy && ended.problem == nil && ended.counts.isEmpty)
+    }
+
     @Test func twoTasksWaitAtOnceAndEachMergesAfterTheFolderMovedOn() async throws {
         let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
         let tasks = try await order(core, log, text: "Two files", files: [("one.txt", "one\n"), ("two.txt", "two\n")])
@@ -252,6 +337,128 @@ import Testing
         // Nothing is left to merge.
         try await send(.mergeWork(delegationID: task.id), to: core, log)
         #expect(!folderHas(file: "hello.txt"))
+    }
+
+    // MARK: - From the kept folders
+
+    @Test func discardedWorkGoesBackOnItsMergeCardFromKeptFoldersAndIsMergedThere() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let task = try #require(try await order(core, log).first)
+        let held = try #require(await latestWaiting(log).first)
+        try await send(.discardWork(delegationID: task.id), to: core, log)
+        let kept = try #require(try await log.snapshot(from: core).keptWorktrees.first)
+        #expect(kept.delegationID == task.id && kept.mergeable)
+
+        try await send(.putBackOnMergeCard(delegationID: task.id), to: core, log)
+
+        // It waits on its card again, as it did, and nothing was merged by it.
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.keptWorktrees.isEmpty)
+        let merge = try #require(snapshot.waitingMerges.first)
+        #expect(snapshot.waitingMerges.count == 1)
+        #expect(merge.delegationID == task.id && merge.commit == held.commit && merge.branch == held.branch)
+        #expect(merge.files == [ChangedFile(path: "hello.txt", added: 1, removed: 0)])
+        #expect(merge.checked == ["ran the tests", "read the diff"] && merge.notChecked == ["how it looks on a phone"])
+        #expect(merge.problem == nil)
+        #expect(!folderHas(file: "hello.txt"))
+        let waiting = try #require(snapshot.orders.first?.delegations.first)
+        #expect(waiting.delivery?.way == .kept)
+        #expect(waiting.outcome?.hasPrefix("The King put this work back on a Merge card, from the kept folders.") == true)
+        #expect(await log.activity.contains { $0.delegationID == task.id && $0.text.hasPrefix("The King put this work back on a Merge card") })
+
+        // Asked again, it is on its card already: nothing changes.
+        try await send(.putBackOnMergeCard(delegationID: task.id), to: core, log)
+        #expect(await latestWaiting(log).map(\.delegationID) == [task.id])
+
+        try await send(.mergeWork(delegationID: task.id), to: core, log)
+        #expect(fixture.read("hello.txt", in: workspace) == "hello\n")
+        let after = try await log.snapshot(from: core)
+        #expect(after.waitingMerges.isEmpty && after.keptWorktrees.isEmpty)
+        #expect(!branchExists("mantri/task-\(task.id)"))
+        let delivery = try #require(after.orders.first?.delegations.first?.delivery)
+        #expect(delivery.way == .merged && delivery.byKing)
+    }
+
+    @Test func workThatCouldNotMergeByItselfIsMergedFromKeptFoldersWithTheSameChecks() async throws {
+        // The King's folder has a.txt, and an edit to it that is not committed.
+        try git.run(["init"], in: workspace)
+        try fixture.write("original\n", to: "a.txt", in: workspace)
+        try kingCommits("First")
+        try fixture.write("the King's edit\n", to: "a.txt", in: workspace)
+        let (core, log) = try await fixture.readyCore()
+        #expect(try await !log.snapshot(from: core).asksBeforeMerging)
+
+        let task = try #require(try await order(core, log, files: [("a.txt", "the task's version\n")]).first)
+        // Merging by itself was refused, and the King's edit was left as it was.
+        var snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.waitingMerges.isEmpty)
+        #expect(snapshot.orders.first?.delegations.first?.delivery?.way == .kept)
+        #expect(fixture.read("a.txt", in: workspace) == "the King's edit\n")
+        let kept = try #require(snapshot.keptWorktrees.first)
+        #expect(kept.delegationID == task.id && kept.status == .completed && kept.mergeable)
+
+        try await send(.putBackOnMergeCard(delegationID: task.id), to: core, log)
+        #expect(await latestWaiting(log).map(\.delegationID) == [task.id])
+        #expect(await latestWaiting(log).first?.files == [ChangedFile(path: "a.txt", added: 1, removed: 1)])
+
+        // Seal and merge checks the folder as it does for any work: the edit is still in the way.
+        try await send(.mergeWork(delegationID: task.id), to: core, log)
+        let refused = try #require(await latestWaiting(log).first)
+        #expect(refused.delegationID == task.id)
+        #expect(refused.problem?.contains("would be overwritten by merge") == true)
+        #expect(fixture.read("a.txt", in: workspace) == "the King's edit\n")
+
+        // With the edit put away, it merges.
+        try git.run(["checkout", "--", "a.txt"], in: workspace)
+        try await send(.mergeWork(delegationID: task.id), to: core, log)
+        snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.waitingMerges.isEmpty && snapshot.keptWorktrees.isEmpty)
+        #expect(fixture.read("a.txt", in: workspace) == "the task's version\n")
+        #expect(try git.run(["status", "--porcelain"], in: workspace).isEmpty)
+        #expect(snapshot.orders.first?.delegations.first?.delivery?.way == .merged)
+    }
+
+    @Test func mantriHearsWithItsNextTurnWhatTheKingDidWithHeldWorkAndHearsItOnce() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let merged = try #require(try await order(core, log, text: "Greet").first)
+        let discarded = try #require(try await order(core, log, text: "Wave", files: [("wave.txt", "wave\n")]).first)
+        let turns = backend.sessions(of: .mantri).count
+
+        try await send(.mergeWork(delegationID: merged.id), to: core, log)
+        try await send(.discardWork(delegationID: discarded.id), to: core, log)
+        // Neither wakes MANTRI: both orders are over.
+        #expect(backend.sessions(of: .mantri).count == turns)
+
+        // The next order comes with what the King did, after the order itself.
+        try await reported(core, log, "Next", saying: "My King, yes.")
+        let told = try #require(backend.sessions(of: .mantri).last?.request.message)
+        #expect(told.hasPrefix("Next\n\n[Court news] "))
+        #expect(
+            told.contains(
+                "- Task \(merged.id) (\"Write hello.txt\"), given under the order \"Greet\": The King merged the work. "
+                    + "The work is recorded as commit"))
+        #expect(told.contains("is now in the King's working folder"))
+        #expect(
+            told.contains(
+                "- Task \(discarded.id) (\"Write wave.txt\"), given under the order \"Wave\": The King chose not to merge this work. "
+                    + "It is kept as commit"))
+        let mergedAt = try #require(told.range(of: merged.id)).lowerBound
+        #expect(mergedAt < (try #require(told.range(of: discarded.id))).lowerBound)
+
+        // It is told once.
+        try await reported(core, log, "Again", saying: "My King, again.")
+        #expect(backend.sessions(of: .mantri).last?.request.message == "Again")
+    }
+
+    /// Gives an order that MANTRI answers at once, and waits for its report.
+    private func reported(_ core: CourtCore, _ log: EventLog, _ text: String, saying words: String) async throws {
+        backend.script(.mantri, fixture.turn(saying: words))
+        let seen = await log.events.count
+        await core.send(.issueOrder(text: text))
+        _ = try await log.first(after: seen) { event -> Bool? in
+            if case .orderChanged(let order) = event, order.text == text, order.status == .reported { return true }
+            return nil
+        }
     }
 
     @Test func workThatCannotMergeStaysWaitingAndSaysWhy() async throws {
@@ -798,6 +1005,50 @@ import Testing
         #expect(cut.files[3].lines == "@@ -0,0 +1 @@\n+d")
         let few = try workspace.heldChanges(of: worktree, git: git, fileLimit: 1)
         #expect(few.isCut && few.files[0].lines != nil && few.files[2].lines == nil && few.files[3].lines == nil)
+    }
+
+    @Test func whatATaskHasWrittenSoFarIsToldWithItsNewFilesAndOnlyRead() throws {
+        try write("one\ntwo\n", to: "a.txt", in: folder)
+        try write("*.log\n", to: ".gitignore", in: folder)
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("one\n2\n", to: "a.txt", in: worktree.url)
+        try write("b\nc", to: "b.txt", in: worktree.url)
+        try Data([0, 1, 2, 255]).write(to: worktree.url.appendingPathComponent("c.png"))
+        // What the court's ignore rules, its own housekeeping, and a repository of its own hold are not the task's work.
+        try write("noise\n", to: "run.log", in: worktree.url)
+        try FileManager.default.createDirectory(at: worktree.url.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        try write("{}\n", to: ".claude/settings.json", in: worktree.url)
+        let inner = worktree.url.appendingPathComponent("inner")
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        try git.run(["init", "--quiet"], in: inner)
+        try write("inside\n", to: "inner/x.txt", in: worktree.url)
+        // A link is told by where it points: what it points at is never read.
+        let secret = try TestSupport.temporaryFolder().appendingPathComponent("secret.txt")
+        try write("the King's own\n", to: secret.lastPathComponent, in: secret.deletingLastPathComponent())
+        try FileManager.default.createSymbolicLink(atPath: worktree.url.appendingPathComponent("d").path, withDestinationPath: secret.path)
+        let known = try git.output(of: ["ls-files", "--stage"], in: worktree.root)
+
+        let read = try workspace.changesSoFar(of: worktree, git: git)
+        #expect(!read.isCut)
+        #expect(read.counts == [
+            ChangedFile(path: "a.txt", added: 1, removed: 1), ChangedFile(path: "b.txt", added: 2, removed: 0),
+            ChangedFile(path: "c.png", added: nil, removed: nil), ChangedFile(path: "d", added: 1, removed: 0),
+        ])
+        #expect(read.files == [
+            FileChanges(path: "a.txt", lines: "@@ -1,2 +1,2 @@\n one\n-two\n+2"),
+            FileChanges(path: "b.txt", lines: "@@ -0,0 +1,2 @@\n+b\n+c\n\\ No newline at end of file"),
+            FileChanges(path: "c.png", lines: nil, isBinary: true),
+            FileChanges(path: "d", lines: "@@ -0,0 +1 @@\n+\(secret.path)\n\\ No newline at end of file"),
+        ])
+        // Git was told of nothing new.
+        #expect(try git.output(of: ["ls-files", "--stage"], in: worktree.root) == known)
+
+        // Too long to show: each file is named, without its lines, and the reading says some is left out.
+        let cut = try workspace.changesSoFar(of: worktree, git: git, limits: Workspace.ChangeLimits(fileBytes: 2))
+        #expect(cut.isCut)
+        #expect(cut.counts.map(\.path) == ["a.txt", "b.txt", "c.png", "d"])
+        #expect(cut.files.allSatisfy { $0.lines == nil })
+        #expect(cut.counts[1] == ChangedFile(path: "b.txt", added: nil, removed: nil) && !cut.files[1].isBinary)
     }
 
     @Test func filesThatFitTheLineBudgetAloneButNotTogetherShowOnlyTheFirst() throws {

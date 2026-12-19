@@ -1,16 +1,17 @@
 "use strict";
 /* A task's record and what the King can do with a task.
 
-   Behind "Open its work" a task has a record of its own, in five tabs: Info,
+   Behind "Open its work" a task has a record of its own, in eight tabs: Info,
    the facts of it (its key, who has it, how it stands and why it waits, the
    tool it ran on, when it was given and how long it took, its branch and
    what became of its files); Activity, its work step by step and what it
    handed back (thread.js draws that); Timeline, where its time went; and
-   History, everything said and done on it (timeline.js draws those two);
-   and Processes, what it has running and how much of the Mac each one
-   takes, read again every few seconds while it is at work. Whatever a
-   stopped task left running can be ended from there. Each task has a key the King can call
-   it by, such as ALM-12, which the court gives it (Delegation.key).
+   History, everything said and done on it (timeline.js draws those two); Cards, the cards it put before
+   the King; Files, what its work changes, file by file and line by line; Session, what it is doing now,
+   or its report once it has ended (taskpages.js draws those three); and Processes, what it has running
+   and how much of the Mac each one takes, read again every few seconds while it is at work. Whatever a
+   stopped task left running can be ended from there. Each task has a key the King can call it by, such
+   as ALM-12, which the court gives it (Delegation.key).
 
    A task at work can be stopped, or closed as done before its member hands
    it back; one that failed or was stopped can be tried again. A row in the
@@ -173,6 +174,9 @@ const TASK_TABS = [
   { id: "activity", title: "Activity" },
   { id: "timeline", title: "Timeline" },
   { id: "history", title: "History" },
+  { id: "cards", title: "Cards" },
+  { id: "files", title: "Files" },
+  { id: "session", title: "Session" },
   { id: "processes", title: "Processes" },
 ];
 /** Which tab a task's record opens on, until the King picks another. */
@@ -186,14 +190,21 @@ function taskRecord(record, task, activity) {
   const standing = taskStanding(record, task);
   const isLive = task.status === "running" && record.order.status === "running";
   const shown = taskTab();
+  if (shown !== "files") forgetChangesSoFar(task.id);
   const tabs = TASK_TABS.map(({ id, title }) => {
     const isShown = id === shown;
     return `<button class="tab" role="tab" id="task-tab-${id}" data-action="showTaskTab" data-value="${id}" data-key="showTaskTab:${id}" aria-selected="${isShown}" aria-controls="task-panel" tabindex="${isShown ? 0 : -1}">${title}</button>`;
   }).join("");
   const panel =
-    { info: () => taskInfo(record, task), timeline: () => timelineTab(record, task), history: () => historyTab(record, task), processes: () => taskProcessesPanel(task) }[
-      shown
-    ]?.() ?? activity;
+    {
+      info: () => taskInfo(record, task),
+      timeline: () => timelineTab(record, task),
+      history: () => historyTab(record, task),
+      cards: () => cardsTab(record, task),
+      files: () => filesTab(record, task),
+      session: () => sessionTab(record, task),
+      processes: () => taskProcessesPanel(task),
+    }[shown]?.() ?? activity;
   const actions = taskActionButtons(record, task);
   // Interrupt its turn, or let an interrupted one carry on (thread.js); not while it waits on the King's answer or a sign-in.
   const control = !isLive || signInWaitOf(task.id) || stuckOf(task.id) ? "" : task.interruptedAt ? carryOnButton(task) : questionOf(task.id) ? "" : interruptButton(task);

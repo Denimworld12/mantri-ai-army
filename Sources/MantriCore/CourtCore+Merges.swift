@@ -223,6 +223,7 @@ extension CourtCore {
             above.map { "The King merged the work of task \($0.delegationID) (\($0.summary)), which was built on this, and so this. " }
             ?? "The King merged the work. "
         note(merge.persona, how + outcome, orderID: merge.orderID, delegationID: id)
+        tellMantriLater(about: merge, how + outcome)
         return true
     }
 
@@ -305,6 +306,102 @@ extension CourtCore {
             + "folders, until it is removed."
         setOutcome(outcome, ofTask: merge.delegationID, delivery: Self.delivery(of: merge, as: .kept, at: now()))
         note(merge.persona, outcome, orderID: merge.orderID, delegationID: merge.delegationID)
+        tellMantriLater(about: merge, outcome)
+    }
+
+    /// Keeps word of what became of held work for MANTRI, who last heard that it waits on its Merge card.
+    private func tellMantriLater(about merge: WaitingMerge, _ what: String) {
+        let order = ClaudeStreamParser.shorten(merge.orderText, to: 200)
+        tellMantriLater(
+            "Task \(merge.delegationID) (\"\(merge.summary)\"), given under the order \"\(order)\": \(what)", in: merge.workspacePath)
+    }
+
+    /// Puts the work of a kept task folder back on its Merge card, at the
+    /// King's word: work that could not be merged on its own, or that the
+    /// King chose not to merge. It is held again, as if just handed back, so
+    /// it is merged from its card the way any held work is (`mergeWork`):
+    /// with the same checks on the folder and the same review, and nothing
+    /// is merged here. Only work `isMergeable` goes back.
+    ///
+    /// What it changes and its commit are told again from its branch as it
+    /// is now. Work built on other work that is not in the folder, and not
+    /// held either, brings that in too when it is merged, and its card counts it.
+    func putBackOnMergeCard(delegationID id: String) async {
+        guard takesUpWork else {
+            emit(.notice("This court is only looking at the records, so it cannot change anything."))
+            return
+        }
+        guard let task = keptTasks().first(where: { $0.kept.delegationID == id }) else {
+            announceKeptWorktrees()
+            return
+        }
+        var recorded: Delegation?
+        persist { recorded = try store.delegation(id: id) }
+        guard task.kept.mergeable, let delegation = recorded, let delivery = delegation.delivery else {
+            emit(.notice("Only the work of a task that finished can go on a Merge card. This folder can be looked at or removed."))
+            announceKeptWorktrees()
+            return
+        }
+        // Held first, so that its record says where the task began and what it was built on.
+        persist {
+            try store.saveWaitingMerge(
+                delegationID: id, orderID: delegation.orderID, commit: delivery.commit, files: delivery.files, checked: delivery.checked,
+                notChecked: delivery.notChecked, at: now())
+        }
+        guard let record = waitingMergeRecords().first(where: { $0.merge.delegationID == id }) else {
+            persist { try store.removeWaitingMerge(delegationID: id) }
+            announceKeptWorktrees()
+            return
+        }
+        let workspace = Workspace(url: URL(fileURLWithPath: record.merge.workspacePath))
+        let worktree = worktree(of: record)
+        let git = git
+        // Work it was built on that is neither held nor in the folder comes in with it.
+        let below = record.merge.builtOn == nil ? record.builtOn.flatMap(BuiltOn.init(recorded:)) : nil
+        let told = await offActor {
+            Result {
+                let tip = try git.run(["rev-parse", "--short", "refs/heads/\(worktree.branch)"], in: workspace.url)
+                let files = try workspace.changes(of: worktree, git: git)
+                return (tip, files, below.flatMap { workspace.holds($0.commit, git: git) ? nil : $0 })
+            }
+        }
+        let tip: String
+        let files: [ChangedFile]
+        let carried: BuiltOn?
+        do {
+            (tip, files, carried) = try told.get()
+        } catch {
+            persist { try store.removeWaitingMerge(delegationID: id) }
+            emit(.notice("The work could not be put back on a Merge card: its branch \(worktree.branch) could not be read (\(error))."))
+            announceKeptWorktrees()
+            return
+        }
+        // Merged or discarded from a card meanwhile: that stands.
+        guard waitingMergeRecords().contains(where: { $0.merge.delegationID == id }) else { return }
+        persist {
+            try store.saveWaitingMerge(
+                delegationID: id, orderID: delegation.orderID, commit: tip, files: files, checked: delivery.checked,
+                notChecked: delivery.notChecked, at: now())
+        }
+        var words = "The King put this work back on a Merge card, from the kept folders. It waits there to be merged or discarded."
+        if let carried {
+            words +=
+                " It was built on the work of task \(carried.delegationID), which is not in the King's folder, and this branch holds "
+                + "that work too: merging this brings it in as well."
+        }
+        // How it was last delivered stays on record until it is merged or discarded again.
+        var updated = delegations[id] ?? delegation
+        updated.outcome = words
+        persist { try store.save(updated) }
+        if delegations[id] != nil { delegations[id] = updated }
+        emit(.delegationChanged(updated))
+        note(delegation.persona, words, orderID: delegation.orderID, delegationID: id)
+        announceWaitingMerges()
+        announceKeptWorktrees()
+        // A folder that has held work reviewed has ACHARYA read it, as when work is first held.
+        if reviewsBeforeMerging(in: record.merge.workspacePath) {
+            await reviewWork(delegationID: id, byFolder: true)
+        }
     }
 
     /// Held work, delivered at the King's word, with the facts its Merge card showed.
@@ -333,6 +430,74 @@ extension CourtCore {
         case .failure(let error):
             emit(.heldChangesRead(HeldChanges(delegationID: id, commit: commit, files: [], problem: "\(error)")))
         }
+    }
+
+    /// Reads what a task's work changes, line by line, for the Files page of
+    /// its record, and sends it as `taskChangesRead`: for a task at work, what
+    /// it has written in its own copy so far; for held work, what merging it
+    /// would bring; for work merged or kept, what its own commits changed.
+    /// Git only reads: see `Workspace.lineChanges`. A task whose member works
+    /// without a copy of its own is told as `noCopy`, and one at work whose
+    /// copy is still being made as having changed nothing yet. A task with
+    /// nothing left to read (it changed no file, or its copy and records are
+    /// gone) is told with a `problem` that says so.
+    func readTaskChanges(delegationID id: String) async {
+        let git = git
+        let readAt = now()
+        func told(_ source: TaskChanges.Source, _ read: Result<Workspace.LineChanges, Error>) {
+            switch read {
+            case .success(let changes):
+                emit(.taskChangesRead(
+                    TaskChanges(delegationID: id, source: source, counts: changes.counts, files: changes.files, isCut: changes.isCut, readAt: readAt)))
+            case .failure(let error):
+                emit(.taskChangesRead(TaskChanges(delegationID: id, source: source, counts: [], files: [], problem: "\(error)", readAt: readAt)))
+            }
+        }
+        // At work: its own copy, as it is now.
+        if let delegation = delegations[id], delegation.status == .running, let copy = worktree(of: delegation),
+            let order = orders[delegation.orderID]
+        {
+            let workspace = Workspace(url: URL(fileURLWithPath: order.workspacePath))
+            told(.soFar, await offActor { Result { try workspace.changesSoFar(of: copy, git: git) } })
+            return
+        }
+        let noCopy = TaskChanges(delegationID: id, source: .noCopy, counts: [], files: [], readAt: readAt)
+        // At work, with no copy: its member works without one, or its copy is still being made.
+        if let delegation = delegations[id], delegation.status == .running {
+            emit(.taskChangesRead(
+                court.persona(delegation.persona)?.worksInOwnCopy == true
+                    ? TaskChanges(delegationID: id, source: .soFar, counts: [], files: [], readAt: readAt) : noCopy))
+            return
+        }
+        // Held for the King's word: what merging it would bring.
+        if let record = waitingMergeRecords().first(where: { $0.merge.delegationID == id }) {
+            let workspace = Workspace(url: URL(fileURLWithPath: record.merge.workspacePath))
+            let copy = worktree(of: record)
+            told(.held, await offActor { Result { try workspace.heldLineChanges(of: copy, git: git) } })
+            return
+        }
+        // Merged or kept: what its own commits changed, from what its copy was made from to the tip it was delivered at.
+        var task: CourtStore.TaskRecord?
+        persist {
+            guard let delegation = try store.delegation(id: id) else { return }
+            task = try store.tasks(ofOrder: delegation.orderID).first { $0.delegation.id == id }
+        }
+        if let task, task.delegation.delivery == nil, court.persona(task.delegation.persona)?.worksInOwnCopy != true {
+            emit(.taskChangesRead(noCopy))
+            return
+        }
+        guard let task, let delivery = task.delegation.delivery,
+            let base = task.builtOn.flatMap(BuiltOn.init(recorded:))?.commit ?? task.startedFrom.map(CheckedOut.init(recorded:))?.commit
+        else {
+            emit(.taskChangesRead(
+                TaskChanges(
+                    delegationID: id, source: .delivered, counts: [], files: [],
+                    problem: "Nothing of its work is left to read: it changed no file, or its records are from before this was kept.",
+                    readAt: readAt)))
+            return
+        }
+        let workspace = Workspace(url: URL(fileURLWithPath: delivery.workspacePath))
+        told(.delivered, await offActor { Result { try workspace.deliveredChanges(from: base, to: delivery.commit, git: git) } })
     }
 
     /// The work is still held: says why it did not go through.

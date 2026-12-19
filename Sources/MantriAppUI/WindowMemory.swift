@@ -4,7 +4,8 @@ import os
 /// What the window keeps from one launch to the next: the words the King has
 /// typed and not yet given, for each box they were typed in, the size the
 /// page is shown at, whether it chimes, what shows under each figure, the
-/// keys the King gave its commands, and how far the welcome has come.
+/// keys the King gave its commands, the letters it is drawn in, the size
+/// its cards open at, and how far the welcome has come.
 ///
 /// It is a small file beside the court's records, so a trial run with a
 /// `MANTRI_DATA_DIR` of its own keeps its own. With no file it is kept for as
@@ -22,19 +23,29 @@ struct WindowMemory: Codable, Equatable {
     /// keys.js writes them ("⇧⌘K"); an empty string for a command left with no
     /// key. A command not here has the key it came with.
     var keys: [String: String] = [:]
+    /// The letters for the window, for reading and for code.
+    var fonts = Fonts()
+    /// How wide a card is when it opens.
+    var cardSize = CardSize.standard
+    /// Whether a card the King made fill the window leaves the next ones filling it too.
+    var keepsCardsLarge = false
     /// The tour, the notes and the later features (Welcome.swift). Nil in a
     /// memory kept before there was a welcome, and in a new one until the window decides.
     var welcome: WelcomeMemory?
 
     init(
         drafts: [String: String] = [:], pageSize: Double = 1, sounds: Bool = true, figureLabel: FigureLabel = .doing,
-        keys: [String: String] = [:], welcome: WelcomeMemory? = nil
+        keys: [String: String] = [:], fonts: Fonts = Fonts(), cardSize: CardSize = .standard, keepsCardsLarge: Bool = false,
+        welcome: WelcomeMemory? = nil
     ) {
         self.drafts = drafts
         self.pageSize = pageSize
         self.sounds = sounds
         self.figureLabel = figureLabel
         self.keys = keys
+        self.fonts = fonts
+        self.cardSize = cardSize
+        self.keepsCardsLarge = keepsCardsLarge
         self.welcome = welcome
     }
 
@@ -47,6 +58,9 @@ struct WindowMemory: Codable, Equatable {
         sounds = (try? values.decodeIfPresent(Bool.self, forKey: .sounds)) ?? true
         figureLabel = (try? values.decodeIfPresent(FigureLabel.self, forKey: .figureLabel)) ?? .doing
         keys = (try? values.decodeIfPresent([String: String].self, forKey: .keys)) ?? [:]
+        fonts = (try? values.decodeIfPresent(Fonts.self, forKey: .fonts)) ?? Fonts()
+        cardSize = (try? values.decodeIfPresent(CardSize.self, forKey: .cardSize)) ?? .standard
+        keepsCardsLarge = (try? values.decodeIfPresent(Bool.self, forKey: .keepsCardsLarge)) ?? false
         welcome = (try? values.decodeIfPresent(WelcomeMemory.self, forKey: .welcome)) ?? nil
     }
 
@@ -116,4 +130,62 @@ enum FigureLabel: String, Codable, CaseIterable, Sendable {
     case title
     /// Nothing: only the name above it.
     case nothing
+}
+
+/// The letters the window is drawn in, as Settings > Appearance chose them.
+/// The page holds each choice's letters (appearance.js); the window keeps the choices.
+struct Fonts: Codable, Equatable, Sendable {
+    /// Buttons, lists, names and settings.
+    enum App: String, Codable, CaseIterable, Sendable {
+        /// The letters MANTRI comes with.
+        case court
+        /// The Mac's own.
+        case system
+        case rounded
+        case serif
+    }
+
+    /// Reports, answers and what members write.
+    enum Reading: String, Codable, CaseIterable, Sendable {
+        /// Whatever the window is drawn in.
+        case app
+        case system
+        case rounded
+        case serif
+    }
+
+    /// Commands, paths, keys and the King's own terminal.
+    enum Code: String, Codable, CaseIterable, Sendable {
+        case court
+        case system
+        case menlo
+    }
+
+    var app = App.court
+    var reading = Reading.app
+    var code = Code.court
+
+    init(app: App = .court, reading: Reading = .app, code: Code = .court) {
+        self.app = app
+        self.reading = reading
+        self.code = code
+    }
+
+    /// A choice this app does not know, from a later one, falls back to its default; the others are kept.
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        app = (try? values.decodeIfPresent(App.self, forKey: .app)) ?? .court
+        reading = (try? values.decodeIfPresent(Reading.self, forKey: .reading)) ?? .app
+        code = (try? values.decodeIfPresent(Code.self, forKey: .code)) ?? .court
+    }
+}
+
+/// How wide a card is when it opens. The page draws each one (appearance.css).
+enum CardSize: String, Codable, CaseIterable, Sendable {
+    case narrow
+    /// As cards have always opened.
+    case standard
+    case wide
+    /// Filling the window, as the grow button on a card does.
+    case full
 }
