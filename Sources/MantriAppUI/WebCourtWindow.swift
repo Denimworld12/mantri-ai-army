@@ -12,6 +12,10 @@ public struct WebCourtWindow: View {
         self.court = court
     }
 
+    /// The smallest the window can be made. The page folds its corner panels and seats a crowded court
+    /// closer so that nothing in it overlaps at this size (window.css, draw.js, scene.js).
+    static let smallest = CGSize(width: 760, height: 520)
+
     public var body: some View {
         Group {
             if let failure = court.failure {
@@ -36,7 +40,7 @@ public struct WebCourtWindow: View {
                     .ignoresSafeArea()
             }
         }
-        .frame(minWidth: 980, minHeight: 620)
+        .frame(minWidth: Self.smallest.width, minHeight: Self.smallest.height)
         .background(.black)
         // The page draws its own top strip; only the window's buttons stay.
         .toolbar(removing: .title)

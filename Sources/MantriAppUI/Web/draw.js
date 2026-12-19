@@ -116,7 +116,29 @@ function markUnanswerable(el) {
 const iconButton = (action, value, name, icon, more) => button(action, value, ICONS[icon], { look: "icon-button", name, tip: name, more });
 /** A coloured dot with no shape of its own. A state is shown with statusMark (access.js) instead, which has one. */
 const dot = (colour = "") => `<span class="dot ${colour}"></span>`;
-const isNarrow = () => $("#app").clientWidth < 1180;
+
+/* ---------- The corner panels as the room allows ---------- */
+
+/** A corner panel's width, and the least the court keeps between open panels. */
+const PANEL = 304;
+const COURT_ROOM = 456;
+/** Narrower than this, or shorter, the Kept folders row joins the Orders panel's heading. */
+const ONE_ROW = { width: 1180, height: 660 };
+/** Which corner panels are open as drawn. Each the King opened stays open while the window has room for it
+    beside the court; without room it folds to its heading, the one opened longer ago first, and it opens
+    again by itself when the room comes back. What the King chose is kept: `ui.showsActivity`, `ui.showsOrders`. */
+function panelsOpen() {
+  const width = $("#app").clientWidth;
+  let [activity, orders] = [ui.showsActivity, ui.showsOrders];
+  if (activity && orders && width < PANEL * 2 + COURT_ROOM) {
+    if (ui.lastPanel === "orders") activity = false;
+    else orders = false;
+  }
+  if (width < PANEL + COURT_ROOM) activity = orders = false;
+  return { activity, orders };
+}
+/** Whether the Kept folders row is in the Orders panel's heading, not a row of its own over it. */
+const isOneRow = () => $("#app").clientWidth < ONE_ROW.width || $("#app").clientHeight <= ONE_ROW.height;
 
 /* ---------- The bar ---------- */
 
@@ -557,9 +579,9 @@ function drawOrderBox() {
 /** Tells the scene how much room it has between the panels, the bar and the order box. */
 function fit() {
   const app = $("#app");
-  const PANEL = 304;
-  const left = ui.showsActivity ? PANEL : 0;
-  const right = ui.showsOrders ? PANEL : 0;
+  const open = panelsOpen();
+  const left = open.activity ? PANEL : 0;
+  const right = open.orders ? PANEL : 0;
   app.style.setProperty("--left", `${left}px`);
   app.style.setProperty("--right", `${right}px`);
   const top = 40 + (court.notices.length ? $("#notices").offsetHeight + 8 : 0);
@@ -587,14 +609,15 @@ const RECENT_ORDERS = 30;
 
 function drawPanels() {
   const isHidden = !showsCourt() || !!ui.page;
-  for (const [id, isOpen] of [["#activity", ui.showsActivity], ["#orders", ui.showsOrders]]) {
+  const open = panelsOpen();
+  for (const [id, isOpen] of [["#activity", open.activity], ["#orders", open.orders]]) {
     $(id).hidden = isHidden;
     $(id).classList.toggle("open", isOpen);
   }
   if (isHidden) return;
   const record = orderOnShow();
   const lines = record ? shownActivity(record) : [];
-  if (ui.showsActivity) drawActivity(record, lines);
+  if (open.activity) drawActivity(record, lines);
   else drawLatestActivity(lines.at(-1));
   drawOrders();
 }
@@ -780,9 +803,16 @@ function orderRow(record) {
 /** The orders in their groups (tasks.js), with what holds each one that waits. */
 function drawOrders() {
   const kept = court.keptWorktrees.length;
-  const keptRow = kept
-    ? button("openPage", "kept", `<span class="caps">Kept folders</span><span class="mono">${kept}</span><span class="spacer"></span>${ICONS.grow}`, { look: "panel-head kept" })
-    : "";
+  const isOpen = panelsOpen().orders;
+  // With room, the Kept folders are a row of their own; without, they fold into the Orders heading, in one row.
+  const keptRow =
+    kept && !isOneRow()
+      ? button("openPage", "kept", `<span class="caps">Kept folders</span><span class="mono">${kept}</span><span class="spacer"></span>${ICONS.grow}`, { look: "panel-head kept" })
+      : "";
+  const keptInHead =
+    kept && isOneRow()
+      ? button("openPage", "kept", `${ICONS.folder}<span class="mono">${kept}</span>`, { look: "kept-in-head", name: `Kept folders: ${kept}`, tip: `Kept folders: ${kept}` })
+      : "";
   const groups = groupedOrders();
   const list = ordersListHTML(groups, RECENT_ORDERS);
   const total = court.records.length;
@@ -790,9 +820,9 @@ function drawOrders() {
   const more = total > list.shown ? button("openPage", "orders", `All ${total} orders`, { look: "text-button" }) : "";
   put(
     "#orders",
-    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${ordersSummary(groups)}</span><span class="spacer"></span>${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("openPage", "watch", "The court at work: every member at work, live", "watch")}${iconButton("toggleOrders", "", ui.showsOrders ? "Close the orders panel" : "Open the orders panel", ui.showsOrders ? "down" : "up", `aria-expanded="${ui.showsOrders}"`)}</div>${ui.showsOrders ? `<div class="scroll" data-scroll="orders" data-list>${rows}${more}</div>` : ""}</div>`,
+    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${ordersSummary(groups)}</span><span class="spacer"></span>${keptInHead}${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("openPage", "watch", "The court at work: every member at work, live", "watch")}${iconButton("toggleOrders", "", isOpen ? "Close the orders panel" : "Open the orders panel", isOpen ? "down" : "up", `aria-expanded="${isOpen}"`)}</div>${isOpen ? `<div class="scroll" data-scroll="orders" data-list>${rows}${more}</div>` : ""}</div>`,
   );
-  $("#orders").classList.toggle("has-kept", kept > 0);
+  $("#orders").classList.toggle("has-kept", !!keptRow);
 }
 
 /* ---------- An order's card: the report, and the court's work under it ---------- */
@@ -939,7 +969,7 @@ function cardFoot(record) {
       : order.status === "setAside"
         ? button("takeUpOrder", order.id, "Take up again", { look: "button main", name: "Take up again: each task goes on from where it stopped" })
         : button("askToDelete", order.id, "Delete…", { look: "button ghost", name: "Delete… this order" });
-  const activity = ui.showsActivity ? "" : button("toggleActivity", "", "Activity", { name: "Activity: show what happened, line by line", tip: "Show what happened, line by line" });
+  const activity = panelsOpen().activity ? "" : button("toggleActivity", "", "Activity", { name: "Activity: show what happened, line by line", tip: "Show what happened, line by line" });
   // Every ended order's card can be put down: Got it, at the right. It is the one main button, unless
   // MANTRI's report asks something, when the answers are, and it only leaves the question for later.
   const isEnded = order.status !== "running";

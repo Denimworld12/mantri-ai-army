@@ -24,8 +24,9 @@ const ui = {
   dialogOpener: null,
   search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
-  showsActivity: false,
+  showsActivity: false, // the King opened the Activity panel; without room for it, it is folded (panelsOpen, draw.js)
   showsOrders: false,
+  lastPanel: null, // the corner panel opened last, which stays open when there is room for only one
   isHeld: false, // the King has asked the court to hold still
   draft: "", // what is in the order box; typing.js keeps it through a restart
   waitsToGo: false, // the draft was given while the court was starting, and goes once it can
@@ -486,13 +487,23 @@ document.addEventListener("focusin", ({ target }) => {
 const ACTIONS = {
   ...ALLOWANCE_ACTIONS,
   ...VIEWER_ACTIONS,
+  // A panel folded for want of room opens when its heading is pressed, and the other folds in its place.
   toggleActivity() {
-    ui.showsActivity = !ui.showsActivity;
-    if (isNarrow() && ui.showsActivity) ui.showsOrders = false;
+    if (panelsOpen().activity) ui.showsActivity = false;
+    else [ui.showsActivity, ui.lastPanel] = [true, "activity"];
   },
   toggleOrders() {
-    ui.showsOrders = !ui.showsOrders;
-    if (isNarrow() && ui.showsOrders) ui.showsActivity = false;
+    if (panelsOpen().orders) ui.showsOrders = false;
+    else [ui.showsOrders, ui.lastPanel] = [true, "orders"];
+  },
+  zoomIn() {
+    Scene.zoomIn();
+  },
+  zoomOut() {
+    Scene.zoomOut();
+  },
+  zoomReset() {
+    Scene.resetView();
   },
   findCommand() {
     toggleSearch();
@@ -980,6 +991,9 @@ function runKeys(command) {
   else if (command === "toggleActivity" || command === "toggleOrders") {
     if (!showsCourt()) return false;
     ACTIONS[command]();
+  } else if (command === "zoomIn" || command === "zoomOut" || command === "zoomReset") {
+    if (!showsCourt() || ui.card || ui.page) return false;
+    ACTIONS[command]();
   } else if (command === "copyReport") {
     if (ui.page || !shownReport(recordOf(ui.card))) return false;
     ACTIONS.copyReport(ui.card);
@@ -1041,11 +1055,64 @@ for (const [kind, isOn] of [["pointerover", true], ["pointerout", false], ["focu
   });
 }
 setStillness();
-new ResizeObserver(() => {
-  if (!court.isLoaded) return;
-  if (isNarrow() && ui.showsActivity && ui.showsOrders) ui.showsActivity = false;
-  draw();
-}).observe($("#app"));
+// A panel folds while the window is too narrow for it, and opens again when it is wide enough (panelsOpen, draw.js).
+new ResizeObserver(() => court.isLoaded && draw()).observe($("#app"));
+
+/* ---------- Dragging the court about, and drawing it larger or smaller ---------- */
+
+// Dragged by its empty part; the top strip stays the window's title bar.
+$("#sky").addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || event.clientY < 44) return;
+  const sky = event.currentTarget;
+  let [x, y] = [event.clientX, event.clientY];
+  sky.setPointerCapture(event.pointerId);
+  sky.classList.add("dragging");
+  const move = (e) => {
+    Scene.panBy(e.clientX - x, e.clientY - y);
+    [x, y] = [e.clientX, e.clientY];
+  };
+  const end = () => {
+    sky.classList.remove("dragging");
+    sky.removeEventListener("pointermove", move);
+    sky.removeEventListener("pointerup", end);
+    sky.removeEventListener("pointercancel", end);
+  };
+  sky.addEventListener("pointermove", move);
+  sky.addEventListener("pointerup", end);
+  sky.addEventListener("pointercancel", end);
+});
+// A pinch on the trackpad, or Control and the scroll wheel, draws it larger or smaller round the pointer;
+// two fingers moving on the trackpad drag it.
+$("#court").addEventListener(
+  "wheel",
+  (event) => {
+    if (!event.target.closest("#sky, #bodies") || $("#court").classList.contains("covered")) return;
+    event.preventDefault();
+    if (event.ctrlKey) Scene.zoomBy(Math.exp(-event.deltaY / 100), { x: event.clientX, y: event.clientY });
+    else Scene.panBy(-event.deltaX, -event.deltaY);
+  },
+  { passive: false },
+);
+// A figure reached by the keyboard while the court is drawn large and out of sight is brought into the room.
+$("#bodies").addEventListener("focusin", ({ target }) => {
+  const body = target.closest?.("[data-body]");
+  if (!body) return;
+  const box = body.getBoundingClientRect();
+  const room = Scene.area;
+  const dx = Math.max(0, room.x - box.left) - Math.max(0, box.right - (room.x + room.w));
+  const dy = Math.max(0, room.y - box.top) - Math.max(0, box.bottom - (room.y + room.h));
+  if (dx || dy) Scene.panBy(dx, dy);
+});
+let pinched = 1;
+$("#court").addEventListener("gesturestart", (event) => {
+  event.preventDefault();
+  pinched = 1;
+});
+$("#court").addEventListener("gesturechange", (event) => {
+  event.preventDefault();
+  Scene.zoomBy(event.scale / pinched, { x: event.clientX, y: event.clientY });
+  pinched = event.scale;
+});
 // The म at the centre is drawn with a font that may come after the first picture.
 document.fonts.ready.then(() => court.isLoaded && draw());
 if (keysLetGo) post("setKeys", { keys: { ...keyChanges } });
