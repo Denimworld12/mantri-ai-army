@@ -154,7 +154,7 @@ function threadRow(row) {
   if (row.text != null) {
     const isLong = row.text.length > 5 * THREAD_WIDTH || row.text.split("\n").length > 5;
     const isOpen = !!ui.opened[row.id];
-    const body = row.isMarkdown ? `<div class="prose">${markdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`;
+    const body = row.isMarkdown ? `<div class="prose">${richMarkdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`;
     message =
       (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") +
       `<div class="${isLong && !isOpen ? "cut" : ""}">${body}</div>` +
@@ -429,7 +429,7 @@ function sessionView(record, task) {
   const earlier = lines.length > STEP_LIMIT ? `<p class="note">${plural(lines.length - STEP_LIMIT, "earlier step")} are in the Activity panel.</p>` : "";
   const nothing = isLoaded ? (isLive && !task.interruptedAt ? "Starting…" : "Nothing was recorded.") : "Fetching what happened…";
   const report = task.result
-    ? `<div class="prose">${markdown(task.result)}</div>`
+    ? `<div class="prose">${richMarkdown(task.result)}</div>`
     : `<p class="note">${
         !isLive
           ? "Nothing was handed back."
@@ -673,7 +673,7 @@ function chronicleRow(row) {
   const said =
     row.text == null
       ? row.html
-      : (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") + (row.isMarkdown ? `<div class="prose">${markdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`);
+      : (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") + (row.isMarkdown ? `<div class="prose">${richMarkdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`);
   return `<li class="chron-row is-${row.kind}${row.isBad ? " bad" : ""}${row.isWriting ? " is-writing" : ""}" data-row="${escape(row.id)}"><div class="chron-who"><span class="who mono">${escape(row.who)}</span><time class="mono">${time}</time></div><div class="msg">${said}${row.after || ""}</div></li>`;
 }
 
@@ -795,7 +795,7 @@ const THREAD_ACTIONS = {
     const [orderID, taskID] = value.split("|");
     const isInner = ui.card === orderID;
     if (!isInner) ACTIONS.openCard(orderID);
-    Object.assign(ui, { cardTask: taskID, cardTaskIsInner: isInner });
+    Object.assign(ui, { cardTask: taskID, cardTaskIsInner: isInner, pastCard: null });
   },
   closeTask() {
     ui.cardTask = null;

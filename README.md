@@ -53,6 +53,7 @@ One window. You type an order to MANTRI. MANTRI answers, or gives the work to th
 - **MANTRI's own questions.** When MANTRI's report ends on a question ("Please confirm this is the right repo", "tell me to go ahead"), the card shows that question first, marked **MANTRI asks**, with **Type a reply**, which takes you to the box for your own words; what you write there ("Go ahead", "Not this repo") goes to MANTRI as a follow-up on that same order. The app never guesses a Go ahead or a No from MANTRI's words: a question read from a report has only **Type a reply**. Buttons that answer for you come only from a court member's own question, asked with its options (for example **Go ahead**, **Not this repo**), and each option is a button you can press. The court is told to ask that way when it needs your go-ahead or a choice. A report that only signs off ("Let me know if you have any questions.", "Would you like me to do anything else?"), or asks and answers itself, asks nothing; a sign-off after a real question, in the same paragraph or its own, does not hide it. **Answer later** leaves the question waiting above the order box, with Type a reply, until it is answered or a newer order has ended; its card keeps it. MANTRI's answer to a reply you gave in the talk stays in the talk too, while it gives out no work. Something that asks you and cannot show its buttons says so, with a way on, and is never shown empty. A GitHub action that is running has a way to its order or its task's work.
 - **Talk stays in the talk.** What you ask MANTRI in the order box ("is that done", "where are we") that MANTRI answers without giving out work is answered above the order box, in full, and no card rises for it. Only while a card or a page covers the talk is the answer also said to be ready over it.
 - **Stuck and Sign-in cards.** A task SARATHI flags as gone quiet gets a **Stuck** card on its order: what it waits on (the command it is running, or its last word) and what has been tried, with **Prompt it** (your words from the reply box, or a short ask where it stands), **Give it more time** (SARATHI counts its silence again), **Hand back to MANTRI** and **Discard**, on Cmd-1 to Cmd-4. A task whose tool has nobody signed in no longer fails (unless MANTRI cannot run either, when the order ends as before): it waits, its work kept, under a **Sign-in** card that signs in, checks again, or moves the task to another tool that is signed in, where it starts afresh with a summary of the work so far. Words written to a task with no session are saved (they survive a quit) and told to it first when it carries on; the line under the proceedings says what they wait on and who reads them next.
+- **Reading a card.** A follow-up revises the card in place: the card shows MANTRI's newest report, with a bar and a **New** tag beside each part that was not in the version before, a line such as **Revised 11:41 · 3 parts new**, and **Show what changed**, which brings each new part into view in turn. **⌘F** finds words in the card, with a count (**2 of 7**); Return and ⇧Return, or ⌘G and ⇧⌘G, go from one to the next, and a folded part with a match in it opens. The card's head shows the keys of its tasks (such as **ALM-12**, with the order in a few words on hover and on focus) and the model MANTRI ran on, with buttons to find, to go to the past cards and to set the card aside for later. **Past cards** at the foot of the card lists each earlier version of the report and each question already answered there; **Read it** shows one again as it was, read-only, with your choice marked, and Escape goes back to the card as it is now. Every block of code in a report, a result, the proceedings or the chronicle has a **Copy** button.
 - **A durable inbox.** A finished task's result waits in the records until MANTRI has heard it. If you quit while a task is at work, nothing is left running; on the next launch the task is taken up again in the same conversation, and its result still reaches MANTRI and you. What a task hands back is written to the records as it arrives, so if the app is killed while that work is being brought in, the next launch finishes bringing it in, with the task's report, and does not run the task again.
 - **A git worktree per task.** SENAPATI works in a worktree the app makes, on a branch named `mantri/task-<id>`. When the task is handed back, the app commits the work and merges it into your working folder, or, in a folder that [asks before merging](#asking-before-merging), holds it on its branch for you. If your folder is not a git repository yet, the app makes it one, with a first commit of what was there, [secrets and generated folders left out](#the-first-commit-in-a-plain-folder). [Known limits](#known-limits-in-m2) says when work is kept aside instead, and which folders are refused.
 
@@ -79,6 +80,15 @@ A worktree has only what is committed, so the app adds copies of the dependencie
 - **Afterwards.** They are never committed or merged, and go when the task's worktree does. A package SENAPATI changed there is not changed in yours.
 - **Python environments** hold the full path of the place they were made in, so only a part of one works in a copy. `.venv/bin/python` uses the copy's packages. `.venv/bin/pytest` and `activate` lead back to the environment in your folder, and a project installed with `pip install -e` is imported from your folder, not from the task's worktree. SENAPATI is told to use `python -m pytest` and to put its own source first with `PYTHONPATH`.
 - **Bundler** keeps its settings in `.bundle`, which is not copied. SENAPATI is told how to point it at `vendor/bundle` again.
+
+### Swift packages in a task
+
+SENAPATI cannot run `swift build` or `swift test`, so Swift work comes back unbuilt and untested. Build and test it yourself in your own folder after it is brought in, or from the task's worktree under **Kept Folders** when it is kept aside.
+
+- **Why.** SwiftPM starts a sandbox of its own, and macOS refuses one sandbox inside another. `--disable-sandbox` gets past that, but the build still stops, because SwiftPM must also write in folders outside the task's worktree. Under Claude Code, it cannot save its build manifest under `.build`: a program in a sandbox saves such a file through the Mac's per-user temporary folder (under `/private/var/folders`) before putting it in place, and `swift test` writes its own temporary files there too. `TMPDIR` does not change that folder, and no SwiftPM option moves it into the task's worktree. Under Codex the per-user temporary folder is writable, but the build stops on the compiler's module cache under your home folder instead.
+- **Why it stays that way.** Letting SENAPATI's commands write in those folders would let them change files every other program you run relies on. The limits stay as they are: no network, and no writing outside the task's worktree and the tool's own temporary folders.
+- **What SENAPATI does.** It is told not to look for a way around this, to check what it can without building, and to say in its report that the Swift build and tests were not run.
+- **Packages with dependencies** would also need the network to fetch them, which a task never has.
 
 ### Asking before merging
 
@@ -144,7 +154,7 @@ Pictures, text files and other files can go with an order: press the clip in the
 ### Known limits in M2
 
 - A task starts from your folder's last commit. Changes you have not committed are not seen by SENAPATI, and MANTRI is told to say so.
-- SENAPATI cannot build or test every project, so changes can be brought into your folder untested. Its commands have no network, so `npm install` and `pip install` fail: it has the [dependencies you have installed](#installed-dependencies-in-a-task) and can add none. `swift build` and `swift test` fail, because SwiftPM starts a sandbox of its own, which macOS refuses inside another. A build or test that reads `.env` does not find it. SENAPATI is told this, and told to say in its result what was not built or tested, and why. Build and test such a project yourself in your own folder.
+- SENAPATI cannot build or test every project, so changes can be brought into your folder untested. Its commands have no network, so `npm install` and `pip install` fail: it has the [dependencies you have installed](#installed-dependencies-in-a-task) and can add none. `swift build` and `swift test` fail, even with `--disable-sandbox` ([why](#swift-packages-in-a-task)). A build or test that reads `.env` does not find it. SENAPATI is told this, and told to say in its result what was not built or tested, and why. Build and test such a project yourself in your own folder.
 - If a task's work clashes with what is in your folder by the time it is handed back, it is not merged. It stays on its branch and in its worktree, and the report says where.
 - A task's work is merged by itself only when three things hold as it is handed back: you are not in the middle of a merge, rebase, cherry-pick, revert or bisect; the branch the task started from is checked out; and that branch still holds the commit the task started from, so it has not been rewritten by a rebase or an amend. Otherwise, and whenever the task started in the middle of a rebase or bisect, your folder is left exactly as it is and the work is kept aside in the same way. The report then says what to do: finish what is in progress, check out the branch, and `git cherry-pick` the task's own commit.
 - Work that needs a merge commit is also kept aside while you have changes staged, even to other files: git makes no merge beside staged changes. Commit or unstage them, then `git merge` the task's branch.
@@ -209,6 +219,7 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Next or previous part of the window | F6 or Shift-F6 | |
 | Up and down a list of orders; to a row's own buttons and back | Up and Down Arrow, Home, End; Right and Left Arrow | |
 | Scroll the card while you write in its reply box | Page Up, Page Down | |
+| Find words in the open card; next and previous match | Cmd-F; Cmd-G and Shift-Cmd-G | |
 | Find Past Work: empty the search, then close it | Escape, then Escape again | |
 
 ### The window
@@ -282,6 +293,14 @@ There are five, all through the app's own window and view model:
 - SARATHI flagging a quiet task, which is then stopped.
 
 Set `MANTRI_ACCEPTANCE_DIR` to keep the working folders, records, window pictures and transcripts somewhere you choose.
+
+### Swift in SENAPATI's sandbox
+
+A separate check, which uses no model allowance, builds a small Swift package in a stand-in for SENAPATI's sandbox under Claude Code. It shows that `swift build` fails there as it does in a task, and that it would pass only if the Mac's per-user temporary folder were writable (see [Swift packages in a task](#swift-packages-in-a-task)):
+
+```sh
+MANTRI_SWIFT_SANDBOX_CHECK=1 swift test --filter SwiftBuildInSandboxTests
+```
 
 ### From a terminal
 
@@ -366,7 +385,7 @@ Every session is one headless `claude` process (`ClaudeCLIBackend.arguments` has
 - When a session starts, the core checks what it was actually given. If a persona was offered any tool beyond its own list, or the sandbox is off, the session is stopped. Where Claude Code's sandbox is not available, such as native Windows without its sandbox installed, Claude Code is told to refuse to start rather than run commands unconfined, and the session is stopped for the same reason; the failure keeps Claude Code's own words, which may say how to set its sandbox up. The same happens if a persona uses a tool it was not given.
 - Your own Claude Code settings, MCP servers and skills are not loaded into the court. The one exception is Context Mode, if you have installed it, and only the part of it described below.
 
-Known limits of that confinement: commands can still write to the system's temporary folder, and they can read most of the disk (credential folders such as `~/.ssh` are blocked).
+Known limits of that confinement: commands can still write to Claude Code's own temporary folder under `/tmp` (not the Mac's per-user one, which is why [Swift packages cannot be built in a task](#swift-packages-in-a-task)), and they can read most of the disk (credential folders such as `~/.ssh` are blocked).
 
 Claude Code creates `.claude/.cc-writes`, an empty folder, in the folder a session runs in. The app removes it when the last session in that folder ends, along with `.claude` itself if the sessions created that too. It only ever removes empty folders the sessions added: a `.claude` folder you already had, or anything with content, is left alone.
 
