@@ -88,7 +88,7 @@ extension CourtCore {
             // The newest few hundred are plenty to find what was left.
             seenProcesses[id] = Array(seen.suffix(256))
             // The groups they lead have something in them now: the leaders.
-            let lookedAt = Date().timeIntervalSince1970
+            let lookedAt = ProcessTree.now()
             for entry in [root] + under where entry.group == entry.pid { seenGroups[id, default: [:]][entry.pid] = lookedAt }
         }
     }

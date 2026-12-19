@@ -41,4 +41,33 @@ struct ProcessTreeTests {
         #expect(!ProcessTree.isAlive(pid, startedAt: started))
         #expect(!ProcessTree.all().contains { $0.pid == pid })
     }
+
+    /// The present is told as start times are: a process already running
+    /// started no later than it, and one started a moment after, later.
+    @Test func nowIsToldAsAStartTimeIs() throws {
+        func start() throws -> pid_t {
+            let arguments: [UnsafeMutablePointer<CChar>?] = ["/bin/sleep", "30"].map { $0.withCString { strdup($0) } } + [nil]
+            defer { arguments.forEach { free($0) } }
+            var pid: pid_t = 0
+            try #require(posix_spawn(&pid, "/bin/sleep", nil, nil, arguments, environ) == 0)
+            return pid
+        }
+        func end(_ pid: pid_t) {
+            kill(pid, SIGKILL)
+            var status: Int32 = 0
+            _ = waitpid(pid, &status, 0)
+        }
+        let before = try start()
+        defer { end(before) }
+        // Linux counts start times in ticks, usually hundredths of a second.
+        Thread.sleep(forTimeInterval: 0.05)
+        let now = ProcessTree.now()
+        Thread.sleep(forTimeInterval: 0.05)
+        let after = try start()
+        defer { end(after) }
+        let startedBefore = try #require(ProcessTree.startTime(of: before))
+        let startedAfter = try #require(ProcessTree.startTime(of: after))
+        #expect(startedBefore <= now)
+        #expect(startedAfter > now)
+    }
 }

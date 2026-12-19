@@ -418,7 +418,7 @@ import Testing
         let (shell, left) = try groupWithAMember(sleeping: 64, stays: false)
         defer { kill(left, SIGKILL) }
         let leader = ProcessTree.Entry(pid: shell, parent: 0, group: shell, startTime: 0)
-        let seenNow = [shell: Date().timeIntervalSince1970]
+        let seenNow = [shell: ProcessTree.now()]
         #expect(ProcessStatus.find(session: nil, seen: [leader], groupsSeen: seenNow).processes.map(\.pid) == [left])
         // A process the court never started is not taken for one of the group's.
         let stranger = ProcessTree.Entry(pid: shell, parent: 0, group: 0, startTime: 0)
@@ -445,7 +445,7 @@ import Testing
         let (shell, member) = try groupWithAMember(sleeping: 65, stays: true)
         defer { killpg(shell, SIGKILL) }
         let earlier = ProcessTree.Entry(pid: shell, parent: 0, group: shell, startTime: 1)
-        let found = ProcessStatus.find(session: nil, seen: [earlier], groupsSeen: [shell: Date().timeIntervalSince1970])
+        let found = ProcessStatus.find(session: nil, seen: [earlier], groupsSeen: [shell: ProcessTree.now()])
         #expect(found.processes.isEmpty)
         // Ending what the task left does not touch it, nor its group.
         let shellStarted = try #require(ProcessTree.startTime(of: shell))

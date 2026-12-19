@@ -28,6 +28,22 @@ enum ProcessTree {
         look(at: pid)?.entry.startTime
     }
 
+    /// The present, as a start time is told: a process already running has
+    /// a start time no later than it. On Linux, within this boot only.
+    static func now() -> TimeInterval {
+        #if os(macOS)
+        return Date().timeIntervalSince1970
+        #elseif os(Linux)
+        // /proc gives start times in ticks of the clock that counts from
+        // the system's start, time asleep included, rounded down.
+        var time = timespec()
+        clock_gettime(CLOCK_BOOTTIME, &time)
+        let perSecond = UInt64(max(1, sysconf(Int32(_SC_CLK_TCK))))
+        let ticks = UInt64(time.tv_sec) * perSecond + UInt64(time.tv_nsec) * perSecond / 1_000_000_000
+        return identity(ticks: ticks, bootID: currentBootID)
+        #endif
+    }
+
     /// Whether `pid` is the very process that started at `startTime`, and
     /// is still running: one that has exited but not been reaped is not.
     static func isAlive(_ pid: pid_t, startedAt startTime: TimeInterval) -> Bool {

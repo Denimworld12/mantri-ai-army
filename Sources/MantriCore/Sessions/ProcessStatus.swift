@@ -39,7 +39,7 @@ enum ProcessStatus {
         session: ProcessTree.Entry?, seen: [ProcessTree.Entry], groupsSeen: [pid_t: TimeInterval] = [:]
     ) -> Found {
         let all = ProcessTree.all()
-        let lookedAt = Date().timeIntervalSince1970
+        let lookedAt = ProcessTree.now()
         let alive = Dictionary(all.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
         func isSame(_ entry: ProcessTree.Entry) -> Bool {
             guard let now = alive[entry.pid] else { return false }
