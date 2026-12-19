@@ -1196,7 +1196,7 @@ struct CourtFixture {
         _ = try await log.order(.reported)
         let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
         #expect(task.status == .stopped)
-        #expect(task.result?.hasSuffix("kept ending abruptly: boom.") == true)
+        #expect(task.result?.hasSuffix("its session on Claude Code ended abruptly on its last try: boom.") == true)
         let told = try #require(backend.sessions(of: .mantri).last?.request.message)
         #expect(told.contains("ACHARYA did not finish task \(task.id) (\"Plan it\")"))
         #expect(told.contains("boom"))
