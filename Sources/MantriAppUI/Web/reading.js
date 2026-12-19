@@ -183,7 +183,9 @@ function pastDecision(q) {
   }
   const verdict = answer
     ? `<p class="your-answer"><span class="tag chosen">Your answer</span> ${escape(answerLine(q))} <span class="mono mute">${clock(toDate(answer.answeredAt))}</span></p>`
-    : `<p class="your-answer note">Not answered: ${escape(q.withdrawnBecause || "withdrawn.")}</p>`;
+    : q.status === "open"
+      ? '<p class="your-answer note">Not answered yet: it awaits your word.</p>'
+      : `<p class="your-answer note">Not answered: ${escape(q.withdrawnBecause || "withdrawn.")}</p>`;
   return `<section class="decision past" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}${body}${verdict}</section>`;
 }
 
