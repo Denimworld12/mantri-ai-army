@@ -1,0 +1,59 @@
+/* Settings > Appearance (appearance.js): the width a card opens at, and the
+   key to the states' colours and marks. The letters are custom properties
+   (--sans, --read, --mono) that appearance.js sets on the page itself. */
+
+/* ---------- The width a card opens at ----------
+   Standard is each card's own width (window.css, and thread.css for a card
+   with its thread beside it); narrow and wide are a step either side of it. */
+#card-room[data-size="narrow"]:not(.full) .card {
+  max-width: 680px;
+}
+#card-room[data-size="narrow"]:not(.full) .card.has-thread {
+  max-width: 920px;
+}
+#card-room[data-size="wide"]:not(.full) .card {
+  max-width: 1180px;
+}
+#card-room[data-size="wide"]:not(.full) .card.has-thread {
+  max-width: 1520px;
+}
+
+/* ---------- What the colours mean ---------- */
+.state-key {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.state-key li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  padding: 9px 14px;
+}
+.state-key .key-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+}
+.state-key .key-mark .mark {
+  width: 14px;
+  height: 14px;
+}
+.state-key .words {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.state-key .key-colour {
+  flex: none;
+  color: var(--mute);
+  font-size: 11.5px;
+}
