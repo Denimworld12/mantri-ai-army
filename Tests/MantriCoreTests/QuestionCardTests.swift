@@ -113,7 +113,7 @@ import Testing
             await log.activity.contains { $0.text == "Took the recommended answer by itself: “pnpm”, “Yes”" }
         }
         try await Task.sleep(for: .milliseconds(200))
-        #expect(!fixture.notifier.posted.contains { $0.title == "SENAPATI asks you" })
+        #expect(!fixture.notifier.posted.contains { $0.title.hasPrefix("Decision needed") })
 
         // "Keep the lock file?" has neither in the usual questions: it waits on the King.
         senapati.push([asks("ask-2", "How to install, again")])

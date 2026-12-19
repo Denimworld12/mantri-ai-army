@@ -34,6 +34,6 @@ next question
 # row C2, "Decline / Not now"), added by PR 122.
 Not now
 # A button label in the reference's docs (review of PR 123, F3), and a
-# setting's value there (F4). "asks you" in plain prose stays MANTRI's own.
+# setting's value there (F4), kept out in any case, plain prose included.
 Keep for later
-=Asks you
+Asks you
