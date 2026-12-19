@@ -1,0 +1,314 @@
+import AppKit
+import CourtContract
+import Foundation
+import Testing
+import WebKit
+
+@testable import MantriAppUI
+
+/// The court in a small window and with many tasks at once (scene.js, draw.js, window.css), in the shipped
+/// page fed with real court events: the smallest window, corner panels that fold when the room runs out,
+/// the rule for where a crowded court sits, and dragging the court about and drawing it larger or smaller.
+
+private let ready = BackendReadiness.ready(version: "2.1.349 (Claude Code)", path: "/bin/claude")
+private let given = Date(timeIntervalSince1970: 1_790_000_000)
+
+private let members = [
+    PersonaInfo(id: .mantri, name: "MANTRI", title: "Chief minister", kind: .orchestrator),
+    PersonaInfo(id: .acharya, name: "ACHARYA", title: "Scholar", kind: .agent),
+    PersonaInfo(id: .senapati, name: "SENAPATI", title: "General", kind: .agent),
+    PersonaInfo(id: .sarathi, name: "SARATHI", title: "Charioteer", kind: .service),
+    PersonaInfo(id: .doot, name: "DOOT", title: "Messenger", kind: .service),
+]
+
+/// A court with one order at work and `tasks` tasks under it, every fifth one finished, and a kept folder.
+private func crowd(_ tasks: Int) -> CourtEvent {
+    let tool = BackendStatus(
+        id: .claude, displayName: "Claude Code", readiness: ready,
+        abilities: BackendAbilities(
+            steering: .whileWorking, commandConfinement: .proven, editConfinement: .proven, canRemoveBuiltInTools: true,
+            resumes: true, listsModels: false),
+        accounts: [])
+    let order = Order(id: "a", text: "Build many things at once", workspacePath: "/work/almanac", status: .running, createdAt: given)
+    let work = (1...tasks).map { n in
+        Delegation(
+            id: "t\(n)", orderID: "a", persona: n % 2 == 0 ? .acharya : .senapati, summary: "Task number \(n) of the many",
+            brief: "Do it.", status: n % 5 == 0 ? .completed : .running, branch: "mantri/task-t\(n)", startedAt: given)
+    }
+    let kept = KeptWorktree(
+        delegationID: "k1", orderID: "a", persona: .senapati, summary: "An older task", status: .stopped, path: "/kept/k1",
+        branch: "mantri/task-k1", endedAt: given)
+    let idle = members.map { PersonaState(persona: $0.id, status: .idle, detail: "", since: given) }
+    return .snapshot(
+        CourtSnapshot(
+            court: members, personas: idle, readiness: ready, backends: [tool], backendChoice: BackendChoice(),
+            workspacePath: "/work/almanac", orders: [OrderRecord(order: order, delegations: work)], runningOrderIDs: ["a"],
+            waitingOrderIDs: [], stalls: [], keptWorktrees: [kept]))
+}
+
+/// Measures the court as the King sees it. `seats()` gives each figure's box with the words over and under it;
+/// `meeting(boxes)` names each two boxes that overlap; `reachable()` names the figures a click at their middle misses.
+private let measures = """
+    window.boxOf = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+    window.union = (a, b) => ({ left: Math.min(a.left, b.left), right: Math.max(a.right, b.right), top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom) });
+    window.overlap = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+    window.seats = () => [...document.querySelectorAll('#bodies .body')].map((body) => {
+      const words = [...body.querySelectorAll('span')].filter((s) => s.checkVisibility() && s.textContent.trim() && s.getBoundingClientRect().width > 0);
+      return { id: body.dataset.value, box: words.map(boxOf).reduce(union, boxOf(body)) };
+    });
+    window.meeting = (boxes) => {
+      const met = [];
+      for (let i = 0; i < boxes.length; i++)
+        for (let j = i + 1; j < boxes.length; j++) if (overlap(boxes[i].box, boxes[j].box)) met.push(boxes[i].id + ' meets ' + boxes[j].id);
+      return met;
+    };
+    window.outOfRoom = () => {
+      const a = Scene.area;
+      return seats().filter(({ box }) => box.left < a.x - 0.5 || box.right > a.x + a.w + 0.5 || box.top < a.y - 0.5 || box.bottom > a.y + a.h + 0.5).map((s) => s.id);
+    };
+    window.reachable = () => [...document.querySelectorAll('#bodies .body')].filter((b) => {
+      const r = b.getBoundingClientRect();
+      return !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }).map((b) => b.dataset.value);
+    """
+
+@MainActor
+private func openCourt(tasks: Int, width: Int, height: Int, panels: String = "") async throws -> OpenPage {
+    let page = try await OpenPage()
+    page.web.webView.frame = NSRect(x: 0, y: 0, width: width, height: height)
+    try await page.say(crowd(tasks))
+    try await waitUntil("the page to take its size") {
+        try await page.string("[innerWidth, innerHeight].join()") == "\(width),\(height)"
+    }
+    try await page.run(measures)
+    // A page that is not on a screen counts as hidden, and the court draws nothing: its clock is turned by hand.
+    try await page.takeTheClock()
+    try await page.run(
+        "ui.isHeld = true; setStillness(); ui.showsActivity = \(panels.contains("activity")); ui.showsOrders = \(panels.contains("orders")); draw()")
+    return page
+}
+
+@MainActor
+private func resize(_ page: OpenPage, to width: Int, _ height: Int) async throws {
+    page.web.webView.frame = NSRect(x: 0, y: 0, width: width, height: height)
+    try await waitUntil("the page to take its size") {
+        try await page.string("[innerWidth, innerHeight].join()") == "\(width),\(height)"
+    }
+    try await page.run("draw()")
+}
+
+extension WebCourtTests {
+    /// The window can be made as small as 760 by 520, and at that size the parts of the window keep clear of
+    /// each other: the top strip, the corner panels, the talk and the order box, and the court between them.
+    @Test func theSmallestWindowIs760By520AndNothingInItOverlaps() async throws {
+        #expect(WebCourtWindow.smallest == CGSize(width: 760, height: 520))
+
+        for panels in ["", "activity", "orders", "activity orders"] {
+            let page = try await openCourt(tasks: 3, width: 760, height: 520, panels: panels)
+            let parts = try await page.string(
+                """
+                JSON.stringify(meeting(['#bar-left', '#bar-right', '#talk', '#activity', '#orders']
+                  .map((id) => ({ id, box: boxOf($(id)) })).filter(({ box }) => box.right > box.left)
+                  .concat(seats())))
+                """)
+            #expect(parts == "[]", "with \(panels.isEmpty ? "no panel" : panels) open")
+            #expect(try await page.string("JSON.stringify(outOfRoom())") == "[]", "with \(panels.isEmpty ? "no panel" : panels) open")
+            // The order box's hint keeps clear of its button for files.
+            let hint = "[...$('#order-box .hint').children].find((s) => s.checkVisibility())"
+            #expect(try await page.bool("!overlap(boxOf(\(hint)), boxOf($('#clip')))"), "with \(panels.isEmpty ? "no panel" : panels) open")
+        }
+    }
+
+    /// Where a crowded court sits: a few on the path round MANTRI, more on a second path round it, and a court
+    /// too large for both close in rows. In the smallest window, with 12, 24 and 48 tasks, no figure or its words
+    /// meets another's, every one is inside the court, and a click at its middle reaches it.
+    @Test(arguments: [12, 24, 48])
+    func aCrowdedCourtKeepsEveryFigureClearAndWithinReach(tasks: Int) async throws {
+        for panels in ["", "activity"] {
+            let page = try await openCourt(tasks: tasks, width: 760, height: 520, panels: panels)
+            let shown = try await page.number("document.querySelectorAll('#bodies .body:not(.centre)').length")
+            #expect(shown >= Double(tasks) * 0.8)
+            #expect(try await page.string("Scene.view.seating") == "rows")
+            #expect(try await page.string("JSON.stringify(meeting(seats()))") == "[]", "\(tasks) tasks, \(panels.isEmpty ? "no panel" : panels)")
+            #expect(try await page.string("JSON.stringify(outOfRoom())") == "[]", "\(tasks) tasks, \(panels.isEmpty ? "no panel" : panels)")
+            #expect(try await page.string("JSON.stringify(reachable())") == "[]", "\(tasks) tasks, \(panels.isEmpty ? "no panel" : panels)")
+            // Close in rows, a figure has only its name under it: what it is doing is in its name for the screen reader.
+            #expect(try await !page.bool("[...document.querySelectorAll('#bodies .body .state')].some((s) => s.checkVisibility())"))
+            #expect(try await page.string("$('#bodies [data-value=t1]').ariaLabel").contains("Working"))
+        }
+    }
+
+    /// A few sit on the path, and on a second path when it is full; both turn round MANTRI and their figures stay
+    /// clear of each other however far round they have turned.
+    @Test func theFirstPathThenASecondOneTurnWithEveryFigureClear() async throws {
+        for (tasks, width, height, seating) in [(3, 760, 520, "path"), (6, 1180, 760, "path"), (16, 1600, 1000, "rings")] {
+            let page = try await openCourt(tasks: tasks, width: width, height: height)
+            try await page.run("ui.isHeld = false; setStillness(); draw()")
+            try await page.runFor(seconds: 2)
+            #expect(try await page.string("Scene.view.seating") == seating, "\(tasks) tasks in \(width) by \(height)")
+            for turn in 0..<6 {
+                try await page.runFor(seconds: 4)
+                try await page.run("Scene.placeLabels()")
+                #expect(try await page.string("JSON.stringify(meeting(seats()))") == "[]", "\(tasks) tasks, turn \(turn)")
+                #expect(try await page.string("JSON.stringify(outOfRoom())") == "[]", "\(tasks) tasks, turn \(turn)")
+            }
+        }
+    }
+
+    /// Without room for both corner panels, the one opened longer ago folds to its heading, and it opens again
+    /// by itself when the room comes back. Pressing a folded panel's heading opens it, and folds the other.
+    /// Narrower still, or short, the Kept folders row joins the Orders heading in one row.
+    @Test func cornerPanelsFoldToTheirHeadingsAndOpenAgainWithRoom() async throws {
+        let page = try await openCourt(tasks: 2, width: 1180, height: 760)
+        try await page.run("ACTIONS.toggleActivity(); ACTIONS.toggleOrders(); draw()")
+        let open = "[$('#activity').classList.contains('open'), $('#orders').classList.contains('open')].join()"
+        #expect(try await page.string(open) == "true,true")
+        #expect(try await page.bool("$('#orders > .kept')"))
+        #expect(try await !page.bool("$('#orders .kept-in-head')"))
+
+        try await resize(page, to: 900, 760)
+        #expect(try await page.string(open) == "false,true")
+        #expect(try await page.bool("ui.showsActivity && ui.showsOrders"))
+        // Folded, the Activity panel is its heading, which opens it.
+        #expect(try await page.string("$('#activity > .panel-head').getAttribute('aria-expanded')") == "false")
+        // The Kept folders are in the Orders heading, in the same row.
+        #expect(try await !page.bool("$('#orders > .kept')"))
+        let head = "boxOf($('#orders .panel > .panel-head'))"
+        #expect(try await page.bool("(() => { const k = boxOf($('#orders .kept-in-head')), h = \(head); return k.top >= h.top && k.bottom <= h.bottom; })()"))
+        try await page.press("#orders .kept-in-head")
+        #expect(try await page.string("ui.page") == "kept")
+        try await page.run("ACTIONS.closePage(); draw()")
+
+        try await page.press("#activity > .panel-head")
+        #expect(try await page.string(open) == "true,false")
+        #expect(try await page.bool("ui.showsActivity && ui.showsOrders"))
+
+        try await resize(page, to: 1180, 760)
+        #expect(try await page.string(open) == "true,true")
+        #expect(try await page.bool("$('#orders > .kept')"))
+
+        // A short window folds the Kept folders into the heading too.
+        try await resize(page, to: 1180, 600)
+        #expect(try await page.bool("$('#orders .kept-in-head')"))
+        #expect(try await !page.bool("$('#orders > .kept')"))
+    }
+
+    /// A narrow order box says less: "Your order", and only the key that gives it.
+    @Test func aNarrowOrderBoxHasShorterHints() async throws {
+        // The hint shows in an empty box; the keys under a box of more than one line.
+        let page = try await openCourt(tasks: 1, width: 1180, height: 760)
+        let shown = "[...document.querySelectorAll('#order-box .hint > span, #order-box .keys')].filter((s) => s.checkVisibility()).map((s) => s.innerText.replace(/\\s+/g, ' ').trim()).join(' | ')"
+        func hints() async throws -> [String] {
+            try await page.run("ui.draft = ''; draw()")
+            let empty = try await page.string(shown)
+            try await page.run("ui.draft = 'First line\\nSecond line\\nThird line'; draw()")
+            let long = try await page.string(shown)
+            return [empty, long]
+        }
+        #expect(try await hints() == ["Your order for MANTRI", "⏎ give · ⌥⏎ new line"])
+        try await resize(page, to: 760, 520)
+        try await page.run("ACTIONS.toggleActivity(); draw()")
+        #expect(try await page.number("$('#talk').getBoundingClientRect().width") < 460)
+        #expect(try await hints() == ["Your order", "⏎ give"])
+    }
+
+    /// The court is dragged by its empty part, and drawn larger or smaller by a pinch, by Control and the scroll
+    /// wheel, and by keys, with a key to put the whole court back in view.
+    @Test func theCourtIsDraggedAboutAndDrawnLargerOrSmaller() async throws {
+        let page = try await openCourt(tasks: 12, width: 1180, height: 760)
+        let at = "(() => { const r = $('#bodies [data-value=t1]').getBoundingClientRect(); return JSON.stringify([Math.round(r.left), Math.round(r.top), Math.round(r.width)]); })()"
+        func place() async throws -> [Double] {
+            let found = try await page.string(at)
+            return try JSONDecoder().decode([Double].self, from: Data(found.utf8))
+        }
+        let start = try await place()
+
+        // Dragged by the empty part of the court.
+        try await page.run(
+            """
+            const sky = $('#sky');
+            sky.setPointerCapture = () => {};
+            const at = (type, x, y) => sky.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, button: 0, pointerId: 1, bubbles: true }));
+            at('pointerdown', 600, 300); at('pointermove', 640, 320); at('pointermove', 660, 330); at('pointerup', 660, 330);
+            """)
+        let dragged = try await place()
+        #expect(abs(dragged[0] - start[0] - 60) <= 1)
+        #expect(abs(dragged[1] - start[1] - 30) <= 1)
+        // The top strip stays the window's title bar: a drag there does not move the court.
+        try await page.run(
+            "const at = (type, x, y) => $('#sky').dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, button: 0, pointerId: 1, bubbles: true })); at('pointerdown', 600, 20); at('pointermove', 700, 30); at('pointerup', 700, 30)")
+        #expect(try await place() == dragged)
+
+        // By keys: larger, smaller, and back as it came.
+        func keys(_ key: String, _ code: String) async throws {
+            try await page.run(
+                "document.activeElement.blur(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '\(key)', code: '\(code)', ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }))")
+        }
+        try await keys("=", "Equal")
+        #expect(try await page.number("Scene.view.zoom") == 1.25)
+        #expect(try await place()[2] > start[2])
+        try await keys("-", "Minus")
+        try await keys("-", "Minus")
+        #expect(try await page.number("Scene.view.zoom") == 0.8)
+        #expect(try await place()[2] < start[2])
+        try await keys("0", "Digit0")
+        #expect(try await page.string("JSON.stringify([Scene.view.zoom, Scene.view.x, Scene.view.y])") == "[1,0,0]")
+        #expect(try await place() == start)
+
+        // A pinch on the trackpad, and Control with the scroll wheel.
+        try await page.run(
+            "const e = new Event('gesturechange', { bubbles: true, cancelable: true }); Object.assign(e, { scale: 1.5, clientX: 590, clientY: 300 }); $('#sky').dispatchEvent(e)")
+        #expect(try await page.number("Scene.view.zoom") == 1.5)
+        try await page.run("$('#sky').dispatchEvent(new WheelEvent('wheel', { deltaY: 100 * Math.log(1.5), ctrlKey: true, clientX: 590, clientY: 300, bubbles: true, cancelable: true }))")
+        #expect(try await abs(page.number("Scene.view.zoom") - 1) < 0.001)
+        // Two fingers moving on the trackpad drag it.
+        let before = try await page.string("JSON.stringify([Math.round(Scene.view.x + 20), Math.round(Scene.view.y - 10)])")
+        try await page.run("$('#sky').dispatchEvent(new WheelEvent('wheel', { deltaX: -20, deltaY: 10, clientX: 590, clientY: 300, bubbles: true, cancelable: true }))")
+        #expect(try await page.string("JSON.stringify([Math.round(Scene.view.x), Math.round(Scene.view.y)])") == before)
+
+        // Drawn large, a figure out of sight is brought into the room when the keyboard reaches it.
+        try await page.run("Scene.resetView(); Scene.zoomBy(3)")
+        let far = "[...document.querySelectorAll('#bodies .body:not(.centre)')].find((b) => { const r = boxOf(b), a = Scene.area; return r.right < a.x || r.left > a.x + a.w || r.bottom < a.y || r.top > a.y + a.h; })"
+        #expect(try await page.bool(far))
+        let id = try await page.string("\(far).dataset.value")
+        try await page.run("$('#bodies [data-value=\(id)]').focus()")
+        let inRoom = "(() => { const b = boxOf($('#bodies [data-value=\(id)]')), a = Scene.area; return b.left >= a.x - 0.5 && b.right <= a.x + a.w + 0.5 && b.top >= a.y - 0.5 && b.bottom <= a.y + a.h + 0.5; })()"
+        #expect(try await page.bool(inRoom))
+
+        // Every way in is listed with its key.
+        #expect(try await page.string("['zoomIn', 'zoomOut', 'zoomReset'].map(keyOf).join(' ')") == "⌃⌘= ⌃⌘- ⌃⌘0")
+    }
+
+    /// Find a Command draws the court larger or smaller only while the court itself is on show, as its keys do:
+    /// with a card open over it, the command is greyed with the reason, and choosing it changes nothing.
+    @Test func findACommandZoomsOnlyWhileTheCourtIsOnShow() async throws {
+        let page = try await openCourt(tasks: 2, width: 1180, height: 760)
+        let why = "$('[data-found=\"command:zoomIn\"] .why')?.textContent ?? ''"
+        func search(_ text: String) async throws {
+            page.web.perform(.commandSearch)
+            try await waitUntil("the search") { try await page.bool("$('#search').open") }
+            try await page.run("const box = $('#search-text'); box.value = \(String(reflecting: text)); box.dispatchEvent(new Event('input'))")
+        }
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        #expect(try await page.string("ui.card") == "a")
+        try await search("court larger")
+        #expect(try await page.string(why) == "A card is open over the court. Close it first.")
+        try await page.run("runFound('command:zoomIn')")
+        #expect(try await page.number("Scene.view.zoom") == 1)
+        try await page.run("closeSearch(); ACTIONS.closeCard(); draw()")
+
+        try await search("court larger")
+        #expect(try await page.string(why) == "")
+        try await page.run("runFound('command:zoomIn')")
+        #expect(try await page.number("Scene.view.zoom") == 1.25)
+    }
+
+    /// However many there are, every figure has a seat in the rows: 880 tasks at work, more than a fixed grid would hold.
+    @Test func everyFigureOfAVeryLargeCourtHasASeat() async throws {
+        let page = try await openCourt(tasks: 1100, width: 760, height: 520)
+        #expect(try await page.string("Scene.view.seating") == "rows")
+        #expect(try await page.number("document.querySelectorAll('#bodies .body:not(.centre)').length") >= 880)
+        #expect(try await page.bool("!!$('#bodies [data-value=t1099]')"))
+        #expect(try await !page.bool("[...document.querySelectorAll('#bodies .body')].some((b) => b.style.transform.includes('NaN'))"))
+    }
+}

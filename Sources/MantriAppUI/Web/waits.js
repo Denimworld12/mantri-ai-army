@@ -212,7 +212,7 @@ function heldCard(stuck, isKeyed) {
   const wait = button("waitOnStuckTask", stuck.delegationID, isWaiting ? "Waiting…" : `Wait and try again${k(1)}`, {
     look: "button main",
     name: `Wait and try again: ${who} tries ${tool} again in a few minutes`,
-    more: isWaiting ? "disabled" : "",
+    off: isWaiting ? `${who} is already waiting to try ${tool} again.` : "",
   });
   const id = `held-${escape(stuck.delegationID)}`;
   return `<section class="decision wait-card held" data-wait="held:${escape(stuck.delegationID)}" aria-labelledby="${id}">
@@ -248,7 +248,7 @@ function signInCard(wait, isKeyed) {
   const checking = isChecking() || caseOf(account?.readiness || { unknown: {} }) === "checking";
   const check =
     progress && progress.stage !== "inBrowser"
-      ? button("checkAgain", "", checking ? "Checking…" : "Check again", { name: `Check again whether ${tool} is signed in`, more: checking ? "disabled" : "" })
+      ? button("checkAgain", "", checking ? "Checking…" : "Check again", { name: `Check again whether ${tool} is signed in`, off: checking ? "It is being checked now." : "" })
       : "";
   const signIn = button("signIn", wait.accountID, `Sign in to ${escape(tool)}${k(1)}`, {
     look: "button main",
