@@ -171,7 +171,7 @@ function appearancePage() {
     group(
       "What the colours mean",
       "",
-      `<p>Each state has a colour and a mark, so the shape says what the colour says. They are the same on the figures, the orders, the tasks and the cards.</p><ul class="state-key" aria-label="What the colours mean">${key}</ul>`,
+      `<p>Each state has a colour and a mark, so the shape says what the colour says. They are the same on the orders, the tasks, the cards and a figure's details. In the court's own drawing a figure at rest glows a dim blue.</p><ul class="state-key" aria-label="What the colours mean">${key}</ul>`,
       "stateKey",
     )
   );

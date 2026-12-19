@@ -251,7 +251,7 @@ Everything in it can be reached with the keyboard: Tab goes through the top bar,
 
 **Settings > Appearance** chooses the letters the window is drawn in, in three places: the window itself (buttons, lists, names and settings), reading (reports, answers and what members write), and code (commands, paths, keys and your own terminal). Each can be the court's own letters or this Mac's own, and the window and reading can also be rounded or have serifs; code can also be Menlo. **Cards open** chooses how wide a card is when it opens: narrow, standard, wide, or filling the window. With **Keep cards large** on, once you make a card fill the window the next ones open that way too, until you make one smaller. Each choice shows at once and is kept through a restart. Light or dark is not chosen here: the window stays dark.
 
-The same page has a key to the states. Each state has one colour and one mark, wherever it is shown:
+The same page has a key to the states: the colour and mark each one is shown with on the orders, the tasks, the cards and a figure's details. In the court's own drawing a figure at rest glows a dim blue.
 
 <!-- state-key: Settings > Appearance draws this key from the same values; AppearanceTests checks that they agree. -->
 | State | Colour | Mark | What it means |

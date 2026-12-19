@@ -59,9 +59,10 @@ extension OpenPage {
             "ACTIONS.openPage('appearance'); draw(); const s = $(`#page select[\(select)]`); s.value = '\(value)'; s.dispatchEvent(new Event('change', {bubbles: true})); ACTIONS.closePage(); draw()"
         )
     }
-    /// The letters an element is drawn in, as the page works them out.
+    /// The letters an element is drawn in, as the page works them out, without quotes: one WebKit
+    /// gives back `"MANTRI Sans", …` and another `MANTRI Sans, …` for the same letters.
     fileprivate func letters(_ selector: String) async throws -> String {
-        try await string("getComputedStyle(document.querySelector(`\(selector)`)).fontFamily")
+        try await string("getComputedStyle(document.querySelector(`\(selector)`)).fontFamily.replaceAll('\"', '')")
     }
     /// Whether the open card fills the window.
     fileprivate var cardIsFull: Bool {
