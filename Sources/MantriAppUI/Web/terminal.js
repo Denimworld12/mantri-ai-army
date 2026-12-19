@@ -11,7 +11,8 @@
                    resizeTerminal {id, columns, rows}, closeTerminal {id}
      from the app  terminalStarted(id, folder), terminalOutput(id, data), which
                    answers once the bytes are written, and terminalEnded(id, how),
-                   with how one of {code}, {signal} or {failure}
+                   with how one of {code}, {signal} or {failure};
+                   and setScreenReader(isOn), whether a screen reader runs
 
    A frame for another system runs its own shell behind the same messages. */
 
@@ -23,19 +24,25 @@ const pane = {
   count: 0,
   folder: null, // where it started, as the app says
   height: 260,
+  // A screen reader such as VoiceOver runs, as the app says (setScreenReader).
+  screenReader: false,
 };
 
 const TERMINAL_INTRO = "This is your own terminal, not the court's: your shell, run as you, outside every sandbox. No member of the court can see it or type in it.";
 
 /* ---------- Showing it ---------- */
 
+// Said by a screen reader when a command prints more than it reads aloud.
+Terminal.strings.tooMuchOutput = "More came than can be read aloud; move through the lines to read it.";
+
 function makeTerminal() {
   const term = new Terminal({
-    fontFamily: '"MANTRI Mono", ui-monospace, Menlo, monospace',
+    fontFamily: fontStack("code"),
     fontSize: 12.5,
     lineHeight: 1.2,
     cursorBlink: true,
     scrollback: 5000,
+    screenReaderMode: pane.screenReader,
     theme: {
       background: "#080b16",
       foreground: "#dfe3ef",
@@ -117,6 +124,14 @@ function drawTerminal() {
     `<span class="label">Terminal</span><span class="whose">your own, not the court's</span>${where}` +
       `<span class="tools">${iconButton("newShell", "", "New Shell", "restart")}${iconButton("toggleTerminal", "", withKeys("Hide Terminal", "terminal"), "down")}</span>`,
   );
+}
+
+/** From the app: whether a screen reader runs. While one does, the pane keeps a
+    copy of its lines that the reader can move through, and reads aloud what a
+    command prints. Otherwise it keeps none: the copy costs time on every line drawn. */
+function setScreenReader(isOn) {
+  pane.screenReader = !!isOn;
+  if (pane.term) pane.term.options.screenReaderMode = pane.screenReader;
 }
 
 /* ---------- The shell ---------- */

@@ -17,6 +17,8 @@ import os
 public final class WebCourt: NSObject {
     /// The folder dialog is open.
     var isChoosingFolder = false
+    /// The window is up, on the screen or in the Dock.
+    var isOnShow = false
     /// Why the page could not be shown, when it could not.
     private(set) var failure: String?
     /// The menu commands the page can take now.
@@ -56,6 +58,9 @@ public final class WebCourt: NSObject {
     /// What comes meanwhile stays new until the King is back (see `setAway` in notify.js).
     @ObservationIgnored private var isAppActive = true
     @ObservationIgnored private var isMinimized = false
+    /// VoiceOver runs: the terminal pane then keeps a copy of its lines VoiceOver can read (see `setScreenReader` in terminal.js).
+    @ObservationIgnored private(set) var isScreenReaderOn = NSWorkspace.shared.isVoiceOverEnabled
+    @ObservationIgnored private var voiceOverWatch: NSKeyValueObservation?
     /// Written only on the main actor, in `watchAway`; read once more as the window goes, in `deinit`.
     @ObservationIgnored nonisolated(unsafe) private var watchers: [any NSObjectProtocol] = []
     @ObservationIgnored private(set) lazy var webView = makeWebView()
@@ -105,6 +110,7 @@ public final class WebCourt: NSObject {
         super.init()
         machine?.changed = { [weak self] strain in self?.tellMachine(strain) }
         watchAway()
+        watchVoiceOver()
         terminals.callPage = { [weak self] script, arguments in
             guard let self else { return }
             _ = try await webView.callAsyncJavaScript(script, arguments: arguments, contentWorld: .page)
@@ -136,6 +142,7 @@ public final class WebCourt: NSObject {
         failure = nil
         // A page loaded again knows nothing of the Mac until it is told.
         tellAway()
+        tellScreenReader()
         if let machine {
             machine.start()
             if machine.strain != MachineStrain() { tellMachine(machine.strain) }
@@ -244,6 +251,9 @@ public final class WebCourt: NSObject {
         case .changePageSize(let change): changePageSize(change)
         case .setSounds(let isOn): keepLooks { $0.sounds = isOn }
         case .setFigureLabel(let label): keepLooks { $0.figureLabel = label }
+        case .setFonts(let fonts): keepLooks { $0.fonts = fonts }
+        case .setCardSize(let size): keepLooks { $0.cardSize = size }
+        case .setKeepsCardsLarge(let isOn): keepLooks { $0.keepsCardsLarge = isOn }
         case .chime(let chime): if memory.sounds { ring(chime) }
         case .setKeys(let keys): keepKeys(keys)
         case .loadGeneral:
@@ -310,6 +320,24 @@ public final class WebCourt: NSObject {
         webView.callAsyncJavaScript("setAway(isAway)", arguments: ["isAway": isAway], in: nil, in: .page)
     }
 
+    /// Follows VoiceOver being turned on and off.
+    private func watchVoiceOver() {
+        voiceOverWatch = NSWorkspace.shared.observe(\.isVoiceOverEnabled, options: [.new]) { [weak self] _, change in
+            let isOn = change.newValue ?? NSWorkspace.shared.isVoiceOverEnabled
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.screenReaderChanged(isOn: isOn) } }
+        }
+    }
+
+    func screenReaderChanged(isOn: Bool) {
+        guard isScreenReaderOn != isOn else { return }
+        isScreenReaderOn = isOn
+        tellScreenReader()
+    }
+
+    private func tellScreenReader() {
+        webView.callAsyncJavaScript("setScreenReader(isOn)", arguments: ["isOn": isScreenReaderOn], in: nil, in: .page)
+    }
+
     private func tellMachine(_ strain: MachineStrain) {
         let json = String(decoding: (try? JSONEncoder().encode(strain)) ?? Data("{}".utf8), as: UTF8.self)
         webView.callAsyncJavaScript("machineChanged(json)", arguments: ["json": json], in: nil, in: .page)
@@ -369,6 +397,7 @@ public final class WebCourt: NSObject {
     // MARK: The page
 
     private func makeWebView() -> WKWebView {
+        Self.typedAsWritten()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(PageFiles(), forURLScheme: PageFiles.scheme)
@@ -383,6 +412,20 @@ public final class WebCourt: NSObject {
         view.setAccessibilityIdentifier("webCourt")
         view.load(URLRequest(url: PageFiles.start))
         return view
+    }
+
+    /// What the King types goes to the court as typed: `--flag` is not made a
+    /// dash, quotes are not curled, and no word is corrected or replaced, for
+    /// orders and directions are read by coding tools. Web views take these
+    /// from the app's defaults once, before the first is made; registered
+    /// here, they are written nowhere.
+    static func typedAsWritten() {
+        UserDefaults.standard.register(defaults: [
+            "WebAutomaticDashSubstitutionEnabled": false,
+            "WebAutomaticQuoteSubstitutionEnabled": false,
+            "WebAutomaticTextReplacementEnabled": false,
+            "WebAutomaticSpellingCorrectionEnabled": false,
+        ])
     }
 
     /// The Mac's language and region for the page's dates and times, with its
@@ -454,6 +497,12 @@ enum PageMessage: Decodable {
     case setSounds(isOn: Bool)
     /// The King chose what shows under each figure.
     case setFigureLabel(FigureLabel)
+    /// The King chose the letters for the window, for reading or for code: all three as they are now.
+    case setFonts(Fonts)
+    /// The King chose how wide cards open.
+    case setCardSize(CardSize)
+    /// The King chose whether a card made to fill the window leaves the next ones filling it.
+    case setKeepsCardsLarge(isOn: Bool)
     /// Something happened that has a sound: played if sounds are on.
     case chime(Chime)
     /// The King changed a command's keys: every change there is now, as `WindowMemory.keys` keeps them.

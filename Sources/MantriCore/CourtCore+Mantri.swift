@@ -103,6 +103,11 @@ extension CourtCore {
         if items.contains(where: { $0.delegationID == nil }), let directions = directionsForMantri(in: order.workspacePath) {
             message = directions + "\n\n" + message
         }
+        // What the King did in the folder since MANTRI last heard comes last,
+        // so it is read after anything older that it changes.
+        var news: [CourtStore.FolderNews] = []
+        persist { news = try store.waitingNews(inWorkspace: order.workspacePath) }
+        if !news.isEmpty { message += "\n\n" + Self.newsWords(news) }
         let attached = attachmentsForMantri(of: order, items: items)
         if let attached { message = attached.words + "\n\n" + message }
         if let handoff { message = handoff.text + "\n\n" + message }
@@ -122,7 +127,7 @@ extension CourtCore {
         recordToolUse(on: place, request: request, away: resolution.away, orderID: order.id, delegationID: nil)
 
         let started = MantriTurn(
-            orderID: order.id, items: items, run: run, backend: place.backend.id, accountID: place.account.id,
+            orderID: order.id, items: items, news: news, run: run, backend: place.backend.id, accountID: place.account.id,
             handoffID: handoff?.id, resumed: sessionID != nil)
         turn = started
         supervisor.begin(
@@ -139,6 +144,20 @@ extension CourtCore {
                 await self.handleTurn(event, token: token)
             }
         }
+    }
+
+    /// Keeps word of what the King did in the folder at `path`, for MANTRI
+    /// to hear with its next turn there. It wakes no turn of its own: an
+    /// order that is over is not taken up again to hear it.
+    func tellMantriLater(_ text: String, in path: String) {
+        persist { try store.addNews(CourtStore.FolderNews(id: UUID().uuidString, workspacePath: path, text: text, createdAt: now())) }
+    }
+
+    /// How a turn tells MANTRI the news of its folder.
+    static func newsWords(_ news: [CourtStore.FolderNews]) -> String {
+        "[Court news] Since you last heard from the court, the King has done this in the working folder, oldest first. "
+            + "It is how things stand now, whatever an earlier message said:\n"
+            + news.map { "- \($0.text)" }.joined(separator: "\n")
     }
 
     /// Whether MANTRI's part in an order may still go on on another tool: it moves to one once.
@@ -322,6 +341,7 @@ extension CourtCore {
         var stillOwed = false
         let written = persist {
             try store.markDelivered(ended.items, at: now())
+            try store.markDelivered(ended.news, at: now())
             stillOwed = try store.waitingInbox().contains { $0.orderID == orderID }
         }
         guard written else {
@@ -362,8 +382,9 @@ extension CourtCore {
         let tried = turnRetries[order.id, default: 0]
         guard tried < turnRetryDelays.count else {
             turnRetries[order.id] = nil
-            var reason = reason
             let tool = backend(for: .mantri)
+            // A reply cut off at a length limit is named as that, not as an error in general.
+            var reason = Self.isLengthLimit(reason) ? "\(tool.displayName) cut the reply off at its length limit: \(reason)" : reason
             if let freeAt = everyAccountResting(on: tool.id) {
                 if let last = reason.last, !".!?…".contains(last) { reason += "." }
                 reason +=
@@ -374,7 +395,10 @@ extension CourtCore {
             return
         }
         turnRetries[order.id] = tried + 1
-        note(.mantri, "This turn ended with an error: \(retryWords(after: reason, tried: tried))", orderID: order.id)
+        let trouble =
+            Self.isLengthLimit(reason)
+            ? "\(backend(for: .mantri).displayName) cut this turn's reply off at its length limit: " : "This turn ended with an error: "
+        note(.mantri, trouble + retryWords(after: reason, tried: tried), orderID: order.id)
         let orderID = order.id
         retryWaits[orderID] = afterPause(tried: tried) { await $0.retryWaitEnded(orderID) }
         refreshCourt()
@@ -706,10 +730,11 @@ extension CourtCore {
         let parked = delegations.values.filter { isParked($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         let signingIn = tasksWaitingForSignIn()
         let interrupted = delegations.values.filter { isInterrupted($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        let held = stuckDelegations()
         let waitingParts = delegations.values.filter { $0.status == .waiting }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         guard
             !atWork.isEmpty || !beingBroughtIn.isEmpty || !betweenTries.isEmpty || !parked.isEmpty || !signingIn.isEmpty
-                || !interrupted.isEmpty || !waitingParts.isEmpty
+                || !interrupted.isEmpty || !held.isEmpty || !waitingParts.isEmpty
         else {
             return "No task is running."
         }
@@ -734,6 +759,13 @@ extension CourtCore {
             lines.append(
                 "- task \(delegation.id)\(Self.kingsName(delegation)): \(name(delegation.persona)), \"\(delegation.summary)\", waiting for the King to sign in to "
                     + "\(tool), with no session at work; it carries on once the King signs in or moves it to another tool")
+        }
+        for delegation in held {
+            let tool = stuckHolds[delegation.id].map { toolDisplayName($0.backend) } ?? "its tool"
+            lines.append(
+                "- task \(delegation.id)\(Self.kingsName(delegation)): \(name(delegation.persona)), \"\(delegation.summary)\", held because "
+                    + "\(tool) kept failing it, with no session at work; the King decides whether it moves to another tool, waits "
+                    + "and tries again, or stops")
         }
         for delegation in interrupted {
             lines.append(
@@ -778,6 +810,11 @@ extension CourtCore {
             return (
                 "Task \(taskID) is waiting for the King's answer to \"\(question.title)\", with no session at work. It "
                     + "carries on once the King answers on its card; send the instruction again then.", true)
+        }
+        if let hold = stuckHolds[taskID] {
+            return (
+                "Task \(taskID) is held because \(toolDisplayName(hold.backend)) kept failing it, with no session at work. "
+                    + "The King decides on its card whether it moves to another tool, waits and tries again, or stops.", true)
         }
         if signInHolds[taskID] != nil {
             return (

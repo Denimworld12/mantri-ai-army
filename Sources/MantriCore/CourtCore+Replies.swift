@@ -26,15 +26,15 @@ extension CourtCore {
             return refuse("\(who) has already handed this work back. Its result is on its way to \(name(.mantri)).")
         }
         // Interrupted: the King's words take it up again.
-        // One waiting for a sign-in keeps them instead, below.
-        if delegation.interruptedAt != nil, signInHolds[id] == nil {
+        // One waiting for a sign-in, or held, keeps them instead, below.
+        if delegation.interruptedAt != nil, signInHolds[id] == nil, stuckHolds[id] == nil {
             return tellInterrupted(delegation, text: text)
         }
         if isParked(id), let question = openQuestion(of: id) {
             return refuse("\(who) is waiting for your answer to \"\(question.title)\". Answer it on the card; you can tell it more once it carries on.")
         }
-        // Waiting for a sign-in, or to start again after an error: the words
-        // are kept, and told to it first when it carries on.
+        // Waiting for a sign-in, held, or to start again after an error: the
+        // words are kept, and told to it first when it carries on.
         guard let session = tasks[id] else { return holdWords(text, for: delegation) }
         guard session.run.send(Self.kingsWords(text, mantri: name(.mantri))) else {
             return refuse("\(who) has already finished this work. Its result is on its way to \(name(.mantri)).")

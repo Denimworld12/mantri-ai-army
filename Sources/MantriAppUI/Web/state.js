@@ -26,6 +26,8 @@ const court = {
   waitingMerges: [],
   /** What held work changes, line by line, as the court read it when asked: HeldChanges, by task id. */
   heldChanges: {},
+  /** What a task's work changes, line by line, as the court last read it for its record's Files tab: TaskChanges, by task id. */
+  taskChanges: {},
   /** Whether the working folder has ACHARYA review each piece of held work as soon as it is held. */
   reviewsBeforeMerging: false,
   /** Who is signed in to GitHub's own program, gh: {state, version, path, logins, problem}. */
@@ -42,6 +44,10 @@ const court = {
   heldWords: [],
   /** Tasks whose failed session waits to be tried again, oldest first. */
   retryingTaskIDs: [],
+  /** Tasks the court stopped trying, held for the King to move, wait on or stop, oldest first (waits.js). */
+  stuckTasks: [],
+  /** Each task's processes as last read, by task id (record.js). */
+  taskProcesses: {},
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -86,7 +92,9 @@ const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === o
 const signInWaitOf = (delegationID) => court.signInWaits.find((w) => w.delegationID === delegationID) || null;
 /** Whether a task waits for the King's word after an interruption. One whose tool was signed out meanwhile waits for
     a sign-in instead, and carries on by itself once it has one. */
-const isInterruptedTask = (task) => !!task.interruptedAt && !signInWaitOf(task.id);
+const isInterruptedTask = (task) => !!task.interruptedAt && !signInWaitOf(task.id) && !stuckOf(task.id);
+/** The hold on a task the court stopped trying, if it is held. */
+const stuckOf = (delegationID) => court.stuckTasks.find((s) => s.delegationID === delegationID) || null;
 const mergeOf = (delegationID) => court.waitingMerges.find((m) => m.delegationID === delegationID) || null;
 /** A task of any order on record, by its id. */
 const taskOf = (id) => court.records.flatMap((r) => r.delegations).find((t) => t.id === id) || null;
@@ -279,6 +287,7 @@ const TAKE = {
       asksBeforeMerging: !!s.asksBeforeMerging,
       waitingMerges: s.waitingMerges ?? [],
       heldChanges: {},
+      taskChanges: {},
       reviewsBeforeMerging: !!s.reviewsBeforeMerging,
       github: s.github ?? { state: "unknown", logins: [] },
       githubActions: s.githubActions ?? [],
@@ -287,6 +296,8 @@ const TAKE = {
       signInWaits: s.signInWaits ?? [],
       heldWords: s.heldWords ?? [],
       retryingTaskIDs: s.retryingTaskIDs ?? [],
+      stuckTasks: s.stuckTasks ?? [],
+      taskProcesses: {},
       loadedOrderID: null,
       writing: {},
     });
@@ -410,6 +421,7 @@ const TAKE = {
     court.githubActions = court.githubActions.filter((a) => a.orderID !== orderID || a.status === "running");
     court.signInWaits = court.signInWaits.filter((w) => w.orderID !== orderID);
     court.heldWords = court.heldWords.filter((w) => w.orderID !== orderID);
+    court.stuckTasks = court.stuckTasks.filter((s) => s.orderID !== orderID);
     court.askedFor.delete(orderID);
     if (court.loadedOrderID === orderID) court.loadedOrderID = null;
     filesForgotten(orderID);
@@ -438,6 +450,11 @@ const TAKE = {
     if (mergeOf(changes.delegationID)?.commit === changes.commit) court.heldChanges[changes.delegationID] = changes;
     changesRead(changes.delegationID);
   },
+  taskChangesRead({ _0: changes }) {
+    // Kept with what the window took the task to be when it asked, so a reading that says why it could not be made answers that ask.
+    court.taskChanges[changes.delegationID] = { ...changes, askedAs: ui.askedTaskChanges.get(changes.delegationID) };
+    ui.askedTaskChanges.delete(changes.delegationID);
+  },
   reviewBeforeMergingChanged({ reviews }) {
     court.reviewsBeforeMerging = reviews;
   },
@@ -464,6 +481,15 @@ const TAKE = {
   },
   retryingTasksChanged({ _0: ids }) {
     court.retryingTaskIDs = ids;
+  },
+  stuckTasksChanged({ _0: stuck }) {
+    const before = court.stuckTasks;
+    court.stuckTasks = stuck;
+    stuckTasksChanged(before);
+  },
+  taskProcessesRead({ _0: read }) {
+    court.taskProcesses[read.delegationID] = read;
+    processesAsked.delete(read.delegationID);
   },
   notice({ _0: text }) {
     addNotice(text);

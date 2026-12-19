@@ -36,8 +36,10 @@ public enum CourtContract {
     /// `signInWaitsChanged`, `heldWordsChanged`, `retryingTasksChanged`); 27 an approved plan's steps
     /// given out as tasks that wait on each other (`DelegationStatus.waiting`, `Delegation.partOf`,
     /// `Delegation.waitsFor`, `startWaitingTask`, and `stopTask` dropping a step before it starts);
-    /// 28 a task's timeline lanes (`TimeLane`, `Activity.lane`).
-    public static let version = 28
+    /// 28 a task's timeline lanes (`TimeLane`, `Activity.lane`); 29 held tasks and a task's processes
+    /// (`StuckTask`, `stuckTasksChanged`, `waitOnStuckTask`, `SwitchReason.keptFailing`, `TaskProcesses`,
+    /// `readTaskProcesses`, `endTaskProcesses`, `taskProcessesRead`).
+    public static let version = 29
 }
 
 // MARK: - The court
@@ -481,6 +483,8 @@ public struct ToolUse: Codable, Sendable, Hashable {
         case limit
         /// No account of the chosen tool was signed in.
         case signedOut
+        /// The chosen tool kept failing the task, and the King moved it.
+        case keptFailing
     }
 
     public var orderID: String
@@ -780,6 +784,7 @@ public enum ToolsUsed {
                     switch why {
                     case .limit: "\(toolName(from)) reached its limit, so it went on on \(toolName(use.backend))."
                     case .signedOut: "No \(toolName(from)) account was signed in, so it went on on \(toolName(use.backend))."
+                    case .keptFailing: "\(toolName(from)) kept failing, so it went on on \(toolName(use.backend))."
                     }
                 if switches[use.persona, default: []].contains(said) == false { switches[use.persona, default: []].append(said) }
             }
@@ -1316,6 +1321,8 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var heldWords: [HeldWords]
     /// Tasks whose failed session waits to be tried again, oldest first.
     public var retryingTaskIDs: [String]
+    /// Tasks the court stopped trying, for the King to move, wait on or stop, oldest first.
+    public var stuckTasks: [StuckTask]
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
@@ -1325,7 +1332,8 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         keptWorktrees: [KeptWorktree] = [], asksBeforeMerging: Bool = false, waitingMerges: [WaitingMerge] = [],
         reviewsBeforeMerging: Bool = false, github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [],
         signIns: [SignInProgress] = [], standing: Standing? = nil,
-        signInWaits: [SignInWait] = [], heldWords: [HeldWords] = [], retryingTaskIDs: [String] = []
+        signInWaits: [SignInWait] = [], heldWords: [HeldWords] = [], retryingTaskIDs: [String] = [],
+        stuckTasks: [StuckTask] = []
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -1345,6 +1353,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.signInWaits = signInWaits
         self.heldWords = heldWords
         self.retryingTaskIDs = retryingTaskIDs
+        self.stuckTasks = stuckTasks
         self.asksBeforeMerging = asksBeforeMerging
         self.waitingMerges = waitingMerges
         self.reviewsBeforeMerging = reviewsBeforeMerging
@@ -1516,6 +1525,52 @@ public struct HeldChanges: Codable, Sendable, Hashable {
         self.files = files
         self.isCut = isCut
         self.problem = problem
+    }
+}
+
+/// What one task's work changes, file by file and line by line, as
+/// `readTaskChanges` asked: while it works, what it has written in its own
+/// copy so far, committed or not; once it is held, merged or kept, what its
+/// commits change. Like `HeldChanges` it is only read: nothing in it is run,
+/// and nothing is changed by reading it.
+public struct TaskChanges: Codable, Sendable, Hashable {
+    public enum Source: String, Codable, Sendable {
+        /// The task's own copy as it is now, while the task works.
+        case soFar
+        /// Its work held for the King's word, on its branch.
+        case held
+        /// Its work merged into the King's folder, or kept on its branch.
+        case delivered
+        /// Its member works without a copy of the folder of its own (it
+        /// only reads, say), so it has no files of its own: `counts` and
+        /// `files` are empty, and this is no `problem`.
+        case noCopy
+    }
+
+    /// The task whose work it is.
+    public var delegationID: String
+    public var source: Source
+    /// Each file with its lines added and removed, in the order git tells them.
+    public var counts: [ChangedFile]
+    /// The same files, in the same order, each with its changed lines.
+    public var files: [FileChanges]
+    /// Some files were left out, or cut short, because there is too much to show.
+    public var isCut: Bool
+    /// Why the changes could not be read, when they could not.
+    public var problem: String?
+    public var readAt: Date
+
+    public init(
+        delegationID: String, source: Source, counts: [ChangedFile], files: [FileChanges], isCut: Bool = false, problem: String? = nil,
+        readAt: Date
+    ) {
+        self.delegationID = delegationID
+        self.source = source
+        self.counts = counts
+        self.files = files
+        self.isCut = isCut
+        self.problem = problem
+        self.readAt = readAt
     }
 }
 
@@ -1704,10 +1759,20 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// it is flagged again if it stays quiet. `delegationID` is `nil` for
     /// MANTRI's own turn.
     case keepWaiting(orderID: String, delegationID: String?)
-    /// Carry a task that waits for a sign-in (`SignInWait`) on to another
-    /// tool that is signed in. It starts afresh there with a summary of the
-    /// work so far, as when the court switches tools by itself.
+    /// Carry a task that waits for a sign-in (`SignInWait`), or that the
+    /// court stopped trying (`StuckTask`), on to another tool that is signed
+    /// in. It starts afresh there with a summary of the work so far, as when
+    /// the court switches tools by itself.
     case moveTask(delegationID: String, backend: BackendID)
+    /// Have a task the court stopped trying (`StuckTask`) wait a while on
+    /// its tool, then try again there, as many times as at first.
+    case waitOnStuckTask(delegationID: String)
+    /// Read the processes a task has running now: answered with `taskProcessesRead`.
+    case readTaskProcesses(delegationID: String)
+    /// End whatever a task that has stopped left running. Refused, with a
+    /// notice, for a task still at work: stop the task for that. Answered
+    /// with `taskProcessesRead`, read again once they are ended.
+    case endTaskProcesses(delegationID: String)
     /// End one running task as done at the King's word, before its member
     /// has handed the work back: its session is stopped, and what it wrote
     /// is brought into the King's folder (or held for a Merge card) as if it
@@ -1785,6 +1850,11 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// `heldChangesRead`. Only git's own diff of the branch is read: no
     /// outside diff program or conversion runs, and nothing is changed.
     case readHeldChanges(delegationID: String)
+    /// Read what a task's work changes, line by line, and send it as
+    /// `taskChangesRead`: for a task at work, what it has written in its own
+    /// copy so far; for one whose work is held, merged or kept, what its
+    /// commits change. Git only reads, as for `readHeldChanges`.
+    case readTaskChanges(delegationID: String)
     /// Have ACHARYA review held work carefully, reading only, and give its
     /// word on the work's Merge card (`WaitingMerge.review`). A review
     /// already given is replaced by the new one. Nothing is merged by it.
@@ -1883,6 +1953,8 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case waitingMergesChanged([WaitingMerge])
     /// What held work changes, line by line, as `readHeldChanges` asked.
     case heldChangesRead(HeldChanges)
+    /// What a task's work changes, line by line, as `readTaskChanges` asked.
+    case taskChangesRead(TaskChanges)
     /// Whether the working folder has held work reviewed as soon as it is
     /// held, whenever it changes or another folder is chosen.
     case reviewBeforeMergingChanged(reviews: Bool)
@@ -1898,6 +1970,10 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case heldWordsChanged([HeldWords])
     /// The full list of tasks waiting to be tried again after an error, whenever it changes.
     case retryingTasksChanged([String])
+    /// The full list of tasks the court stopped trying, whenever it changes.
+    case stuckTasksChanged([StuckTask])
+    /// A task's processes, as the King asked for them.
+    case taskProcessesRead(TaskProcesses)
     /// Something the King should be told that belongs to no order.
     case notice(String)
     /// The court's answer to a change to a setting that it did not take, or took with a word of warning.
