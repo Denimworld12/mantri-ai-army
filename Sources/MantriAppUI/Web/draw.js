@@ -572,9 +572,10 @@ function drawOrderBox() {
   box.classList.toggle("long", text.scrollHeight > 44);
   text.style.height = `${Math.min(158, Math.max(38, text.scrollHeight))}px`;
   if (!give.firstChild) give.innerHTML = ICONS.give;
-  // The hint and the button's name follow the key chosen to give an order (keys.js).
+  // The hint and the button's name follow the key chosen to give an order (keys.js);
+  // a narrow box keeps only the key that gives it (the roomy part, window.css).
   const { keys, name, newLine } = SEND_KEYS[sendKey];
-  const hint = `<kbd>${keys}</kbd> give · <kbd>${newLine[0]}</kbd> new line`;
+  const hint = `<kbd>${keys}</kbd> give<span class="roomy"> · <kbd>${newLine[0]}</kbd> new line</span>`;
   if (box.querySelector(".keys").innerHTML !== hint) box.querySelector(".keys").innerHTML = hint;
   give.ariaLabel = `Give Order (${name})`;
   give.dataset.tip = `Give Order (${name})`;
