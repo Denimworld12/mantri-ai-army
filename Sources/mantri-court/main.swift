@@ -541,7 +541,8 @@ case "order":
             }
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
             .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .taskChangesRead, .reviewBeforeMergingChanged,
-            .attachmentsKept, .attachmentLoaded, .heldWordsChanged, .retryingTasksChanged, .taskProcessesRead, .roomWaitsChanged:
+            .attachmentsKept, .attachmentLoaded, .heldWordsChanged, .retryingTasksChanged, .taskProcessesRead, .roomWaitsChanged,
+            .keepForChanged, .courtReset:
             break
         case .stuckTasksChanged(let stuck):
             // Nobody here can choose from a card: the held task is stopped, and MANTRI hears why.

@@ -21,7 +21,7 @@ const ui = {
   general: null, // the Mac's own settings, as the app last said: see MacSettings.swift
   refusals: {}, // what the court said of a setting just changed, by the key of its control
   saving: null, // {key, until}: the setting whose answer from the court is awaited
-  dialog: null, // {kind: "deleteOrder", "removeKept", "discardWork", "closeTask", "resetKeys" or "unsentChoices", id}
+  dialog: null, // {kind: "deleteOrder", "removeKept", "discardWork", "closeTask", "resetKeys", "unsentChoices", "deleteAllContent" or "resetEverything", id}
   dialogOpener: null,
   search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
@@ -700,6 +700,9 @@ const ACTIONS = {
   askToDiscard(delegationID) {
     ui.dialog = { kind: "discardWork", id: delegationID };
   },
+  askToClear(kind) {
+    ui.dialog = { kind };
+  },
   cancel() {
     ui.dialog = null;
   },
@@ -708,6 +711,8 @@ const ACTIONS = {
     ui.dialog = null;
     if (kind === "unsentChoices") return sendBeforeClosing(id);
     if (kind === "resetKeys") return resetKeys();
+    if (kind === "deleteAllContent") return send({ deleteAllContent: {} });
+    if (kind === "resetEverything") return send({ resetEverything: {} });
     if (kind === "discardWork") return ACTIONS.discardWork(id);
     if (kind === "mergeWithoutReview") {
       ui.answered.set(id, "merge");
@@ -845,6 +850,18 @@ document.addEventListener("change", (event) => {
   }
   if (event.target.dataset.decisions !== undefined) {
     send({ setDecisionMode: { mode: event.target.value } });
+    return;
+  }
+  if (event.target.dataset.keepFor !== undefined) {
+    const days = event.target.value;
+    send({ setKeepFor: days ? { days: Number(days) } : {} });
+    return;
+  }
+  if (event.target.dataset.accountFor !== undefined) {
+    const { accountFor: use, tool: backend } = event.target.dataset;
+    const command = { backend, use };
+    if (event.target.value) command.accountID = event.target.value;
+    send({ chooseAccount: command });
     return;
   }
   if (event.target.dataset.switching !== undefined) {
