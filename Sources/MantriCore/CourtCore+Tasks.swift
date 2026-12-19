@@ -963,7 +963,7 @@ extension CourtCore {
         "The work is recorded as commit \(commit) and is now in the King's working folder, on \(target.description)."
     }
 
-    private func worktree(of delegation: Delegation) -> TaskWorktree? {
+    func worktree(of delegation: Delegation) -> TaskWorktree? {
         guard let root = worktreeRoots[delegation.id], let folder = delegation.folder, let branch = delegation.branch else {
             return nil
         }

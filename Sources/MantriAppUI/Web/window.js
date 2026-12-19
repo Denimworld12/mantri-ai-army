@@ -47,6 +47,7 @@ const ui = {
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
   showsChanges: {}, // held work whose changes are open, line by line, on its Merge card, by task id
   askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
+  askedTaskChanges: new Map(), // tasks whose changes, for their record's Files tab, have been asked of the court and have not come, with what the task was then
   askedReview: new Set(), // held work the King asked ACHARYA to review, until the court says it has begun or why not
   deliveryNotes: [], // tasks whose work the court merged on its own in this launch, not yet read, oldest first
   kingsSteps: [], // tasks merged in this launch whose approved plan left steps only the King can do, not yet marked done, oldest first

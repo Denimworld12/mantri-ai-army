@@ -758,6 +758,8 @@ public actor CourtCore: CourtClient {
             discardWork(delegationID: delegationID)
         case .readHeldChanges(let delegationID):
             await readHeldChanges(delegationID: delegationID)
+        case .readTaskChanges(let delegationID):
+            await readTaskChanges(delegationID: delegationID)
         case .reviewWork(let delegationID):
             await reviewWork(delegationID: delegationID)
         case .stopReview(let delegationID):

@@ -1533,6 +1533,52 @@ public struct HeldChanges: Codable, Sendable, Hashable {
     }
 }
 
+/// What one task's work changes, file by file and line by line, as
+/// `readTaskChanges` asked: while it works, what it has written in its own
+/// copy so far, committed or not; once it is held, merged or kept, what its
+/// commits change. Like `HeldChanges` it is only read: nothing in it is run,
+/// and nothing is changed by reading it.
+public struct TaskChanges: Codable, Sendable, Hashable {
+    public enum Source: String, Codable, Sendable {
+        /// The task's own copy as it is now, while the task works.
+        case soFar
+        /// Its work held for the King's word, on its branch.
+        case held
+        /// Its work merged into the King's folder, or kept on its branch.
+        case delivered
+        /// Its member works without a copy of the folder of its own (it
+        /// only reads, say), so it has no files of its own: `counts` and
+        /// `files` are empty, and this is no `problem`.
+        case noCopy
+    }
+
+    /// The task whose work it is.
+    public var delegationID: String
+    public var source: Source
+    /// Each file with its lines added and removed, in the order git tells them.
+    public var counts: [ChangedFile]
+    /// The same files, in the same order, each with its changed lines.
+    public var files: [FileChanges]
+    /// Some files were left out, or cut short, because there is too much to show.
+    public var isCut: Bool
+    /// Why the changes could not be read, when they could not.
+    public var problem: String?
+    public var readAt: Date
+
+    public init(
+        delegationID: String, source: Source, counts: [ChangedFile], files: [FileChanges], isCut: Bool = false, problem: String? = nil,
+        readAt: Date
+    ) {
+        self.delegationID = delegationID
+        self.source = source
+        self.counts = counts
+        self.files = files
+        self.isCut = isCut
+        self.problem = problem
+        self.readAt = readAt
+    }
+}
+
 /// One file's changes, as `git diff` tells them.
 public struct FileChanges: Codable, Sendable, Hashable {
     public var path: String
@@ -1833,6 +1879,11 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// `heldChangesRead`. Only git's own diff of the branch is read: no
     /// outside diff program or conversion runs, and nothing is changed.
     case readHeldChanges(delegationID: String)
+    /// Read what a task's work changes, line by line, and send it as
+    /// `taskChangesRead`: for a task at work, what it has written in its own
+    /// copy so far; for one whose work is held, merged or kept, what its
+    /// commits change. Git only reads, as for `readHeldChanges`.
+    case readTaskChanges(delegationID: String)
     /// Have ACHARYA review held work carefully, reading only, and give its
     /// word on the work's Merge card (`WaitingMerge.review`). A review
     /// already given is replaced by the new one. Nothing is merged by it.
@@ -1931,6 +1982,8 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case waitingMergesChanged([WaitingMerge])
     /// What held work changes, line by line, as `readHeldChanges` asked.
     case heldChangesRead(HeldChanges)
+    /// What a task's work changes, line by line, as `readTaskChanges` asked.
+    case taskChangesRead(TaskChanges)
     /// Whether the working folder has held work reviewed as soon as it is
     /// held, whenever it changes or another folder is chosen.
     case reviewBeforeMergingChanged(reviews: Bool)

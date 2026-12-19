@@ -1,0 +1,127 @@
+/* A task's Cards, Files and Session tabs (taskpages.js). A card, and a file, is one row that opens
+   in place, with the summary's own triangle saying it opens. */
+
+.task-empty {
+  padding: 12px 14px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+/* ---------- Cards and files: one row each, opening in place ---------- */
+.task-cards,
+.task-files {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.task-card + .task-card,
+.task-file + .task-file {
+  border-top: 1px solid var(--line);
+}
+.task-card summary,
+.task-file summary,
+.task-files.named .task-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.task-card summary,
+.task-file summary {
+  cursor: pointer;
+}
+.task-card summary:hover,
+.task-file summary:hover {
+  background: var(--card);
+}
+.task-card-title {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.task-card-title > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-card time {
+  flex: none;
+  color: var(--mute);
+  font-size: 11px;
+}
+/* A card still waiting is marked by a rule down its side as well as by its words. */
+.task-card.is-open {
+  box-shadow: inset 3px 0 0 var(--cyan);
+}
+.task-card-read {
+  display: grid;
+  gap: 10px;
+  padding: 4px 14px 14px;
+}
+.task-card-read .read-only {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.task-card-read .facts {
+  background: transparent;
+  padding: 0;
+  border: 0;
+}
+.step-result {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 200px;
+  overflow: auto;
+  background: var(--card);
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+/* ---------- Files ---------- */
+.files-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.files-sum {
+  margin: 0;
+  color: var(--soft);
+  font-size: 12px;
+}
+.task-file .diff {
+  margin: 0 12px 12px;
+}
+.task-file > details > .note {
+  margin: 0 12px 12px;
+}
+
+/* ---------- Session ---------- */
+.session-now,
+.session-words,
+.session-steps,
+.session-report {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.session-now {
+  display: block;
+}
+.session-now .note {
+  margin: 6px 0 0;
+}
