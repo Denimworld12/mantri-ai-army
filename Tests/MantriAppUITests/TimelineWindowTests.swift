@@ -245,6 +245,55 @@ extension WebCourtTests {
                 == "At work=3m 40s | Testing=1m 20s | ACHARYA's review=none | Awaiting your word=2m 30s | In line=50s | Bringing in=none")
     }
 
+    @Test func aStepOfAPlanIsInLineFromWhenItWasGivenOutUntilItStarts() async throws {
+        let page = try await OpenPage()
+        // Its start is when it began work; it was given out with the plan five minutes before.
+        let task = Delegation(
+            id: "t1", orderID: "a", persona: .senapati, summary: "Write two", brief: "Do it.", status: .completed,
+            branch: "mantri/task-t1", startedAt: at(300), endedAt: at(500), key: "ALM-10", partOf: "t0", waitsFor: ["t1"])
+        let order = Order(id: "a", text: "Ship the release", workspacePath: "/work/almanac", status: .reported, createdAt: given, endedAt: at(500))
+        let record = OrderRecord(order: order, delegations: [task])
+        func line(_ id: String, _ seconds: TimeInterval, _ kind: ActivityKind, _ text: String, lane: TimeLane? = nil) -> Activity {
+            Activity(id: id, orderID: "a", persona: .senapati, delegationID: "t1", kind: kind, text: text, at: at(seconds), lane: lane)
+        }
+        var loaded = record
+        loaded.activity = [
+            line("l1", 0, .note, "Given out with the plan. It waits for ALM-9 (Write one), and starts once that is merged.", lane: .queued),
+            line("l2", 300, .note, "Starting: what it waits for is merged.", lane: .working),
+            line("l3", 400, .tool, "Bash: ls"),
+        ]
+        try await page.openRecord(record, loaded: loaded, on: "timeline")
+
+        let totals = try await page.string(
+            "[...document.querySelectorAll('.timeline .lane')].map((l) => l.querySelector('.lane-name').textContent + '=' + l.querySelector('.lane-total').textContent).join(' | ')"
+        )
+        #expect(totals == "At work=3m 20s | Testing=none | ACHARYA's review=none | Awaiting your word=none | In line=5m 0s | Bringing in=none")
+        #expect(try await page.text(".timeline > .note").contains("8m 20s"))
+
+        // Its history begins when it was given out, before the note that it waits.
+        try await page.press("#task-tab-history")
+        let kinds = try await page.string("[...document.querySelectorAll('.history .event')].map((e) => e.dataset.kind).join(',')")
+        #expect(kinds == "given,note,note,steps")
+    }
+
+    @Test func aStepOfAPlanStillWaitingIsInLineUntilNow() async throws {
+        let page = try await OpenPage()
+        let task = Delegation(
+            id: "t1", orderID: "a", persona: .senapati, summary: "Write two", brief: "Do it.", status: .waiting,
+            startedAt: Date().addingTimeInterval(-120), key: "ALM-10", partOf: "t0", waitsFor: ["t1"])
+        let order = Order(id: "a", text: "Ship the release", workspacePath: "/work/almanac", status: .running, createdAt: task.startedAt)
+        let record = OrderRecord(order: order, delegations: [task])
+        var loaded = record
+        loaded.activity = []
+        try await page.openRecord(record, loaded: loaded, on: "timeline")
+
+        // Not ended: its one stretch is in line and still going, to now.
+        #expect(try await page.text(".timeline .tick:last-child") == "now")
+        #expect(try await page.bool("$('.timeline .lane[data-lane=queued] .stretch.is-open')"))
+        #expect(try await page.text(".timeline .lane[data-lane=working] .lane-total") == "none")
+        #expect(try await page.text(".timeline > .note").contains("still going"))
+    }
+
     @Test func aTaskAtWorkHasATimelineThatRunsToNow() async throws {
         let page = try await OpenPage()
         let task = Delegation(

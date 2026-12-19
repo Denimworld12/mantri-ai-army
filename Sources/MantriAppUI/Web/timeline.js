@@ -60,12 +60,22 @@ const shortLine = (text, most = 120) => {
   return line.length > most ? `${line.slice(0, most - 1)}…` : line;
 };
 
+/** When the task was given out, in ms: as a rule when it started, but a step of a plan, given out to wait for
+    others, starts its clock again when it starts work, and its first line says when it was given out. */
+function givenAt(record, task) {
+  const first = record.activity.find((line) => line.delegationID === task.id);
+  return Math.min(+toDate(task.startedAt), first ? +toDate(first.at) : Infinity);
+}
+
+/** A task still at work, or a step of a plan still waiting to start, has not ended. */
+const hasEnded = (task) => task.status !== "running" && task.status !== "waiting";
+
 /** Where a task's time went: {start, end, stretches: [{lane, from, to, cause}], totals: {lane: ms}, isGoing}.
     Times are in ms. Read from the task, its order's loaded activity, its questions and its held or delivered work. */
 function taskTimeline(record, task, now = Date.now()) {
   const who = nameOf(task.persona);
-  const start = +toDate(task.startedAt);
-  const ended = task.status === "running" ? null : +toDate(task.endedAt);
+  const start = givenAt(record, task);
+  const ended = hasEnded(task) ? +toDate(task.endedAt) : null;
   // Work held for the King goes on waiting for him after the task ended, until he merged or kept it.
   const decided = task.delivery?.byKing ? +toDate(task.delivery.at) : null;
   const isHeld = task.status === "completed" && ended != null && (decided != null || !!mergeOf(task.id));
@@ -73,7 +83,8 @@ function taskTimeline(record, task, now = Date.now()) {
   const isGoing = ended == null || (isHeld && decided == null);
 
   const stretches = [];
-  let open = { lane: "working", from: start, cause: `MANTRI gave ${who} the task: ${task.summary}`, kind: "assigned" };
+  // A step of a plan waiting for others is in line from the start.
+  let open = { lane: task.status === "waiting" ? "queued" : "working", from: start, cause: `MANTRI gave ${who} the task: ${task.summary}`, kind: "assigned" };
   /** From `at` on, the task's time is in `lane`. A testing step after another is a stretch of its own. */
   const turn = (lane, at, cause, kind) => {
     if (lane === open.lane && lane !== "testing") return;
@@ -223,8 +234,9 @@ const HISTORY_KINDS = {
 /** Every event of a task, oldest first: [{at, who, kind, html}]. */
 function taskHistory(record, task) {
   const who = nameOf(task.persona);
-  const events = [{ at: +toDate(task.startedAt), who: "MANTRI", kind: "given", html: `Gave ${escape(who)} the task: ${escape(task.summary)}` }];
-  const ended = task.status === "running" ? Infinity : +toDate(task.endedAt);
+  const given = givenAt(record, task);
+  const events = [{ at: given, who: "MANTRI", kind: "given", html: `Gave ${escape(who)} the task: ${escape(task.summary)}` }];
+  const ended = hasEnded(task) ? +toDate(task.endedAt) : Infinity;
   const decided = task.delivery?.byKing ? +toDate(task.delivery.at) : null;
   let steps = null; // the run of its member's steps being folded
   const answers = record.questions.filter((q) => q.delegationID === task.id && q.answer);
@@ -232,7 +244,7 @@ function taskHistory(record, task) {
     const isMine = line.delegationID === task.id;
     // The order's own lines that bear on the task: set aside, taken up again, stopped.
     const isOrders = !line.delegationID && line.kind === "note" && line.persona === "sarathi";
-    if (!isMine && !(isOrders && +toDate(line.at) >= +toDate(task.startedAt) && +toDate(line.at) <= ended)) continue;
+    if (!isMine && !(isOrders && +toDate(line.at) >= given && +toDate(line.at) <= ended)) continue;
     const at = +toDate(line.at);
     if (line.kind === "assigned") continue;
     // A step refused or failed goes with the run it ended; the task's own failure, after its end, stands alone.
