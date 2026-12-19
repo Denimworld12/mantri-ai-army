@@ -312,8 +312,10 @@ const Scene = (() => {
     const size = Math.max(13, Math.min(19, g.r * 0.2)) * (1 + b.depth * MOTION.depth);
     const alpha = look.alpha * b.shown * (0.82 + 0.18 * b.depth);
     const beat = look.beats && !still ? 0.78 + 0.22 * Math.sin(time * MOTION.beat + b.slot * 3) : 1;
-    if (look.halo) glow(b.x, b.y, size * 2.9, b.colour, (look.halo * beat + b.hit * 0.4) * b.shown);
-    else if (b.hit > 0.02) glow(b.x, b.y, size * 2.9, b.colour, b.hit * 0.4 * b.shown);
+    // The figure the King points at, or whose row in the Orders panel is pointed at, glows brighter.
+    const lit = (pointed === b.id ? 0.45 : 0) + b.hit * 0.4;
+    if (look.halo) glow(b.x, b.y, size * 2.9, b.colour, (look.halo * beat + lit) * b.shown);
+    else if (lit > 0.02) glow(b.x, b.y, size * 2.9, b.colour, lit * b.shown);
     const spin = still ? 0.5 : b.spin;
     const turn = [0.35, Math.sin(spin * 0.9) * 0.75, b.persona === "sarathi" ? spin * 0.8 : 0];
     drawFigure(FIGURES[b.persona], b.x, b.y, size, turn, b.colour, alpha, 1.15);

@@ -404,6 +404,8 @@ function draw() {
   drawFinder();
   drawWindowState();
   drawSearch();
+  // A figure and its task's row stay lit together across the drawing (watch.js).
+  relink();
   for (const flight of flights) Scene.spark(...flight);
   flights = [];
   ringIfDue();

@@ -844,7 +844,7 @@ private let kept = KeptWorktree(
         // that the keyboard reaches too.
         let badge = try await page.bool("!!$('.still-badge')") ? ["bar-right/still-badge"] : []
         let expected =
-            ["order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/toggleOrders:", "/", "bar-left/chooseFolder:"]
+            ["order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/openPage:watch", "orders/toggleOrders:", "/", "bar-left/chooseFolder:"]
             + badge
             + [
                 "bar-right/showView:list", "bar-right/showView:card", "bar-right/showView:chronicle", "bar-right/findCommand:", "bar-right/findPastWork:", "bar-right/hold:", "bar-right/toggleTerminal:",
@@ -3082,11 +3082,11 @@ extension WebCourtTests {
         try await page.say(snapshot())
         try await page.run("ui.isHeld = true; setStillness()")
         try await page.press("#bar-right [data-action=openPage]")
-        #expect(try await page.string(Self.pageList) == "General|Working folder|Directions|Tools|Accounts|Integrations|Keyboard|Kept folders|Saved orders|Orders")
+        #expect(try await page.string(Self.pageList) == "General|Working folder|Directions|Tools|Accounts|Integrations|Keyboard|Kept folders|Saved orders|Orders|At work")
         #expect(try await page.string("ui.page") == "general")
         #expect(try await page.string("document.activeElement.dataset.key") == "openPage:general")
         // Each entry has its own picture, and the list sits to the left of the page it opens.
-        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 10)
+        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 11)
         #expect(try await page.bool("$('#page-list').getBoundingClientRect().right <= $('#page-body').getBoundingClientRect().left"))
         #expect(try await page.string("$('#page-list [aria-current=true]').textContent") == "General")
         try await page.press("#page-list [data-value=accounts]")
@@ -3126,7 +3126,7 @@ extension WebCourtTests {
         #expect(try await page.string("ui.page") == "tools")
         #expect(try await page.string("document.activeElement.dataset.key") == "switching")
         #expect(try await page.bool("document.activeElement.closest('[data-setting=switching]').classList.contains('sought')"))
-        #expect(try await page.string(Self.pageList) == "General|Working folder|Directions|Tools|Accounts|Integrations|Keyboard|Kept folders|Saved orders|Orders")
+        #expect(try await page.string(Self.pageList) == "General|Working folder|Directions|Tools|Accounts|Integrations|Keyboard|Kept folders|Saved orders|Orders|At work")
         #expect(try await page.string("$('#find-setting').value") == "")
 
         // A click on one found does the same; one with no control of its own takes the focus itself.
@@ -3340,8 +3340,8 @@ extension WebCourtTests {
         #expect(try await focusedPage() == "general/openPage:general")
         try await page.press(key: "ArrowRight")
         #expect(try await focusedPage() == "folder/openPage:folder")
-        try await page.run("for (let i = 0; i < 11; i++) arrowInPage('ArrowRight'); draw()")
-        #expect(try await page.string("ui.page") == "orders")
+        try await page.run("for (let i = 0; i < 12; i++) arrowInPage('ArrowRight'); draw()")
+        #expect(try await page.string("ui.page") == "watch")
 
         // From a button on the page, right and left still turn it, and the focus stays in the settings.
         try await page.run("ACTIONS.openPage('tools'); draw(); $('#page-body [data-action=checkAgain]').focus()")

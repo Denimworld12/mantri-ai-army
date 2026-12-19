@@ -15,6 +15,8 @@ const PAGES = {
   kept: { title: "Kept folders", icon: "tray", draw: keptPage },
   saved: { title: "Saved orders", icon: "bookmark", draw: savedOrdersPage },
   orders: { title: "Orders", icon: "list", draw: ordersPage },
+  // watch.js loads after this file, so its page is reached when it is drawn.
+  watch: { title: "At work", icon: "watch", draw: () => watchPage() },
 };
 const PAGE_ORDER = Object.keys(PAGES);
 
@@ -47,6 +49,7 @@ const SETTINGS = [
   { page: "keyboard", id: "resetKeys", name: "Reset all keys", words: "keyboard shortcuts restore defaults back as they came" },
   { page: "kept", id: "kept", name: "Kept folders", words: "worktrees branches task folders remove show in finder" },
   { page: "orders", id: "orders", name: "Orders", words: "history past orders by day delete" },
+  { page: "watch", id: "watch", name: "The court at work", words: "watch observe live every all members tasks steps talk usage used tools now" },
 ];
 
 /** Text as it is compared when looking for a setting: no case, no accents, one kind of quote. */

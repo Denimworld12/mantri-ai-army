@@ -415,26 +415,46 @@ function sessionView(record, task) {
   const isLoaded = court.loadedOrderID === record.order.id;
   const lines = isLoaded ? record.activity.filter((a) => a.delegationID === task.id && a.kind !== "assigned" && a.kind !== "finished") : [];
   const isLive = isTellable(record, task);
-  const steps = [];
-  lines.slice(-STEP_LIMIT).forEach((line, i, shown) => {
-    const next = shown[i + 1];
-    if (line.kind === "tool") {
+  // Edits made one after another are one step, with a count, that opens to show each (draw.js foldEdits).
+  const entries = foldEdits(lines.slice(-STEP_LIMIT));
+  const firstLine = (entry) => entry?.edits?.[0] || entry;
+  const lastLine = (entry) => entry?.edits?.at(-1) || entry;
+  const steps = entries.map((entry, i) => {
+    const line = lastLine(entry);
+    const next = firstLine(entries[i + 1]);
+    const when = timeTag(toDate(line.at), true);
+    const branchAfter = () => {
       const branch = next?.kind === "refused" ? null : next ? "done" : isLive && !task.interruptedAt ? "running…" : "done";
-      steps.push(`<li class="work-step is-tool"><span class="cmd mono">${escapeCommand(line.text)}</span>${branch ? ` <span class="branch mono">└ ${branch}</span>` : ""}</li>`);
-    } else if (line.kind === "refused") {
-      const after = shown[i - 1]?.kind === "tool";
-      steps.push(`<li class="work-step is-refused"><span class="branch mono red">${after ? "└ " : ""}refused or failed</span> <span class="mono">${escapeCommand(line.text)}</span></li>`);
-    } else if (line.kind === "said") {
-      steps.push(`<li class="work-step is-said"><p>${inline(line.text)}</p></li>`);
-    } else if (line.kind === "told" || line.kind === "steered" || line.kind === "answered") {
-      steps.push(`<li class="work-step is-told"><span class="mono mute">${line.kind === "steered" ? "MANTRI" : "King"} ›</span> <span>${inline(line.text)}</span></li>`);
-    } else if (line.kind === "interrupted") {
-      steps.push(`<li class="work-step is-told"><span class="mono mute">King ›</span> <span>interrupted the work</span></li>`);
-    } else if (line.kind === "asked") {
-      steps.push(`<li class="work-step is-asked"><span class="mono cyan">asked the King ›</span> <span>${inline(line.text)}</span></li>`);
-    } else {
-      steps.push(`<li class="work-step is-note"><span>${inline(line.text)}</span></li>`);
+      return branch ? ` <span class="branch mono">└ ${branch}</span>` : "";
+    };
+    if (entry.edits) {
+      const key = `edits:${entry.edits[0].id}`;
+      const each = entry.edits.map((edit) => editItem(edit, true)).join("");
+      return `<li class="work-step is-tool is-edits"><details data-opens="${escape(key)}" ${ui.opened[key] ? "open" : ""}><summary class="cmd mono" data-key="${escape(key)}"><span class="count">${plural(entry.edits.length, "edit")}</span> ${escape(editedFiles(entry.edits))}</summary><ol class="edit-run">${each}</ol></details>${branchAfter()}${when}</li>`;
     }
+    if (line.kind === "tool") return `<li class="work-step is-tool"><span class="cmd mono">${escapeCommand(line.text)}</span>${branchAfter()}${when}</li>`;
+    if (line.kind === "refused") {
+      const after = lastLine(entries[i - 1])?.kind === "tool";
+      return `<li class="work-step is-refused"><span class="branch mono red">${after ? "└ " : ""}refused or failed</span> <span class="mono">${escapeCommand(line.text)}</span>${when}</li>`;
+    }
+    if (line.kind === "said") return `<li class="work-step is-said"><p>${inline(line.text)}</p>${when}</li>`;
+    if (line.kind === "told" || line.kind === "steered" || line.kind === "answered") {
+      return `<li class="work-step is-told"><span class="mono mute">${line.kind === "steered" ? "MANTRI" : "King"} ›</span> <span>${inline(line.text)}</span>${when}</li>`;
+    }
+    if (line.kind === "interrupted") return `<li class="work-step is-told"><span class="mono mute">King ›</span> <span>interrupted the work</span>${when}</li>`;
+    if (line.kind === "asked") return `<li class="work-step is-asked"><span class="mono cyan">asked the King ›</span> <span>${inline(line.text)}</span>${when}</li>`;
+    // A merge is one line: what became of the work, with the rest of what the court said of it a click away.
+    if (isMergeLine(line)) {
+      const key = `merge:${line.id}`;
+      const head = mergeHeadline(line.text);
+      const rest = line.text.slice(head.length).trim();
+      return `<li class="work-step is-merge">${
+        rest
+          ? `<details data-opens="${escape(key)}" ${ui.opened[key] ? "open" : ""}><summary data-key="${escape(key)}">${inline(head)}</summary><p>${inline(rest)}</p></details>`
+          : `<span>${inline(head)}</span>`
+      }${when}</li>`;
+    }
+    return `<li class="work-step is-note"><span>${inline(line.text)}</span>${when}</li>`;
   });
   const writing = isLive && writingOf(record.order.id, task.id);
   if (writing) steps.push(`<li class="work-step is-said is-writing"><p>${inline(writing)}</p></li>`);
@@ -453,7 +473,7 @@ function sessionView(record, task) {
       }</p>`;
   const flag = stall ? `<div class="fact bad">${ICONS.warning}<span>${escape(stallWords([stall]))}</span></div>` : "";
   const outcome = task.outcome ? `<div class="fact">${ICONS.tray}<span>${escape(task.outcome)}</span></div>` : "";
-  const activity = `${flag}<p class="label">Its work</p>${earlier}<ol class="work-steps">${steps.join("") || `<li class="work-step is-note"><span>${nothing}</span></li>`}</ol>
+  const activity = `${flag}<p class="label" id="work-steps-title">Its work</p><p id="work-steps-keys" class="spoken">The arrow keys go from one step's time to the next.</p>${earlier}<ol class="work-steps" tabindex="0" data-roves="time.when" aria-labelledby="work-steps-title" aria-describedby="work-steps-keys">${steps.join("") || `<li class="work-step is-note"><span>${nothing}</span></li>`}</ol>
     <div class="report-block"><span class="chip ${task.result ? "cyan" : "mute"}">${dot()}Report</span> ${report}</div>${outcome}`;
   return taskRecord(record, task, activity);
 }

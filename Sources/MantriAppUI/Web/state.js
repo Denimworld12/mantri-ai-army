@@ -291,6 +291,7 @@ const TAKE = {
       writing: {},
     });
     court.askedFor.clear();
+    forgetWatch();
     setReadiness(s.readiness);
     setBackends(s.backends, s.backendChoice);
   },
@@ -350,6 +351,8 @@ const TAKE = {
     // An order whose activity is not held gets it all when it is loaded.
     const record = recordOf(line.orderID);
     if (record && holdsActivity(record)) record.activity.push(line);
+    // The page of the court at work counts every order's lines (watch.js).
+    watchHears(line);
   },
   replyWriting({ _0: draft }) {
     const key = writingKey(draft.orderID, draft.delegationID);
@@ -378,6 +381,7 @@ const TAKE = {
     const i = court.records.findIndex((r) => r.order.id === record.order.id);
     court.askedFor.delete(record.order.id);
     if (i < 0) return;
+    watchLoaded(record);
     const loaded = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [], questions: record.questions ?? [], attachments: record.attachments ?? [] };
     // Only the order on show holds its activity, with the follow-ups in its card's thread; the King may have moved on.
     if (orderOnShow() === court.records[i]) {
