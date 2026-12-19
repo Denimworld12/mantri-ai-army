@@ -35,6 +35,7 @@ const ICONS = {
   watch: icon('<path d="M2.5 10c1.8-3.4 4.3-5.2 7.5-5.2s5.7 1.8 7.5 5.2c-1.8 3.4-4.3 5.2-7.5 5.2S4.3 13.4 2.5 10z"/><circle cx="10" cy="10" r="2.4"/>'),
   looks: icon('<path d="M3 16l4.5-12 4.5 12M4.8 11.5h5.4"/><circle cx="15" cy="13.5" r="2.5"/>'),
   aside: icon('<path d="M3.5 6h8M3.5 10h5M3.5 14h5M12 9.5l4 3-4 3"/>'),
+  sleep: icon('<path d="M13.5 13.8A6 6 0 0 1 7.2 4a6.3 6.3 0 1 0 8.6 8.2 6 6 0 0 1-2.3 1.6z"/><path d="M13 3.5h3l-3 3h3"/>'),
 };
 
 /** One of the FIGURES, held still and drawn as a small picture. */

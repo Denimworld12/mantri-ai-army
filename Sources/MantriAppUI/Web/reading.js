@@ -219,14 +219,15 @@ function modelChip(record) {
   return `<span class="model-chip clip" tabindex="0" role="note" data-key="card-model" aria-label="${escape(fact)}" data-tip="${escape(fact)}">${escape(last.model || toolName(last.backend))}</span>`;
 }
 
-/** Find, past cards and set aside for later, before the card's own grow and close. */
+/** Find, past cards, put to sleep and set aside for later, before the card's own grow and close. */
 function headButtons(record) {
   const find = iconButton("openFind", "", "Find in this card (⌘F)", "find", `aria-expanded="${!!ui.cardFind}"`);
   const past = pastCards(record).length ? iconButton("showPastCards", "", "Past cards", "clock") : "";
   const items = stack();
   const front = frontIndex(items);
+  const sleep = front >= 0 ? iconButton("askToSleep", items[front].key, "Put to sleep until a time you choose", "sleep") : "";
   const aside = front >= 0 ? iconButton("putAside", items[front].key, withKeys("Set aside for later", "putAside"), "aside") : "";
-  return find + past + aside;
+  return find + past + sleep + aside;
 }
 
 /* ---------- Find in a card ---------- */

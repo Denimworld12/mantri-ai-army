@@ -64,13 +64,13 @@ final class OpenPage {
     /// The sounds the app played, oldest first.
     private(set) var rung: [Chime] = []
 
-    /// `machine` measures the Mac's disks and memory in place of the Mac itself.
-    init(memoryFile: URL? = nil, machine: MachineWatch? = nil) async throws {
+    /// `machine` measures the Mac's disks and memory in place of the Mac itself; `notifier` takes the window's own notifications.
+    init(memoryFile: URL? = nil, machine: MachineWatch? = nil, notifier: (any NotificationPosting)? = nil) async throws {
         var copy: (String) -> Void = { _ in }
         var open: (URL) -> Void = { _ in }
         var ring: (Chime) -> Void = { _ in }
         web = WebCourt(
-            client: court, memoryFile: memoryFile, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, machine: machine,
+            client: court, memoryFile: memoryFile, notifier: notifier, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, machine: machine,
             ring: { ring($0) })
         copy = { [unowned self] in copied.append($0) }
         open = { [unowned self] in opened.append($0) }

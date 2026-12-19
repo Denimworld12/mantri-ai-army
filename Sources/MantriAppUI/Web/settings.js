@@ -507,6 +507,12 @@ function drawDialog() {
     if (!wasHidden) focusAfterDialog();
     return;
   }
+  // The sleep dialog chooses a time, and has no yes of its own (sleep.js).
+  if (ui.dialog.kind === "sleepCard") {
+    put(el, sleepDialog(ui.dialog.id));
+    if (wasHidden) el.querySelector("button").focus();
+    return;
+  }
   const { title, text, yes } = dialogWords(ui.dialog);
   put(
     el,

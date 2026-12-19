@@ -4,8 +4,8 @@ import WebKit
 /// What the window keeps between launches, and the page size.
 extension WebCourt {
     /// What the page is given before its own scripts run: the Mac's language
-    /// and clock, the words it was left with, and the keys the King gave its
-    /// commands. Put in again before the page loads again, so it comes back
+    /// and clock, the words it was left with, the keys the King gave its
+    /// commands, and the cards it put to sleep. Put in again before the page loads again, so it comes back
     /// with what was typed and chosen up to then.
     func installStartScript(in view: WKWebView) {
         func json(_ value: some Encodable) -> String {
@@ -18,7 +18,7 @@ extension WebCourt {
         controller.removeAllUserScripts()
         controller.addUserScript(
             WKUserScript(
-                source: "window.hostLocale = '\(Self.locale)'; window.launchDrafts = \(json(memory.drafts)); window.launchLooks = \(json(looks)); window.launchKeys = \(json(keys));",
+                source: "window.hostLocale = '\(Self.locale)'; window.launchDrafts = \(json(memory.drafts)); window.launchLooks = \(json(looks)); window.launchKeys = \(json(keys)); window.launchSleeping = \(json(memory.sleeping));",
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
@@ -45,6 +45,13 @@ extension WebCourt {
         guard changed != keys else { return }
         keys = changed
         memory.keys = changed
+        memory.write(to: memoryFile)
+    }
+
+    /// Keeps the cards put to sleep, and when each comes back.
+    func keepSleeping(_ cards: [String: SleepingCard]) {
+        guard cards != memory.sleeping else { return }
+        memory.sleeping = cards
         memory.write(to: memoryFile)
     }
 

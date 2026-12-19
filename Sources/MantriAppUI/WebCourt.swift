@@ -37,6 +37,9 @@ public final class WebCourt: NSObject {
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
     @ObservationIgnored private let settings: any MacSettings
+    /// Tells the King outside the window that a card came back from sleep. The app's notifier, behind the
+    /// switch in Settings, General; none in most tests.
+    @ObservationIgnored private let notifier: (any NotificationPosting)?
     /// Plays one of the window's sounds; only asked while the King's Sounds switch is on.
     @ObservationIgnored private let ring: @MainActor (Chime) -> Void
     /// Downloads and the clipboard, for the file viewer.
@@ -72,9 +75,10 @@ public final class WebCourt: NSObject {
 
     /// `memoryFile` is where the window keeps unsent words and its page size
     /// between launches; with none, it keeps them only while the app runs.
-    public convenience init(client: any CourtClient, memoryFile: URL? = nil) {
+    /// `notifier` tells the King of a card that came back from sleep.
+    public convenience init(client: any CourtClient, memoryFile: URL? = nil, notifier: (any NotificationPosting)? = nil) {
         self.init(
-            client: client, memoryFile: memoryFile,
+            client: client, memoryFile: memoryFile, notifier: notifier,
             copyText: { text in
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
@@ -88,13 +92,15 @@ public final class WebCourt: NSObject {
     /// Tests put copied text, opened links, saved files, sounds and the Mac's settings elsewhere, and may give the terminal pane shells of their own.
     /// Unless a test asks for them, its sounds go nowhere, so a run of the tests is silent.
     init(
-        client: any CourtClient, memoryFile: URL? = nil, copyText: @escaping @MainActor (String) -> Void,
+        client: any CourtClient, memoryFile: URL? = nil, notifier: (any NotificationPosting)? = nil,
+        copyText: @escaping @MainActor (String) -> Void,
         openURL: @escaping @MainActor (URL) -> Void, settings: any MacSettings = SystemMacSettings(),
         terminals: TerminalRoom = TerminalRoom(), files: FileHands = .mac, machine: MachineWatch? = nil,
         ring: @escaping @MainActor (Chime) -> Void = { _ in }
     ) {
         self.client = client
         self.memoryFile = memoryFile
+        self.notifier = notifier
         let memory = WindowMemory.read(from: memoryFile)
         self.memory = memory
         pageSize = memory.pageSize
@@ -256,6 +262,10 @@ public final class WebCourt: NSObject {
         case .setKeepsCardsLarge(let isOn): keepLooks { $0.keepsCardsLarge = isOn }
         case .chime(let chime): if memory.sounds { ring(chime) }
         case .setKeys(let keys): keepKeys(keys)
+        case .keepSleeping(let cards): keepSleeping(cards)
+        case .cardWoke(let title, let body, let orderID, let identifier):
+            guard let notifier else { return }
+            Task { _ = await notifier.post(title: title, body: body, identifier: identifier, orderID: orderID) }
         case .loadGeneral:
             refusals["opensAtLogin"] = nil
             Task { await tellGeneral() }
@@ -507,6 +517,10 @@ enum PageMessage: Decodable {
     case chime(Chime)
     /// The King changed a command's keys: every change there is now, as `WindowMemory.keys` keeps them.
     case setKeys(keys: [String: String])
+    /// The cards put to sleep, whenever they change: kept so they come back after a restart.
+    case keepSleeping(cards: [String: SleepingCard])
+    /// A card came back from sleep: the King is told outside the window too. A click opens `orderID`.
+    case cardWoke(title: String, body: String, orderID: String, identifier: String)
     /// The General settings are on show, or have been looked at again: say what they are.
     case loadGeneral
     case setOpensAtLogin(isOn: Bool)

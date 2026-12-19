@@ -4,8 +4,8 @@ import os
 /// What the window keeps from one launch to the next: the words the King has
 /// typed and not yet given, for each box they were typed in, the size the
 /// page is shown at, whether it chimes, what shows under each figure, the
-/// keys the King gave its commands, the letters it is drawn in, and the size
-/// its cards open at.
+/// keys the King gave its commands, the letters it is drawn in, the size
+/// its cards open at, and the cards put to sleep until a chosen time.
 ///
 /// It is a small file beside the court's records, so a trial run with a
 /// `MANTRI_DATA_DIR` of its own keeps its own. With no file it is kept for as
@@ -29,10 +29,13 @@ struct WindowMemory: Codable, Equatable {
     var cardSize = CardSize.standard
     /// Whether a card the King made fill the window leaves the next ones filling it too.
     var keepsCardsLarge = false
+    /// The cards put to sleep, by their key in the stack (sleep.js), so one asleep across a restart still comes back.
+    var sleeping: [String: SleepingCard] = [:]
 
     init(
         drafts: [String: String] = [:], pageSize: Double = 1, sounds: Bool = true, figureLabel: FigureLabel = .doing,
-        keys: [String: String] = [:], fonts: Fonts = Fonts(), cardSize: CardSize = .standard, keepsCardsLarge: Bool = false
+        keys: [String: String] = [:], fonts: Fonts = Fonts(), cardSize: CardSize = .standard, keepsCardsLarge: Bool = false,
+        sleeping: [String: SleepingCard] = [:]
     ) {
         self.drafts = drafts
         self.pageSize = pageSize
@@ -42,6 +45,7 @@ struct WindowMemory: Codable, Equatable {
         self.fonts = fonts
         self.cardSize = cardSize
         self.keepsCardsLarge = keepsCardsLarge
+        self.sleeping = sleeping
     }
 
     /// A file from a later or earlier app may lack a part, or hold one it
@@ -56,6 +60,7 @@ struct WindowMemory: Codable, Equatable {
         fonts = (try? values.decodeIfPresent(Fonts.self, forKey: .fonts)) ?? Fonts()
         cardSize = (try? values.decodeIfPresent(CardSize.self, forKey: .cardSize)) ?? .standard
         keepsCardsLarge = (try? values.decodeIfPresent(Bool.self, forKey: .keepsCardsLarge)) ?? false
+        sleeping = (try? values.decodeIfPresent([String: SleepingCard].self, forKey: .sleeping)) ?? [:]
     }
 
     private static let log = Logger(subsystem: "MantriAppUI", category: "WindowMemory")
@@ -82,6 +87,22 @@ struct WindowMemory: Codable, Equatable {
             Self.log.error("The window's memory could not be written: \(error)")
         }
     }
+}
+
+/// A card put to sleep until a chosen time (sleep.js). Only the page reads
+/// what it says; the app keeps it as the page wrote it, so the card comes
+/// back after a restart.
+struct SleepingCard: Codable, Equatable, Sendable {
+    /// What the card was when it was put to sleep: once it changes, it is something new and shows at once.
+    var stamp: String
+    /// When it comes back, in milliseconds since 1970, as the page counts time.
+    var until: Double
+    /// What the card is about, its kind's word and kind, its order and who asks: for the list of what sleeps.
+    var title: String
+    var pill: String
+    var kind: String
+    var orderID: String
+    var persona: String
 }
 
 /// The sizes the page can be shown at, from 80% to 150% of its own.
