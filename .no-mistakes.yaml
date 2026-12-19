@@ -15,7 +15,8 @@
 # package whose app is macOS-only, so ci.yml is corrected by hand after
 # generation: a macOS runner, no setup-go step, a first job, `changes`, that
 # runs Scripts/ci-needs-macos.sh so the macOS job runs on a pull request only
-# when the change needs it or carries the `full-macos-tests` label (and always
+# when the change needs it (documentation, and engine code that `linux-engine`
+# tests as fully, skip it) or carries the `full-macos-tests` label (and always
 # on main), with superseded pull request runs cancelled; a job,
 # `linux-engine`, that builds and tests the engine in the official Swift image
 # for Ubuntu as an ordinary user; and a job, `linux-contract`, that builds the
