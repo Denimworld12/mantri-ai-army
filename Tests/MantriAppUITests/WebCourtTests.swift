@@ -3329,17 +3329,17 @@ extension WebCourtTests {
 
         // Up and down along the list, with the focus going too.
         try await page.press(key: "ArrowDown")
-        #expect(try await focusedPage() == "folder/openPage:folder")
+        #expect(try await focusedPage() == "appearance/openPage:appearance")
         try await page.press(key: "ArrowDown")
-        #expect(try await focusedPage() == "directions/openPage:directions")
-        try await page.press(key: "ArrowUp")
         #expect(try await focusedPage() == "folder/openPage:folder")
+        try await page.press(key: "ArrowUp")
+        #expect(try await focusedPage() == "appearance/openPage:appearance")
         // Right and left too, and the ends of the list are ends.
         try await page.press(key: "ArrowLeft")
         try await page.press(key: "ArrowLeft")
         #expect(try await focusedPage() == "general/openPage:general")
         try await page.press(key: "ArrowRight")
-        #expect(try await focusedPage() == "folder/openPage:folder")
+        #expect(try await focusedPage() == "appearance/openPage:appearance")
         try await page.run("for (let i = 0; i < 12; i++) arrowInPage('ArrowRight'); draw()")
         #expect(try await page.string("ui.page") == "watch")
 
