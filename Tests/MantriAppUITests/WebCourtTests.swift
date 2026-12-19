@@ -1252,7 +1252,7 @@ private let kept = KeptWorktree(
         try await page.press("#card-foot [data-action=mergeWork]")
         try await page.waitForCommand(.mergeWork(delegationID: "t1"))
         #expect(try await page.text("#card-foot [data-action=mergeWork]") == "Merging…")
-        #expect(try await page.bool("$('#card-foot [data-action=discardWork]').disabled"))
+        #expect(try await page.bool("$('#card-foot [data-action=discardWork]').hasAttribute('data-off')"))
 
         // It could not be merged: the card says why, and it can be tried again or left aside.
         var stuck = merge
@@ -1485,7 +1485,7 @@ private let kept = KeptWorktree(
         #expect(try await page.text("#card-body .review .path").hasPrefix("Read at commit abc1234. It only advises: the choice is yours."))
         try await waitUntil("the word told aloud") { try await page.bool("spoken.includes('ACHARYA has reviewed: Write the greeting')") }
         // It only advises: the Merge button is still there, and nothing was merged.
-        #expect(try await page.bool("!$('#card-foot [data-action=mergeWork]').disabled"))
+        #expect(try await page.bool("!$('#card-foot [data-action=mergeWork]').hasAttribute('data-off')"))
         #expect(await !page.court.commands.contains(.mergeWork(delegationID: "t1")))
         try await page.press("#card-body [data-action=reviewWork]")
         try await waitUntil("a second ask") { await page.court.commands.filter { $0 == .reviewWork(delegationID: "t1") }.count == 2 }
@@ -2036,7 +2036,7 @@ private let kept = KeptWorktree(
         try await page.say(snapshot(orders: [reported]))
         try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
         #expect(try await page.string("$('#reply-text').placeholder") == "Add to this order")
-        #expect(try await page.bool("$('#reply-send').disabled"))
+        #expect(try await page.bool("$('#reply-send').hasAttribute('data-off')"))
         try await page.run("const box = $('#reply-text'); box.focus(); box.value = 'Document it too.'; box.dispatchEvent(new Event('input', {bubbles: true}))")
         try await page.press("#reply-send")
         try await page.waitForCommand(.followUp(orderID: "a", text: "Document it too."))
@@ -2944,7 +2944,7 @@ extension WebCourtTests {
         #expect(try await page.string("document.activeElement.id") == "search-text")
         let rows = try await foundRows(page)
         #expect(
-            Array(rows.prefix(15)) == [
+            Array(rows.prefix(18)) == [
                 "New order | ⌘N | ",
                 "Go to the order box | ⌘L | ",
                 "Find past work… | ⇧⌘F | ",
@@ -2959,6 +2959,9 @@ extension WebCourtTests {
                 "Show the Activity panel | ⌥⌘1 | ",
                 "Show the Orders panel | ⌥⌘2 | ",
                 "Let the court move |  | ",
+                "Draw the court larger | ⌃⌘= | ",
+                "Draw the court smaller | ⌃⌘- | ",
+                "The whole court in view again | ⌃⌘0 | ",
                 "Check the tools again |  | ",
             ])
         #expect(rows.contains("Settings… | ⌘, | "))
@@ -3847,7 +3850,7 @@ enum WebCourtTestsWords {
     static let everyOneCanBePressed = """
         (selector) => {
           const all = [...document.querySelectorAll(selector)];
-          return all.length > 0 && all.every((el) => !!el.querySelector("button:not([disabled]), input:not([disabled]), textarea:not([disabled])"));
+          return all.length > 0 && all.every((el) => !!el.querySelector("button:not([disabled]):not([data-off]), input:not([disabled]), textarea:not([disabled])"));
         }
         """
 }
@@ -3995,7 +3998,7 @@ extension WebCourtTests {
         #expect(try await page.everyOneCanBePressed("#card-ask .decision"))
         #expect(try await page.everyOneCanBePressed("#card-asks .ask"))
         try await page.run("CARD_ACTIONS.pickOption('q1|1|0'); sendChoices(openQuestions().find((q) => q.id === 'q1')); draw()")
-        #expect(try await page.bool("$('#card-ask [data-action=sendAnswer]').disabled"))
+        #expect(try await page.bool("$('#card-ask [data-action=sendAnswer]').hasAttribute('data-off')"))
         try await page.press("#card-ask [data-action=judgePlan][data-value='q2|approve']")
         #expect(try await page.everyOneCanBePressed("#card-ask .decision"))
         #expect(try await page.everyOneCanBePressed("#card-foot"))
@@ -4054,7 +4057,7 @@ extension WebCourtTests {
         try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
         let tiles = "[...document.querySelectorAll('#card-ask .decision [data-action=pickOption]')]"
         #expect(try await page.string("\(tiles).map((b) => b.querySelector('b').textContent).join('|')") == "Go ahead|Not this repo")
-        #expect(try await page.bool("\(tiles).every((b) => !b.disabled)"))
+        #expect(try await page.bool("\(tiles).every((b) => !b.disabled && !b.hasAttribute('data-off'))"))
         #expect(try await page.everyOneCanBePressed("#card-ask .decision"))
         try await page.press("#card-ask [data-action=pickOption][data-value='q1|0|1']")
         try await page.press("#card-ask [data-action=sendAnswer]")

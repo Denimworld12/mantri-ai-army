@@ -22,6 +22,9 @@
 .kind.for-note {
   color: var(--soft);
 }
+.kind.for-ended {
+  color: var(--mute);
+}
 
 /* ---------- Awaits your word ---------- */
 .waiting {
@@ -176,6 +179,32 @@
 .decision.active {
   border-color: var(--cyan);
 }
+/* A card that can no longer be answered: dimmed, all but the way to put it away. */
+.decision.ended {
+  border-color: var(--line);
+  border-style: dashed;
+  background: var(--card);
+}
+.decision.ended > :not(.decision-foot),
+.decision.ended .count {
+  opacity: 0.62;
+}
+.ended-why {
+  margin: 0;
+  font-size: 14px;
+  color: var(--soft);
+}
+.ended-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ended-row .wait-row {
+  flex: 1;
+  min-width: 0;
+  opacity: 0.75;
+}
 .decision-top {
   display: flex;
   align-items: center;
@@ -239,9 +268,13 @@
   color: var(--text);
   box-shadow: inset 0 0 0 1px var(--cyan);
 }
-.tile[disabled] {
+.tile[disabled],
+.tile[data-off] {
   cursor: default;
   opacity: 0.7;
+}
+.tile[data-off]:not(.picked):hover {
+  background: var(--card);
 }
 .tile-top {
   display: flex;
@@ -524,4 +557,19 @@
 }
 .kings-steps .note {
   margin: 2px 0 0;
+}
+
+/* ---------- A card shown as plain text (draw.js laidOutOrPlain) ---------- */
+.plain-why {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warm);
+}
+.plain-words {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.5 var(--mono);
+  color: var(--text);
 }
