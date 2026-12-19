@@ -1,0 +1,86 @@
+/* The court tour and the notes for a new King (welcome.js). */
+
+/* ---------- The tour ---------- */
+#scrim.touring {
+  /* The light round the part on show dims the rest in its place. */
+  background: none;
+  display: block;
+  padding: 0;
+}
+.tour-spot {
+  position: absolute;
+  border-radius: 12px;
+  border: 2px solid var(--cyan);
+  box-shadow: 0 0 0 100vmax rgba(3, 4, 8, 0.66), 0 0 22px rgba(var(--glow), 0.45);
+  pointer-events: none;
+  transition: left var(--move) var(--ease), top var(--move) var(--ease), width var(--move) var(--ease), height var(--move) var(--ease);
+}
+.tour-spot.none {
+  border-color: transparent;
+}
+.dialog.tour {
+  position: absolute;
+  max-width: 380px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+  transition: left var(--move) var(--ease), top var(--move) var(--ease);
+}
+.dialog.tour .caps {
+  color: var(--cyan);
+}
+.dialog.tour footer {
+  align-items: center;
+}
+.dialog.tour footer .spacer {
+  flex: 1;
+}
+#app.still .tour-spot,
+#app.still .dialog.tour {
+  transition: none;
+}
+
+/* ---------- Notes ---------- */
+#welcome {
+  position: absolute;
+  top: 44px;
+  right: calc(var(--right) + 20px);
+  width: min(360px, calc(100% - 40px));
+  display: grid;
+  gap: 8px;
+  z-index: 6;
+}
+.welcome-note {
+  display: grid;
+  gap: 8px;
+  padding: 13px 15px;
+  background: var(--raise);
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--cyan);
+  border-radius: 11px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  font-size: 13px;
+  color: var(--soft);
+  animation: fade var(--move) var(--ease) both;
+}
+.welcome-note h2 {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+.welcome-note ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+.welcome-note strong {
+  color: var(--text);
+  font-weight: 500;
+}
+.welcome-note footer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.welcome-note footer .spacer {
+  flex: 1;
+}

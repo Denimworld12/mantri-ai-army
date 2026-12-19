@@ -511,11 +511,15 @@ function drawDialog() {
   const el = $("#scrim");
   const wasHidden = el.hidden;
   el.hidden = !ui.dialog;
+  if (!ui.dialog || ui.dialog.kind !== "tour") el.classList.remove("touring");
   if (!ui.dialog) {
     put(el, "");
+    el.tourAt = null;
     if (!wasHidden) focusAfterDialog();
     return;
   }
+  // The court tour stands in front the way a dialog does (welcome.js).
+  if (ui.dialog.kind === "tour") return drawTour(el, wasHidden);
   const { title, text, yes, drop, stay } = dialogWords(ui.dialog);
   // Sending is the way on for unsent choices; dropping them is the one that loses something.
   const isMain = ui.dialog.kind === "closeTask" || ui.dialog.kind === "unsentChoices";

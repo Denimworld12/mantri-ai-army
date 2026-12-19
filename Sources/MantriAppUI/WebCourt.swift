@@ -23,6 +23,8 @@ public final class WebCourt: NSObject {
     private(set) var failure: String?
     /// The menu commands the page can take now.
     private var usableCommands: Set<MenuCommand> = []
+    /// The menu commands left out of the menu bar, for features the King has not been introduced to yet (welcome.js).
+    private var hiddenCommands: Set<MenuCommand> = []
     private var orderToShow: String?
     /// When the page stopped lately, within `lossWindow`.
     @ObservationIgnored private var losses: [Date] = []
@@ -82,20 +84,27 @@ public final class WebCourt: NSObject {
             openURL: { NSWorkspace.shared.open($0) },
             settings: SystemMacSettings(),
             // Task copies are kept beside the records, as the window's memory is.
-            machine: MachineWatch(tasksFolder: memoryFile?.deletingLastPathComponent()), ring: { Chime.play($0) })
+            machine: MachineWatch(tasksFolder: memoryFile?.deletingLastPathComponent()), ring: { Chime.play($0) },
+            welcome: WelcomeStart.of(memoryFile: memoryFile))
     }
 
     /// Tests put copied text, opened links, saved files, sounds and the Mac's settings elsewhere, and may give the terminal pane shells of their own.
     /// Unless a test asks for them, its sounds go nowhere, so a run of the tests is silent.
+    /// `welcome` is where a memory with no welcome on record starts from: unless a test asks, as a King who has seen it all.
     init(
         client: any CourtClient, memoryFile: URL? = nil, copyText: @escaping @MainActor (String) -> Void,
         openURL: @escaping @MainActor (URL) -> Void, settings: any MacSettings = SystemMacSettings(),
         terminals: TerminalRoom = TerminalRoom(), files: FileHands = .mac, machine: MachineWatch? = nil,
-        ring: @escaping @MainActor (Chime) -> Void = { _ in }
+        ring: @escaping @MainActor (Chime) -> Void = { _ in }, welcome: WelcomeStart = .settled
     ) {
         self.client = client
         self.memoryFile = memoryFile
-        let memory = WindowMemory.read(from: memoryFile)
+        var memory = WindowMemory.read(from: memoryFile)
+        if memory.welcome == nil {
+            memory.welcome = welcome.memory(version: settings.version)
+            // Kept at once: a file written later for any other reason must not make a new King look like an old one.
+            if welcome != .settled { memory.write(to: memoryFile) }
+        }
         self.memory = memory
         pageSize = memory.pageSize
         keys = memory.keys
@@ -237,6 +246,8 @@ public final class WebCourt: NSObject {
         case .ready: pageIsReady()
         case .send(let command): commands.yield(command)
         case .menuChanged(let commands): usableCommands = commands
+        case .hideCommands(let commands): hiddenCommands = commands
+        case .keepWelcome(let welcome): keepWelcome(welcome)
         case .chooseFolder: isChoosingFolder = true
         case .copy(let text): copyText(text)
         case .reveal(let path): NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
@@ -368,6 +379,11 @@ public final class WebCourt: NSObject {
         return reason.hasSuffix(".") ? "\(attempt): \(reason)" : "\(attempt): \(reason)."
     }
 
+    /// The app's version and build, as the King reads it in Settings, General.
+    var appVersion: String { settings.version }
+    /// The version changes are told by: none for a copy built from source, which has no release to speak of.
+    var releaseVersion: String { appVersion == SystemMacSettings.builtFromSource ? "" : appVersion }
+
     func generalSettings() async -> GeneralSettings {
         GeneralSettings(
             opensAtLogin: settings.opensAtLogin, notifies: settings.notifies,
@@ -446,6 +462,10 @@ extension WebCourt: CourtMenuTarget {
         !isChoosingFolder && usableCommands.contains(command)
     }
 
+    func isShown(_ command: MenuCommand) -> Bool {
+        !hiddenCommands.contains(command)
+    }
+
     func perform(_ command: MenuCommand) {
         guard canDo(command) else { return }
         webView.window?.makeFirstResponder(webView)
@@ -475,6 +495,10 @@ enum PageMessage: Decodable {
     case send(CourtCommand)
     /// The menu commands that can be used now, whenever they change.
     case menuChanged(Set<MenuCommand>)
+    /// The menu commands to leave out of the menu bar, whenever they change: features still to come (welcome.js).
+    case hideCommands(Set<MenuCommand>)
+    /// What the King has now seen of the tour, the notes and the later features.
+    case keepWelcome(WelcomeMemory)
     case chooseFolder
     case copy(String)
     /// Show a folder in Finder.

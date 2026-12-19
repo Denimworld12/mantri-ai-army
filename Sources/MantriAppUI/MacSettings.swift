@@ -89,9 +89,12 @@ public final class SystemMacSettings: MacSettings {
         }
     }
 
+    /// What a copy run from a build folder, with no version of its own, gives as its version.
+    public static let builtFromSource = "Built from source"
+
     public var version: String {
         let info = Bundle.main.infoDictionary ?? [:]
-        guard let short = info["CFBundleShortVersionString"] as? String else { return "Built from source" }
+        guard let short = info["CFBundleShortVersionString"] as? String else { return Self.builtFromSource }
         guard let build = info["CFBundleVersion"] as? String, !build.isEmpty else { return short }
         return "\(short) (\(build))"
     }
