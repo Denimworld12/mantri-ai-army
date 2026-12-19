@@ -17,6 +17,8 @@ import os
 public final class WebCourt: NSObject {
     /// The folder dialog is open.
     var isChoosingFolder = false
+    /// The window is up, on the screen or in the Dock.
+    var isOnShow = false
     /// Why the page could not be shown, when it could not.
     private(set) var failure: String?
     /// The menu commands the page can take now.

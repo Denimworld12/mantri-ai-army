@@ -1223,17 +1223,25 @@ struct CourtFixture {
         #expect(told.contains("Stopped for safety: commands could not be confined"))
     }
 
-    @Test func aMemberWhoseSessionDiesIsToldToMantriWithTheReason() async throws {
+    @Test func aMemberWhoseSessionDiesIsHeldAndStoppingItTellsMantriTheReason() async throws {
         let (core, log) = try await fixture.readyCore()
         backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "My King, asking."))
         backend.script(.acharya, [fixture.starts(.acharya, session: "a-1"), .said(.orchestrator, text: "Starting."), .ended(exitCode: 1, errorOutput: "boom")])
         backend.script(.mantri, fixture.turn(saying: "My King, ACHARYA failed: boom."))
         await core.send(.issueOrder(text: "Plan it"))
 
+        // With no tries to spare it is held for the King, not failed (see StuckTaskTests).
+        let stuck = try await log.first { event -> StuckTask? in
+            if case .stuckTasksChanged(let stuck) = event { return stuck.first }
+            return nil
+        }
+        #expect(stuck.why == .crashing)
+        #expect(stuck.lastError == "boom")
+        await core.send(.stopTask(delegationID: stuck.delegationID))
         _ = try await log.order(.reported)
         let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
-        #expect(task.status == .failed)
-        #expect(task.result == "boom")
+        #expect(task.status == .stopped)
+        #expect(task.result?.hasSuffix("its session on Claude Code ended abruptly on its last try: boom.") == true)
         let told = try #require(backend.sessions(of: .mantri).last?.request.message)
         #expect(told.contains("ACHARYA did not finish task \(task.id) (\"Plan it\")"))
         #expect(told.contains("boom"))
