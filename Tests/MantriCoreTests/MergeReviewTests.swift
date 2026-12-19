@@ -91,6 +91,9 @@ import Testing
         // It only advises: the work still waits, and the King's folder is untouched.
         #expect(!FileManager.default.fileExists(atPath: workspace.appendingPathComponent("hello.txt").path))
         #expect(await log.activity.contains { $0.persona == .acharya && $0.delegationID == task.id && $0.text.hasPrefix("ACHARYA reviewed the work: fit to merge once changed, with 2 findings.") })
+        // On the task's timeline the review is a stretch of its own, and the work then waits for the King again.
+        let lanes = await log.activity.filter { $0.delegationID == task.id && $0.lane != nil }.map { "\($0.lane!.rawValue): \($0.text.prefix(20))" }
+        #expect(lanes == ["merging: Bringing in the work", "review: Reviewing the work o", "waiting: ACHARYA reviewed the"])
         // MANTRI is not told of it: no turn was started for it.
         #expect(backend.sessions(of: .mantri).count == 2)
 

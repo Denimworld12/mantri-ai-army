@@ -75,7 +75,8 @@ extension CourtCore {
             saved.append(part)
             emit(.delegationChanged(part))
             if let waits = waitWords(part) {
-                note(part.persona, "Given out with the plan. It waits for \(waits), and starts once that is merged.", orderID: order.id, delegationID: part.id)
+                note(part.persona, "Given out with the plan. It waits for \(waits), and starts once that is merged.", orderID: order.id, delegationID: part.id,
+                    lane: .queued)
             }
         }
         return saved
@@ -183,7 +184,7 @@ extension CourtCore {
             part.persona,
             "\(which) not merged: stopped, failed or kept aside. It does not start by itself. Start it anyway, from the folder "
                 + "as it is, or drop it too.",
-            orderID: part.orderID, delegationID: part.id)
+            orderID: part.orderID, delegationID: part.id, lane: .waiting)
         refreshCourt()
     }
 
@@ -201,7 +202,7 @@ extension CourtCore {
             anyway
                 ? "Starting at the King's word, before what it waits for was merged."
                 : (part.waitsFor ?? []).isEmpty ? "Starting." : "Starting: what it waits for is merged.",
-            orderID: order.id, delegationID: part.id)
+            orderID: order.id, delegationID: part.id, lane: .working)
         guard persona.worksInOwnCopy else {
             _ = begin(part, in: nil, with: persona, tellsMantriOfFailure: true)
             return

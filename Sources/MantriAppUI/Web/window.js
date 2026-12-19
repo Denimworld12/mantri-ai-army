@@ -34,7 +34,7 @@ const ui = {
   opened: {}, // tasks, lines and forms whose details are open, by id
   cardTask: null, // the task whose own work the card shows, in place of the report
   cardTaskIsInner: false, // it was opened from inside the card, so Escape goes back to the order, not out
-  taskTab: null, // the tab a task's record shows, Info or Activity (record.js)
+  taskTab: null, // the tab a task's record shows: Info, Activity, Timeline or History (record.js)
   replies: {}, // what is written in a card's reply box and not yet sent, by where it goes (see replyTarget)
   replyError: null, // {key, reason}: why the court refused the last reply
   replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so

@@ -1370,13 +1370,16 @@ public actor CourtCore: CourtClient {
         emit(.personaChanged(state))
     }
 
-    /// Saves one entry of activity and tells the clients.
+    /// Saves one entry of activity and tells the clients. `lane` is where
+    /// the task's time goes from this line on, where the line's kind does
+    /// not say so already (see `TimeLane`).
     func record(
-        _ persona: PersonaID, _ kind: ActivityKind, _ text: String, orderID: String, delegationID: String? = nil
+        _ persona: PersonaID, _ kind: ActivityKind, _ text: String, orderID: String, delegationID: String? = nil,
+        lane: TimeLane? = nil
     ) {
         let activity = Activity(
             id: UUID().uuidString, orderID: orderID, persona: persona, delegationID: delegationID, kind: kind,
-            text: text, at: now())
+            text: text, at: now(), lane: lane)
         persist { try store.save(activity) }
         emit(.activity(activity))
     }
@@ -1398,8 +1401,8 @@ public actor CourtCore: CourtClient {
         emit(.replyWriting(draft))
     }
 
-    func note(_ persona: PersonaID, _ text: String, orderID: String, delegationID: String? = nil) {
-        record(persona, .note, text, orderID: orderID, delegationID: delegationID)
+    func note(_ persona: PersonaID, _ text: String, orderID: String, delegationID: String? = nil, lane: TimeLane? = nil) {
+        record(persona, .note, text, orderID: orderID, delegationID: delegationID, lane: lane)
     }
 
     /// Runs a store operation; a failure is told to the King, not swallowed.

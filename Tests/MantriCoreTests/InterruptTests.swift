@@ -296,7 +296,7 @@ import Testing
         #expect(snapshot.orders.first?.order.status == .running)
         #expect(task.status == .running)
         #expect(task.interruptedAt != nil)
-        #expect(await log.activity.contains { $0.text.hasPrefix("The King had interrupted this task when the app closed.") })
+        #expect(await log.activity.contains { $0.text.hasPrefix("The King had interrupted this task when the app closed.") && $0.lane == .waiting })
 
         // The King's word takes it up in the conversation it was in.
         backend.script(.senapati, fixture.work(.senapati, session: "s-1", reporting: "Built."))
