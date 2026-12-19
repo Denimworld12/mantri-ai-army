@@ -117,8 +117,7 @@ struct AttachmentHandOffTests {
 
     @Test func claudeCodeIsShownThePictureInTheFirstMessage() async throws {
         let program = folder.appendingPathComponent("claude")
-        try Self.fakeClaude.write(to: program, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        try TestSupport.writeProgram(Self.fakeClaude, to: program)
         let backend = ClaudeCLIBackend(
             locator: ClaudeLocator(explicitPath: program.path, environment: ["PATH": "/usr/bin:/bin"], homeDirectory: folder))
         try await finish(backend.run(request(.mantri, "What does it show?", on: .claude)))

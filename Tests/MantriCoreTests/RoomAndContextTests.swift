@@ -81,9 +81,10 @@ private let shortWords = "only 1.2 GB of memory is free, under the 2 GB it waits
             rule.shortage(both)
                 == "only 0.9 GB of memory is free, under the 2 GB it waits for, and its 8 processors are busy, with a load of 31, over "
                 + "the 12 it waits for")
-        // The Mac this runs on can be measured.
+        // The machine this runs on, a Mac or Linux, can be measured: memory in bytes, no more than it has.
         let here = try? #require(MachineRoom.measure())
         #expect((here?.freeMemory ?? 0) > 0 && (here?.processors ?? 0) > 0)
+        #expect((here?.freeMemory ?? .max) <= ProcessInfo.processInfo.physicalMemory)
     }
 
     @Test func aTaskThatRunsCommandsWaitsForRoomAndStartsOnceThereIsRoom() async throws {

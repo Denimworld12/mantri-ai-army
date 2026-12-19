@@ -114,14 +114,15 @@ struct Git: Sendable {
         // Apart, so a warning is never taken for what was asked for. Both are
         // read to the end at once and before waiting, so a chatty command can
         // never fill a pipe nobody is reading.
-        let (output, errors) = (Pipe(), Pipe())
+        let (output, errors) = (Spawning.pipe(), Spawning.pipe())
         process.standardOutput = output
         process.standardError = errors
 
         let command = arguments.first ?? ""
-        let start = Date()
+        // Lock files made since then are this command's: see `removeLocks`.
+        let start = FileSystem.timeNoLaterThanTheNextFile()
         do {
-            try process.run()
+            try Spawning.run(process)
         } catch {
             throw Failure(command: command, output: "git could not be started (\(error.localizedDescription))")
         }

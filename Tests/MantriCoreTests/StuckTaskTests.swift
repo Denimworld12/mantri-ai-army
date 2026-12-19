@@ -1,5 +1,9 @@
 import CourtContract
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import Testing
 
@@ -309,6 +313,7 @@ import Testing
                 && read.processes.contains { $0.command.contains("released") }
         }
         left = try #require(atWork.processes.first { $0.command.hasSuffix("sleep 62") }).pid
+        let leftStarted = try #require(ProcessTree.startTime(of: left))
         #expect(atWork.isAtWork)
         #expect(atWork.processes.first?.isSession == true)
         #expect(atWork.processes.filter(\.isSession).count == 1)
@@ -345,22 +350,34 @@ import Testing
         }
         #expect(ended.processes.isEmpty)
         #expect(ended.problem == nil)
-        #expect(kill(left, 0) != 0)
+        // Ended, if perhaps not yet reaped: where the system's first process
+        // reaps nothing, as in a container, it is listed until the end.
+        #expect(!ProcessTree.isAlive(left, startedAt: leftStarted))
         left = 0
         #expect(kill(kings, 0) == 0)
         #expect(await log.activity.contains { $0.persona == .sarathi && $0.text == "The King ended a process the task had left running." })
     }
 
     /// Starts `sleep 63` in `folder` as the King would from a terminal: not under this test, nor under the court.
+    ///
+    /// Python starts it with every other file closed. On Linux, Foundation
+    /// takes a program to have ended only once everything it left running
+    /// has let go of a socket Foundation gives it, so a shell that left
+    /// `sleep 63` in the background would be waited for until it ended.
     private func kingsCommand(in folder: String) throws -> pid_t {
-        let shell = Process()
-        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
-        shell.arguments = ["-c", "cd \"$1\" || exit 1; /bin/sleep 63 </dev/null >/dev/null 2>&1 & echo $!", "sh", folder]
-        let out = Pipe()
-        shell.standardOutput = out
-        try shell.run()
+        let starter = Process()
+        starter.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        starter.arguments = [
+            "python3", "-c",
+            "import subprocess, sys; print(subprocess.Popen(['/bin/sleep', '63'], cwd=sys.argv[1], stdin=subprocess.DEVNULL, "
+                + "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)",
+            folder,
+        ]
+        let out = Spawning.pipe()
+        starter.standardOutput = out
+        try Spawning.run(starter)
         let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        shell.waitUntilExit()
+        starter.waitUntilExit()
         return try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
@@ -386,9 +403,9 @@ import Testing
                 + "start_new_session=True); print(p.pid); print(p.stdout.readline().decode().strip())\(stays ? "" : "; p.wait()")",
             shell,
         ]
-        let out = Pipe()
+        let out = Spawning.pipe()
         python.standardOutput = out
-        try python.run()
+        try Spawning.run(python)
         let lines = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n")
         python.waitUntilExit()
         let pids = lines.compactMap { pid_t($0) }
@@ -401,7 +418,7 @@ import Testing
         let (shell, left) = try groupWithAMember(sleeping: 64, stays: false)
         defer { kill(left, SIGKILL) }
         let leader = ProcessTree.Entry(pid: shell, parent: 0, group: shell, startTime: 0)
-        let seenNow = [shell: Date().timeIntervalSince1970]
+        let seenNow = [shell: ProcessTree.now()]
         #expect(ProcessStatus.find(session: nil, seen: [leader], groupsSeen: seenNow).processes.map(\.pid) == [left])
         // A process the court never started is not taken for one of the group's.
         let stranger = ProcessTree.Entry(pid: shell, parent: 0, group: 0, startTime: 0)
@@ -422,13 +439,45 @@ import Testing
         #expect(ProcessStatus.find(session: nil, seen: [leader]).processes.isEmpty)
     }
 
+    /// A session ends before the court has looked at what runs under it,
+    /// leaving a command in its group: the group was seen as the session
+    /// started, with that command already in it, so the command is still
+    /// the task's. On Linux that holds only if the moment the group was
+    /// seen is told as start times are.
+    @Test func whatASessionLeftInItsGroupIsTheTasksThoughItEndedBeforeTheCourtLooked() async throws {
+        // A shell leading a group of its own, with `sleep 67` in it, stands for the session.
+        let (shell, left) = try groupWithAMember(sleeping: 67, stays: true)
+        defer { killpg(shell, SIGKILL) }
+        let started = try #require(ProcessTree.startTime(of: shell))
+        let (core, log) = try await fixture.readyCore()
+        let backend = fixture.backend
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Look into it"), saying: "At work."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a1"), .launched(processID: shell, startTime: started)])
+        await core.send(.issueOrder(text: "Look"))
+        let task = try await log.first { event -> Delegation? in
+            if case .delegationChanged(let delegation) = event, delegation.status == .running { return delegation }
+            return nil
+        }
+        // As soon as the court has the session's group, the session ends, leaving `sleep 67`.
+        try await TestSupport.eventually { await core.seenGroups[task.id]?[shell] != nil }
+        kill(shell, SIGKILL)
+        let session = try #require(backend.sessions(of: .acharya).first)
+        session.push(fixture.reports("Looked."))
+        _ = try await log.first { event -> Bool? in
+            if case .delegationChanged(let delegation) = event, delegation.id == task.id, delegation.status != .running { return true }
+            return nil
+        }
+        let ended = try await read(task.id, core, log) { !$0.isAtWork }
+        #expect(ended.processes.map(\.pid) == [left])
+    }
+
     @Test func aProcessGivenALeadersIdAgainIsNeverClaimedNorStopped() async throws {
         // A live shell leads a group with `sleep 65` in it; the court remembers a leader that had the same id
         // but started at another time, so the id has been given out again.
         let (shell, member) = try groupWithAMember(sleeping: 65, stays: true)
         defer { killpg(shell, SIGKILL) }
         let earlier = ProcessTree.Entry(pid: shell, parent: 0, group: shell, startTime: 1)
-        let found = ProcessStatus.find(session: nil, seen: [earlier], groupsSeen: [shell: Date().timeIntervalSince1970])
+        let found = ProcessStatus.find(session: nil, seen: [earlier], groupsSeen: [shell: ProcessTree.now()])
         #expect(found.processes.isEmpty)
         // Ending what the task left does not touch it, nor its group.
         let shellStarted = try #require(ProcessTree.startTime(of: shell))

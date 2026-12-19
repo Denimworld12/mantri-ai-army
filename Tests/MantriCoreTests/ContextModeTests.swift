@@ -29,8 +29,7 @@ private enum ContextModeFixture {
     static func node(_ version: String, in folder: URL) throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let node = folder.appendingPathComponent("node")
-        try "#!/bin/sh\necho \(version)\n".write(to: node, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: node.path)
+        try TestSupport.writeProgram("#!/bin/sh\necho \(version)\n", to: node)
         return node
     }
 

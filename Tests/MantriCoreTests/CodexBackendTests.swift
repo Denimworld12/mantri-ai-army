@@ -108,8 +108,7 @@ enum FakeCodex {
     /// Writes the stand-in into a new folder and returns the program's path.
     static func install(in folder: URL) throws -> URL {
         let program = folder.appendingPathComponent("codex")
-        try script.write(to: program, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        try TestSupport.writeProgram(script, to: program)
         return program
     }
 

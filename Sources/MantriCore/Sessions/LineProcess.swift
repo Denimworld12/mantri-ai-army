@@ -1,5 +1,13 @@
 import Foundation
 
+#if os(macOS)
+import Darwin
+#elseif os(Linux)
+import Glibc
+#else
+#error("Import this platform's C library.")
+#endif
+
 /// Runs a program and hands back its standard output one line at a time.
 ///
 /// The program is started in a process group of its own, so that stopping
@@ -36,9 +44,9 @@ final class LineProcess: @unchecked Sendable {
     private let continuation: AsyncStream<Output>.Continuation
     let output: AsyncStream<Output>
 
-    private let stdout = Pipe()
-    private let stderr = Pipe()
-    private let stdin = Pipe()
+    private let stdout = Spawning.pipe()
+    private let stderr = Spawning.pipe()
+    private let stdin = Spawning.pipe()
     /// Writes happen here, in order, so a slow reader cannot block a caller.
     private let inputQueue = DispatchQueue(label: "mantri.line-process.input")
     private var inputClosed = false
@@ -54,7 +62,13 @@ final class LineProcess: @unchecked Sendable {
 
         // A program that has gone away must fail the write, not kill this
         // process with SIGPIPE.
+        #if os(macOS)
         _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        #elseif os(Linux)
+        _ = Self.ignoreBrokenPipes
+        #else
+        #error("Keep a write to a program that has gone from ending this process.")
+        #endif
 
         do {
             processIdentifier = try Self.spawn(
@@ -68,19 +82,25 @@ final class LineProcess: @unchecked Sendable {
             continuation.finish()
             throw error
         }
-        startTime = ProcessTree.startTime(of: processIdentifier) ?? Date().timeIntervalSince1970
+        startTime = ProcessTree.startTime(of: processIdentifier) ?? ProcessTree.now()
         // The program has its own copies now. Holding these would keep
         // its output open after it exits.
         try? stdin.fileHandleForReading.close()
         try? stdout.fileHandleForWriting.close()
         try? stderr.fileHandleForWriting.close()
 
+        #if os(Linux)
+        let errorHandle = stderr.fileHandleForReading
+        Self.read(stdout, to: { [weak self] in self?.receive($0) }, until: { [weak self] in self?.isFinished ?? true })
+        Self.read(stderr, to: { [weak self] in self?.receiveError($0, from: errorHandle) }, until: { [weak self] in self?.isFinished ?? true })
+        #else
         stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
             self?.receive(handle.availableData)
         }
         stderr.fileHandleForReading.readabilityHandler = { [weak self] handle in
             self?.receiveError(handle.availableData, from: handle)
         }
+        #endif
         // Waits for the exit on a thread of its own, holding on to the
         // process so that the exit is always collected.
         let pid = processIdentifier
@@ -96,13 +116,66 @@ final class LineProcess: @unchecked Sendable {
         if !keepInputOpen { closeInput() }
     }
 
+    #if os(Linux)
+    /// Reads `pipe` to its end on a thread of its own, handing each piece to
+    /// `take`, and an empty piece at the end; or until `isDone`.
+    ///
+    /// Linux's Foundation, asked to call a handler as data comes, calls it
+    /// once each time the pipe is written to, and the handler reads one
+    /// piece. What a program wrote all at once and then left, past that
+    /// piece, was never read, nor its end seen: of 600 lines a program
+    /// printed and ended, about 450 came, after the whole `drainGrace`.
+    private static func read(_ pipe: Pipe, to take: @escaping @Sendable (Data) -> Void, until isDone: @escaping @Sendable () -> Bool) {
+        // The thread holds the pipe, so its descriptor stays open, and is
+        // never another file's, for as long as it reads.
+        let reader = Thread {
+            let descriptor = pipe.fileHandleForReading.fileDescriptor
+            var piece = [UInt8](repeating: 0, count: 65_536)
+            while !isDone() {
+                var waiting = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+                let ready = poll(&waiting, 1, 200)
+                if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+                let count = ready < 0 ? -1 : Glibc.read(descriptor, &piece, piece.count)
+                if count > 0 {
+                    take(Data(piece[..<count]))
+                    continue
+                }
+                if count < 0, errno == EINTR || errno == EAGAIN { continue }
+                take(Data())
+                return
+            }
+        }
+        reader.name = "mantri.line-process.read"
+        reader.start()
+    }
+
+    private var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return finished
+    }
+
+    /// Linux cannot turn SIGPIPE off for one pipe, as the Mac can, so it is
+    /// ignored by the whole process, once. Each program started here has
+    /// it back as usual: `spawn` sets every signal to its default.
+    private static let ignoreBrokenPipes: Void = {
+        signal(SIGPIPE, SIG_IGN)
+    }()
+    #endif
+
     /// Starts the program as the leader of a new process group, with only
     /// the three standard streams open.
     private static func spawn(
         executable: URL, arguments: [String], environment: [String: String], workingDirectory: URL?,
         standardIO: (Int32, Int32, Int32)
     ) throws -> pid_t {
+        #if os(macOS)
         var attributes = posix_spawnattr_t(bitPattern: 0)
+        #elseif os(Linux)
+        var attributes = posix_spawnattr_t()
+        #else
+        #error("Start a program in a process group of its own on this platform.")
+        #endif
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         var noSignals = sigset_t()
@@ -112,16 +185,27 @@ final class LineProcess: @unchecked Sendable {
         posix_spawnattr_setsigmask(&attributes, &noSignals)
         posix_spawnattr_setsigdefault(&attributes, &allSignals)
         posix_spawnattr_setpgroup(&attributes, 0)
+        #if os(macOS)
+        // Every other descriptor is closed in the program.
         posix_spawnattr_setflags(
             &attributes,
             Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT))
-
         var actions = posix_spawn_file_actions_t(bitPattern: 0)
+        #elseif os(Linux)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
+        var actions = posix_spawn_file_actions_t()
+        #endif
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_adddup2(&actions, standardIO.0, STDIN_FILENO)
         posix_spawn_file_actions_adddup2(&actions, standardIO.1, STDOUT_FILENO)
         posix_spawn_file_actions_adddup2(&actions, standardIO.2, STDERR_FILENO)
+        #if os(Linux)
+        // Linux has no flag for it, so every other descriptor is closed here.
+        // A program holding another one's pipe would keep that one's output
+        // open after it exits.
+        posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1)
+        #endif
         if let workingDirectory {
             posix_spawn_file_actions_addchdir_np(&actions, workingDirectory.path)
         }

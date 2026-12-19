@@ -358,6 +358,8 @@ struct CourtFixture {
         backend.script(.mantri, fixture.turn(saying: "My King, it is built."))
         await core.send(.issueOrder(text: "Build it"))
         _ = try await log.delegation(.running, persona: .senapati)
+        // The task is running a moment before its session is started.
+        try await TestSupport.eventually { !backend.sessions(of: .senapati).isEmpty }
 
         // As `claude` reports them.
         let script = "cat > deploy.sh <<'EOF'\necho one\necho two\nEOF"

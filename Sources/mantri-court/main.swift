@@ -47,6 +47,11 @@ import MantriCore
 // to start while the app or another `order` is at work on them, so the same
 // unfinished work is never taken up twice. The others need no such hold.
 //
+// Closing the terminal, Ctrl-C and `kill` end the command the way a finished
+// order does: the court is shut down first, which stops every session it
+// started. Only a kill that cannot be caught (`kill -9`) leaves them running;
+// the next `order` or the app ends them then.
+//
 // `serve --stdio` is the court for a window that holds this process: JSON
 // lines in and out, any number of orders, no network port. Serve.swift says
 // how it is spoken. It takes up work and holds the records as `order` does.
@@ -145,8 +150,53 @@ do {
     fail("\(error)")
 }
 
+// Each session runs in a process group of its own, so neither a closed
+// terminal (SIGHUP) nor Ctrl-C (SIGINT) nor `kill` (SIGTERM) reaches it. Each
+// shuts the court down, which stops the sessions with everything they
+// started, and only then ends the command. With the terminal or a pipe gone,
+// printing must fail quietly, not end the command before that (SIGPIPE).
+#if os(macOS) || os(Linux)
+signal(SIGPIPE, SIG_IGN)
+let endingSignals = [SIGHUP, SIGINT, SIGTERM]
+let ending = NSLock()
+nonisolated(unsafe) var endingBy: Int32?
+let signalSources = endingSignals.map { number in
+    signal(number, SIG_IGN)
+    // On the main queue: this file's code belongs to the main actor, and the
+    // Mac's runtime stops a process whose main-actor code runs elsewhere.
+    let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+    source.setEventHandler {
+        let first = ending.withLock {
+            guard endingBy == nil else { return false }
+            endingBy = number
+            return true
+        }
+        guard first else { return }
+        Task {
+            await core.shutdown()
+            exit(128 + number)
+        }
+    }
+    source.resume()
+    return source
+}
+#else
+#error("Shut the court down when this platform's terminal closes or the command is stopped.")
+#endif
+
 func line(_ label: String, _ text: String) {
     print("[\(label)] \(text)")
+}
+
+/// Says once what is missing when Claude Code could not confine a session
+/// of `persona` to the working folder. Nothing on the Mac.
+var sandboxHelpGiven = false
+@MainActor func helpIfNotConfined(_ failure: String?, persona: PersonaID, choice: BackendChoice?) {
+    guard !sandboxHelpGiven, failure?.hasPrefix(SandboxHelp.notConfined) == true, choice?.backend(for: persona) ?? .claude == .claude,
+        let help = SandboxHelp.afterStop()
+    else { return }
+    sandboxHelpGiven = true
+    line("HELP", help)
 }
 
 /// What a court member put to the King, printed. In a terminal the King
@@ -168,7 +218,7 @@ func answer(_ question: CourtQuestion, from names: [PersonaID: String]) -> Court
         print("\(number + 1). \(step.title)" + (step.detail.map { " - \($0)" } ?? ""))
     }
     return TerminalAnswer.answer(
-        question, who: who, inTerminal: isatty(fileno(stdin)) != 0,
+        question, who: who, inTerminal: isatty(STDIN_FILENO) != 0,
         readLine: { readLine() }, prompt: { print($0, terminator: " ") }, notice: { line("ANSWER", $0) })
 }
 
@@ -247,6 +297,7 @@ case "check":
         if case .readinessChanged(let readiness) = event, readiness != .checking {
             print(describe(readiness))
             print(await core.contextModeStatus())
+            if let help = SandboxHelp.whatToInstall() { print(help) }
             exit(readiness.isReady ? 0 : 1)
         }
     }
@@ -430,6 +481,7 @@ case "order":
     await core.send(.chooseWorkspace(path: folder))
     await core.send(.refresh)
     var names: [PersonaID: String] = [:]
+    var choice: BackendChoice?
     var orderID: String?
     var sent = false
     var accepted: String?
@@ -438,6 +490,7 @@ case "order":
         switch event {
         case .snapshot(let snapshot):
             names = Dictionary(uniqueKeysWithValues: snapshot.court.map { ($0.id, $0.name) })
+            choice = snapshot.backendChoice
             guard !sent else {
                 // The tool was signed out under another order's work, so
                 // nothing will take this one up while this command waits.
@@ -468,6 +521,7 @@ case "order":
             }
             line("ORDER", "\(order.status.rawValue): \(order.text)")
             if let failure = order.failure { line("ORDER", failure) }
+            helpIfNotConfined(order.failure, persona: .mantri, choice: choice)
             if order.id == orderID, order.status != .running, order.status != .reported {
                 // Stops whatever else is still at work, so nothing outlives this command.
                 await core.shutdown()
@@ -482,6 +536,7 @@ case "order":
                 "TASK \(delegation.id)",
                 "\(names[delegation.persona] ?? "?") \(delegation.status.rawValue): \(delegation.summary)"
                     + (delegation.outcome.map { " (\($0))" } ?? ""))
+            helpIfNotConfined(delegation.result, persona: delegation.persona, choice: choice)
             if delegation.orderID == orderID, delegation.status != .running { await core.send(.refresh) }
         case .stallsChanged(let flags):
             line(

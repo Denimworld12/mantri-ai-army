@@ -6,7 +6,12 @@ import Foundation
 enum PlainText {
     /// The words of `markdown` in one paragraph. Headings, list items and
     /// table rows become sentences, and a link is shown as its words.
+    ///
+    /// Linux's Foundation cannot read markdown, and nothing shows a
+    /// notification there yet, so on Linux the text comes back as written,
+    /// on one line.
     static func reading(_ markdown: String) -> String {
+        #if os(macOS)
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full)
         guard let parsed = try? AttributedString(markdown: markdown, options: options) else { return onOneLine(markdown) }
 
@@ -41,6 +46,11 @@ enum PlainText {
         return texts.enumerated().map { index, text in
             index == texts.count - 1 || endsASentence(text) ? text : text + "."
         }.joined(separator: " ")
+        #elseif os(Linux)
+        return onOneLine(markdown)
+        #else
+        #error("Read markdown as plain sentences on this platform, or keep it as written.")
+        #endif
     }
 
     /// One block's words as they are gathered.
