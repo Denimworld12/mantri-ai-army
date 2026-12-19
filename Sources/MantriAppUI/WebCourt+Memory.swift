@@ -40,6 +40,19 @@ extension WebCourt {
         memory.write(to: memoryFile)
     }
 
+    /// The court was reset: the window forgets what it kept as well (unsent
+    /// words, page size, sounds, letters, card sizes, what shows under each
+    /// figure, keys), and
+    /// the page is loaded again with none of it.
+    func forgetWindowMemory() {
+        memory = WindowMemory()
+        memory.write(to: memoryFile)
+        keys = [:]
+        pageSize = 1
+        webView.pageZoom = 1
+        tryAgain()
+    }
+
     /// Keeps the keys the King changed, and puts the menu bar's commands on them.
     func keepKeys(_ changed: [String: String]) {
         guard changed != keys else { return }

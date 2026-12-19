@@ -203,6 +203,10 @@ public final class WebCourt: NSObject {
         switch event {
         case .snapshot(let snapshot): machine?.workingFolder = snapshot.workspacePath
         case .workspaceChanged(let path): machine?.workingFolder = path
+        case .courtReset:
+            // The page is loaded again with nothing kept, and asks for everything afresh.
+            forgetWindowMemory()
+            return
         default: break
         }
         do {
