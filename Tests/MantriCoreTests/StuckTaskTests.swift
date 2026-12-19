@@ -313,6 +313,7 @@ import Testing
                 && read.processes.contains { $0.command.contains("released") }
         }
         left = try #require(atWork.processes.first { $0.command.hasSuffix("sleep 62") }).pid
+        let leftStarted = try #require(ProcessTree.startTime(of: left))
         #expect(atWork.isAtWork)
         #expect(atWork.processes.first?.isSession == true)
         #expect(atWork.processes.filter(\.isSession).count == 1)
@@ -349,22 +350,34 @@ import Testing
         }
         #expect(ended.processes.isEmpty)
         #expect(ended.problem == nil)
-        #expect(kill(left, 0) != 0)
+        // Ended, if perhaps not yet reaped: where the system's first process
+        // reaps nothing, as in a container, it is listed until the end.
+        #expect(!ProcessTree.isAlive(left, startedAt: leftStarted))
         left = 0
         #expect(kill(kings, 0) == 0)
         #expect(await log.activity.contains { $0.persona == .sarathi && $0.text == "The King ended a process the task had left running." })
     }
 
     /// Starts `sleep 63` in `folder` as the King would from a terminal: not under this test, nor under the court.
+    ///
+    /// Python starts it with every other file closed. On Linux, Foundation
+    /// takes a program to have ended only once everything it left running
+    /// has let go of a socket Foundation gives it, so a shell that left
+    /// `sleep 63` in the background would be waited for until it ended.
     private func kingsCommand(in folder: String) throws -> pid_t {
-        let shell = Process()
-        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
-        shell.arguments = ["-c", "cd \"$1\" || exit 1; /bin/sleep 63 </dev/null >/dev/null 2>&1 & echo $!", "sh", folder]
-        let out = Pipe()
-        shell.standardOutput = out
-        try shell.run()
+        let starter = Process()
+        starter.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        starter.arguments = [
+            "python3", "-c",
+            "import subprocess, sys; print(subprocess.Popen(['/bin/sleep', '63'], cwd=sys.argv[1], stdin=subprocess.DEVNULL, "
+                + "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)",
+            folder,
+        ]
+        let out = Spawning.pipe()
+        starter.standardOutput = out
+        try Spawning.run(starter)
         let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        shell.waitUntilExit()
+        starter.waitUntilExit()
         return try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
@@ -387,9 +400,9 @@ import Testing
             "import subprocess; p = subprocess.Popen(['/bin/sh', '-c', '/bin/sleep 64 </dev/null >/dev/null 2>&1 & echo $!'], "
                 + "stdout=subprocess.PIPE, start_new_session=True); print(p.pid); print(p.stdout.readline().decode().strip()); p.wait()",
         ]
-        let out = Pipe()
+        let out = Spawning.pipe()
         python.standardOutput = out
-        try python.run()
+        try Spawning.run(python)
         let lines = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n")
         python.waitUntilExit()
         let pids = lines.compactMap { pid_t($0) }

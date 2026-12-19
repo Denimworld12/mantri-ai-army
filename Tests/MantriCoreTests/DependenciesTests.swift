@@ -28,10 +28,10 @@ import Testing
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = command
         process.currentDirectoryURL = folder
-        let output = Pipe()
+        let output = Spawning.pipe()
         process.standardOutput = output
         process.standardError = output
-        try process.run()
+        try Spawning.run(process)
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         return (process.terminationStatus, String(decoding: data, as: UTF8.self))

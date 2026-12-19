@@ -302,7 +302,7 @@ enum TestSupport {
         let cp = Process()
         cp.executableURL = URL(fileURLWithPath: "/bin/cp")
         cp.arguments = [draft.path, copy.path]
-        try cp.run()
+        try Spawning.run(cp)
         cp.waitUntilExit()
         guard cp.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: copy.path)

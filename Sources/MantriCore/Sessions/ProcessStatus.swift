@@ -95,10 +95,10 @@ enum ProcessStatus {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
         process.arguments = ["-o", "pid=,pcpu=,rss=,command=", "-p", pids.map(String.init).joined(separator: ",")]
-        let out = Pipe()
+        let out = Spawning.pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
+        do { try Spawning.run(process) } catch { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         // `ps` says 1 when some of them have ended; the rest are still told.

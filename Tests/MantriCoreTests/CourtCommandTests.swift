@@ -36,7 +36,7 @@ import Testing
         let printed = try FileHandle(forWritingTo: output)
         process.standardOutput = printed
         process.standardError = printed
-        try process.run()
+        try Spawning.run(process)
         return process
     }
 

@@ -44,9 +44,9 @@ final class LineProcess: @unchecked Sendable {
     private let continuation: AsyncStream<Output>.Continuation
     let output: AsyncStream<Output>
 
-    private let stdout = Pipe()
-    private let stderr = Pipe()
-    private let stdin = Pipe()
+    private let stdout = Spawning.pipe()
+    private let stderr = Spawning.pipe()
+    private let stdin = Spawning.pipe()
     /// Writes happen here, in order, so a slow reader cannot block a caller.
     private let inputQueue = DispatchQueue(label: "mantri.line-process.input")
     private var inputClosed = false

@@ -293,7 +293,7 @@ struct FakeClaude {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = try FileHandle(forWritingTo: errors)
-        try process.run()
+        try Spawning.run(process)
         defer { if process.isRunning { process.terminate() } }
         try await TestSupport.eventually { !process.isRunning }
 
