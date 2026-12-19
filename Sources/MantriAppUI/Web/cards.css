@@ -348,6 +348,38 @@
   color: var(--mute);
   font-weight: 500;
 }
+/* A question drawn inside the part of the member's words it is about: set in from the words, with a rule beside it. */
+.ask-items.in-part {
+  padding: 4px 0 4px 12px;
+  border-left: 2px solid color-mix(in srgb, var(--cyan) 55%, var(--line));
+}
+/* New wording: what goes is struck through, what comes is marked; neither by colour alone. */
+.rewording {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--well);
+}
+.rewording p {
+  margin: 0;
+  font-family: var(--read);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rewording del {
+  color: var(--red);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+.rewording ins {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--cyan);
+  text-underline-offset: 3px;
+  background: color-mix(in srgb, var(--cyan) 16%, transparent);
+}
 .tradeoff tbody th {
   color: var(--text);
   font-weight: 500;

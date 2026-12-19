@@ -325,6 +325,7 @@ import Testing
         }
         // MANTRI hears the result in the same conversation, on the account it was on.
         claude.script(.mantri, fixture.turn(saying: "My King, the plan."))
+        try await TestSupport.eventually { !claude.sessions(of: .acharya).isEmpty }
         try #require(claude.sessions(of: .acharya).first).push(fixture.reports("The plan."))
         _ = try await log.order(.reported)
         let session = try #require(claude.sessions(of: .mantri).last)

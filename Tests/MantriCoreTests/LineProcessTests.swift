@@ -32,6 +32,21 @@ import Testing
         #expect(result.errorOutput == "oops")
     }
 
+    /// A program that prints a great deal at once and ends is read to its
+    /// last line, and its end is seen at once, not after `drainGrace`.
+    @Test func everythingAProgramPrintedBeforeItEndedArrives() async throws {
+        let started = Date()
+        let process = try LineProcess(
+            executable: shell,
+            arguments: ["-c", "i=0; while [ $i -lt 600 ]; do echo \"line $i, with words enough to make it long\"; i=$((i+1)); done"],
+            environment: [:], workingDirectory: nil, input: nil)
+        let result = await collect(process)
+        #expect(result.lines.count == 600)
+        #expect(result.lines.last == "line 599, with words enough to make it long")
+        #expect(result.exit == 0)
+        #expect(Date().timeIntervalSince(started) < LineProcess.drainGrace)
+    }
+
     @Test func inputIsWrittenThenClosed() async throws {
         let process = try LineProcess(
             executable: URL(fileURLWithPath: "/bin/cat"), arguments: [], environment: [:],
@@ -182,8 +197,7 @@ import Testing
 @Suite(.removesItsFolders) struct ClaudeLocatorTests {
     private func makeProgram(named name: String, in folder: URL, script: String = "#!/bin/sh\necho ok\n") throws -> URL {
         let url = folder.appendingPathComponent(name)
-        try script.write(to: url, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        try TestSupport.writeProgram(script, to: url)
         return url
     }
 

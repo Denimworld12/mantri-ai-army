@@ -147,7 +147,7 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
             ]
             let tradeoff: [String: Any] = [
                 "type": "object",
-                "description": "The trade-off between the options as a small table: column names, then one row per option.",
+                "description": "The trade-off between the options as a small table: column names (such as Option, Gains, Costs), then one row per option.",
                 "properties": [
                     "columns": ["type": "array", "items": ["type": "string"]],
                     "rows": ["type": "array", "items": ["type": "array", "items": ["type": "string"]]],
@@ -164,7 +164,22 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
                         "question": ["type": "string", "description": "The question, complete in itself."],
                         "options": ["type": "array", "minItems": 2, "maxItems": 6, "items": option],
                         "tradeoff": tradeoff,
-                    ],
+                        "section": [
+                            "type": "string",
+                            "description": "When the question is about one part of your context: that part's heading, word for word "
+                                + "(a line starting with #). The card shows the question inside that part.",
+                        ],
+                        "rewording": [
+                            "type": "object",
+                            "description": "When the question is whether to change some words: the words as they are, and yours. "
+                                + "The card shows the words taken out struck through and the words put in marked.",
+                            "properties": [
+                                "current": ["type": "string", "description": "The words as they are now."],
+                                "proposed": ["type": "string", "description": "The words you would put in their place."],
+                            ],
+                            "required": ["current", "proposed"],
+                        ] as [String: Any],
+                    ] as [String: Any],
                     "required": ["question", "options"],
                 ] as [String: Any],
             ]
@@ -210,9 +225,10 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
         {
             return text
         }
+        if let flag = value as? Bool, type(of: value) == Bool.self { return flag ? "true" : "false" }
         if let number = value as? NSNumber {
             // A JSON true or false comes as an NSNumber; keep it as JSON writes it.
-            return CFGetTypeID(number) == CFBooleanGetTypeID() ? (number.boolValue ? "true" : "false") : number.stringValue
+            return isJSONBoolean(number) ? (number.boolValue ? "true" : "false") : number.stringValue
         }
         return "\(value)"
     }
@@ -250,6 +266,8 @@ enum KingsQuestion {
             guard list.count <= questionLimit else {
                 return .failure(Refusal("Ask at most \(questionLimit) questions at once."))
             }
+            let context = text(arguments["context"])
+            let headings = Set(headingsOf(context ?? "").map(sectionKey))
             var items: [QuestionItem] = []
             for (number, entry) in list.enumerated() {
                 guard let object = entry as? [String: Any] else {
@@ -264,9 +282,21 @@ enum KingsQuestion {
                 guard options.count <= optionLimit else {
                     return .failure(Refusal("Question \(number + 1) has more than \(optionLimit) options."))
                 }
-                items.append(QuestionItem(prompt: prompt, options: tidy(options), tradeoff: tradeoff(object["tradeoff"])))
+                let section = text(object["section"]).map { $0.replacingOccurrences(of: #"^#+\s*"#, with: "", options: .regularExpression) }
+                if let section, !headings.contains(sectionKey(section)) {
+                    return .failure(
+                        Refusal(
+                            "Question \(number + 1)'s section \"\(section)\" is not a heading of your context. "
+                                + "Give a heading as it is written there, or leave the section out."))
+                }
+                let rewording = rewording(object["rewording"])
+                if object["rewording"] != nil, !(object["rewording"] is NSNull), rewording == nil {
+                    return .failure(Refusal("Question \(number + 1)'s rewording needs \"current\" and \"proposed\" words, and they must differ."))
+                }
+                items.append(
+                    QuestionItem(prompt: prompt, options: tidy(options), tradeoff: tradeoff(object["tradeoff"]), section: section, rewording: rewording))
             }
-            return .success(Asked(title: title, context: text(arguments["context"]), items: items, steps: []))
+            return .success(Asked(title: title, context: context, items: items, steps: []))
         case .propose:
             guard let list = array(arguments["steps"]), !list.isEmpty else {
                 return .failure(Refusal("Give the plan's steps, as a list of objects with a \"title\"."))
@@ -327,7 +357,7 @@ enum KingsQuestion {
         guard let list = array(value) else { return nil }
         var numbers: [Int] = []
         for entry in list {
-            if let number = entry as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == number.doubleValue.rounded() {
+            if let number = entry as? NSNumber, !isJSONBoolean(number), number.doubleValue == number.doubleValue.rounded() {
                 numbers.append(number.intValue)
             } else if let words = entry as? String, let number = Int(words.trimmingCharacters(in: .whitespaces)) {
                 numbers.append(number)
@@ -364,6 +394,44 @@ enum KingsQuestion {
         return options
     }
 
+    /// The headings of Markdown text (`#` lines), outside fenced code, as the card finds them.
+    static func headingsOf(_ text: String) -> [String] {
+        var headings: [String] = []
+        var fence: String?
+        for line in text.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let open = fence {
+                if trimmed.hasPrefix(open) { fence = nil }
+                continue
+            }
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                fence = String(trimmed.prefix(3))
+                continue
+            }
+            guard let match = trimmed.firstMatch(of: /^#{1,6}(?:\s+(.*))?$/) else { continue }
+            let words = String(match.1 ?? "").replacingOccurrences(of: #"(^|\s+)#+$"#, with: "", options: .regularExpression)
+            headings.append(words.trimmingCharacters(in: .whitespaces))
+        }
+        return headings
+    }
+
+    /// A heading as two spellings of it are matched: case, spacing and its marks aside.
+    static func sectionKey(_ heading: String) -> String {
+        heading.replacingOccurrences(of: #"[*_`]"#, with: "", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+    }
+
+    private static func rewording(_ value: Any?) -> Rewording? {
+        var object = value as? [String: Any]
+        if object == nil, let text = value as? String, let data = text.data(using: .utf8) {
+            object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+        guard let object, let current = object["current"] as? String, let proposed = object["proposed"] as? String,
+            current != proposed, !(current + proposed).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return Rewording(current: current, proposed: proposed)
+    }
+
     private static func tradeoff(_ value: Any?) -> Tradeoff? {
         var object = value as? [String: Any]
         if object == nil, let text = value as? String, let data = text.data(using: .utf8) {
@@ -375,4 +443,15 @@ enum KingsQuestion {
         guard !columns.isEmpty, !rows.isEmpty else { return nil }
         return Tradeoff(columns: columns, rows: rows.map { Array($0.prefix(columns.count)) })
     }
+}
+
+/// Whether a number `JSONSerialization` gave is a JSON true or false.
+func isJSONBoolean(_ number: NSNumber) -> Bool {
+    #if canImport(Darwin)
+    return CFGetTypeID(number) == CFBooleanGetTypeID()
+    #else
+    // Linux's Foundation has no CFBoolean to compare with, but its JSON true
+    // and false are the one shared NSNumber for each.
+    return number === NSNumber(value: true) || number === NSNumber(value: false)
+    #endif
 }

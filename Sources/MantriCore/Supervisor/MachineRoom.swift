@@ -1,21 +1,30 @@
+#if os(macOS)
 import Darwin
+#elseif os(Linux)
+import Glibc
+#else
+#error("Measure this platform's free memory and load.")
+#endif
 import Foundation
 
-/// How much room this Mac has for one more heavy task, as measured once.
+/// How much room this Mac (or Linux machine) has for one more heavy task, as measured once.
 struct MachineRoom: Sendable, Equatable {
     /// Bytes of memory that can be had without pushing anything out: what is
-    /// free, and what macOS keeps only as a cache it gives up at once.
+    /// free, and what the system keeps only as a cache it gives up at once.
     var freeMemory: UInt64
     /// How many processes wanted a processor, on average, over the last minute.
     var load: Double
     var processors: Int
 
+    #if os(macOS)
     /// This Mac, as macOS is asked about it. Taken once: each call of
     /// `mach_host_self` adds a reference that is never given back.
     private static let host = mach_host_self()
+    #endif
 
-    /// The room on this Mac now, or `nil` if macOS would not say.
+    /// The room on this machine now, or `nil` if the system would not say.
     static func measure() -> MachineRoom? {
+        #if os(macOS)
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
         let host = Self.host
@@ -29,6 +38,17 @@ struct MachineRoom: Sendable, Equatable {
         let pages = UInt64(stats.free_count) + UInt64(stats.inactive_count)
         return MachineRoom(
             freeMemory: pages * UInt64(pageSize), load: loads[0], processors: ProcessInfo.processInfo.activeProcessorCount)
+        #elseif os(Linux)
+        // Linux's own reckoning of what can be had without swapping, the
+        // cache it would give up included: "MemAvailable:   1234567 kB".
+        guard let table = try? String(contentsOfFile: "/proc/meminfo", encoding: .utf8),
+            let line = table.split(separator: "\n").first(where: { $0.hasPrefix("MemAvailable:") }),
+            let kilobytes = line.split(separator: " ").dropFirst().first.flatMap({ UInt64($0) })
+        else { return nil }
+        var loads = [Double](repeating: 0, count: 3)
+        guard getloadavg(&loads, 3) >= 1 else { return nil }
+        return MachineRoom(freeMemory: kilobytes * 1024, load: loads[0], processors: ProcessInfo.processInfo.activeProcessorCount)
+        #endif
     }
 }
 

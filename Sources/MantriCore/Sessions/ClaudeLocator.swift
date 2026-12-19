@@ -43,14 +43,14 @@ struct ProgramLocator: Sendable {
     }
 
     private var pathFolders: [String] {
-        (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        Host.pathFolders(environment["PATH"])
     }
 
     func locate() async -> URL? {
         if let explicitPath {
             return Self.isProgram(explicitPath) ? URL(fileURLWithPath: explicitPath) : nil
         }
-        for folder in pathFolders + usualFolders {
+        for folder in pathFolders + usualFolders where !Host.isWindowsDrive(folder) {
             let candidate = "\(folder)/\(program)"
             if Self.isProgram(candidate) { return URL(fileURLWithPath: candidate) }
         }
@@ -59,17 +59,19 @@ struct ProgramLocator: Sendable {
 
     /// The `PATH` to give the program, so the programs it starts can be found
     /// even when the app itself was started without the shell's `PATH`.
+    /// Windows' own folders are left out: a Windows program started from
+    /// WSL2 runs outside Linux, and outside the session's sandbox.
     func searchPath(for program: URL) -> String {
-        var folders = pathFolders
+        var folders = pathFolders.filter { !Host.isWindowsDrive($0) }
         let additions = [program.deletingLastPathComponent().path] + usualFolders + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         for folder in additions where !folders.contains(folder) {
             folders.append(folder)
         }
-        return folders.joined(separator: ":")
+        return Host.path(of: folders)
     }
 
     private func askLoginShell() async -> URL? {
-        let shell = environment["SHELL"] ?? "/bin/zsh"
+        let shell = environment["SHELL"] ?? Host.fallbackShell
         guard Self.isProgram(shell) else { return nil }
         // Markers fence the answer off from anything the shell's start-up files print.
         let script = "printf '<<%s>>' \"$(command -v \(program))\""
@@ -81,7 +83,7 @@ struct ProgramLocator: Sendable {
             let end = result.output.range(of: ">>", range: start.upperBound..<result.output.endIndex)
         else { return nil }
         let path = String(result.output[start.upperBound..<end.lowerBound])
-        return Self.isProgram(path) ? URL(fileURLWithPath: path) : nil
+        return Self.isProgram(path) && !Host.isWindowsDrive(path) ? URL(fileURLWithPath: path) : nil
     }
 
     private static func isProgram(_ path: String) -> Bool {

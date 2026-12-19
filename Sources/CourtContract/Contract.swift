@@ -44,8 +44,10 @@ public enum CourtContract {
     /// `startWithoutRoom`);
     /// 32 the records kept and cleared, and the account MANTRI and the members go to first (`setKeepFor`,
     /// `keepForChanged`, `CourtSnapshot.keepForDays`, `deleteAllContent`, `resetEverything`, `courtReset`,
-    /// `AccountUse`, `chooseAccount`, `BackendStatus.accountForMantri`, `BackendStatus.accountForMembers`).
-    public static let version = 32
+    /// `AccountUse`, `chooseAccount`, `BackendStatus.accountForMantri`, `BackendStatus.accountForMembers`);
+    /// 33 a question about one part of its card's words, and new wording it proposes
+    /// (`QuestionItem.section`, `QuestionItem.rewording`, `Rewording`).
+    public static let version = 33
 }
 
 // MARK: - The court
@@ -619,17 +621,40 @@ public struct Tradeoff: Codable, Sendable, Hashable {
     }
 }
 
+/// Words a member proposes in place of words that are there now: a line of
+/// a README, a rule, a message. The card shows the words taken out struck
+/// through and the words put in marked.
+public struct Rewording: Codable, Sendable, Hashable {
+    /// The words as they are now.
+    public var current: String
+    /// The words the member would put in their place.
+    public var proposed: String
+
+    public init(current: String, proposed: String) {
+        self.current = current
+        self.proposed = proposed
+    }
+}
+
 /// One numbered question of a choice card.
 public struct QuestionItem: Codable, Sendable, Hashable {
     public var prompt: String
     /// Two or more. The King may also answer with words of their own (the "Your own answer" tile).
     public var options: [QuestionOption]
     public var tradeoff: Tradeoff?
+    /// The heading of the card's context this question is about, as it is
+    /// written there: the card draws the question inside that part. `nil`
+    /// for a question about the whole card, drawn after the context.
+    public var section: String?
+    /// The new wording the question is about, if it is about one.
+    public var rewording: Rewording?
 
-    public init(prompt: String, options: [QuestionOption], tradeoff: Tradeoff? = nil) {
+    public init(prompt: String, options: [QuestionOption], tradeoff: Tradeoff? = nil, section: String? = nil, rewording: Rewording? = nil) {
         self.prompt = prompt
         self.options = options
         self.tradeoff = tradeoff
+        self.section = section
+        self.rewording = rewording
     }
 
     /// The option the member falls back on, if it named one.

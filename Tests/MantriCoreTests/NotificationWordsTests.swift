@@ -39,7 +39,7 @@ struct NotificationWordsTests {
 
         #expect(
             notifier.posted == [
-                .init(title: "Report to read · almanac", body: "MANTRI: My King, done."),
+                .init(title: "Report to read · almanac", body: "MANTRI: My King, \(TestSupport.readAsPlain("**done**"))."),
                 .init(title: "Order failed · almanac", body: "“Ship it”: API Error: overloaded"),
                 .init(title: "Decision needed · almanac", body: "SENAPATI asks “Which manager”: choose an answer on its card."),
                 .init(title: "Decision needed · almanac", body: "SENAPATI asks “Setup”: 3 questions to answer on its card."),
