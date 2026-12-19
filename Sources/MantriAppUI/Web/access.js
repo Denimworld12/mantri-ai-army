@@ -9,7 +9,10 @@
 
    A fact is put on an element as `data-tip`, never as `title`: a title is seen
    only by a pointer. The element must be one Tab reaches, and its name or its
-   text must already say the fact, so a screen reader reads what is shown. */
+   text must already say the fact, so a screen reader reads what is shown.
+   In a long list (`data-roves`), Tab reaches the list itself, and the arrow
+   keys go from one of its facts to the next, so a list of a thousand lines
+   is one stop on the way round the window, not a thousand. */
 
 /* ---------- Times to the second ---------- */
 
@@ -136,6 +139,22 @@ const Tip = (() => {
 
   return { dismiss };
 })();
+
+/* ---------- Long lists: one Tab stop, and the arrow keys within ---------- */
+
+/** In a list marked `data-roves="selector"`, which Tab reaches, the arrow keys go from one of the items the
+    selector names to the next; Home and End go to the first and the last. Each item has tabindex -1. */
+document.addEventListener("keydown", (event) => {
+  const list = event.target.closest?.("[data-roves]");
+  if (!list || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+  const items = [...list.querySelectorAll(list.dataset.roves)].filter((el) => el.checkVisibility());
+  const at = items.indexOf(event.target);
+  const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? items.length - 1 : at - 1, Home: 0, End: items.length - 1 }[event.key];
+  if (to === undefined || !items[to]) return;
+  event.preventDefault();
+  usesKeys = true;
+  items[to].focus();
+});
 
 /* ---------- The focus ring, never cut off ---------- */
 

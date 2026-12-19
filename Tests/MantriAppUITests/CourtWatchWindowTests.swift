@@ -126,12 +126,24 @@ extension WebCourtTests {
         #expect(try await page.string("[...document.querySelectorAll('#log .is-edits .edit-run time')].map((t) => t.dataset.tip).join('|')")
             == [try await page.exact(2), try await page.exact(3), try await page.exact(4)].joined(separator: "|"))
 
-        // A new edit by the same member joins the last line, which grows where it stands; the run opened earlier stays open.
+        // A new edit by the same member joins the last line: the single edit becomes a run, and the focus on its time
+        // goes to the run's time. The run opened earlier stays open.
+        try await page.run("$('#log > :last-child .from time').focus()")
         try await page.say(.activity(step("9", "a", "t1", .tool, "apply_patch: Sources/a.swift, Sources/b.swift", at: 9)))
         #expect(try await page.number("document.querySelectorAll('#log > *').length") == 6)
         #expect(try await page.texts("#log .line.is-edits summary") == [
             "3 edits flag.swift, main.swift and 1 more", "2 edits main.swift, a.swift and 1 more",
         ])
+        #expect(try await page.bool("document.activeElement === $('#log > :last-child .from time')"))
+        // A run that grows takes its new edit where it stands: the focus stays on what had it, and nothing is drawn again.
+        try await page.run("const run = $('#log > :last-child'); run.marked = true; run.querySelector('summary').focus()")
+        try await page.say(.activity(step("9b", "a", "t1", .tool, "Edit: Sources/a.swift", at: 9.5)))
+        #expect(try await page.bool("$('#log > :last-child').marked && document.activeElement === $('#log > :last-child summary')"))
+        #expect(try await page.texts("#log .line.is-edits summary").last == "3 edits main.swift, a.swift and 1 more")
+        #expect(try await page.texts("#log > :last-child .edit-run li") == [
+            "Edit: Sources/main.swift", "apply_patch: Sources/a.swift, Sources/b.swift", "Edit: Sources/a.swift",
+        ])
+        #expect(try await page.string("$('#log > :last-child .from time').dataset.tip") == (try await page.exact(9.5)))
         try await page.say(.activity(step("10", "a", "t1", .said, "The flag is in.", at: 10)))
         #expect(try await page.number("document.querySelectorAll('#log > *').length") == 7)
         #expect(try await page.bool("$('#log .is-edits details').open"))
@@ -139,7 +151,7 @@ extension WebCourtTests {
         // The task's record: its Activity tab folds its own edits, so the other member's edit no longer comes between.
         try await page.run("ACTIONS.openTask('a|t1'); draw()")
         #expect(try await page.texts("#task-panel .work-step.is-edits summary") == [
-            "3 edits flag.swift, main.swift and 1 more", "3 edits flag.swift, main.swift and 2 more",
+            "3 edits flag.swift, main.swift and 1 more", "4 edits flag.swift, main.swift and 2 more",
         ])
         #expect(try await page.number("document.querySelectorAll('#task-panel .work-step').length") == 5)
         #expect(try await page.text("#task-panel .work-step.is-edits .branch") == "└ done")
@@ -167,13 +179,29 @@ extension WebCourtTests {
         try await page.press("#log .line.is-merge [data-action=toggleLine]")
         #expect(try await page.string("$('#log .line.is-merge p').className") == "")
 
-        // Each line's time is to the second; its exact day and time are its name and its tip, and Tab reaches it.
+        // Each line's time is to the second; its exact day and time are its name and its tip.
         let times = "[...document.querySelectorAll('#log .line .from time')]"
         #expect(try await page.number("\(times).length") == 3)
         let exacts = [try await page.exact(61), try await page.exact(62), try await page.exact(125)].joined(separator: "|")
         #expect(try await page.string("\(times).map((t) => t.dataset.tip).join('|')") == exacts)
         #expect(try await page.string("\(times).map((t) => t.getAttribute('aria-label')).join('|')") == exacts)
-        #expect(try await page.bool("\(times).every((t) => t.tabIndex === 0)"))
+        // The log is one Tab stop, however long; the arrow keys go from one line's time to the next, and show it.
+        #expect(try await page.bool("\(times).every((t) => t.tabIndex === -1) && $('#log').tabIndex === 0"))
+        try await page.run("$('#log').focus()")
+        let focusedTime = "\(times).indexOf(document.activeElement)"
+        try await page.press(key: "ArrowDown")
+        #expect(try await page.number(focusedTime) == 0)
+        try await waitUntil("the exact time") { try await page.bool("$('#tip') && !$('#tip').hidden") }
+        #expect(try await page.text("#tip") == (try await page.exact(61)))
+        try await page.press(key: "ArrowDown")
+        #expect(try await page.number(focusedTime) == 1)
+        try await page.press(key: "End")
+        #expect(try await page.number(focusedTime) == 2)
+        try await page.press(key: "Home")
+        #expect(try await page.number(focusedTime) == 0)
+        try await page.press(key: "ArrowUp")
+        #expect(try await page.number(focusedTime) == 0)
+        try await page.run("document.activeElement.blur()")
         #expect(try await page.string("getComputedStyle(\(times)[0], '::before').content")
             == (try await page.string("JSON.stringify(clockWithSeconds(new Date(\((given.timeIntervalSince1970 + 61) * 1000))))")))
         // Resting the pointer on a line's time shows it.
@@ -187,6 +215,14 @@ extension WebCourtTests {
         #expect(try await page.text("#task-panel .work-step.is-merge details p").hasPrefix("The work is recorded as commit 4f2a9c1"))
         #expect(try await page.bool("!$('#task-panel .work-step.is-merge details').open"))
         #expect(try await page.string("[...document.querySelectorAll('#task-panel .work-step > time')].map((t) => t.dataset.tip).join('|')") == exacts)
+        // The steps are one Tab stop too, with the arrow keys within.
+        #expect(try await page.bool("$('#task-panel .work-steps').tabIndex === 0 && [...document.querySelectorAll('#task-panel .work-step > time')].every((t) => t.tabIndex === -1)"))
+        try await page.run("$('#task-panel .work-steps').focus()")
+        try await page.press(key: "End")
+        #expect(try await page.bool("document.activeElement === $('#task-panel .work-step.is-merge > time')"))
+        // A stop inside a task's summary in brackets does not end a merge's first sentence.
+        #expect(try await page.string("mergeHeadline('The King merged the work of task t0 (use e.g. v2. tools), which was built on this, and so this. The work is recorded.')")
+            == "The King merged the work of task t0 (use e.g. v2. tools), which was built on this, and so this.")
         // The step's words are its own: the clock is drawn by the style, not written into them.
         #expect(try await page.text("#task-panel .work-step.is-said") == "Done.")
     }

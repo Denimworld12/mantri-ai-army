@@ -422,14 +422,14 @@ function sessionView(record, task) {
   const steps = entries.map((entry, i) => {
     const line = lastLine(entry);
     const next = firstLine(entries[i + 1]);
-    const when = timeTag(toDate(line.at));
+    const when = timeTag(toDate(line.at), true);
     const branchAfter = () => {
       const branch = next?.kind === "refused" ? null : next ? "done" : isLive && !task.interruptedAt ? "running…" : "done";
       return branch ? ` <span class="branch mono">└ ${branch}</span>` : "";
     };
     if (entry.edits) {
       const key = `edits:${entry.edits[0].id}`;
-      const each = entry.edits.map((edit) => `<li><span class="mono">${escapeCommand(edit.text)}</span>${timeTag(toDate(edit.at))}</li>`).join("");
+      const each = entry.edits.map((edit) => editItem(edit, true)).join("");
       return `<li class="work-step is-tool is-edits"><details data-opens="${escape(key)}" ${ui.opened[key] ? "open" : ""}><summary class="cmd mono" data-key="${escape(key)}"><span class="count">${plural(entry.edits.length, "edit")}</span> ${escape(editedFiles(entry.edits))}</summary><ol class="edit-run">${each}</ol></details>${branchAfter()}${when}</li>`;
     }
     if (line.kind === "tool") return `<li class="work-step is-tool"><span class="cmd mono">${escapeCommand(line.text)}</span>${branchAfter()}${when}</li>`;
@@ -473,7 +473,7 @@ function sessionView(record, task) {
       }</p>`;
   const flag = stall ? `<div class="fact bad">${ICONS.warning}<span>${escape(stallWords([stall]))}</span></div>` : "";
   const outcome = task.outcome ? `<div class="fact">${ICONS.tray}<span>${escape(task.outcome)}</span></div>` : "";
-  const activity = `${flag}<p class="label">Its work</p>${earlier}<ol class="work-steps">${steps.join("") || `<li class="work-step is-note"><span>${nothing}</span></li>`}</ol>
+  const activity = `${flag}<p class="label" id="work-steps-title">Its work</p><p id="work-steps-keys" class="spoken">The arrow keys go from one step's time to the next.</p>${earlier}<ol class="work-steps" tabindex="0" data-roves="time.when" aria-labelledby="work-steps-title" aria-describedby="work-steps-keys">${steps.join("") || `<li class="work-step is-note"><span>${nothing}</span></li>`}</ol>
     <div class="report-block"><span class="chip ${task.result ? "cyan" : "mute"}">${dot()}Report</span> ${report}</div>${outcome}`;
   return taskRecord(record, task, activity);
 }

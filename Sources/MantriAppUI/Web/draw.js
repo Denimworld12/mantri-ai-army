@@ -615,7 +615,7 @@ function drawActivity(record, lines) {
   const title = record ? escape(record.order.text) : "";
   put(
     "#activity",
-    `<div class="panel"><button class="panel-head" data-action="toggleActivity" data-key="toggleActivity:" aria-expanded="true"><span class="caps" id="activity-title">Activity</span><span class="mono clip">${title}</span><span class="spacer"></span>${ICONS.down}</button><div class="scroll" data-scroll="activity" data-key="activity" id="log" tabindex="0" role="log" aria-labelledby="activity-title"></div></div>`,
+    `<div class="panel"><button class="panel-head" data-action="toggleActivity" data-key="toggleActivity:" aria-expanded="true"><span class="caps" id="activity-title">Activity</span><span class="mono clip">${title}</span><span class="spacer"></span>${ICONS.down}</button><div class="scroll" data-scroll="activity" data-key="activity" id="log" tabindex="0" role="log" aria-labelledby="activity-title" aria-describedby="log-keys" data-roves="time.when"></div><p id="log-keys" class="spoken">The arrow keys go from one line's time to the next.</p></div>`,
   );
   const log = $("#log");
   const isLoading = !!record && court.loadedOrderID !== record.order.id;
@@ -630,8 +630,8 @@ function drawActivity(record, lines) {
     drawn.every((key, i) => key === keys[i] || (i === last && firstOfKey(key) === firstOfKey(keys[i])));
   const isAtBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
   if (isContinued) {
-    // The newest entry was a run of edits that has grown: it is drawn again where it stands.
-    if (drawn[last] !== keys[last]) log.lastElementChild.outerHTML = activityEntry(entries[last]);
+    // The newest entry was a run of edits that has grown, or an edit that a second one made a run.
+    if (drawn[last] !== keys[last]) growEntry(log.lastElementChild, entries[last], drawn[last]);
     log.insertAdjacentHTML("beforeend", entries.slice(drawn.length).map(activityEntry).join(""));
   } else {
     const nothing = isLoading ? "Fetching what happened…" : "Nothing has happened yet.";
@@ -682,15 +682,38 @@ function editedFiles(edits) {
 
 /** Whether a line is the court's word on a merge: work merged, kept unmerged, or not merged after all. It is one line. */
 const isMergeLine = (line) => line.kind === "note" && /^(The King merged the work|The King chose not to merge|The work could not be merged)/.test(line.text);
-/** The first sentence of a merge's line: what became of the work. The rest (commit, branch, folder) opens on request. */
-const mergeHeadline = (text) => text.match(/^.*?[.:](?=\s|$)/)?.[0] || text;
+/** The first sentence of a merge's line: what became of the work. The rest (commit, branch, folder) opens on request.
+    A stop inside brackets, as in a task's summary ("(use e.g. v2. tools)"), does not end it. */
+function mergeHeadline(text) {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "(") depth += 1;
+    else if (c === ")") depth = Math.max(0, depth - 1);
+    else if ((c === "." || c === ":") && depth === 0 && (i + 1 === text.length || /\s/.test(text[i + 1]))) return text.slice(0, i + 1);
+  }
+  return text;
+}
 
 /** A time on a line, to the second, whose exact day and time a pointer resting on it finds, or the keyboard's focus.
-    The clock is drawn by its style from `data-clock`, so the line's words stay its words; its name is the exact time. */
-function timeTag(date) {
+    The clock is drawn by its style from `data-clock`, so the line's words stay its words; its name is the exact time.
+    In a long list (`isInList`), the arrow keys reach it rather than Tab (access.js, `data-roves`). */
+function timeTag(date, isInList = false) {
   const exact = escape(exactTime(date));
-  return `<time class="when" datetime="${date.toISOString()}" data-clock="${escape(clockWithSeconds(date))}" tabindex="0" role="note" aria-label="${exact}" data-tip="${exact}"></time>`;
+  return `<time class="when" datetime="${date.toISOString()}" data-clock="${escape(clockWithSeconds(date))}" tabindex="${isInList ? -1 : 0}" role="note" aria-label="${exact}" data-tip="${exact}"></time>`;
 }
+/** Sets a time drawn by `timeTag` to another moment, where it stands, so the focus on it stays. */
+function setTime(el, date) {
+  const exact = exactTime(date);
+  Object.assign(el.dataset, { clock: clockWithSeconds(date), tip: exact });
+  el.setAttribute("datetime", date.toISOString());
+  el.setAttribute("aria-label", exact);
+}
+
+/** One edit of a run, with its time. */
+const editItem = (line, isInList) => `<li><span class="mono">${escapeCommand(line.text)}</span>${timeTag(toDate(line.at), isInList)}</li>`;
+/** What a folded run says: how many edits, and to which files. */
+const runSummary = (edits) => `<span class="count mono">${plural(edits.length, "edit")}</span> <span class="mono">${escape(editedFiles(edits))}</span>`;
 
 /** One entry of the Activity panel: a line, or a run of edits as one line that opens to show each. */
 function activityEntry(entry) {
@@ -698,10 +721,28 @@ function activityEntry(entry) {
   const { edits } = entry;
   const first = edits[0];
   const key = `edits:${first.id}`;
-  const each = edits
-    .map((line) => `<li><span class="mono">${escapeCommand(line.text)}</span>${timeTag(toDate(line.at))}</li>`)
-    .join("");
-  return `<div class="line is-tool is-edits"><div class="from"><span>${escape(nameOf(first.persona))}</span>${timeTag(toDate(edits.at(-1).at))}</div><details data-opens="${escape(key)}" ${ui.opened[key] ? "open" : ""}><summary data-key="${escape(key)}"><span class="count mono">${plural(edits.length, "edit")}</span> <span class="mono">${escape(editedFiles(edits))}</span></summary><ol class="edit-run">${each}</ol></details></div>`;
+  const each = edits.map((line) => editItem(line, true)).join("");
+  return `<div class="line is-tool is-edits"><div class="from"><span>${escape(nameOf(first.persona))}</span>${timeTag(toDate(edits.at(-1).at), true)}</div><details data-opens="${escape(key)}" ${ui.opened[key] ? "open" : ""}><summary data-key="${escape(key)}">${runSummary(edits)}</summary><ol class="edit-run">${each}</ol></details></div>`;
+}
+
+/** The newest entry of the panel has grown: a run of edits takes its new edits where it stands, so the
+    focus stays where it is and a screen reader is not read the whole run again; an edit that has become
+    a run is drawn again, with the focus put back on the same part of it. */
+function growEntry(el, entry, drawnKey) {
+  const drawnCount = Number(drawnKey.slice(drawnKey.lastIndexOf("#") + 1));
+  if (el.classList.contains("is-edits")) {
+    el.querySelector("summary").innerHTML = runSummary(entry.edits);
+    setTime(el.querySelector(".from time"), toDate(entry.edits.at(-1).at));
+    el.querySelector(".edit-run").insertAdjacentHTML("beforeend", entry.edits.slice(drawnCount).map((line) => editItem(line, true)).join(""));
+    return;
+  }
+  const parts = (within) => [...within.querySelectorAll("time, summary, button")];
+  const focused = parts(el).indexOf(document.activeElement);
+  const shaper = document.createElement("template");
+  shaper.innerHTML = activityEntry(entry);
+  const made = shaper.content.firstElementChild;
+  el.replaceWith(made);
+  if (focused >= 0) refocus(parts(made)[focused]);
 }
 
 /** About as many characters as fit in one line of the panel. */
@@ -718,7 +759,7 @@ function activityLine(line) {
   const who = line.kind === "told" || line.kind === "answered" ? `You to ${nameOf(line.persona)}` : nameOf(line.persona);
   const toggle = isLong ? button("toggleLine", line.id, isOpen ? "Show less" : "Show all", { look: "text-button", name: lineToggleName(isOpen, who, line.text) }) : "";
   const tag = line.kind === "refused" ? '<span class="red">refused or failed</span>' : isMerge ? '<span class="cyan">merge</span>' : "";
-  return `<div class="line is-${line.kind}${isMerge ? " is-merge" : ""}"><div class="from"><span>${escape(who)}</span>${tag}${timeTag(toDate(line.at))}</div><p class="${isLong && !isOpen ? `cut-${limit}` : ""}">${words}</p>${toggle}</div>`;
+  return `<div class="line is-${line.kind}${isMerge ? " is-merge" : ""}"><div class="from"><span>${escape(who)}</span>${tag}${timeTag(toDate(line.at), true)}</div><p class="${isLong && !isOpen ? `cut-${limit}` : ""}">${words}</p>${toggle}</div>`;
 }
 const lineToggleName = (isOpen, who, text) => `${isOpen ? "Show less" : "Show all"} of ${who}'s line: ${plainText(text).slice(0, 80)}`;
 
