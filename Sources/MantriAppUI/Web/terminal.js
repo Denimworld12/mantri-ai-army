@@ -31,7 +31,7 @@ const TERMINAL_INTRO = "This is your own terminal, not the court's: your shell, 
 
 function makeTerminal() {
   const term = new Terminal({
-    fontFamily: '"MANTRI Mono", ui-monospace, Menlo, monospace',
+    fontFamily: fontStack("code"),
     fontSize: 12.5,
     lineHeight: 1.2,
     cursorBlink: true,

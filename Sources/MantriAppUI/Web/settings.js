@@ -6,6 +6,8 @@
 /** The settings pages, in the order the list down the left shows them. */
 const PAGES = {
   general: { title: "General", icon: "settings", draw: generalPage },
+  // appearance.js loads after this file, so its page is reached when it is drawn.
+  appearance: { title: "Appearance", icon: "looks", draw: () => appearancePage() },
   folder: { title: "Working folder", icon: "folder", draw: folderPage },
   directions: { title: "Directions", icon: "signpost", draw: directionsPage },
   tools: { title: "Tools", icon: "tools", draw: toolsPage },
@@ -28,6 +30,12 @@ const SETTINGS = [
   { page: "general", id: "sounds", name: "Sounds", words: "chime sound audio bell ding mute quiet merge waiting" },
   { page: "general", id: "figureLabel", name: "Under each figure", words: "figure label caption tool task key title name nothing court members" },
   { page: "general", id: "version", name: "Version", words: "about build release number" },
+  { page: "appearance", id: "appFont", name: "Letters for the window", words: "font typeface type letters text app window system rounded serif" },
+  { page: "appearance", id: "readingFont", name: "Letters for reading", words: "font typeface type letters reading report answers prose serif" },
+  { page: "appearance", id: "codeFont", name: "Letters for code", words: "font typeface type letters code monospace mono terminal menlo" },
+  { page: "appearance", id: "cardSize", name: "Cards open", words: "card size width wide narrow default fill window large big maximise maximize" },
+  { page: "appearance", id: "keepsCardsLarge", name: "Keep cards large", words: "card size fill window large big maximise maximize stay keep" },
+  { page: "appearance", id: "stateKey", name: "What the colours mean", words: "colour color state key legend shape mark dot ring tick cross square triangle dash meaning" },
   { page: "folder", id: "folder", name: "Working folder", words: "workspace project directory repository change choose" },
   { page: "folder", id: "merging", name: "Hold for my seal", words: "merge merging card branch hold seal before ask review discard approve" },
   { page: "folder", id: "reviewing", name: "A second reading by ACHARYA", words: "review reviewer acharya careful second read verdict findings rigour" },

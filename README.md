@@ -249,6 +249,22 @@ Everything in it can be reached with the keyboard: Tab goes through the top bar,
 
 **Settings > Keyboard** lists every command whose keys can change, with its keys now: press **Change…** and then the new keys, **Remove** to leave it with none, or **Restore** for the keys it came with. A key needs Cmd or Control with it, or is an F key. Keys macOS keeps (such as Cmd-Q and Cmd-C) and the window's own fixed keys (Cmd-1 to Cmd-4, Cmd-Return, the page size, Cmd-F) are refused, with the reason beside the command. Keys another command already has are named, and move only with **Use it here**, which leaves the other command with no key. **Reset all…** puts every key back as it came, after asking. The changes are kept with the window's other state, through a restart, and the menu bar, Find a command and the buttons that name their keys follow them. The page also lists the keys that stay as they are. The focus ring is never cut off by the edge of the window or of a list. Every state has a mark whose shape says it as well as its colour: a dot at work, a ring waiting, a tick reported or finished, a cross failed, a square stopped, a triangle for a session gone quiet, and a dash at rest. VoiceOver reads a figure as its name, its role and what it is doing, and says aloud when a task starts or ends, an order ends, or a session goes quiet; it is not told when a figure only moves along its path.
 
+**Settings > Appearance** chooses the letters the window is drawn in, in three places: the window itself (buttons, lists, names and settings), reading (reports, answers and what members write), and code (commands, paths, keys and your own terminal). Each can be the court's own letters or this Mac's own, and the window and reading can also be rounded or have serifs; code can also be Menlo. **Cards open** chooses how wide a card is when it opens: narrow, standard, wide, or filling the window. With **Keep cards large** on, once you make a card fill the window the next ones open that way too, until you make one smaller. Each choice shows at once and is kept through a restart. Light or dark is not chosen here: the window stays dark.
+
+The same page has a key to the states. Each state has one colour and one mark, wherever it is shown:
+
+<!-- state-key: Settings > Appearance draws this key from the same values; AppearanceTests checks that they agree. -->
+| State | Colour | Mark | What it means |
+|---|---|---|---|
+| At work | Amber (`#f7a25e`) | dot | A member is working on a task, or an order is under way. |
+| Waiting | Blue (`#7cd9ff`) | ring | Waiting its turn: in MANTRI's line, for earlier work, for a tool's allowance or a sign-in. |
+| Needs you | Blue (`#7cd9ff`) | ring | It needs your word: a question, a plan, or work held for your seal. |
+| Done | Blue (`#7cd9ff`) | tick | Finished, or reported back to you. |
+| Failed | Red (`#ff7f6e`) | cross | Ended with an error. |
+| Gone quiet | Red (`#ff7f6e`) | triangle | A session has said nothing for a long while; look in on it. |
+| Stopped | Grey (`#8d94ab`) | square | Stopped by you. |
+| At rest | Grey (`#8d94ab`) | dash | Nothing in hand, or set aside for later. |
+
 ### Your own terminal
 
 The window has a terminal pane under the court: **Open Your Terminal** in the top strip, or Control-\` (**View > Terminal**), shows it and hides it again.
@@ -485,7 +501,7 @@ One thing M2 does in the simplest way, which is also open:
 The hidden [fallback window](#developer-settings) is still in the app until it is decided that it can go. What it has that the app's window does not:
 
 - The court, the list of orders and the open order on show side by side. In the app's window an open report covers the court and the order box.
-- A light look, and the Mac's own controls, font and accent colour. The app's window is always dark.
+- A light look, and the Mac's own controls and accent colour. The app's window is always dark.
 - A court that stands still. In the app's window the figures move unless the court is held still or Reduce Motion is on.
 - Text selection and copying in the Mac's own text views. In the app's window they are the web view's.
 

@@ -11,7 +11,7 @@
 const ui = {
   card: null, // the order whose card is open, or MERGE_CARD and a task whose held work is on show
   cardOpener: null, // where the button it was opened from is, as placeOf gives it
-  isCardFull: false,
+  isCardFull: opensFull(), // whether the card fills the window: it opens at the size chosen on Settings > Appearance
   task: null, // the task to open in the card when it is next drawn
   page: null, // the settings page, one of PAGES
   pageOpener: null, // the same for the settings page
@@ -604,7 +604,7 @@ const ACTIONS = {
     ui.cardTask = null;
     ui.replyError = null;
     ui.replyMoved = null;
-    ui.isCardFull = false;
+    ui.isCardFull = opensFull(ui.isCardFull);
     Object.assign(ui, { pastCard: null, cardFind: null, change: -1 });
   },
   resizeCard() {
@@ -716,7 +716,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS, KEY_ACTIONS, READING_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS, APPEARANCE_ACTIONS, KEY_ACTIONS, READING_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -761,6 +761,16 @@ document.addEventListener("change", (event) => {
   // The window's own choice, kept by the app: the court has no say in it.
   if (event.target.dataset.figureLabel !== undefined) {
     chooseFigureLabel(event.target.value);
+    draw();
+    return;
+  }
+  if (event.target.dataset.font !== undefined) {
+    chooseFont(event.target.dataset.font, event.target.value);
+    draw();
+    return;
+  }
+  if (event.target.dataset.cardSize !== undefined) {
+    chooseCardSize(event.target.value);
     draw();
     return;
   }

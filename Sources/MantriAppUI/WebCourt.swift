@@ -244,6 +244,9 @@ public final class WebCourt: NSObject {
         case .changePageSize(let change): changePageSize(change)
         case .setSounds(let isOn): keepLooks { $0.sounds = isOn }
         case .setFigureLabel(let label): keepLooks { $0.figureLabel = label }
+        case .setFonts(let fonts): keepLooks { $0.fonts = fonts }
+        case .setCardSize(let size): keepLooks { $0.cardSize = size }
+        case .setKeepsCardsLarge(let isOn): keepLooks { $0.keepsCardsLarge = isOn }
         case .chime(let chime): if memory.sounds { ring(chime) }
         case .setKeys(let keys): keepKeys(keys)
         case .loadGeneral:
@@ -469,6 +472,12 @@ enum PageMessage: Decodable {
     case setSounds(isOn: Bool)
     /// The King chose what shows under each figure.
     case setFigureLabel(FigureLabel)
+    /// The King chose the letters for the window, for reading or for code: all three as they are now.
+    case setFonts(Fonts)
+    /// The King chose how wide cards open.
+    case setCardSize(CardSize)
+    /// The King chose whether a card made to fill the window leaves the next ones filling it.
+    case setKeepsCardsLarge(isOn: Bool)
     /// Something happened that has a sound: played if sounds are on.
     case chime(Chime)
     /// The King changed a command's keys: every change there is now, as `WindowMemory.keys` keeps them.
