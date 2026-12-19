@@ -1,6 +1,7 @@
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
+import CLinuxSystem
 import Glibc
 #endif
 import Foundation
@@ -8,8 +9,16 @@ import Foundation
 // The few calls whose names or types differ between macOS and Linux. The
 // relay's own `close()`, `listen()` and `send(_:on:)` hide the C calls of
 // the same names, so these reach the C library by its module's name.
+//
+// On Linux the relay's socket and each connection it takes are marked to be
+// closed in every program started from this process as they are made: a
+// program another thread started at that moment would otherwise keep a
+// copy, and a connection whose other end is held that way never ends while
+// that program runs. The Mac starts every program with only the files it
+// is given (`Spawning`, `LineProcess`).
 #if canImport(Darwin)
 private let streamSocket = SOCK_STREAM
+private func acceptConnection(_ listener: Int32) -> Int32 { accept(listener, nil, nil) }
 private let shutBoth = SHUT_RDWR
 private func closeDescriptor(_ descriptor: Int32) { _ = Darwin.close(descriptor) }
 private func listenOn(_ descriptor: Int32, backlog: Int32) -> Int32 { Darwin.listen(descriptor, backlog) }
@@ -22,7 +31,8 @@ private func refuseSignalOnWrite(_ descriptor: Int32) {
     setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
 }
 #elseif canImport(Glibc)
-private let streamSocket = Int32(SOCK_STREAM.rawValue)
+private let streamSocket = Int32(SOCK_STREAM.rawValue) | Int32(SOCK_CLOEXEC.rawValue)
+private func acceptConnection(_ listener: Int32) -> Int32 { mantri_accept_closed_on_exec(listener) }
 private let shutBoth = Int32(SHUT_RDWR)
 private func closeDescriptor(_ descriptor: Int32) { _ = Glibc.close(descriptor) }
 private func listenOn(_ descriptor: Int32, backlog: Int32) -> Int32 { Glibc.listen(descriptor, backlog) }
@@ -102,12 +112,24 @@ final class CourtRelay: @unchecked Sendable {
         }
     }
 
+    /// The program that joins Copilot's tool server to the socket. It must
+    /// take `-U`, as the Mac's does and the OpenBSD one Ubuntu installs does.
+    static let joiner = "/usr/bin/nc"
+
+    /// Why no Copilot session could reach the court's tools here, if none
+    /// could: `joiner` is missing. Every Mac has it; a Linux may not.
+    static func missingJoiner(at path: String = joiner) -> String? {
+        guard !FileManager.default.isExecutableFile(atPath: path) else { return nil }
+        return "Copilot reaches the court's tools through \(path), which is not here. "
+            + "On Ubuntu or Debian, install it with: sudo apt-get install netcat-openbsd"
+    }
+
     /// The tool server Copilot is told to start: `session/new`'s `mcpServers` entry.
     var serverDeclaration: [String: Any] {
         [
             "name": CourtTool.server,
             "command": "/bin/sh",
-            "args": ["-c", #"{ printf '%s\n' "$MANTRI_COURT_KEY"; exec /bin/cat; } | exec /usr/bin/nc -U "$MANTRI_COURT_SOCKET""#],
+            "args": ["-c", #"{ printf '%s\n' "$MANTRI_COURT_KEY"; exec /bin/cat; } | exec "# + Self.joiner + #" -U "$MANTRI_COURT_SOCKET""#],
             "env": [
                 ["name": "MANTRI_COURT_KEY", "value": key],
                 ["name": "MANTRI_COURT_SOCKET", "value": socketPath],
@@ -204,7 +226,7 @@ final class CourtRelay: @unchecked Sendable {
                 if ready < 0, errno != EINTR { return }
                 continue
             }
-            let connection = accept(listener, nil, nil)
+            let connection = acceptConnection(listener)
             guard connection >= 0 else {
                 if errno == EINTR || errno == EAGAIN { continue }
                 return

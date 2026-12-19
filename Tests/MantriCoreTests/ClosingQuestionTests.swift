@@ -148,6 +148,6 @@ let answerEndingOnSayGo = """
         #expect(posted.first?.title == "MANTRI asks you · work")
         #expect(posted.first?.body.hasPrefix("“Please confirm this is the right repo.") == true)
         #expect(posted.first?.body.hasSuffix("” Open it to answer.") == true)
-        #expect(posted.last == FakeNotifier.Posted(title: "Report to read · work", body: "MANTRI: My King, it is done."))
+        #expect(posted.last == FakeNotifier.Posted(title: "Report to read · work", body: "MANTRI: My King, it is \(TestSupport.readAsPlain("**done**"))."))
     }
 }

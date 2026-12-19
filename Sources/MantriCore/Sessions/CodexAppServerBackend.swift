@@ -280,7 +280,7 @@ struct CodexAppServerBackend: SessionBackend {
         let backend = self
         Task {
             guard let program = await locator.locate() else {
-                session.failedToStart("Codex was not found on this Mac.")
+                session.failedToStart("Codex was not found on \(Host.thisComputer).")
                 return
             }
             guard home.prepare() else {

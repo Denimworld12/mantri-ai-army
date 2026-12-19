@@ -1,5 +1,9 @@
 import CourtContract
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 
 /// The processes that belong to one task, and how much each uses.
@@ -35,7 +39,7 @@ enum ProcessStatus {
         session: ProcessTree.Entry?, seen: [ProcessTree.Entry], groupsSeen: [pid_t: TimeInterval] = [:]
     ) -> Found {
         let all = ProcessTree.all()
-        let lookedAt = Date().timeIntervalSince1970
+        let lookedAt = ProcessTree.now()
         let alive = Dictionary(all.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
         func isSame(_ entry: ProcessTree.Entry) -> Bool {
             guard let now = alive[entry.pid] else { return false }
@@ -110,10 +114,10 @@ enum ProcessStatus {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
         process.arguments = ["-o", "pid=,pcpu=,rss=,command=", "-p", pids.map(String.init).joined(separator: ",")]
-        let out = Pipe()
+        let out = Spawning.pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
+        do { try Spawning.run(process) } catch { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         // `ps` says 1 when some of them have ended; the rest are still told.
