@@ -22,6 +22,8 @@ extension CourtCore {
     struct RoomHold {
         var wait: RoomWait
         var start: TaskStart
+        /// Where it came in the queue: of two that began to wait at the same moment, the one that came first goes first.
+        var arrival: Int
     }
 
     /// Whether `delegation` is measured against the room on this Mac before
@@ -51,8 +53,13 @@ extension CourtCore {
     /// Whether `wait` goes before the task `id`: it has waited longer, or
     /// `id` is not waiting at all.
     private func isAhead(_ wait: RoomWait, of id: String) -> Bool {
-        guard let own = roomHolds[id]?.wait, taskRetryWaits[id] != nil else { return true }
-        return (wait.since, wait.delegationID) < (own.since, own.delegationID)
+        guard let own = roomHolds[id], taskRetryWaits[id] != nil, let other = roomHolds[wait.delegationID] else { return true }
+        return Self.queueOrder(other, own)
+    }
+
+    /// Whether `a` goes before `b` in the queue for room: the longer waiting first, then the first to come.
+    private static func queueOrder(_ a: RoomHold, _ b: RoomHold) -> Bool {
+        (a.wait.since, a.arrival) < (b.wait.since, b.arrival)
     }
 
     /// Notes that a measured task starts now, so the next one waits an interval.
@@ -65,9 +72,11 @@ extension CourtCore {
         let id = delegation.id
         taskRetryWaits.removeValue(forKey: id)?.cancel()
         let since = roomHolds[id]?.wait.since ?? now()
+        let arrival = roomHolds[id]?.arrival ?? roomArrivals
+        roomArrivals += 1
         roomHolds[id] = RoomHold(
             wait: RoomWait(orderID: delegation.orderID, delegationID: id, persona: delegation.persona, short: short, since: since),
-            start: start)
+            start: start, arrival: arrival)
         let interval = roomGauge?.interval ?? RoomGauge.live.interval
         taskRetryWaits[id] = Task { [weak self] in
             while !Task.isCancelled {
@@ -142,8 +151,7 @@ extension CourtCore {
     /// ended elsewhere (the task stopped, interrupted, or its order ended)
     /// is let go here.
     func roomWaitList() -> [RoomWait] {
-        roomHolds.values.filter { taskRetryWaits[$0.wait.delegationID] != nil }.map(\.wait)
-            .sorted { ($0.since, $0.delegationID) < ($1.since, $1.delegationID) }
+        roomHolds.values.filter { taskRetryWaits[$0.wait.delegationID] != nil }.sorted(by: Self.queueOrder).map(\.wait)
     }
 
     func announceRoomWaits() {

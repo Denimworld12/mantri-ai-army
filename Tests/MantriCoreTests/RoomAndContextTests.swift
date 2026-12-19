@@ -53,8 +53,8 @@ private let shortWords = "only 1.2 GB of memory is free, under the 2 GB it waits
         fixture = try CourtFixture()
     }
 
-    private func readyCore(_ readings: Readings, now: StillDate? = nil) async throws -> (CourtCore, EventLog) {
-        let gauge = RoomGauge(rule: .standard, interval: 0.05, measure: { readings.read() })
+    private func readyCore(_ readings: Readings, now: StillDate? = nil, interval: TimeInterval = 0.05) async throws -> (CourtCore, EventLog) {
+        let gauge = RoomGauge(rule: .standard, interval: interval, measure: { readings.read() })
         let core = try TestSupport.core(
             in: fixture.records, backend: backend, roomGauge: gauge, now: { now?.read() ?? Date() })
         let log = await EventLog(core)
@@ -189,10 +189,10 @@ private let shortWords = "only 1.2 GB of memory is free, under the 2 GB it waits
     }
 
     @Test func aNewTaskDoesNotGoAheadOfOneWaitingForRoom() async throws {
-        // Short for the first task only: the second comes to a Mac with room, while the first still waits.
+        // Short for the first task only: the second comes to a Mac with room while the first still waits.
+        // The waiting one looks again only after an hour, so only the queue can keep the new one back.
         let readings = Readings(roomy, first: [shortOfMemory])
-        let clock = StillDate()
-        let (core, log) = try await readyCore(readings, now: clock)
+        let (core, log) = try await readyCore(readings, now: StillDate(), interval: 3600)
         backend.script(
             .mantri,
             fixture.turn(
@@ -200,28 +200,23 @@ private let shortWords = "only 1.2 GB of memory is free, under the 2 GB it waits
                     + fixture.delegates("c2", to: "senapati", "Build the client", brief: "Build the client."),
                 saying: "At work."))
         backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
-        backend.script(.senapati, [fixture.starts(.senapati, session: "s-2")])
         await core.send(.issueOrder(text: "Build both"))
 
-        // The one that waited first starts first; the new one waits its turn, and an interval after that.
-        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 1 }
-        #expect(backend.sessions(of: .senapati).first?.request.message.contains("Build the server") == true)
-        let before = readings.count
-        try await TestSupport.eventually { readings.count >= before + 6 }
-        #expect(backend.sessions(of: .senapati).count == 1)
+        try await TestSupport.eventually { try await log.snapshot(from: core).roomWaits.count == 2 }
         let waits = try await log.snapshot(from: core).roomWaits
-        #expect(waits.count == 1)
-        #expect(waits.first?.short == CourtCore.justStartedWords)
+        #expect(waits.map(\.short) == [shortWords, CourtCore.waitsBehindWords])
+        #expect(backend.sessions(of: .senapati).isEmpty)
         #expect(
             await log.activity.contains {
-                $0.delegationID == waits.first?.delegationID && $0.lane == .waiting
-                    && $0.text.hasPrefix("SENAPATI waits for room on this Mac before it starts: ")
+                $0.delegationID == waits.last?.delegationID && $0.lane == .waiting
+                    && $0.text == "SENAPATI waits for room on this Mac before it starts: \(CourtCore.waitsBehindWords). It starts by itself once there is room."
             })
 
-        clock.advance(by: 1)
-        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 2 }
-        #expect(backend.sessions(of: .senapati).last?.request.message.contains("Build the client") == true)
-        #expect(try await log.snapshot(from: core).roomWaits.isEmpty)
+        // The one that waited first goes first; the new one still waits, an interval behind it.
+        await core.send(.startWithoutRoom(delegationID: waits[0].delegationID))
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 1 }
+        #expect(backend.sessions(of: .senapati).first?.request.message.contains("Build the server.") == true)
+        #expect(try await log.snapshot(from: core).roomWaits.map(\.delegationID) == [waits[1].delegationID])
     }
 
     @Test func tasksThatComeTogetherToAMacWithRoomStartOneAnIntervalApart() async throws {

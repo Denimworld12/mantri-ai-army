@@ -334,6 +334,8 @@ public actor CourtCore: CourtClient {
     /// When a measured task last started, so that the next waits an interval:
     /// the load a start adds takes a while to show.
     var lastMeasuredStart: Date?
+    /// How many times a task has come to wait for room, to keep the queue in the order they came.
+    var roomArrivals = 0
     /// Tasks the court stopped trying, held for the King, by task id. See `CourtCore+Stuck`.
     var stuckHolds: [String: StuckHold] = [:]
     /// When each member's sessions ended abruptly lately, by member and tool (`crashKey`).
