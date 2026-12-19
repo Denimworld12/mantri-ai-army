@@ -203,6 +203,36 @@ extension WebCourtTests {
         #expect(try await page.string("markdown('ALM-4', null)") == "<p>ALM-4</p>")
     }
 
+    @Test func aKeyInTheTalkOpensTheTaskOfItsOwnOrdersFolderNotTheCourtsFolder() async throws {
+        let page = try await OpenPage()
+        // The court works in /work/almanac now, with its own ALM-4; orders b and c were given in /work/almond.
+        var other = record(report: "ALM-4 grew the trees.")
+        other.order.id = "b"
+        other.order.workspacePath = "/work/almond"
+        other.delegations[0].id = "t2"
+        other.delegations[0].orderID = "b"
+        other.delegations[0].summary = "Grow the trees"
+        if var report = other.report { report.orderID = "b"; other.report = report }
+        // c is talk: it gave out no work, and its answer names b's task.
+        var talk = record(report: "ALM-4 is in: the trees are up.")
+        talk.order.id = "c"
+        talk.order.workspacePath = "/work/almond"
+        talk.delegations = []
+        if var report = talk.report { report.orderID = "c"; talk.report = report }
+        try await page.say(snapshot([record(report: "ALM-4 added the flag."), other, talk]))
+        try await page.run("ui.card = null")
+        #expect(try await page.string("court.workspacePath") == "/work/almanac")
+        // The whole of b's word, opened from its line above the order box.
+        let whole = try await page.string("wholeAnswer(recordOf('b'))")
+        #expect(whole.contains("data-value=\"b|t2\""))
+        #expect(!whole.contains("data-value=\"a|t1\""))
+        // c's answer, read in the talk itself.
+        let said = try await page.string("roundRow(recordOf('c'), { isOlder: false, asking: null })")
+        #expect(said.contains("says answer talk"))
+        #expect(said.contains("data-value=\"b|t2\""))
+        #expect(!said.contains("data-value=\"a|t1\""))
+    }
+
     @Test(arguments: [
         ("<https://example.com/\(String(repeating: "a", count: 70))>", "<p><span class=\"address\">https://example.com/\(String(repeating: "a", count: 70))</span></p>"),
         (
