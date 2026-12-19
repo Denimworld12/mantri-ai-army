@@ -24,9 +24,14 @@ const GOES_OUT = [
     when: "While MANTRI or a member works on an order, through your own install of that tool and its sign-in",
   },
   {
+    what: "Web searches, and the web pages a member reads",
+    to: "The search service of the member's tool, and each site it opens",
+    when: "When a member that may read the web, such as ACHARYA, looks something up for an order",
+  },
+  {
     what: "Checks of each account: whether it is signed in, how much of its allowance is left, and the models it offers",
     to: "The same tool's service",
-    when: "When the tools are checked: as MANTRI opens, and when you choose Check again",
+    when: "As MANTRI opens, when you add an account or finish signing in, and when you choose Check again",
   },
   {
     what: "A GitHub step a member asked for: listing, showing, copying or making a repository",
@@ -79,7 +84,7 @@ function recordsPage() {
     "What goes out from this Mac",
     "",
     `<p>MANTRI works on this Mac. These are the only things that leave it, and only at these times:</p><ul class="goes-out">${rows}</ul>
-    <p class="note">Nothing else does. MANTRI itself sends no usage figures, crash reports or other diagnostics, opens no port and runs no server, and the members' own commands have no network. Each tool may still reach its own service for its own reasons, such as updating itself.</p>`,
+    <p class="note">MANTRI itself sends no usage figures, crash reports or other diagnostics, opens no port and runs no server. The commands a member runs have no network: a member reaches the web only through its tool's own search and page reading, as above. Each tool may still reach its own service for its own reasons, such as updating itself.</p>`,
     "goesOut",
   );
   return keeping + clearing + goesOut;

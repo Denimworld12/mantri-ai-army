@@ -126,9 +126,10 @@ extension CourtCore {
         emit(.notice("MANTRI was reset: its records and settings are as they were when it was first opened."))
     }
 
-    /// Removes every ended order and what is kept for it. Returns how many
-    /// orders went, or `nil` when a kept folder could not be removed, in
-    /// which case the orders stay so that nothing kept is lost track of.
+    /// Removes every ended order and what is kept for it, and MANTRI's
+    /// conversation, which holds the orders' words. Returns how many orders
+    /// went, or `nil` when a kept folder or an order could not be removed:
+    /// then nothing shared with the orders left is taken from under them.
     private func clearRecords() async -> Int? {
         for task in keptTasks() {
             if let problem = await discard(task) {
@@ -141,10 +142,16 @@ extension CourtCore {
         persist { ended = try store.endedOrders() }
         var count = 0
         for order in ended {
-            guard persist({ try store.deleteOrder(id: order.id) }) else { break }
+            guard persist({ try store.deleteOrder(id: order.id) }) else {
+                emit(.snapshot(snapshot()))
+                announceKeptWorktrees()
+                return nil
+            }
             forgetGitHubActions(ofOrder: order.id)
             count += 1
         }
+        // MANTRI's conversation remembers every order: its next one starts afresh.
+        guard persist({ try store.forgetAllSessions() }) else { return nil }
         // Files and the tools' own folders hold nothing an order still needs: none is running or set aside.
         let manager = FileManager.default
         try? manager.removeItem(at: attachments.folder)

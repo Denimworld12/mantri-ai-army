@@ -611,7 +611,8 @@ public actor CourtCore: CourtClient {
         for backend in registry.backends {
             if let model = try store.setting(Self.modelSettingKey(backend.id)) { chosenModels[backend.id] = model }
         }
-        // Ended orders older than the King keeps them go before anything is read of them.
+        // Ended orders older than the King keeps them go before the accounts are read and
+        // the court opens. Only ended orders go, and nothing read so far holds one.
         if takesUpWork { Self.removeOrdersPastKeeping(store: store, worktreesFolder: worktreesFolder, now: now()) }
         addedAccounts = try store.addedAccounts()
         accountUsage = try store.accountUsage()

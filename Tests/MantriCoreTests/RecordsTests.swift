@@ -121,11 +121,14 @@ import Testing
         let copilotState = records.appendingPathComponent("copilot-homes/copilot_ordinary/session-state/s-1")
         try FileManager.default.createDirectory(at: copilotState, withIntermediateDirectories: true)
         await core.send(.addDirection(text: "Use pnpm"))
+        #expect(try store.sessionID(forWorkspace: fixture.workspace.path) != nil)
 
         await core.send(.deleteAllContent)
         let snapshot = try await log.snapshot(from: core)
         #expect(snapshot.orders.isEmpty)
         #expect(try store.endedOrders().isEmpty)
+        // MANTRI's conversation held the deleted orders' words: its next order starts a new one.
+        #expect(try store.sessionID(forWorkspace: fixture.workspace.path) == nil)
         #expect(!FileManager.default.fileExists(atPath: files.path))
         #expect(!FileManager.default.fileExists(atPath: conversation.path))
         #expect(!FileManager.default.fileExists(atPath: codexHome.appendingPathComponent("history.jsonl").path))
@@ -164,6 +167,81 @@ import Testing
         try await TestSupport.eventually { await log.notices.contains { $0.contains("an order is running") } }
         #expect(try await log.snapshot(from: core).orders.count == 2)
         #expect(await core.shutdown())
+    }
+
+    @Test func nothingIsDeletedWhileWorkWaitsForTheSeal() async throws {
+        let folder = records.appendingPathComponent("worktrees/t-held")
+        do {
+            let store = try store
+            try store.save(ended("held", daysAgo: 1))
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try store.save(
+                Delegation(
+                    id: "t-held", orderID: "held", persona: .senapati, summary: "s", brief: "b", status: .completed,
+                    folder: folder.path, branch: "mantri/task-t-held", startedAt: Date().addingTimeInterval(-day)),
+                worktreeRoot: folder.path)
+            try store.saveWaitingMerge(
+                delegationID: "t-held", orderID: "held", commit: "c", files: [], checked: [], notChecked: [], at: Date())
+        }
+        let (core, log) = try await fixture.readyCore()
+        await core.send(.deleteAllContent)
+        await core.send(.resetEverything)
+        try await TestSupport.eventually { await log.notices.filter { $0.contains("waiting for your seal") }.count == 2 }
+        #expect(try await log.snapshot(from: core).orders.map(\.id) == ["held"])
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        #expect(await core.shutdown())
+    }
+
+    @Test func anOrderThatCannotBeDeletedKeepsWhatItSharesWithTheOthers() async throws {
+        let (core, log) = try await fixture.readyCore()
+        fixture.backend.script(.mantri, fixture.turn(saying: "My King, done."))
+        await core.send(.issueOrder(text: "Say hello"))
+        let orderID = try await log.order(.reported).id
+        let files = try keepFile(for: orderID)
+        let history = records.appendingPathComponent("codex-homes/codex_ordinary/history.jsonl")
+        try FileManager.default.createDirectory(at: history.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: history)
+        // The records refuse to let this order go.
+        try store.database.execute(
+            "CREATE TRIGGER keep_it BEFORE DELETE ON orders WHEN OLD.id = '\(orderID)' BEGIN SELECT RAISE(ABORT, 'kept'); END")
+
+        await core.send(.deleteAllContent)
+        try await TestSupport.eventually { await log.notices.contains { $0.contains("kept") } }
+        #expect(try await log.snapshot(from: core).orders.map(\.id) == [orderID])
+        #expect(FileManager.default.fileExists(atPath: files.path))
+        #expect(FileManager.default.fileExists(atPath: history.path))
+        #expect(try store.sessionID(forWorkspace: fixture.workspace.path) != nil)
+        #expect(await !log.notices.contains { $0.contains("deleted, with everything") })
+        #expect(await core.shutdown())
+    }
+
+    // MARK: - What goes out from this Mac
+
+    /// The README's table, as the Records page shows it too (a window test holds the two together).
+    private func goesOut() throws -> [[String]] {
+        let readme = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("README.md")
+        let text = try String(contentsOf: readme, encoding: .utf8)
+        let section = try #require(text.components(separatedBy: "#### What goes out from this Mac").dropFirst().first)
+        return section.components(separatedBy: "\n").drop { !$0.hasPrefix("| What") }.dropFirst(2).prefix { $0.hasPrefix("|") }.map { row in
+            row.split(separator: "|", omittingEmptySubsequences: false).dropFirst().dropLast().map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+    }
+
+    @Test func everyMemberThatMayReadTheWebIsNamedInWhatGoesOut() throws {
+        let court = try CourtDefinition.load(from: CourtDefinition.bundledDirectory())
+        let readers = court.personas.filter { $0.abilities.contains(.web) }.map(\.info.name)
+        #expect(!readers.isEmpty)
+        let web = try #require(try goesOut().first { $0[0].contains("Web searches") })
+        for name in readers { #expect(web[2].contains(name), "\(name) may read the web") }
+    }
+
+    @Test func theAccountsAreSaidToBeCheckedEachTimeTheCourtChecksThem() throws {
+        // As the court opens, when an account is added, after a sign-in, and when the King asks.
+        let checks = try #require(try goesOut().first { $0[0].hasPrefix("Checks of each account") })
+        for moment in ["As MANTRI opens", "add an account", "signing in", "Check again"] {
+            #expect(checks[2].contains(moment), "\(moment)")
+        }
     }
 
     // MARK: - Resetting the court

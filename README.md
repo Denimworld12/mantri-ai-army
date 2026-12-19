@@ -150,13 +150,14 @@ The app works on this Mac. These are the only things that leave it, and only at 
 | What | To | When |
 |---|---|---|
 | Your orders, the files sent with them, and what the members read in the working folder | The service of the tool each one runs on: Anthropic for Claude Code, OpenAI for Codex, GitHub for GitHub Copilot | While MANTRI or a member works on an order, through your own install of that tool and its sign-in |
-| Checks of each account: whether it is signed in, how much of its allowance is left, and the models it offers | The same tool's service | When the tools are checked: as MANTRI opens, and when you choose Check again |
+| Web searches, and the web pages a member reads | The search service of the member's tool, and each site it opens | When a member that may read the web, such as ACHARYA, looks something up for an order |
+| Checks of each account: whether it is signed in, how much of its allowance is left, and the models it offers | The same tool's service | As MANTRI opens, when you add an account or finish signing in, and when you choose Check again |
 | A GitHub step a member asked for: listing, showing, copying or making a repository | GitHub, through your own gh and its sign-in | Only when you choose to run it on its card, or when the folder runs safe steps by itself |
 | Who is signed in to gh | GitHub | As MANTRI opens, and when you check GitHub again |
 | A sign-in | The tool's own sign-in page, in your browser or the Terminal | Only when you choose Sign in |
 | A link in a report | Its address, in your browser | Only when you open it |
 
-Nothing else does. The app sends no usage figures, crash reports or other diagnostics, opens no port and runs no server, and the members' own commands have no network. Each tool may still reach its own service for its own reasons, such as updating itself.
+The app itself sends no usage figures, crash reports or other diagnostics, opens no port and runs no server. The commands a member runs have no network: a member reaches the web only through its tool's own search and page reading, as above. Each tool may still reach its own service for its own reasons, such as updating itself.
 
 ### Files sent with an order
 

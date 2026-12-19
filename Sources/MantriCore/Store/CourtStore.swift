@@ -601,6 +601,11 @@ final class CourtStore {
         try database.execute("DELETE FROM conversations WHERE workspace_path = ?", [.text(path)])
     }
 
+    /// Forgets MANTRI's conversation in every folder: its next order starts a new one.
+    func forgetAllSessions() throws {
+        try database.execute("DELETE FROM conversations")
+    }
+
     // MARK: Writing
 
     func save(_ order: Order) throws {
