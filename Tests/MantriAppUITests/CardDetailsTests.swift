@@ -272,12 +272,20 @@ extension WebCourtTests {
             const box = \(settings).getBoundingClientRect();
             window.over = { x: box.left + box.width / 2, y: box.top + 3 };
             window.moveTo = (type, y) => \(settings).dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: over.x, clientY: y }));
-            moveTo('pointerover', over.y);
             """)
-        // A pointer passing over it brings out nothing at once, nor a moment later.
-        #expect(try await page.string(tip) == "")
-        try await page.run("await new Promise((done) => setTimeout(done, 200))")
-        #expect(try await page.string(tip) == "")
+        // A pointer passing over it brings out nothing at once, nor a moment later. Pointing, waiting and reading
+        // are one step in the page, timed there: on a loaded machine a wait can run past the rest a tip waits for,
+        // and then the tip is due, so "a moment later" is only judged when under 450 ms have truly gone by.
+        let early = try await page.run(
+            """
+            moveTo('pointerover', over.y);
+            const atOnce = \(tip);
+            const from = Date.now();
+            await new Promise((done) => setTimeout(done, 200));
+            const later = \(tip);
+            return JSON.stringify([atOnce, Date.now() - from < 450 ? later : ""]);
+            """) as? String
+        #expect(early == #"["",""]"#)
         // At rest, the fact comes, just below the pointer.
         try await waitUntil("the fact under the pointer") { try await page.string(tip) == "Settings" }
         let first = try await page.number("$('#tip').getBoundingClientRect().top")
