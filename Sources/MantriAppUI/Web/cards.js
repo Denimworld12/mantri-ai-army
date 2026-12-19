@@ -155,6 +155,7 @@ function questionChanged(q, wasOpen) {
   if (wasOpen) return;
   fly(q.delegationID, "mid");
   tell(`${nameOf(q.persona)} ${q.kind === "plan" ? "proposes a plan" : "has a question"}: ${q.title}`);
+  caption(`${nameOf(q.persona)} ${q.kind === "plan" ? "has a plan for you" : "has a question for you"}`);
   // Opened in front, unless the King is in the middle of something; then it waits in the list.
   const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member;
   if (!isBusy) Object.assign(ui, { card: q.orderID, cardOpener: null, cardTask: null });
@@ -309,7 +310,7 @@ function cardStackParts(record) {
   const pill = fresh ? button("showNew", "", `${fresh} unseen`, { look: "new-pill", name: `${fresh} unseen. Open the first` }) : "";
   let pager = "";
   if (front >= 0 && items.length > 1) {
-    pager = `<span class="pager">${iconButton("pageCards", "-1", "Previous card (⇧⌘[)", "back")}<span class="mono">${front + 1} / ${items.length}</span>${iconButton("pageCards", "1", "Next card (⇧⌘])", "next")}</span>`;
+    pager = `<span class="pager">${iconButton("pageCards", "-1", withKeys("Previous card", "previousCard"), "back")}<span class="mono">${front + 1} / ${items.length}</span>${iconButton("pageCards", "1", withKeys("Next card", "nextCard"), "next")}</span>`;
   } else if (front < 0 && items.length) {
     pager = button("openWaiting", items[0].key, `${items.length} waiting`, { look: "text-button", name: `${plural(items.length, "card")} awaiting your word. Open the first` });
   }
@@ -390,7 +391,7 @@ function choiceCard(q, isOneOfMany) {
     name: `Send your answer to ${nameOf(q.persona)}`,
     more: isSent ? "disabled" : "",
   });
-  const aside = button("putAside", `task:${q.delegationID}`, `Set aside for later${isActive ? " <kbd>⇧⌘M</kbd>" : ""}`, { look: "button ghost", name: "Set aside for later: it returns when it changes" });
+  const aside = button("putAside", `task:${q.delegationID}`, `Set aside for later${isActive ? keyCap("putAside") : ""}`, { look: "button ghost", name: "Set aside for later: it returns when it changes" });
   return `<section class="decision${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="ask-items">${items}</ol>${askError(q)}
   <footer class="decision-foot"><span class="mono mute count">${pickedWords(q)}</span><span class="spacer"></span>${aside}${send}</footer></section>`;
 }
@@ -536,7 +537,9 @@ function questionRows(record, taskID = null) {
       who: nameOf(q.persona),
       at: toDate(q.askedAt),
       html: `<p><span class="kind for-decision">${kindWord(q)}</span> ${escape(q.title)}</p>${
-        q.status === "open" ? `<p class="note">Awaits your word. Answer on the card${q.kind === "plan" ? ", or write below what should change" : ", or in your own words below"}.</p>` : ""
+        q.status === "open"
+          ? `<p class="note">Awaits your word. Answer on the card${q.kind === "plan" ? ", or write below what should change" : ", or in your own words below"}.</p>`
+          : button("openPastCard", `ask:${q.id}`, "Read the card", { look: "text-button", name: `Read the past card: ${q.title}` })
       }`,
     });
     if (q.status === "answered" && q.answer) {
@@ -681,30 +684,40 @@ function numberKey(n) {
   return false;
 }
 
-/** The card keys: ⌘1–⌘4, ⌘Return to send, ⌘J to move the › on a question, ⇧⌘[ ⇧⌘] to go back and forth through the stack, ⇧⌘M to set aside for later.
-    Returns whether the key was one of them. */
-function cardKey({ code, key, metaKey, shiftKey, altKey }) {
-  if (!metaKey || altKey || ui.dialog || ui.page || !showsCourt()) return false;
+/** The card keys that stay as they are: ⌘1–⌘4, and ⌘Return to send. Returns whether the key was one of them. */
+function cardKey({ code, key, metaKey, shiftKey, altKey, ctrlKey }) {
+  if (!metaKey || altKey || ctrlKey || shiftKey || ui.dialog || ui.page || !showsCourt()) return false;
   const record = recordOf(ui.card);
+  // A past card is read, never answered: no key answers the question it covers (reading.js).
+  if (record && pastCardOnShow(record)) return false;
   const q = record && activeQuestion(record);
-  if (!shiftKey && /^Digit[1-4]$/.test(code)) return numberKey(Number(code.slice(5)));
-  if (shiftKey && (code === "BracketLeft" || code === "BracketRight")) {
-    if (!stack().length) return false;
-    CARD_ACTIONS.pageCards(code === "BracketRight" ? 1 : -1);
+  if (/^Digit[1-4]$/.test(code)) return numberKey(Number(code.slice(5)));
+  if (key === "Enter" && q?.kind === "choice") {
+    sendChoices(q);
     return true;
   }
-  if (shiftKey && code === "KeyM" && record) {
+  return false;
+}
+
+/** The card commands whose keys the King can change (keys.js): the previous and next card, set the card aside for later,
+    and moving the › on to its following question. Returns whether it did anything. */
+function cardCommand(command) {
+  if (ui.dialog || ui.page || !showsCourt()) return false;
+  const record = recordOf(ui.card);
+  const q = record && activeQuestion(record);
+  if (command === "previousCard" || command === "nextCard") {
+    if (!stack().length) return false;
+    CARD_ACTIONS.pageCards(command === "nextCard" ? 1 : -1);
+    return true;
+  }
+  if (command === "putAside" && record) {
     const items = stack();
     const front = frontIndex(items);
     if (front < 0) return false;
     CARD_ACTIONS.putAside(items[front].key);
     return true;
   }
-  if (!shiftKey && key === "Enter" && q?.kind === "choice") {
-    sendChoices(q);
-    return true;
-  }
-  if (!shiftKey && code === "KeyJ" && q?.kind === "choice" && q.items.length > 1) {
+  if (command === "nextQuestion" && q?.kind === "choice" && q.items.length > 1) {
     const d = draftOf(q);
     d.active = (d.active + 1) % q.items.length;
     return true;

@@ -4,16 +4,43 @@ import WebKit
 /// What the window keeps between launches, and the page size.
 extension WebCourt {
     /// What the page is given before its own scripts run: the Mac's language
-    /// and clock, and the words it was left with. Put in again before the
-    /// page loads again, so it comes back with what was typed up to then.
+    /// and clock, the words it was left with, and the keys the King gave its
+    /// commands. Put in again before the page loads again, so it comes back
+    /// with what was typed and chosen up to then.
     func installStartScript(in view: WKWebView) {
-        let drafts = (try? JSONEncoder().encode(memory.drafts)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        func json(_ value: some Encodable) -> String {
+            (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        }
+        let looks = Looks(sounds: memory.sounds, figureLabel: memory.figureLabel)
         let controller = view.configuration.userContentController
         controller.removeAllUserScripts()
         controller.addUserScript(
             WKUserScript(
-                source: "window.hostLocale = '\(Self.locale)'; window.launchDrafts = \(drafts);", injectionTime: .atDocumentStart,
-                forMainFrameOnly: true))
+                source: "window.hostLocale = '\(Self.locale)'; window.launchDrafts = \(json(memory.drafts)); window.launchLooks = \(json(looks)); window.launchKeys = \(json(keys));",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    /// The window's own choices, as the page is given them: see `looks` in motion.js.
+    private struct Looks: Encodable {
+        var sounds: Bool
+        var figureLabel: FigureLabel
+    }
+
+    /// Keeps a change to the window's own choices. The page is given them again whenever it loads again.
+    func keepLooks(_ change: (inout WindowMemory) -> Void) {
+        var changed = memory
+        change(&changed)
+        guard changed != memory else { return }
+        memory = changed
+        memory.write(to: memoryFile)
+    }
+
+    /// Keeps the keys the King changed, and puts the menu bar's commands on them.
+    func keepKeys(_ changed: [String: String]) {
+        guard changed != keys else { return }
+        keys = changed
+        memory.keys = changed
+        memory.write(to: memoryFile)
     }
 
     /// Keeps the words in a box, or forgets them once the box is empty.

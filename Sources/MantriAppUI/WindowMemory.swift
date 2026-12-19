@@ -2,8 +2,9 @@ import Foundation
 import os
 
 /// What the window keeps from one launch to the next: the words the King has
-/// typed and not yet given, for each box they were typed in, and the size the
-/// page is shown at.
+/// typed and not yet given, for each box they were typed in, the size the
+/// page is shown at, whether it chimes, what shows under each figure, and
+/// the keys the King gave its commands.
 ///
 /// It is a small file beside the court's records, so a trial run with a
 /// `MANTRI_DATA_DIR` of its own keeps its own. With no file it is kept for as
@@ -13,10 +14,24 @@ struct WindowMemory: Codable, Equatable {
     var drafts: [String: String] = [:]
     /// 1 is the page's own size; `PageSize.steps` holds the others.
     var pageSize: Double = 1
+    /// Whether the window chimes when something waits on the King, and when work is merged.
+    var sounds = true
+    /// What each figure in the court has under it.
+    var figureLabel = FigureLabel.doing
+    /// The keys the King changed, by command: the page's names for both, as
+    /// keys.js writes them ("⇧⌘K"); an empty string for a command left with no
+    /// key. A command not here has the key it came with.
+    var keys: [String: String] = [:]
 
-    init(drafts: [String: String] = [:], pageSize: Double = 1) {
+    init(
+        drafts: [String: String] = [:], pageSize: Double = 1, sounds: Bool = true, figureLabel: FigureLabel = .doing,
+        keys: [String: String] = [:]
+    ) {
         self.drafts = drafts
         self.pageSize = pageSize
+        self.sounds = sounds
+        self.figureLabel = figureLabel
+        self.keys = keys
     }
 
     /// A file from a later or earlier app may lack a part, or hold one it
@@ -25,6 +40,9 @@ struct WindowMemory: Codable, Equatable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         drafts = (try? values.decodeIfPresent([String: String].self, forKey: .drafts)) ?? [:]
         pageSize = PageSize.nearest(to: (try? values.decodeIfPresent(Double.self, forKey: .pageSize)) ?? 1)
+        sounds = (try? values.decodeIfPresent(Bool.self, forKey: .sounds)) ?? true
+        figureLabel = (try? values.decodeIfPresent(FigureLabel.self, forKey: .figureLabel)) ?? .doing
+        keys = (try? values.decodeIfPresent([String: String].self, forKey: .keys)) ?? [:]
     }
 
     private static let log = Logger(subsystem: "MantriAppUI", category: "WindowMemory")
@@ -78,4 +96,19 @@ enum PageSize {
 
     /// How a size is said: "120%".
     static func words(_ size: Double) -> String { "\(Int((size * 100).rounded()))%" }
+}
+
+/// What shows under each figure in the court, below its name. The page draws
+/// each one (motion.js); the window keeps the choice.
+enum FigureLabel: String, Codable, CaseIterable, Sendable {
+    /// What it is doing and for how long, and what it is doing it on: as the court always showed.
+    case doing
+    /// The tool or model its work runs on.
+    case model
+    /// Its task's key.
+    case key
+    /// Its task's title only.
+    case title
+    /// Nothing: only the name above it.
+    case nothing
 }

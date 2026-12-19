@@ -259,6 +259,9 @@ public actor CourtCore: CourtClient {
     /// Tasks whose session reached its account's limit and were moved to
     /// another account. A task is moved once.
     var movedForLimit: Set<String> = []
+    /// Tasks the King had started again after they failed or were stopped,
+    /// until MANTRI hears how the new try ended. See `retryTask`.
+    var retriedByKing: Set<String> = []
     /// Tasks and orders whose work went on on another tool because its own
     /// had nothing left, keyed as `switchKey` makes them. A task, or
     /// MANTRI's part in an order, moves to another tool once.
@@ -275,11 +278,19 @@ public actor CourtCore: CourtClient {
     /// The King's answers that could not reach a task's session and are told
     /// to its next one, by task id.
     var pendingAnswers: [String: String] = [:]
+    /// The King's words to an interrupted task that wait for its next
+    /// session, by task id, oldest first. They are on record as told only
+    /// once a session starts with them. See `CourtCore+Interrupt`.
+    var wordsForInterrupted: [String: [String]] = [:]
     /// Orders being deleted, and tasks whose kept folder is being removed.
     var deleting: Set<String> = []
     var discarding: Set<String> = []
     /// Tasks whose held work is being merged at the King's word.
     var merging: Set<String> = []
+    /// Held work whose review is being set up or is under way, by task id.
+    var reviewing: Set<String> = []
+    /// The review sessions running now, by the id of the task whose work they read.
+    var reviewSessions: [String: ReviewSession] = [:]
     /// Who is signed in to `gh`, as last checked.
     var github = GitHubStatus()
     /// The GitHub actions court members asked for in this launch, by id.
@@ -353,11 +364,37 @@ public actor CourtCore: CourtClient {
         var guardFailure: String?
         /// The King stopped this one task; the rest of its order goes on.
         var stoppedByKing = false
+        /// The King interrupted this session's turn: once it ends, the task
+        /// waits for the King's word. See `CourtCore+Interrupt`.
+        var interruptedByKing = false
+        /// What the task is to be told when it is taken up again as soon as
+        /// this interrupted session ends, because the King has already said
+        /// to go on. `nil` while it is to wait.
+        var carryOnWhenEnded: String?
+        /// The King closed this task as done: what it wrote is brought in as
+        /// if it had handed the work back. See `closeTaskAsDone`.
+        var closedByKing = false
         /// What the court member handed back with the `report` tool.
         var reported: String?
         /// The session's account said it reached its usage limit.
         var reachedLimit = false
         /// Nobody is signed in to the account it ran on any more.
+        var signedOut = false
+        var lastResult: (text: String, isError: Bool)?
+    }
+
+    /// ACHARYA's session reading held work for the King (see `CourtCore+Review`).
+    struct ReviewSession {
+        var token = UUID()
+        var run: SessionRun
+        var backend: BackendID
+        var accountID: String
+        var orderID: String
+        /// As it was when it began; the finished review is made from it.
+        var review: MergeReview
+        var guardFailure: String?
+        var stoppedByKing = false
+        var reported: String?
         var signedOut = false
         var lastResult: (text: String, isError: Bool)?
     }
@@ -498,6 +535,7 @@ public actor CourtCore: CourtClient {
         for order in try store.runningOrders() {
             orders[order.id] = order
         }
+        // As `remember` holds them, which an initializer cannot call.
         for record in try store.tasksOfRunningOrders() {
             delegations[record.delegation.id] = record.delegation
             worktreeRoots[record.delegation.id] = record.worktreeRoot
@@ -509,9 +547,13 @@ public actor CourtCore: CourtClient {
                 handedBack[record.delegation.id] = HandBack(result: result, broughtIn: record.broughtIn)
             }
         }
+        // A set-aside order's questions stay open until it is taken up again.
+        let setAside = Set(try store.setAsideOrders().map(\.id))
         for var question in try store.openQuestions() {
             if delegations[question.delegationID]?.status == .running {
                 questions[question.id] = question
+            } else if setAside.contains(question.orderID) {
+                continue
             } else if takesUpWork {
                 // Its task ended as the last launch closed, before the question could be withdrawn.
                 question.status = .withdrawn
@@ -538,6 +580,19 @@ public actor CourtCore: CourtClient {
             // that it goes on merging by itself as it did.
             _ = try Self.decideAsksBeforeMerging(
                 in: restored.path, store: store, newFoldersAsk: newFoldersAskBeforeMerging, recording: takesUpWork)
+        }
+    }
+
+    /// Holds a task of a running order in memory, as the records keep it.
+    func remember(_ record: CourtStore.TaskRecord) {
+        delegations[record.delegation.id] = record.delegation
+        worktreeRoots[record.delegation.id] = record.worktreeRoot
+        startPoints[record.delegation.id] = record.startedFrom.map(CheckedOut.init(recorded:))
+        builtOns[record.delegation.id] = record.builtOn.flatMap(BuiltOn.init(recorded:))
+        resumable[record.delegation.id] = ResumePoint(
+            sessionID: record.sessionID, backend: record.backend, accountID: record.accountID)
+        if record.delegation.status == .running, let result = record.handedBack {
+            handedBack[record.delegation.id] = HandBack(result: result, broughtIn: record.broughtIn)
         }
     }
 
@@ -577,16 +632,30 @@ public actor CourtCore: CourtClient {
             issueOrder(text: text, attachments: attachments ?? [])
         case .stopOrder(let orderID):
             stopOrder(orderID: orderID)
+        case .setOrderAside(let orderID):
+            setOrderAside(orderID: orderID)
+        case .takeUpOrder(let orderID):
+            takeUpOrder(orderID: orderID)
         case .stopTask(let delegationID):
             stopTask(delegationID: delegationID)
+        case .closeTaskAsDone(let delegationID):
+            closeTaskAsDone(delegationID: delegationID)
+        case .retryTask(let delegationID):
+            retryTask(delegationID: delegationID)
         case .tellTask(let delegationID, let text):
             tellTask(delegationID: delegationID, text: text)
+        case .interruptTask(let delegationID):
+            interruptTask(delegationID: delegationID)
+        case .carryOnTask(let delegationID):
+            carryOnTask(delegationID: delegationID)
         case .followUp(let orderID, let text):
             followUp(orderID: orderID, text: text)
         case .answerQuestion(let questionID, let choices, let verdict, let note):
             answerQuestion(questionID: questionID, choices: choices, verdict: verdict, note: note)
         case .loadOrder(let orderID):
             loadOrder(orderID: orderID)
+        case .loadAttachment(let orderID, let index):
+            loadAttachment(orderID: orderID, index: index)
         case .deleteOrder(let orderID):
             await deleteOrder(orderID: orderID)
         case .removeKeptWorktree(let delegationID):
@@ -595,10 +664,18 @@ public actor CourtCore: CourtClient {
             setAskBeforeMerging(asks)
         case .mergeWork(let delegationID):
             await mergeWork(delegationID: delegationID)
+        case .mergeWithoutReview(let delegationID):
+            await mergeWork(delegationID: delegationID, withoutReview: true)
         case .discardWork(let delegationID):
             discardWork(delegationID: delegationID)
         case .readHeldChanges(let delegationID):
             await readHeldChanges(delegationID: delegationID)
+        case .reviewWork(let delegationID):
+            await reviewWork(delegationID: delegationID)
+        case .stopReview(let delegationID):
+            stopReview(delegationID: delegationID)
+        case .setReviewBeforeMerging(let reviews):
+            setReviewBeforeMerging(reviews)
         case .checkGitHub:
             await checkGitHub()
         case .signIn(let accountID):
@@ -663,10 +740,11 @@ public actor CourtCore: CourtClient {
         taskRetryWaits = [:]
         turn?.run.stop()
         for session in tasks.values { session.run.stop() }
+        for review in reviewSessions.values { review.run.stop() }
         let started = Date()
         let sessionsDeadline = started.addingTimeInterval(shutdownTimeout)
         let gitDeadline = started.addingTimeInterval(gitShutdownTimeout)
-        while turn != nil || !tasks.isEmpty, Date() < sessionsDeadline {
+        while turn != nil || !tasks.isEmpty || !reviewSessions.isEmpty, Date() < sessionsDeadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
         while gitJobs > 0, Date() < gitDeadline {
@@ -674,7 +752,7 @@ public actor CourtCore: CourtClient {
         }
         ticker?.cancel()
         ticker = nil
-        return turn == nil && tasks.isEmpty && gitJobs == 0
+        return turn == nil && tasks.isEmpty && reviewSessions.isEmpty && gitJobs == 0
     }
 
     /// Runs a piece of git work off this actor and waits for what it made.
@@ -708,13 +786,14 @@ public actor CourtCore: CourtClient {
             backends: backendStatuses(),
             backendChoice: effectiveChoice,
             workspacePath: workspace?.path,
-            orders: records,
+            orders: withAttachments(records),
             runningOrderIDs: records.map(\.id).filter { orders[$0] != nil },
             waitingOrderIDs: waitingOrderIDs,
             stalls: supervisor.flags,
             keptWorktrees: keptWorktrees(),
             asksBeforeMerging: workspaceAsksBeforeMerging(),
             waitingMerges: waitingMerges(),
+            reviewsBeforeMerging: workspaceReviewsBeforeMerging(),
             github: github,
             githubActions: githubActionList(),
             signIns: signIns.values.sorted { $0.id < $1.id },
@@ -745,6 +824,7 @@ public actor CourtCore: CourtClient {
             emit(.workspaceChanged(path: chosen.path))
             emit(.askBeforeMergingChanged(asks: asksBeforeMerging(in: chosen.path)))
             emitStanding()
+            emit(.reviewBeforeMergingChanged(reviews: reviewsBeforeMerging(in: chosen.path)))
         } catch {
             emit(.folderRefused("\(error)"))
         }
@@ -844,7 +924,10 @@ public actor CourtCore: CourtClient {
         orders[order.id] = order
         emit(.orderChanged(order))
         let kept = attachments.files(for: order.id)
-        if !kept.isEmpty { note(.mantri, Self.attachmentsLine(kept), orderID: order.id) }
+        if !kept.isEmpty {
+            emit(.attachmentsKept(orderID: order.id, attachments: attachmentInfos(for: order.id)))
+            note(.mantri, Self.attachmentsLine(kept), orderID: order.id)
+        }
         // MANTRI takes the order up at once if it is free, so the order is
         // shown waiting only when it really waits.
         pump()
@@ -882,6 +965,12 @@ public actor CourtCore: CourtClient {
             // Work that is being brought in is finished first: git is not cut short.
             !landing.contains(where: { delegations[$0]?.orderID == orderID })
         else { return }
+        // Set aside: its tasks stay on record as at work, to be taken up again.
+        if ending.status == .setAside {
+            endings[orderID] = nil
+            shelve(order)
+            return
+        }
         // Tasks left by an earlier launch that were never taken up again.
         for delegation in tasksAtWork(on: orderID) {
             closeDelegation(delegation, as: .stopped, result: nil, tellMantri: false)
@@ -898,13 +987,25 @@ public actor CourtCore: CourtClient {
         order.endedAt = now()
         order.failure = failure
         persist { try store.save(order) }
-        orders[order.id] = nil
-        turnRetries[order.id] = nil
-        retryWaits.removeValue(forKey: order.id)?.cancel()
-        limitsNoted = limitsNoted.filter { !$0.hasPrefix(order.id + ":") }
-        switchedTools.remove(Self.switchKey(order: order.id))
-        toolSwitches[order.id] = nil
-        for id in delegations.values.filter({ $0.orderID == order.id }).map(\.id) {
+        forget(order.id)
+        emit(.orderChanged(order))
+        if let failure { note(.mantri, failure, orderID: order.id) }
+        refreshCourt()
+        // An order the King stopped is no news to the King.
+        if status == .failed, let failure {
+            Task { await deliverFailure(failure, of: order) }
+        }
+    }
+
+    /// Forgets an order's work in progress, once it is no longer running.
+    func forget(_ orderID: String) {
+        orders[orderID] = nil
+        turnRetries[orderID] = nil
+        retryWaits.removeValue(forKey: orderID)?.cancel()
+        limitsNoted = limitsNoted.filter { !$0.hasPrefix(orderID + ":") }
+        switchedTools.remove(Self.switchKey(order: orderID))
+        toolSwitches[orderID] = nil
+        for id in delegations.values.filter({ $0.orderID == orderID }).map(\.id) {
             movedForLimit.remove(id)
             switchedTools.remove(Self.switchKey(task: id))
             delegations[id] = nil
@@ -917,13 +1018,8 @@ public actor CourtCore: CourtClient {
             resumable[id] = nil
             handedBack[id] = nil
             latestLine[id] = nil
-        }
-        emit(.orderChanged(order))
-        if let failure { note(.mantri, failure, orderID: order.id) }
-        refreshCourt()
-        // An order the King stopped is no news to the King.
-        if status == .failed, let failure {
-            Task { await deliverFailure(failure, of: order) }
+            taskRetries[id] = nil
+            taskRetryWaits.removeValue(forKey: id)?.cancel()
         }
     }
 
@@ -1112,12 +1208,15 @@ public actor CourtCore: CourtClient {
         let beingBroughtIn = landing.compactMap { delegations[$0] }
         let betweenTries = tasksBetweenTries()
         let parked = delegations.values.filter { isParked($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        let interrupted = delegations.values.filter { isInterrupted($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
 
         for persona in court.agents.map(\.info.id) {
             let mine = atWork.filter { $0.persona == persona }
             guard let newest = mine.last else {
                 if betweenTries.contains(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Retrying: the last session ended with an error")
+                } else if interrupted.contains(where: { $0.persona == persona }) {
+                    set(persona, .waiting, "Interrupted: waits for your word")
                 } else if let waiting = parked.first(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Awaits your word: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
                 } else {
@@ -1139,8 +1238,11 @@ public actor CourtCore: CourtClient {
                 set(.mantri, .waiting, "Retrying: the last turn ended with an error")
             } else {
                 var waitingOn: [String] = []
-                for delegation in atWork + betweenTries + parked {
-                    let who = openQuestion(of: delegation.id) == nil ? name(delegation.persona) : "your answer to \(name(delegation.persona))"
+                for delegation in atWork + betweenTries + parked + interrupted {
+                    let who =
+                        openQuestion(of: delegation.id) != nil
+                        ? "your answer to \(name(delegation.persona))"
+                        : isInterrupted(delegation.id) ? "your word to \(name(delegation.persona))" : name(delegation.persona)
                     if !waitingOn.contains(who) { waitingOn.append(who) }
                 }
                 if !beingBroughtIn.isEmpty { waitingOn.append("work being brought in") }

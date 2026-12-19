@@ -304,12 +304,17 @@ enum TestSupport {
     }
 
     /// Waits until `condition` holds.
+    ///
+    /// It is asked once more when the time is up, so a test that was not run again until after the
+    /// deadline, as on a runner whose threads are all busy with other suites, is judged by what is
+    /// true then and not by when it happened to wake.
     static func eventually(within seconds: TimeInterval = TestSupport.timeout, _ condition: @Sendable () async throws -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             if try await condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }
+        if try await condition() { return }
         throw TimedOut()
     }
 }

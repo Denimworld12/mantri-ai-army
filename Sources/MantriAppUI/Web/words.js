@@ -41,13 +41,18 @@ const TASK_STATES = {
   completed: { word: "Finished", colour: "cyan", look: "done" },
   failed: { word: "Failed", colour: "red", look: "fail" },
   stopped: { word: "Stopped", colour: "mute", look: "stop" },
+  // At work in the records, but its turn was interrupted and it waits for the King's word.
+  interrupted: { word: "Interrupted", colour: "cyan", look: "wait" },
 };
+/** A task's state: as recorded, or interrupted while it waits for the King's word. */
+const taskState = (task) => TASK_STATES[task.status === "running" && task.interruptedAt ? "interrupted" : task.status];
 const ORDER_STATES = {
   waiting: { word: "Waiting", colour: "cyan", ending: "Waiting for MANTRI" },
   running: { word: "Under way", colour: "warm", ending: "Under way" },
   reported: { word: "Report", colour: "cyan", ending: "Reported" },
   stopped: { word: "Stopped", colour: "mute", ending: "Stopped by you" },
   failed: { word: "Failed", colour: "red", ending: "Ended with an error" },
+  setAside: { word: "Set aside", colour: "mute", ending: "Set aside for later" },
 };
 const orderState = (record) => ORDER_STATES[isWaiting(record) ? "waiting" : record.order.status];
 

@@ -28,11 +28,19 @@ public final class WebCourt: NSObject {
     @ObservationIgnored private var lostAt: Date?
     /// The size the page is shown at, as a share of its own: one of `PageSize.steps`. Set by `changePageSize`.
     var pageSize: Double
+    /// The keys the King gave the window's commands in Settings > Keyboard, as `WindowMemory.keys` has them. Set by `keepKeys`.
+    var keys: [String: String]
 
     @ObservationIgnored private let client: any CourtClient
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
     @ObservationIgnored private let settings: any MacSettings
+    /// Plays one of the window's sounds; only asked while the King's Sounds switch is on.
+    @ObservationIgnored private let ring: @MainActor (Chime) -> Void
+    /// Downloads and the clipboard, for the file viewer.
+    @ObservationIgnored let files: FileHands
+    /// The PDF whose pages the file viewer shows, while it shows one.
+    @ObservationIgnored var heldPDF: HeldPDF?
     /// Why the last change to a Mac setting did not take, by the setting's name.
     @ObservationIgnored private var refusals: [String: String] = [:]
     @ObservationIgnored private var listening: Task<Void, Never>?
@@ -69,24 +77,29 @@ public final class WebCourt: NSObject {
             openURL: { NSWorkspace.shared.open($0) },
             settings: SystemMacSettings(),
             // Task copies are kept beside the records, as the window's memory is.
-            machine: MachineWatch(tasksFolder: memoryFile?.deletingLastPathComponent()))
+            machine: MachineWatch(tasksFolder: memoryFile?.deletingLastPathComponent()), ring: { Chime.play($0) })
     }
 
-    /// Tests put copied text, opened links and the Mac's settings elsewhere, and may give the terminal pane shells of their own.
+    /// Tests put copied text, opened links, saved files, sounds and the Mac's settings elsewhere, and may give the terminal pane shells of their own.
+    /// Unless a test asks for them, its sounds go nowhere, so a run of the tests is silent.
     init(
         client: any CourtClient, memoryFile: URL? = nil, copyText: @escaping @MainActor (String) -> Void,
         openURL: @escaping @MainActor (URL) -> Void, settings: any MacSettings = SystemMacSettings(),
-        terminals: TerminalRoom = TerminalRoom(), machine: MachineWatch? = nil
+        terminals: TerminalRoom = TerminalRoom(), files: FileHands = .mac, machine: MachineWatch? = nil,
+        ring: @escaping @MainActor (Chime) -> Void = { _ in }
     ) {
         self.client = client
         self.memoryFile = memoryFile
         let memory = WindowMemory.read(from: memoryFile)
         self.memory = memory
         pageSize = memory.pageSize
+        keys = memory.keys
         self.copyText = copyText
         self.openURL = openURL
         self.settings = settings
         self.terminals = terminals
+        self.ring = ring
+        self.files = files
         self.machine = machine
         commands = Self.commandLine(to: client)
         super.init()
@@ -229,6 +242,10 @@ public final class WebCourt: NSObject {
         case .reloadWindow: tryAgain()
         case .keepDraft(let box, let text): keepDraft(text, in: box)
         case .changePageSize(let change): changePageSize(change)
+        case .setSounds(let isOn): keepLooks { $0.sounds = isOn }
+        case .setFigureLabel(let label): keepLooks { $0.figureLabel = label }
+        case .chime(let chime): if memory.sounds { ring(chime) }
+        case .setKeys(let keys): keepKeys(keys)
         case .loadGeneral:
             refusals["opensAtLogin"] = nil
             Task { await tellGeneral() }
@@ -238,6 +255,11 @@ public final class WebCourt: NSObject {
             settings.notifies = isOn
             Task { await tellGeneral() }
         case .openSystemSettings(let pane): settings.open(pane)
+        case .openPDF(let id, let data): openPDF(id: id, base64: data)
+        case .drawPDFPage(let id, let page, let width): drawPDFPage(id: id, page: page, width: width)
+        case .closePDF(let id): closePDF(id: id)
+        case .saveToDownloads(let name, let data): saveToDownloads(name: name, base64: data)
+        case .copyPicture(let data): copyPicture(base64: data)
         }
     }
 
@@ -428,11 +450,29 @@ enum PageMessage: Decodable {
     case keepDraft(box: String, text: String)
     /// A key for the page size that the menu bar does not hold.
     case changePageSize(PageSize.Change)
+    /// The King turned the window's sounds on or off.
+    case setSounds(isOn: Bool)
+    /// The King chose what shows under each figure.
+    case setFigureLabel(FigureLabel)
+    /// Something happened that has a sound: played if sounds are on.
+    case chime(Chime)
+    /// The King changed a command's keys: every change there is now, as `WindowMemory.keys` keeps them.
+    case setKeys(keys: [String: String])
     /// The General settings are on show, or have been looked at again: say what they are.
     case loadGeneral
     case setOpensAtLogin(isOn: Bool)
     case setNotifies(isOn: Bool)
     case openSystemSettings(pane: SystemPane)
+    /// Hold a PDF sent with an order, to draw its pages: `data` is its bytes as base64.
+    case openPDF(id: String, data: String)
+    /// Draw one page of it, counted from 0, `width` pixels wide.
+    case drawPDFPage(id: String, page: Int, width: Int)
+    /// The viewer has let it go.
+    case closePDF(id: String)
+    /// Save a file sent with an order into Downloads, under its own name.
+    case saveToDownloads(name: String, data: String)
+    /// Put a picture sent with an order on the clipboard.
+    case copyPicture(data: String)
 }
 
 extension WebCourt: WKScriptMessageHandler {

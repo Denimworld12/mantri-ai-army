@@ -190,7 +190,7 @@ extension WebCourtTests {
         let steps = [
             "ACTIONS.toggleActivity(); ACTIONS.toggleOrders()", "ACTIONS.openCard('b')", "ACTIONS.openCard('c')", "ACTIONS.openCard('a')",
             "ACTIONS.openPage('folder')", "ACTIONS.openPage('tools')", "ACTIONS.openPage('accounts')", "ACTIONS.openPage('kept')",
-            "ACTIONS.openPage('orders')", "ACTIONS.closePage(); ACTIONS.closeCard(); ui.draft = 'Rename it'",
+            "ACTIONS.openPage('orders')", "ACTIONS.openPage('keyboard')", "ACTIONS.closePage(); ACTIONS.closeCard(); ui.draft = 'Rename it'",
         ]
         for step in steps {
             try await page.run("\(step); draw()")
@@ -200,7 +200,11 @@ extension WebCourtTests {
         // Facts that were there: a busy folder says why it cannot change, a row its whole order and when it was given.
         #expect(try await page.string("$('#bar-left button').dataset.tip") == "The working folder cannot change while an order is running.")
         // (The Orders panel lists orders under way and those ended in the last week; these ended long ago, so take one under way.)
-        #expect(try await page.string("withKey('openCard:a', $('#orders')).dataset.tip").hasPrefix("Add a flag\nGiven "))
+        // A row says them in its summary (record.js), which is its description, and which its focus brings.
+        try await page.run("withKey('openCard:a', $('#orders')).focus()")
+        #expect(try await page.string("withKey('openCard:a', $('#orders')).getAttribute('aria-describedby')") == "row-facts")
+        #expect(try await page.text("#row-facts dd") == "Add a flag")
+        #expect(try await page.text("#row-facts dl").contains("Given\(try await page.string("exactTime(new Date(\(given.timeIntervalSince1970 * 1000)))"))"))
     }
 
     @Test func aFactComesWithTheKeyboardsFocusAndEscapePutsItAwayFirst() async throws {
@@ -228,7 +232,8 @@ extension WebCourtTests {
         #expect(try await page.string("ui.card") == "b")
         #expect(try await keys.focused() == "bar-right/openPage:general")
         // The card's own facts: when and where it was given, to the second and in full.
-        try await page.run("$('#card-head [data-action=resizeCard]').focus()")
+        // (Its key comes before it, and Find in this card after it.)
+        try await page.run("$('#card-head [data-action=openFind]').focus()")
         try await keys.tab(backwards: true)
         #expect(try await keys.focused() == "card-head/card-when")
         #expect(try await page.string(tip).hasPrefix("Given "))
@@ -272,11 +277,11 @@ extension WebCourtTests {
         try await keys.escape()
         #expect(try await open() == "a,orders")
         #expect(try await keys.focused() == "activity/toggleActivity:")
-        // The focus brings out the row's fact, which goes first.
+        // The focus brings out the row's summary (record.js), which goes first.
         try await page.run("$('#orders .row').focus()")
-        #expect(try await page.bool("!$('#tip').hidden"))
+        #expect(try await page.bool("!$('#row-facts').hidden"))
         try await keys.escape()
-        #expect(try await page.bool("$('#tip').hidden"))
+        #expect(try await page.bool("$('#row-facts').hidden"))
         #expect(try await open() == "a,orders")
         try await keys.escape()
         #expect(try await open() == "a")
@@ -325,7 +330,7 @@ extension WebCourtTests {
         var problems = try await goRound(from: "$('#order-text')", in: "the court")
         try await page.run("ACTIONS.openCard('b'); ui.opened.t2 = true; draw()")
         problems += try await goRound(from: "$('#card-scroll')", in: "a report")
-        for name in ["folder", "tools", "accounts", "kept", "orders"] {
+        for name in ["folder", "tools", "accounts", "keyboard", "kept", "orders"] {
             try await page.run("ACTIONS.openPage('\(name)'); draw()")
             problems += try await goRound(from: "$('#page nav [aria-current=true]')", in: "settings, \(name)")
         }
@@ -377,16 +382,27 @@ extension WebCourtTests {
         let today = Date()
         try await page.say(everyState(older: 40, olderAt: today))
         try await page.run("ui.isHeld = true; setStillness(); ACTIONS.toggleOrders(); draw()")
-        // The King Tabs onto the top row, then scrolls the list down with the trackpad.
-        try await page.run("usesKeys = true; $('#orders .row').focus()")
-        try await page.run("window.list = $('#orders .row').closest('.scroll'); list.scrollTop = list.scrollHeight")
-        let before = try await page.number("list.scrollTop")
+        // The King Tabs onto the top row, then scrolls the list down with the trackpad. The page shows the
+        // focus ring whole once more on a timer after a focus (access.js), which scrolls back up to the row:
+        // the King's scroll comes after it, as a hand's always does. A timer of the test's own, set after the
+        // page's, fires after it; without it a loaded machine could run the scroll first (the test's next
+        // call need not wait for the page's timers) and the page then rightly put the row back in sight.
+        try await page.run("usesKeys = true; $('#orders .row').focus(); await new Promise((done) => setTimeout(done, 0))")
+        // The list is read where it is now, never through an element a redraw may have taken off the page,
+        // which reads as scrolled to the top. On GitHub's loaded runner the list once read as not scrolled at
+        // all: the scroll is given again until the list has been laid out and has somewhere to scroll to.
+        let ordersList = "$('#orders .row').closest('.scroll')"
+        try await waitUntil("the list to scroll down") {
+            try await page.number("(() => { const list = \(ordersList); list.scrollTop = list.scrollHeight; return list.scrollTop })()") > 0
+        }
+        let before = try await page.number("\(ordersList).scrollTop")
         #expect(before > 0)
-        // An order changes state and the list is drawn again, with the focus put back on its row.
+        // An order changes state and the list is drawn again, with the focus put back on its row. Anything
+        // that focus sets off on a timer, as the ring's second look does, has run by the time the test's own
+        // timer fires.
         try await page.say(everyState(older: 40, failed: "old20", olderAt: today))
-        try await page.run("draw()")
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(try await page.number("$('#orders .row').closest('.scroll').scrollTop") == before)
+        try await page.run("draw(); await new Promise((done) => setTimeout(done, 0))")
+        #expect(try await page.number("\(ordersList).scrollTop") == before)
     }
 
     @Test func aFactAPointerBroughtOutStillComesWithTheKeyboardsFocus() async throws {

@@ -171,7 +171,7 @@ function savedOrdersPage() {
   return group(
     "Saved orders",
     `<span class="mono">${templates.length}</span>`,
-    `<p>Orders you give again and again. Use puts one in the order box for you to look over and give; nothing is given by itself. They are kept for every folder, and are also found with ⌘K.</p><div class="saved">${rows}</div>${form}${refusalOf("saved")}`,
+    `<p>Orders you give again and again. Use puts one in the order box for you to look over and give; nothing is given by itself. They are kept for every folder, and are also found with ${keyOf("commandSearch") ? escape(keyOf("commandSearch")) : "Find a command"}.</p><div class="saved">${rows}</div>${form}${refusalOf("saved")}`,
     "saved",
   );
 }

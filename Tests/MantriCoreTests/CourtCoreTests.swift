@@ -468,7 +468,8 @@ struct CourtFixture {
         try await TestSupport.eventually { steering.answer(to: "status") != nil }
         let status = try #require(steering.answer(to: "status"))
         #expect(!status.isError)
-        #expect(status.text.contains("task \(task.id): SENAPATI, \"Build it\""))
+        let key = try #require(task.key)
+        #expect(status.text.contains("task \(task.id) (known to the King as \(key)): SENAPATI, \"Build it\""))
         #expect(status.text.contains("for the order \"Build it\""))
 
         steering.push([.toolCalled(callID: "steer", tool: .steer, arguments: ["task": task.id, "instruction": " Use Python 3. "])])

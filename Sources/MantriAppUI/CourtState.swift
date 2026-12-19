@@ -281,6 +281,14 @@ public struct CourtState: Equatable, Sendable {
             guard let index = records.firstIndex(where: { $0.id == use.orderID }) else { return }
             records[index].toolUses.append(use)
 
+        case .attachmentsKept(let orderID, let attachments):
+            guard let index = records.firstIndex(where: { $0.id == orderID }) else { return }
+            records[index].attachments = attachments
+
+        case .attachmentLoaded:
+            // This window does not show the files themselves.
+            break
+
         case .orderDeleted(let orderID):
             records.removeAll { $0.id == orderID }
             runningOrderIDs.removeAll { $0 == orderID }
@@ -307,7 +315,8 @@ public struct CourtState: Equatable, Sendable {
                     + "action: \(action.command). Choose View > Fallback Window to go back to the app's window and run it or not.")
 
         // This window shows a reply only once it is finished (.replyWriting).
-        case .githubChanged, .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .replyWriting:
+        case .githubChanged, .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .replyWriting,
+             .reviewBeforeMergingChanged:
             break
 
         case .notice(let text), .settingRefused(let text):

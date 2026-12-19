@@ -47,6 +47,8 @@ import Testing
         try await TestSupport.eventually { senapati.sent.count == 1 }
         #expect(senapati.sent[0].hasPrefix("A message from the King, written on this task's card while you work."))
         #expect(senapati.sent[0].hasSuffix("\n\nUse pnpm, not npm."))
+        // The member is asked to say first, in one short sentence, what long work it is about to do.
+        #expect(senapati.sent[0].contains("first say in one short sentence what you will do"))
         // The other task is not told, nothing is restarted, and MANTRI is not woken for it.
         #expect(acharya.sent.isEmpty)
         #expect(senapati.stopCount == 0)

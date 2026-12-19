@@ -8,7 +8,7 @@ extension CourtCore {
     func loadOrder(orderID: String) {
         var record: OrderRecord?
         persist { record = try store.loadRecord(orderID: orderID) }
-        if let record { emit(.orderLoaded(record)) }
+        if let record { emit(.orderLoaded(withAttachments([record])[0])) }
     }
 
     // MARK: - Kept task folders
@@ -112,7 +112,12 @@ extension CourtCore {
         }
         var order: Order?
         persist { order = try store.order(id: orderID) }
-        guard order != nil else { return }
+        guard let order else { return }
+        // Its tasks' copies and conversations are kept for when it is taken up again.
+        guard order.status != .setAside else {
+            emit(.notice("A set-aside order cannot be deleted. Take it up again and stop it first."))
+            return
+        }
         deleting.insert(orderID)
         defer { deleting.remove(orderID) }
 

@@ -219,7 +219,10 @@ private final class PageWithTerminal {
         page.web.perform(.terminal)
         try await waitUntil("a shell") { shells.started.count == 1 }
         try await page.run("pane.term.resize(101, 33)")
-        try await waitUntil("the new size") { shells.started[0].sizes.last == .init(columns: 101, rows: 33) }
+        // Any size given, not the last: the pane also fits itself to its box whenever its ResizeObserver
+        // is told the box was laid out, and a web view off the screen lays out when it gets round to it,
+        // which on a loaded machine can be after this resize. That fit sends its own size, rightly, after ours.
+        try await waitUntil("the new size") { shells.started[0].sizes.contains(.init(columns: 101, rows: 33)) }
         // Taller pane, more rows.
         try await page.run("setTerminalHeight(200); fitTerminal()")
         let rows = try await page.run("return pane.term.rows") as? Int ?? 0
@@ -384,10 +387,16 @@ private final class PageWithTerminal {
         try await page.type("cd . && pwd -P && echo \"real-$((6*7))\"\r")
         try await page.waitForScreen(containing: "real-42")
         #expect(try await page.screen().contains(folder.path))
-        // The pane's size reaches the shell before what is typed after it.
-        try await page.run("pane.term.resize(97, 21)")
+        // The pane's size reaches the shell before what is typed after it. The size is the pane's own,
+        // fitted to a shorter box, not one set on xterm by hand: the pane also fits itself whenever its
+        // ResizeObserver is told of a layout, which off the screen can come late, and a late fit to
+        // this same box changes nothing, where it would undo a size set by hand before `stty` ran.
+        let rowsBefore = try await page.run("return pane.term.rows") as? Int ?? 0
+        let size = try await page.run("setTerminalHeight(180); fitTerminal(); return [pane.term.rows, pane.term.cols]") as? [Int] ?? []
+        try #require(size.count == 2)
+        #expect(size[0] < rowsBefore)
         try await page.type("stty size\r")
-        try await page.waitForScreen(containing: "21 97")
+        try await page.waitForScreen(containing: "\n\(size[0]) \(size[1])")
 
         await page.web.closeTerminals()
         #expect(room.isEmpty)

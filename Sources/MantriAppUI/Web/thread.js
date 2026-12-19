@@ -12,6 +12,8 @@
 const ECHO_LIMIT = 2;
 /** How many steps of a task's work are drawn; Activity has them all. */
 const STEP_LIMIT = 200;
+/** How many of a task's newest steps show in the thread while it works; its work view has them all. */
+const LIVE_STEP_LIMIT = 4;
 
 /* ---------- Orders that follow one another up ---------- */
 
@@ -51,7 +53,12 @@ const isTellable = (record, task) => task.status === "running" && record.order.s
     {kind: "none", words} when nothing can be told from here now. */
 function replyTarget(record) {
   const task = ui.cardTask && record.delegations.find((t) => t.id === ui.cardTask);
-  const tellTask = (t) => ({ kind: "task", task: t, key: `task:${t.id}`, hint: `Your command to ${nameOf(t.persona)}` });
+  const tellTask = (t) => ({
+    kind: "task",
+    task: t,
+    key: `task:${t.id}`,
+    hint: t.interruptedAt ? `Tell ${nameOf(t.persona)} what to do instead` : `Your command to ${nameOf(t.persona)}`,
+  });
   // A question waiting on the King is answered here, in the King's own words.
   const asking = (!task || questionOf(task.id)) && activeQuestion(record);
   if (asking) {
@@ -139,7 +146,7 @@ function threadRow(row) {
   if (row.text != null) {
     const isLong = row.text.length > 5 * THREAD_WIDTH || row.text.split("\n").length > 5;
     const isOpen = !!ui.opened[row.id];
-    const body = row.isMarkdown ? `<div class="prose">${markdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`;
+    const body = row.isMarkdown ? `<div class="prose">${richMarkdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`;
     message =
       (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") +
       `<div class="${isLong && !isOpen ? "cut" : ""}">${body}</div>` +
@@ -160,24 +167,88 @@ function currentStep(record, task) {
   return line ? line.text.split("\n")[0] : personaState(task.persona).detail || task.summary;
 }
 
-const workingRow = (record, task) =>
-  questionOf(task.id)
-    ? {
-        id: `working:${task.id}`,
-        kind: "waits",
-        who: "waiting",
-        at: Infinity,
-        since: toDate(questionOf(task.id).askedAt),
-        html: `<p><b>${escape(nameOf(task.persona))}</b> · waits for your answer; the rest of the court works on</p>`,
-      }
-    : {
-  id: `working:${task.id}`,
-  kind: "working",
-  who: "at work",
-  at: Infinity,
-  since: toDate(task.startedAt),
-  html: `<p><b>${escape(nameOf(task.persona))}</b> · <span class="mono">${escapeCommand(currentStep(record, task))}</span></p>`,
-      };
+/** What a task has done since the King or MANTRI last spoke to it, as the thread shows it while it works:
+    its own newest words, which say first what long work is about to do, and its newest steps.
+    `isAfterWord` is set when someone did speak to it, so the steps are its work on that word. */
+function liveSteps(record, task) {
+  if (!holdsActivity(record)) return { isAfterWord: false, headsUp: null, steps: [], earlier: 0 };
+  const lines = record.activity.filter((a) => a.delegationID === task.id);
+  const word = lines.findLastIndex((a) => a.kind === "told" || a.kind === "steered" || a.kind === "answered" || a.kind === "interrupted");
+  const since = lines.slice(word + 1);
+  const steps = since.filter((a) => a.kind === "tool" || a.kind === "refused");
+  return {
+    isAfterWord: word >= 0,
+    headsUp: since.findLast((a) => a.kind === "said") || null,
+    steps: steps.slice(-LIVE_STEP_LIMIT),
+    earlier: Math.max(0, steps.length - LIVE_STEP_LIMIT),
+  };
+}
+
+/** The newest steps as a short tree: each command with how it came back, the newest still running. */
+function liveStepList(steps) {
+  const items = steps.map((line, i) => {
+    if (line.kind === "refused") return `<li class="is-refused"><span class="branch mono red">└ refused or failed</span> <span class="mono">${escapeCommand(line.text.split("\n")[0])}</span></li>`;
+    const next = steps[i + 1];
+    const branch = next?.kind === "refused" ? "" : ` <span class="branch mono">└ ${next ? "done" : "running…"}</span>`;
+    return `<li class="is-tool"><span class="cmd mono">${escapeCommand(line.text.split("\n")[0])}</span>${branch}</li>`;
+  });
+  return `<ol class="live-steps" aria-live="off">${items.join("")}</ol>`;
+}
+
+/** What Interrupt does, shown on hover and read out with its name. */
+const INTERRUPT_TIP = "Stop this turn now. The task is not ended: what it did is kept, and it waits for your word.";
+const interruptButton = (task) =>
+  button("interruptTask", task.id, "Interrupt", {
+    look: "text-button interrupt",
+    name: `Interrupt ${nameOf(task.persona)}'s work: ${task.summary}. ${INTERRUPT_TIP}`,
+    tip: INTERRUPT_TIP,
+  });
+const carryOnButton = (task) =>
+  button("carryOnTask", task.id, "Let it carry on", { look: "text-button", name: `Let ${nameOf(task.persona)} carry on: ${task.summary}` });
+
+/** The live row of a task at work: who, its heads-up, its newest steps, and a way to interrupt it.
+    `isInTaskThread` is for the task's own thread, which shows its words already and sits beside its work. */
+function workingRow(record, task, isInTaskThread = false) {
+  const who = escape(nameOf(task.persona));
+  if (task.interruptedAt) {
+    return {
+      id: `working:${task.id}`,
+      kind: "held",
+      who: "interrupted",
+      at: Infinity,
+      since: toDate(task.interruptedAt),
+      html: `<p><b>${who}</b> · waits for your word. Tell it what to do instead, or let it carry on where it stopped.</p><div class="live-actions">${carryOnButton(task)}</div>`,
+    };
+  }
+  if (questionOf(task.id)) {
+    return {
+      id: `working:${task.id}`,
+      kind: "waits",
+      who: "waiting",
+      at: Infinity,
+      since: toDate(questionOf(task.id).askedAt),
+      html: `<p><b>${who}</b> · waits for your answer; the rest of the court works on</p>`,
+    };
+  }
+  const live = liveSteps(record, task);
+  const open = isInTaskThread
+    ? ""
+    : button("openTask", `${record.order.id}|${task.id}`, live.earlier ? `${plural(live.earlier, "earlier step")} · Open its work` : "Open its work", {
+        look: "text-button",
+        name: `Open its work: ${nameOf(task.persona)}, ${task.summary}`,
+      });
+  const actions = `<div class="live-actions">${open}${interruptButton(task)}</div>`;
+  const headsUp = !isInTaskThread && live.headsUp ? `<p class="heads-up">${inline(live.headsUp.text)}</p>` : "";
+  // Before anything is on show, the member's own line says what it is doing.
+  const head =
+    live.isAfterWord || live.steps.length
+      ? live.isAfterWord
+        ? "at work on your word"
+        : "at work"
+      : `<span class="mono">${escapeCommand(currentStep(record, task))}</span>`;
+  const html = `<p><b>${who}</b> · ${head}</p>${headsUp}${live.steps.length ? liveStepList(live.steps) : ""}${actions}`;
+  return { id: `working:${task.id}`, kind: "working", who: "at work", at: Infinity, since: toDate(task.startedAt), html };
+}
 
 /** The reply a member is writing, as a live row of the thread: all of it so far, never cut short. */
 const writingRow = (id, who, text) => ({
@@ -236,6 +307,7 @@ function orderThread(record) {
         const task = line.delegationID && r.delegations.find((t) => t.id === line.delegationID);
         const at = toDate(line.at);
         if (line.kind === "told") rows.push({ id: line.id, kind: "you", who: "King", at, to: task && nameOf(task.persona), text: line.text });
+        else if (line.kind === "interrupted") rows.push({ id: line.id, kind: "you", who: "King", at, to: task && nameOf(task.persona), text: "Interrupted the work." });
         else if (line.kind === "steered") rows.push({ id: line.id, kind: "member", who: "MANTRI", at, to: nameOf(line.persona), text: line.text });
         else if (line.kind === "said" && line.persona === "mantri" && line.text.trim() !== (r.report?.text.trim() ?? "")) {
           rows.push({ id: line.id, kind: "member", who: "MANTRI", at, text: line.text });
@@ -250,7 +322,10 @@ function orderThread(record) {
           : { id: `report:${order.id}`, kind: "member", who: "MANTRI", at: toDate(r.report.createdAt), text: r.report.text, isMarkdown: true },
       );
     } else if (order.status !== "running") {
-      const why = order.failure || (order.status === "stopped" ? "Stopped by you." : "It ended without a report.");
+      const why =
+        order.failure ||
+        { stopped: "Stopped by you.", setAside: "Set aside by you. Each task keeps its copy and conversation for when you take it up again." }[order.status] ||
+        "It ended without a report.";
       // What came to nothing can be given again, from the newest order of the thread only.
       const after = r === thread.at(-1) ? giveAgainButton(order) : "";
       rows.push({ id: `end:${order.id}`, kind: "app", who: "court", at: ended, isBad: order.status === "failed", text: why, after });
@@ -294,6 +369,7 @@ function taskThread(record, task) {
       if (line.delegationID !== task.id) continue;
       const at = toDate(line.at);
       if (line.kind === "told") rows.push({ id: line.id, kind: "you", who: "King", at, text: line.text });
+      else if (line.kind === "interrupted") rows.push({ id: line.id, kind: "you", who: "King", at, text: "Interrupted the work." });
       else if (line.kind === "steered") rows.push({ id: line.id, kind: "member", who: "MANTRI", at, text: line.text });
       else if (line.kind === "said") rows.push({ id: line.id, kind: "member", who, at, text: line.text });
     }
@@ -301,19 +377,17 @@ function taskThread(record, task) {
   rows.push(...taskEndRows(task));
   const writing = task.status === "running" && writingOf(record.order.id, task.id);
   if (writing) rows.push(writingRow(task.id, who, writing));
-  if (isTellable(record, task)) rows.push(workingRow(record, task));
+  if (isTellable(record, task)) rows.push(workingRow(record, task, true));
   return inOrder(rows);
 }
 
 /* ---------- A task's own work ---------- */
 
-/** The task's work as a short tree: each command with how it came back, what the member said, and its report. */
+/** A task's record (record.js), whose Activity tab is the task's work as a short tree: each command with
+    how it came back, what the member said, and its report. */
 function sessionView(record, task) {
   const who = nameOf(task.persona);
   const stall = stallOf(task.id);
-  const state = TASK_STATES[task.status];
-  const asking = questionOf(task.id);
-  const colour = stall ? "red" : asking ? "cyan" : state.colour;
   const isLoaded = court.loadedOrderID === record.order.id;
   const lines = isLoaded ? record.activity.filter((a) => a.delegationID === task.id && a.kind !== "assigned" && a.kind !== "finished") : [];
   const isLive = isTellable(record, task);
@@ -321,7 +395,7 @@ function sessionView(record, task) {
   lines.slice(-STEP_LIMIT).forEach((line, i, shown) => {
     const next = shown[i + 1];
     if (line.kind === "tool") {
-      const branch = next?.kind === "refused" ? null : next ? "done" : isLive ? "running…" : "done";
+      const branch = next?.kind === "refused" ? null : next ? "done" : isLive && !task.interruptedAt ? "running…" : "done";
       steps.push(`<li class="work-step is-tool"><span class="cmd mono">${escapeCommand(line.text)}</span>${branch ? ` <span class="branch mono">└ ${branch}</span>` : ""}</li>`);
     } else if (line.kind === "refused") {
       const after = shown[i - 1]?.kind === "tool";
@@ -330,6 +404,8 @@ function sessionView(record, task) {
       steps.push(`<li class="work-step is-said"><p>${inline(line.text)}</p></li>`);
     } else if (line.kind === "told" || line.kind === "steered" || line.kind === "answered") {
       steps.push(`<li class="work-step is-told"><span class="mono mute">${line.kind === "steered" ? "MANTRI" : "King"} ›</span> <span>${inline(line.text)}</span></li>`);
+    } else if (line.kind === "interrupted") {
+      steps.push(`<li class="work-step is-told"><span class="mono mute">King ›</span> <span>interrupted the work</span></li>`);
     } else if (line.kind === "asked") {
       steps.push(`<li class="work-step is-asked"><span class="mono cyan">asked the King ›</span> <span>${inline(line.text)}</span></li>`);
     } else {
@@ -338,19 +414,22 @@ function sessionView(record, task) {
   });
   const writing = isLive && writingOf(record.order.id, task.id);
   if (writing) steps.push(`<li class="work-step is-said is-writing"><p>${inline(writing)}</p></li>`);
-  const earlier = lines.length > STEP_LIMIT ? `<p class="note">${plural(lines.length - STEP_LIMIT, "earlier step")} are in Activity.</p>` : "";
-  const nothing = isLoaded ? (isLive ? "Starting…" : "Nothing was recorded.") : "Fetching what happened…";
+  const earlier = lines.length > STEP_LIMIT ? `<p class="note">${plural(lines.length - STEP_LIMIT, "earlier step")} are in the Activity panel.</p>` : "";
+  const nothing = isLoaded ? (isLive && !task.interruptedAt ? "Starting…" : "Nothing was recorded.") : "Fetching what happened…";
   const report = task.result
-    ? `<div class="prose">${markdown(task.result)}</div>`
-    : `<p class="note">${isLive ? `Working. ${escape(who)} hands its report to MANTRI when it is done.` : "Nothing was handed back."}</p>`;
+    ? `<div class="prose">${richMarkdown(task.result)}</div>`
+    : `<p class="note">${
+        !isLive
+          ? "Nothing was handed back."
+          : task.interruptedAt
+            ? `Interrupted. ${escape(who)} waits for your word, with what it did kept. Tell it what to do instead, or let it carry on.`
+            : `Working. ${escape(who)} hands its report to MANTRI when it is done.`
+      }</p>`;
   const flag = stall ? `<div class="fact bad">${ICONS.warning}<span>${escape(stallWords([stall]))}</span></div>` : "";
   const outcome = task.outcome ? `<div class="fact">${ICONS.tray}<span>${escape(task.outcome)}</span></div>` : "";
-  return `<section class="session" aria-label="${escape(who)}'s work">
-    <div class="session-top">${button("closeTask", "", `${ICONS.back}<span>The order</span>`, { look: "text-button back", name: "Back to the order" })}<span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "awaits your word" : state.word.toLowerCase()} ${isLive ? running(toDate(task.startedAt)) : ""}</span></div>
-    ${flag}<p class="label">Its work</p>${earlier}<ol class="work-steps">${steps.join("") || `<li class="work-step is-note"><span>${nothing}</span></li>`}</ol>
-    <div class="report-block"><span class="chip ${task.result ? "cyan" : "mute"}">${dot()}Report</span> ${report}</div>${outcome}
-    <details data-opens="brief:${escape(task.id)}" ${ui.opened[`brief:${task.id}`] ? "open" : ""}><summary class="label" data-key="brief:${escape(task.id)}">The brief</summary><p class="note brief">${escape(task.brief)}</p></details>
-    <p class="path">Task ${escape(task.id)}${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p></section>`;
+  const activity = `${flag}<p class="label">Its work</p>${earlier}<ol class="work-steps">${steps.join("") || `<li class="work-step is-note"><span>${nothing}</span></li>`}</ol>
+    <div class="report-block"><span class="chip ${task.result ? "cyan" : "mute"}">${dot()}Report</span> ${report}</div>${outcome}`;
+  return taskRecord(record, task, activity);
 }
 
 /* ---------- Drawing ---------- */
@@ -370,13 +449,13 @@ function rowWords(row) {
     shows the newest line and how many there are, and opens it again. */
 function threadHead(rows, title) {
   if (!ui.foldsThread) {
-    return `<span class="caps" id="thread-title">${title}</span><span class="spacer"></span>${iconButton("toggleThread", "", "Fold the proceedings (⌥⌘3)", "down", 'aria-expanded="true" aria-controls="thread-rows"')}`;
+    return `<span class="caps" id="thread-title">${title}</span><span class="spacer"></span>${iconButton("toggleThread", "", withKeys("Fold the proceedings", "toggleThread"), "down", 'aria-expanded="true" aria-controls="thread-rows"')}`;
   }
   const newest = rows.at(-1);
   const count = plural(rows.filter(isSettled).length, "entry", "entries");
   const words = newest ? rowWords(newest) : "";
   const label = `<span class="caps" id="thread-title">${title}</span><span class="mono count">${count}</span>${newest ? `<span class="mono who">${escape(newest.who)}</span><span class="clip">${escape(words)}</span>` : ""}${ICONS.up}`;
-  const name = `Open the proceedings (⌥⌘3): ${count}${newest ? `. The newest, ${newest.who}: ${words}` : ""}`;
+  const name = `${withKeys("Open the proceedings", "toggleThread")}: ${count}${newest ? `. The newest, ${newest.who}: ${words}` : ""}`;
   return button("toggleThread", "", label, { look: "thread-fold", name, more: 'aria-expanded="false" aria-controls="thread-rows"' });
 }
 
@@ -513,7 +592,9 @@ function drawReply(record) {
     text.placeholder = target.hint;
     $("#reply-label").textContent =
       target.kind === "task"
-        ? `${target.hint}. It goes straight to ${nameOf(target.task.persona)}, without waiting for MANTRI.`
+        ? target.task.interruptedAt
+          ? `${target.hint}. ${nameOf(target.task.persona)} takes up its work again with your words.`
+          : `${target.hint}. It goes straight to ${nameOf(target.task.persona)}, without waiting for MANTRI.`
         : target.kind === "answer"
           ? `${target.hint}. It goes straight to ${nameOf(target.question.persona)} as your answer.`
           : `${target.hint}. MANTRI takes it up as a follow-up.`;
@@ -575,7 +656,7 @@ function chronicleRow(row) {
   const said =
     row.text == null
       ? row.html
-      : (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") + (row.isMarkdown ? `<div class="prose">${markdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`);
+      : (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") + (row.isMarkdown ? `<div class="prose">${richMarkdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`);
   return `<li class="chron-row is-${row.kind}${row.isBad ? " bad" : ""}${row.isWriting ? " is-writing" : ""}" data-row="${escape(row.id)}"><div class="chron-who"><span class="who mono">${escape(row.who)}</span><time class="mono">${time}</time></div><div class="msg">${said}${row.after || ""}</div></li>`;
 }
 
@@ -647,7 +728,8 @@ const canFoldThread = () => showsCourt() && !ui.page && !ui.dialog && !!recordOf
 /** A button that gives an order that came to nothing to MANTRI again, as a follow-up in the same
     thread; once given, it waits for the new order. Nothing while the order is at work. */
 function giveAgainButton(order) {
-  if (order.status === "running") return "";
+  // A set-aside order is taken up again from its card, not given again.
+  if (order.status === "running" || order.status === "setAside") return "";
   if (ui.givenAgain.has(order.id)) return '<p class="note">Given again. MANTRI takes it up as a follow-up.</p>';
   return button("giveAgain", order.id, "Give it again", { look: "text-button", name: `Give the order again: ${order.text}` });
 }
@@ -696,10 +778,18 @@ const THREAD_ACTIONS = {
     const [orderID, taskID] = value.split("|");
     const isInner = ui.card === orderID;
     if (!isInner) ACTIONS.openCard(orderID);
-    Object.assign(ui, { cardTask: taskID, cardTaskIsInner: isInner });
+    Object.assign(ui, { cardTask: taskID, cardTaskIsInner: isInner, pastCard: null });
   },
   closeTask() {
     ui.cardTask = null;
+  },
+  interruptTask(delegationID) {
+    send({ interruptTask: { delegationID } });
+    tell(`Interrupting ${nameOf(taskOf(delegationID)?.persona)}.`);
+  },
+  carryOnTask(delegationID) {
+    send({ carryOnTask: { delegationID } });
+    tell(`${nameOf(taskOf(delegationID)?.persona)} carries on.`);
   },
   openEcho(index) {
     const e = ui.echoes[Number(index)];

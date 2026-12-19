@@ -416,6 +416,31 @@ import Testing
         #expect(await log.activity.contains { $0.delegationID == first.id && $0.text.hasPrefix("The King merged the work of task \(second.id)") })
     }
 
+    @Test func workBuiltOnHeldWorkAcharyaHasNotPassedWaitsForItsWordToo() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let (first, second, _) = try await twoSteps(core, log)
+        try await send(.setReviewBeforeMerging(reviews: true), to: core, log)
+        // ACHARYA passes the newer piece; the earlier one under it has no word.
+        backend.script(.acharya, [fixture.starts(.acharya, session: "r-1")] + fixture.reports("Verdict: sound"))
+        await core.send(.reviewWork(delegationID: second.id))
+        try await TestSupport.eventually {
+            try await log.snapshot(from: core).waitingMerges.first { $0.delegationID == second.id }?.review?.verdict == .sound
+        }
+        let waiting = try await log.snapshot(from: core).waitingMerges
+        #expect(waiting.map(\.awaitsReview) == [true, true])
+        #expect(waiting.first { $0.delegationID == first.id }?.review == nil)
+
+        // Merging the newer piece would bring the earlier one in, so it is refused, naming the earlier work.
+        try await send(.mergeWork(delegationID: second.id), to: core, log)
+        let refused = try #require(try await log.snapshot(from: core).waitingMerges.first { $0.delegationID == second.id })
+        #expect(refused.problem?.contains("ACHARYA has not reviewed the work this was built on, which would come in with it") == true)
+        #expect(!folderHas(file: "one.txt") && !folderHas(file: "two.txt"))
+
+        try await send(.mergeWithoutReview(delegationID: second.id), to: core, log)
+        #expect(await latestWaiting(log).isEmpty)
+        #expect(folderHas(file: "one.txt") && folderHas(file: "two.txt"))
+    }
+
     @Test func aTaskBuiltOnHeldWorkIsToldOfTheKingsCommitsItsCopyLacks() async throws {
         let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
         let (first, _, sawFirst) = try await twoSteps(core, log, between: {

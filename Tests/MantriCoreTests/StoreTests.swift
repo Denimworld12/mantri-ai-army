@@ -99,6 +99,46 @@ import Testing
         #expect(try !reopened.delegationExists("t2"))
     }
 
+    @Test func recordsWithTaskKeysButNoInterruptionsKeepBothOnceOpenedAndAnInterruptionIsSaved() throws {
+        let order = Order(id: "o1", text: "Build it", workspacePath: "/work/almanac", status: .running, createdAt: date(100))
+        var task = Delegation(
+            id: "d1", orderID: "o1", persona: .senapati, summary: "Build", brief: "Build it", status: .running,
+            folder: "/work/almanac-copy", branch: "mantri/d1", startedAt: date(110), key: "ALM-1")
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(order)
+            try store.save(task, worktreeRoot: "/copies/d1", startedFrom: "abc123", builtOn: "held:d0")
+            try store.saveSessionID("s-1", forDelegation: "d1")
+        }
+        // As a build from before interruptions left them: task keys, and no interrupted_at.
+        try SQLiteDatabase(url: databaseURL).execute("ALTER TABLE delegations DROP COLUMN interrupted_at")
+
+        func record() throws -> CourtStore.TaskRecord { try #require(try CourtStore(url: databaseURL).tasks(ofOrder: "o1").first) }
+        let opened = try record()
+        #expect(opened.delegation == task)
+        #expect(opened.delegation.key == "ALM-1")
+        #expect(opened.delegation.interruptedAt == nil)
+        #expect(opened.sessionID == "s-1")
+        #expect(opened.worktreeRoot == "/copies/d1")
+
+        task.interruptedAt = date(150)
+        try CourtStore(url: databaseURL).save(task)
+        let interrupted = try record()
+        #expect(interrupted.delegation.key == "ALM-1")
+        #expect(interrupted.delegation.interruptedAt == date(150))
+        #expect(interrupted.delegation == task)
+        #expect(interrupted.sessionID == "s-1")
+        #expect(interrupted.worktreeRoot == "/copies/d1")
+        #expect(interrupted.startedFrom == "abc123")
+        #expect(interrupted.builtOn == "held:d0")
+        #expect(try CourtStore(url: databaseURL).loadRecords().first?.delegations == [task])
+
+        // Clearing it is saved too.
+        task.interruptedAt = nil
+        try CourtStore(url: databaseURL).save(task)
+        #expect(try record().delegation == task)
+    }
+
     @Test func onlyRunningOrdersAndTheirTasksCountAsWorkInProgress() throws {
         let store = try CourtStore(url: databaseURL)
         try store.save(Order(id: "done", text: "a", workspacePath: "/work", status: .reported, createdAt: date(1)))

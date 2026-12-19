@@ -85,7 +85,7 @@ function answerOf(record) {
 function wholeAnswer(record) {
   const { order, report } = record;
   if (order.status === "running") return "";
-  if (report) return `<div class="prose">${markdown(report.text)}</div>`;
+  if (report) return `<div class="prose">${richMarkdown(report.text)}</div>`;
   return order.failure ? `<p>${escape(order.failure)}</p>` : "";
 }
 
@@ -130,7 +130,7 @@ function roundRow(record, { isOlder, asking }) {
   // While MANTRI writes, its line carries the newest words with a caret (a running order has no whole to open).
   const says = ["says", "answer", answer.colour, answer.isWriting ? "writing" : ""].filter(Boolean).join(" ");
   const said = isTalkAnswer
-    ? `<div class="says answer talk">${emblem("mantri")}<div class="prose" tabindex="0" role="note" data-key="answer:${escape(order.id)}">${markdown(record.report.text)}</div></div>`
+    ? `<div class="says answer talk">${emblem("mantri")}<div class="prose" tabindex="0" role="note" data-key="answer:${escape(order.id)}">${richMarkdown(record.report.text)}</div></div>`
     : `<div class="${says}">${emblem("mantri")}${line}</div>${whole}`;
   // The question MANTRI's newest asking word ends on, with its quick answers, bound to this order's report:
   // after the whole of the word, when the King has opened it.
@@ -142,7 +142,7 @@ function roundRow(record, { isOlder, asking }) {
     escape(order.text),
     // When it was given, to the second, for the keyboard as for the pointer (access.js).
     { look: "bubble clip", name: `${order.text} (your order, given ${exactTime(created)}; open it)`, tip: `${order.text}\ngiven ${exactTime(created)}` },
-  )}</div>${said}${asks}</div>`;
+  )}</div>${sentStrip(record, { limit: SENT.SHOWN_ABOVE_BOX, where: "round" })}${said}${asks}</div>`;
 }
 
 const EXCHANGE_ACTIONS = {
