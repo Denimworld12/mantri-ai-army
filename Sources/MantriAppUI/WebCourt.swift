@@ -17,6 +17,8 @@ import os
 public final class WebCourt: NSObject {
     /// The folder dialog is open.
     var isChoosingFolder = false
+    /// The window is up, on the screen or in the Dock.
+    var isOnShow = false
     /// Why the page could not be shown, when it could not.
     private(set) var failure: String?
     /// The menu commands the page can take now.
@@ -392,6 +394,7 @@ public final class WebCourt: NSObject {
     // MARK: The page
 
     private func makeWebView() -> WKWebView {
+        Self.typedAsWritten()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(PageFiles(), forURLScheme: PageFiles.scheme)
@@ -406,6 +409,20 @@ public final class WebCourt: NSObject {
         view.setAccessibilityIdentifier("webCourt")
         view.load(URLRequest(url: PageFiles.start))
         return view
+    }
+
+    /// What the King types goes to the court as typed: `--flag` is not made a
+    /// dash, quotes are not curled, and no word is corrected or replaced, for
+    /// orders and directions are read by coding tools. Web views take these
+    /// from the app's defaults once, before the first is made; registered
+    /// here, they are written nowhere.
+    static func typedAsWritten() {
+        UserDefaults.standard.register(defaults: [
+            "WebAutomaticDashSubstitutionEnabled": false,
+            "WebAutomaticQuoteSubstitutionEnabled": false,
+            "WebAutomaticTextReplacementEnabled": false,
+            "WebAutomaticSpellingCorrectionEnabled": false,
+        ])
     }
 
     /// The Mac's language and region for the page's dates and times, with its

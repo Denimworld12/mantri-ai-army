@@ -316,7 +316,8 @@ public struct CourtState: Equatable, Sendable {
 
         // This window shows a reply only once it is finished (.replyWriting).
         case .githubChanged, .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .replyWriting,
-             .reviewBeforeMergingChanged, .signInWaitsChanged, .heldWordsChanged, .retryingTasksChanged:
+             .reviewBeforeMergingChanged, .signInWaitsChanged, .heldWordsChanged, .retryingTasksChanged, .stuckTasksChanged,
+             .taskProcessesRead:
             break
 
         case .notice(let text), .settingRefused(let text):
