@@ -103,7 +103,7 @@ extension WebCourtTests {
 
         // The record opens on its work; its head names the task by its key.
         #expect(try await page.text(".session-top .key") == "ALM-7")
-        #expect(try await page.tabs() == "Info,Activity*,Timeline,History")
+        #expect(try await page.tabs() == "Info,Activity*,Timeline,History,Cards,Files,Session")
         #expect(try await page.string("$('[role=tablist]').ariaLabel") == "The record of ALM-7")
         #expect(try await page.string("$('#task-panel').getAttribute('aria-labelledby')") == "task-tab-activity")
         #expect(try await page.text("#task-panel .work-step") == "Bash: swift test └ running…")
@@ -111,7 +111,7 @@ extension WebCourtTests {
 
         // Info: the facts of the task, one to a line.
         try await page.press("#task-tab-info")
-        #expect(try await page.tabs() == "Info*,Activity,Timeline,History")
+        #expect(try await page.tabs() == "Info*,Activity,Timeline,History,Cards,Files,Session")
         #expect(try await page.string("$('#task-panel').getAttribute('aria-labelledby')") == "task-tab-info")
         let facts = try await page.facts()
         #expect(facts["Key"] == "ALM-7")
@@ -134,14 +134,14 @@ extension WebCourtTests {
 
         // The tab chosen stays chosen for the next record; the arrow keys move between tabs.
         try await page.press("#card-tasks details[data-opens=t1] [data-action=openTask]")
-        #expect(try await page.tabs() == "Info*,Activity,Timeline,History")
+        #expect(try await page.tabs() == "Info*,Activity,Timeline,History,Cards,Files,Session")
         try await page.run("$('#task-tab-info').focus()")
         try await page.press(key: "ArrowRight")
-        #expect(try await page.tabs() == "Info,Activity*,Timeline,History")
+        #expect(try await page.tabs() == "Info,Activity*,Timeline,History,Cards,Files,Session")
         #expect(try await page.string("document.activeElement.id") == "task-tab-activity")
         try await page.press(key: "Home")
-        #expect(try await page.tabs() == "Info*,Activity,Timeline,History")
-        #expect(try await page.string("[...document.querySelectorAll('[role=tab]')].map((t) => t.tabIndex).join()") == "0,-1,-1,-1")
+        #expect(try await page.tabs() == "Info*,Activity,Timeline,History,Cards,Files,Session")
+        #expect(try await page.string("[...document.querySelectorAll('[role=tab]')].map((t) => t.tabIndex).join()") == "0,-1,-1,-1,-1,-1,-1")
     }
 
     @Test func aTaskIsKnownByItsKeyWhereverItIsShown() async throws {
