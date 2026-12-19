@@ -87,6 +87,8 @@ const Scene = (() => {
   let pulse = { kind: null, colour: COLOUR.red, k: 0 };
   let seat = null; // where the centre is; it glides when the room changes
   const bodies = new Map();
+  let lines = []; // [{from, to, isDropped}]: a waiting step to a task it waits for
+  let pointed = null; // the body the King points at: its lines are drawn brighter
   const sparks = [];
   const ripples = [];
   const centre = { colour: [...COLOUR.cyan], heat: 0.2, name: "idle", want: CENTRE.idle, busy: false };
@@ -361,6 +363,42 @@ const Scene = (() => {
     pen.stroke();
   }
 
+  /** A line from a step that waits to start to a task it waits for: dotted, with a mark where it meets
+      the task waited for. Brighter and whole while the King points at either end; red when that task
+      will never be merged. */
+  function drawLine(line) {
+    const a = bodies.get(line.from);
+    const b = bodies.get(line.to);
+    if (!a || !b) return;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const length = Math.hypot(dx, dy);
+    const gap = 26;
+    if (length < gap * 2.4) return;
+    const [ux, uy] = [dx / length, dy / length];
+    const [x1, y1] = [a.x + ux * gap, a.y + uy * gap];
+    const [x2, y2] = [b.x - ux * gap, b.y - uy * gap];
+    const isLit = pointed === line.from || pointed === line.to;
+    const colour = line.isDropped ? COLOUR.red : COLOUR.cyan;
+    const alpha = Math.min(a.shown, b.shown) * (isLit ? 0.95 : 0.5);
+    pen.strokeStyle = rgba(colour, alpha);
+    pen.lineWidth = isLit ? 1.6 : 1.1;
+    pen.lineCap = "round";
+    if (!isLit) pen.setLineDash([2, 5]);
+    pen.beginPath();
+    pen.moveTo(x1, y1);
+    pen.lineTo(x2, y2);
+    pen.stroke();
+    pen.setLineDash([]);
+    // Two short strokes where it meets the task waited for.
+    const [nx, ny] = [-uy, ux];
+    pen.beginPath();
+    pen.moveTo(x2 - ux * 7 + nx * 4.5, y2 - uy * 7 + ny * 4.5);
+    pen.lineTo(x2, y2);
+    pen.lineTo(x2 - ux * 7 - nx * 4.5, y2 - uy * 7 - ny * 4.5);
+    pen.stroke();
+  }
+
   /** A bright head with three fading dots behind it. */
   function drawSpark(spark) {
     for (let i = 0; i < 4; i++) {
@@ -379,6 +417,7 @@ const Scene = (() => {
     pen.setTransform(scale, 0, 0, scale, 0, 0);
     pen.clearRect(0, 0, width, height);
     ripples.forEach((ripple) => drawRipple(ripple, g));
+    lines.forEach(drawLine);
     const farFirst = [...bodies.values()].sort((a, b) => a.depth - b.depth);
     for (const b of farFirst) if (b.depth < 0) drawBody(b, g);
     drawCentre(g);
@@ -462,8 +501,10 @@ const Scene = (() => {
       }
       wake();
     },
-    /** who: [{id, persona, state}] in order round the path, `state` one of LOOK. centreState: one of CENTRE. */
-    set(centreState, who) {
+    /** who: [{id, persona, state}] in order round the path, `state` one of LOOK. centreState: one of CENTRE.
+        joins: [{from, to, isDropped}], a line from each step that waits to start to each task it waits for. */
+    set(centreState, who, joins = []) {
+      lines = joins.map(({ from, to, isDropped }) => ({ from, to, isDropped: !!isDropped }));
       centre.name = centreState;
       centre.want = CENTRE[centreState];
       centre.busy = centreState === "work" || who.some((w) => w.state === "work");
@@ -517,6 +558,12 @@ const Scene = (() => {
     hold(isHeld) {
       held = isHeld;
     },
+    /** The body the King points at, or null: the lines that meet it are drawn brighter. */
+    point(id) {
+      if (pointed === id) return;
+      pointed = id;
+      wake();
+    },
     still(isStill) {
       still = isStill;
       endMoments();
@@ -555,6 +602,8 @@ const Scene = (() => {
         pulse: pulse.k > 0 ? pulse.kind : null,
         sparks: sparks.map(({ from, to }) => `${from}>${to}`),
         ripples: ripples.length,
+        lines: lines.map(({ from, to, isDropped }) => `${from}>${to}${isDropped ? " dropped" : ""}`),
+        pointed,
         bodies: [...bodies.values()].map(({ id, persona, state, shown, gone }) => ({ id, persona, state, shown: +shown.toFixed(3), isLeaving: !!gone })),
       };
     },

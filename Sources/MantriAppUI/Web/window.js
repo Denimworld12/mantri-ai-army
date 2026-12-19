@@ -34,7 +34,7 @@ const ui = {
   opened: {}, // tasks, lines and forms whose details are open, by id
   cardTask: null, // the task whose own work the card shows, in place of the report
   cardTaskIsInner: false, // it was opened from inside the card, so Escape goes back to the order, not out
-  taskTab: null, // the tab a task's record shows, Info or Activity (record.js)
+  taskTab: null, // the tab a task's record shows: Info, Activity, Timeline or History (record.js)
   replies: {}, // what is written in a card's reply box and not yet sent, by where it goes (see replyTarget)
   replyError: null, // {key, reason}: why the court refused the last reply
   replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
@@ -1031,6 +1031,13 @@ function setStillness() {
 prefersStillness.addEventListener("change", setStillness);
 
 Scene.start($("#sky"), $("#bodies"), placeOverlay);
+// Pointing at a task on the court, or reaching it by keyboard, lights the lines that meet it; its tip names both ends (draw.js).
+for (const [kind, isOn] of [["pointerover", true], ["pointerout", false], ["focusin", true], ["focusout", false]]) {
+  $("#bodies").addEventListener(kind, (event) => {
+    const body = event.target.closest?.("[data-body]");
+    if (body) Scene.point(isOn ? body.dataset.body : null);
+  });
+}
 setStillness();
 new ResizeObserver(() => {
   if (!court.isLoaded) return;

@@ -88,6 +88,18 @@ function orderWait(record) {
     const words = isCrashLoop(held) ? `${nameOf(held.persona)} keeps crashing on ${toolName(held.backend)}` : `${nameOf(held.persona)} is held: ${toolName(held.backend)} keeps failing`;
     return { kind: "held", words, since: toDate(held.since), needsYou: !held.triesAgainAt };
   }
+  // A step of a plan that waits for work that will never be merged, or for the King to merge it (state.js).
+  const parts = record.delegations.filter((t) => t.status === "waiting");
+  const stuck = parts.find((t) => droppedWaits(t).length);
+  if (stuck) {
+    const gone = droppedWaits(stuck);
+    return { kind: "dropped", words: `${taskKey(stuck)} waits for ${waitNames(gone)}, which ${gone.length === 1 ? "was" : "were"} not merged`, needsYou: true };
+  }
+  const forMerge = parts.find((t) => openWaits(t).some((w) => w.standing === "held"));
+  if (forMerge) {
+    const held = openWaits(forMerge).filter((w) => w.standing === "held");
+    return { kind: "mergeFirst", words: `${taskKey(forMerge)} waits for you to merge ${waitNames(held)}`, needsYou: true };
+  }
   // A task that stopped for want of a sign-in (waits.js).
   const signing = court.signInWaits.find((w) => w.orderID === order.id);
   if (signing) {

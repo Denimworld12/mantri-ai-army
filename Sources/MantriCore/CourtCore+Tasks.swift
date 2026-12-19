@@ -45,6 +45,11 @@ extension CourtCore {
     func stopTask(delegationID id: String, intent: TaskStopIntent? = nil) {
         // A court that only looks is not the one running the task. A task
         // whose work is being brought in has already finished.
+        if takesUpWork, let part = delegations[id], part.status == .waiting, orders[part.orderID] != nil,
+            endings[part.orderID] == nil
+        {
+            return dropWaitingPart(part)
+        }
         guard takesUpWork, let delegation = delegations[id], delegation.status == .running,
             orders[delegation.orderID] != nil, endings[delegation.orderID] == nil, !landing.contains(id)
         else { return }
@@ -619,6 +624,12 @@ extension CourtCore {
         // Until it is done the task is neither at work nor ended: `landing`
         // keeps its order from being closed underneath it.
         landing.insert(delegation.id)
+        // Taken up again after a quit, the note that says so marks it already.
+        if again == nil, worktree(of: delegation) != nil {
+            note(
+                delegation.persona, "Bringing in the work it handed back.", orderID: order.id, delegationID: delegation.id,
+                lane: .merging)
+        }
         let (outcome, held, delivery) = await bringIn(delegation, for: order, result: result, again: again)
         landing.remove(delegation.id)
         // The King may have stopped the order while git was at work. The
@@ -658,7 +669,7 @@ extension CourtCore {
         taskRetries[id] = tried + 1
         note(
             delegation.persona, troubleWords(reason, tool: backend) + retryWords(after: reason, tried: tried),
-            orderID: delegation.orderID, delegationID: id)
+            orderID: delegation.orderID, delegationID: id, lane: .queued)
         taskRetryWaits[id] = afterPause(tried: tried) { await $0.taskRetryWaitEnded(id) }
         refreshCourt()
         return true
@@ -674,6 +685,7 @@ extension CourtCore {
             closeDelegation(delegation, as: .failed, result: gone, tellMantri: true)
             return
         }
+        note(delegation.persona, "Trying the task again.", orderID: delegation.orderID, delegationID: id, lane: .working)
         carryOn(delegation, after: resumable[id], resuming: Self.retryMessage)
     }
 
@@ -893,7 +905,7 @@ extension CourtCore {
         case .completed: record(persona, .finished, "Handed the work back to \(name(.mantri)).", orderID: orderID, delegationID: id)
         case .failed: record(persona, .refused, result ?? "The work did not finish.", orderID: orderID, delegationID: id)
         case .stopped: note(persona, "Stopped before finishing: \(delegation.summary)", orderID: orderID, delegationID: id)
-        case .running: break
+        case .running, .waiting: break
         }
         if let outcome = delegation.outcome {
             note(persona, outcome, orderID: orderID, delegationID: id)
@@ -908,6 +920,8 @@ extension CourtCore {
             }
         }
         refreshCourt()
+        // A part of a plan that waited for this one may start now, or ask the King.
+        startReadyParts()
         if tellMantri { pump() }
     }
 
@@ -933,6 +947,7 @@ extension CourtCore {
         if retriedByKing.remove(delegation.id) != nil {
             parts.append("The King had \(who) try this task again after it had ended without finishing, so this is how the new try ended.")
         }
+        if let plan = planWords(for: delegation) { parts.append(plan) }
         if let told = toldWords(for: delegation) { parts.append(told) }
         if let asked = askedWords(for: delegation) { parts.append(asked) }
         // The copy is gone once its work is in the King's folder, and the member's words may still name it.
@@ -970,6 +985,8 @@ extension CourtCore {
         for order in stranded {
             end(order.id, as: .failed, reason: "The app closed while this order was running.")
         }
+        // Parts of plans whose tasks were merged while the app was closed start now.
+        startReadyParts()
         // A task waiting on the King's answer shows so.
         refreshCourt()
     }
@@ -1021,7 +1038,7 @@ extension CourtCore {
                     delegation.persona,
                     "The work had been handed back \(pause.when), so the task is not run again. Bringing it in is "
                         + "finished from where it stopped.",
-                    orderID: order.id, delegationID: delegation.id)
+                    orderID: order.id, delegationID: delegation.id, lane: .merging)
                 // At once, so that nothing takes the task for one at work meanwhile.
                 landing.insert(delegation.id)
                 Task { await bringInAndClose(delegation, of: order, result: handBack.result, again: handBack) }
@@ -1036,7 +1053,7 @@ extension CourtCore {
                 note(
                     delegation.persona,
                     "The King had interrupted this task \(pause.when). It carries on at the King's word on its card.",
-                    orderID: delegation.orderID, delegationID: delegation.id)
+                    orderID: delegation.orderID, delegationID: delegation.id, lane: .waiting)
                 continue
             }
             // It was waiting for the King's answer: it goes on once the King answers.
@@ -1045,7 +1062,7 @@ extension CourtCore {
                     delegation.persona,
                     "The task was waiting for the King's answer to \"\(question.title)\" \(pause.when). It carries on "
                         + "once the King answers on its card.",
-                    orderID: delegation.orderID, delegationID: delegation.id)
+                    orderID: delegation.orderID, delegationID: delegation.id, lane: .waiting)
                 continue
             }
             let previous = resumable[delegation.id]
@@ -1053,7 +1070,7 @@ extension CourtCore {
                 delegation.persona,
                 previous?.sessionID == nil
                     ? "Starting the task again \(pause.after)." : "Taking the task up again \(pause.after).",
-                orderID: delegation.orderID, delegationID: delegation.id)
+                orderID: delegation.orderID, delegationID: delegation.id, lane: .working)
             carryOn(delegation, after: previous, resuming: pause.resuming)
         }
     }

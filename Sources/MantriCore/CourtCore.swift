@@ -262,6 +262,9 @@ public actor CourtCore: CourtClient {
     /// Tasks the King had started again after they failed or were stopped,
     /// until MANTRI hears how the new try ended. See `retryTask`.
     var retriedByKing: Set<String> = []
+    /// Waiting parts of plans whose King has been asked, in this launch,
+    /// what becomes of them now that a task they wait for was dropped.
+    var partsAskedAbout: Set<String> = []
     /// Tasks and orders whose work went on on another tool because its own
     /// had nothing left, keyed as `switchKey` makes them. A task, or
     /// MANTRI's part in an order, moves to another tool once.
@@ -427,8 +430,9 @@ public actor CourtCore: CourtClient {
     /// A task that MANTRI has given out and that waits for its folder.
     struct Preparation {
         var orderID: String
-        /// The turn of MANTRI's that gave the task out. It is not over until `work` is.
-        var turn: UUID
+        /// The turn of MANTRI's that gave the task out. It is not over until
+        /// `work` is. `nil` for a part of a plan, which no turn gave out.
+        var turn: UUID?
         /// Ends when the task has been started, or given up and its folder taken away.
         var work: Task<Void, Never>
         /// Calls off the work the wait is for.
@@ -691,6 +695,8 @@ public actor CourtCore: CourtClient {
             closeTaskAsDone(delegationID: delegationID)
         case .retryTask(let delegationID):
             retryTask(delegationID: delegationID)
+        case .startWaitingTask(let delegationID):
+            startWaitingTask(delegationID: delegationID)
         case .tellTask(let delegationID, let text):
             tellTask(delegationID: delegationID, text: text)
         case .interruptTask(let delegationID):
@@ -1107,10 +1113,11 @@ public actor CourtCore: CourtClient {
         set(.doot, .idle, posted ? "Told of the last failed order" : "Last failed order not notified")
     }
 
-    /// An order's tasks that have not ended, oldest first.
+    /// An order's tasks that have not ended, oldest first: those at work,
+    /// and the parts of plans that wait to start.
     func tasksAtWork(on orderID: String) -> [Delegation] {
         delegations.values
-            .filter { $0.orderID == orderID && $0.status == .running }
+            .filter { $0.orderID == orderID && ($0.status == .running || $0.status == .waiting) }
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
     }
 
@@ -1323,6 +1330,7 @@ public actor CourtCore: CourtClient {
                     if !waitingOn.contains(who) { waitingOn.append(who) }
                 }
                 if !beingBroughtIn.isEmpty { waitingOn.append("work being brought in") }
+                if delegations.values.contains(where: { $0.status == .waiting }) { waitingOn.append("steps that wait for earlier work") }
                 set(.mantri, .waiting, waitingOn.isEmpty ? "Waiting" : "Waiting for \(waitingOn.joined(separator: ", "))")
             }
         }
@@ -1404,13 +1412,16 @@ public actor CourtCore: CourtClient {
         emit(.personaChanged(state))
     }
 
-    /// Saves one entry of activity and tells the clients.
+    /// Saves one entry of activity and tells the clients. `lane` is where
+    /// the task's time goes from this line on, where the line's kind does
+    /// not say so already (see `TimeLane`).
     func record(
-        _ persona: PersonaID, _ kind: ActivityKind, _ text: String, orderID: String, delegationID: String? = nil
+        _ persona: PersonaID, _ kind: ActivityKind, _ text: String, orderID: String, delegationID: String? = nil,
+        lane: TimeLane? = nil
     ) {
         let activity = Activity(
             id: UUID().uuidString, orderID: orderID, persona: persona, delegationID: delegationID, kind: kind,
-            text: text, at: now())
+            text: text, at: now(), lane: lane)
         persist { try store.save(activity) }
         emit(.activity(activity))
     }
@@ -1432,8 +1443,8 @@ public actor CourtCore: CourtClient {
         emit(.replyWriting(draft))
     }
 
-    func note(_ persona: PersonaID, _ text: String, orderID: String, delegationID: String? = nil) {
-        record(persona, .note, text, orderID: orderID, delegationID: delegationID)
+    func note(_ persona: PersonaID, _ text: String, orderID: String, delegationID: String? = nil, lane: TimeLane? = nil) {
+        record(persona, .note, text, orderID: orderID, delegationID: delegationID, lane: lane)
     }
 
     /// Runs a store operation; a failure is told to the King, not swallowed.

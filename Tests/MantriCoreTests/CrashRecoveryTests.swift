@@ -114,6 +114,7 @@ final class GitCrash: Sendable {
         #expect(
             await log.activity.contains {
                 $0.delegationID == task.id && $0.text.hasPrefix("The work had been handed back when the app closed")
+                    && $0.lane == .merging
             })
     }
 

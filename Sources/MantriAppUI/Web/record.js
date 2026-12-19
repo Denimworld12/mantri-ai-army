@@ -1,13 +1,15 @@
 "use strict";
 /* A task's record and what the King can do with a task.
 
-   Behind "Open its work" a task has a record of its own, in three tabs: Info,
+   Behind "Open its work" a task has a record of its own, in five tabs: Info,
    the facts of it (its key, who has it, how it stands and why it waits, the
    tool it ran on, when it was given and how long it took, its branch and
    what became of its files); Activity, its work step by step and what it
-   handed back (thread.js draws that); and Processes, what it has running and
-   how much of the Mac each one takes, read again every few seconds while it
-   is at work. Whatever a stopped task left running can be ended from there. Each task has a key the King can call
+   handed back (thread.js draws that); Timeline, where its time went; and
+   History, everything said and done on it (timeline.js draws those two);
+   and Processes, what it has running and how much of the Mac each one
+   takes, read again every few seconds while it is at work. Whatever a
+   stopped task left running can be ended from there. Each task has a key the King can call
    it by, such as ALM-12, which the court gives it (Delegation.key).
 
    A task at work can be stopped, or closed as done before its member hands
@@ -34,6 +36,7 @@ const taskWithID = (id) => {
 
 /** How a task stands, as its record, its row and its summary say it: {word, colour, look}. */
 function taskStanding(record, task) {
+  if (task.status === "waiting" && record.order.status === "running" && droppedWaits(task).length) return { word: "Needs your choice", colour: "red", look: "ask" };
   const isLive = task.status === "running" && record.order.status === "running";
   if (isLive && stallOf(task.id)) return { word: "Gone quiet", colour: "red", look: "flag" };
   if (isLive && stuckOf(task.id)) return { word: "Held", colour: "red", look: "flag" };
@@ -46,6 +49,10 @@ function taskStanding(record, task) {
 /** Why a task at work is not simply at work, if it is not: {words, since?, until?}. Worked out as the
     Orders panel works out an order's (tasks.js), for the one task. */
 function taskWait(record, task) {
+  if (task.status === "waiting" && record.order.status === "running") {
+    const words = partWaitWords(task);
+    return { words: droppedWaits(task).length ? `${words}: start it anyway, or drop it` : words };
+  }
   if (task.status !== "running" || record.order.status !== "running") return null;
   const who = nameOf(task.persona);
   const stall = stallOf(task.id);
@@ -128,6 +135,16 @@ function taskActionButtons(record, task, { small = true } = {}) {
       }),
       button("stopTask", task.id, "Stop task", { look: `button${size} bad`, name: `Stop task: ${named}` }),
     );
+  } else if (task.status === "waiting" && record.order.status === "running") {
+    const isStuck = droppedWaits(task).length > 0;
+    buttons.push(
+      button("startWaitingTask", task.id, isStuck ? "Start anyway" : "Start now", {
+        look: `button${size}`,
+        name: `${isStuck ? "Start anyway" : "Start now"}: ${named}`,
+        tip: "Start it from the folder as it is, without waiting for what it waits for to be merged",
+      }),
+      button("stopTask", task.id, "Drop it", { look: `button${size} bad`, name: `Drop it before it starts: ${named}`, tip: "The steps that wait for it ask you too" }),
+    );
   } else if (task.status === "failed" || task.status === "stopped") {
     const word = task.status === "failed" ? "Try again" : "Start again";
     const isOrderOn = record.order.status === "running";
@@ -154,6 +171,8 @@ function againWords(task) {
 const TASK_TABS = [
   { id: "info", title: "Info" },
   { id: "activity", title: "Activity" },
+  { id: "timeline", title: "Timeline" },
+  { id: "history", title: "History" },
   { id: "processes", title: "Processes" },
 ];
 /** Which tab a task's record opens on, until the King picks another. */
@@ -171,7 +190,10 @@ function taskRecord(record, task, activity) {
     const isShown = id === shown;
     return `<button class="tab" role="tab" id="task-tab-${id}" data-action="showTaskTab" data-value="${id}" data-key="showTaskTab:${id}" aria-selected="${isShown}" aria-controls="task-panel" tabindex="${isShown ? 0 : -1}">${title}</button>`;
   }).join("");
-  const panel = shown === "info" ? taskInfo(record, task) : shown === "processes" ? taskProcessesPanel(task) : activity;
+  const panel =
+    { info: () => taskInfo(record, task), timeline: () => timelineTab(record, task), history: () => historyTab(record, task), processes: () => taskProcessesPanel(task) }[
+      shown
+    ]?.() ?? activity;
   const actions = taskActionButtons(record, task);
   // Interrupt its turn, or let an interrupted one carry on (thread.js); not while it waits on the King's answer or a sign-in.
   const control = !isLive || signInWaitOf(task.id) || stuckOf(task.id) ? "" : task.interruptedAt ? carryOnButton(task) : questionOf(task.id) ? "" : interruptButton(task);
@@ -462,6 +484,11 @@ Object.assign(ACTIONS, {
   },
   askToCloseTask(delegationID) {
     ui.dialog = { kind: "closeTask", id: delegationID };
+  },
+  startWaitingTask(delegationID) {
+    send({ startWaitingTask: { delegationID } });
+    const found = taskWithID(delegationID);
+    if (found) toast(`Starting ${taskKey(found.task)}`);
   },
   retryTask(delegationID) {
     send({ retryTask: { delegationID } });

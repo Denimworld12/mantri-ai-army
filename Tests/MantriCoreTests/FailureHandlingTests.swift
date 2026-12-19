@@ -432,6 +432,8 @@ struct FakeClaude {
             await log.activity.contains {
                 $0.delegationID == task.id
                     && $0.text == "The session ended with an error: API Error: Connection error. Trying again in 1 seconds (1 of 1)."
+                    // On its timeline the task waits in line from here, until it is tried again.
+                    && $0.lane == .queued
             })
         let snapshot = try await log.snapshot(from: core)
         #expect(snapshot.runningOrderIDs == [order.id])
@@ -461,6 +463,7 @@ struct FakeClaude {
         #expect(retried.resumeSessionID == "a-1")
         #expect(retried.message == CourtCore.retryMessage)
         _ = try await log.delegation(.completed, persona: .acharya)
+        #expect(await log.activity.contains { $0.delegationID == task.id && $0.text == "Trying the task again." && $0.lane == .working })
     }
 
     @Test func stoppingTheTaskTheOrderOrTheCourtDuringAWaitTakesEffectAtOnce() async throws {

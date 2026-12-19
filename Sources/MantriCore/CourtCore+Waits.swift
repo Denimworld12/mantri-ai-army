@@ -52,7 +52,7 @@ extension CourtCore {
             delegation.persona,
             "No \(tool.displayName) account is signed in, so \(who) waits, with the work so far kept. Sign in to "
                 + "\(tool.displayName) and it carries on where it stopped, or move the task to another tool, from its card.",
-            orderID: delegation.orderID, delegationID: delegation.id)
+            orderID: delegation.orderID, delegationID: delegation.id, lane: .waiting)
         announceSignInWaits()
         refreshCourt()
         let (orderID, id, toolName) = (delegation.orderID, delegation.id, tool.displayName)
@@ -118,7 +118,7 @@ extension CourtCore {
             note(
                 delegation.persona,
                 "\(place.place.backend.displayName) can take the task now, so \(name(delegation.persona)) carries on.",
-                orderID: delegation.orderID, delegationID: id)
+                orderID: delegation.orderID, delegationID: id, lane: .working)
             if let failure = startTask(delegation, after: hold.previous, resuming: Self.signedInAgainMessage) {
                 closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
             }
@@ -157,7 +157,8 @@ extension CourtCore {
         signInHolds[id] = nil
         announceSignInWaits()
         note(
-            .sarathi, "The King moved the task to \(target.displayName).", orderID: delegation.orderID, delegationID: id)
+            .sarathi, "The King moved the task to \(target.displayName).", orderID: delegation.orderID, delegationID: id,
+            lane: .working)
         if let failure = startTask(delegation, after: hold.previous, resuming: Self.signedInAgainMessage, chosen: place) {
             closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
         }
