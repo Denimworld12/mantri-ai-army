@@ -52,13 +52,16 @@ import Testing
         // A member that says there is none names none, however it puts it.
         for none in [
             "none", "None.", "No known risks", "None identified", "None expected", "nothing notable", "N/A", "Nothing of note",
-            "no risk to speak of", "none that I know of",
+            "no risk to speak of", "none that I know of", "None - purely additive change", "None — additive only", "none (docs only)",
+            "None at all", "low: none", "Low - nothing notable", "Not that I know of",
         ] {
             #expect(read([ChangedFile(path: "notes.txt", added: 1, removed: 0)], MergeNotes(risks: [none])).isEmpty, "\(none)")
         }
         // A risk that only starts like "none" is still one.
-        for risk in ["None of the old links work", "Nothing is saved until a restart - drafts are lost", "No rollback if the copy fails"] {
-            #expect(!MergeRisks.saysNone(risk), "\(risk)")
+        for risk in ["None of the old links work", "Nothing is saved until a restart - drafts are lost", "No rollback if the copy fails",
+            "No tests cover the risky path", "Nothing at startup is cached"]
+        {
+            #expect(read([ChangedFile(path: "notes.txt", added: 1, removed: 0)], MergeNotes(risks: [risk])).count == 1, "\(risk)")
         }
         #expect(read([]).isEmpty)
     }
@@ -91,7 +94,10 @@ import Testing
         for secret in [".env.production", "config/credentials.json", "secrets.yaml", "keys/id_ed25519", "app.p12", "release.keystore"] {
             #expect(MergeRisks.looksSecret(secret), "\(secret)")
         }
-        for plain in [".env.example", "keys/id_ed25519.pub", "docs/secretary.md", "Sources/Keyboard.swift", "env.swift"] {
+        for plain in [
+            ".env.example", "keys/id_ed25519.pub", "docs/secretary.md", "Sources/Keyboard.swift", "env.swift",
+            "Sources/Auth/credentials.swift", "Sources/secrets_test.go",
+        ] {
             #expect(!MergeRisks.looksSecret(plain), "\(plain)")
         }
     }

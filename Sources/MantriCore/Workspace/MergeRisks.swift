@@ -45,7 +45,8 @@ enum MergeRisks {
                 name: "A large change", reason: "It changes \(lines) lines across \(files.count == 1 ? "1 file" : "\(files.count) files"), more than a quick read can weigh.",
                 level: .medium))
         }
-        risks += notes.risks.filter { !Self.saysNone($0) }.map { Self.named(by: member, $0) }
+        // Read first, so a none-answer with a weight or a reason ("low: none", "None - docs only") is still none.
+        risks += notes.risks.map { Self.named(by: member, $0) }.filter { !Self.saysNone($0.name) }
         // Weightiest first; of the same weight, in the order read.
         return risks.enumerated().sorted { ($0.element.level, $1.offset) > ($1.element.level, $0.offset) }.map(\.element)
     }
@@ -148,7 +149,8 @@ enum MergeRisks {
         return lowered == ".env" || lowered.hasPrefix(".env.") || [".netrc", ".pgpass", ".npmrc", ".pypirc"].contains(lowered)
             || ["pem", "key", "p12", "pfx", "keystore", "jks"].contains(ext)
             || ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].contains { lowered.hasPrefix($0) }
-            || ["credentials", "secrets", "secret"].contains(stem.lowercased().split { !$0.isLetter }.first.map(String.init) ?? "")
+            // A code file named so (Auth/credentials.swift) is code about them, not where they are kept.
+            || (!isCode(path) && ["credentials", "secrets", "secret"].contains(stem.lowercased().split { !$0.isLetter }.first.map(String.init) ?? ""))
     }
 
     /// The files a project names what it is built with in.
@@ -186,23 +188,29 @@ enum MergeRisks {
         said.lowercased().split { !$0.isLetter }.contains { $0.hasPrefix("test") }
     }
 
-    /// A member's "Risks: none", in the words members use for it: "None",
-    /// "None identified", "Nothing notable", "N/A", "No known risks". A risk
-    /// that only starts with such a word ("None of the old links work") is
+    /// Whether what a member named is its answer that there is none, in the
+    /// words members use for it: "None", "None identified", "None at all",
+    /// "None (docs only)", "Nothing notable", "N/A", "No known risks", "Not
+    /// that I know of". It is read on a risk's name, once its weight and the
+    /// reason after a dash are taken off. A risk that only starts like one
+    /// ("None of the old links work", "No tests cover the risky path") is
     /// still one.
-    static func saysNone(_ item: String) -> Bool {
-        let bare = item.lowercased().trimmingCharacters(in: CharacterSet.letters.inverted)
+    static func saysNone(_ name: String) -> Bool {
+        var text = name.lowercased().trimmingCharacters(in: .whitespaces)
+        // "None (docs only)": what is said aside in brackets at the end.
+        if text.hasSuffix(")"), let open = text.lastIndex(of: "(") { text = String(text[..<open]) }
+        let bare = text.trimmingCharacters(in: CharacterSet.letters.inverted)
         let words = bare.split(separator: " ").map { $0.trimmingCharacters(in: CharacterSet.letters.inverted) }
         guard let first = words.first else { return true }
+        if ["not that i know of", "not that i can see", "not that i am aware of"].contains(words.joined(separator: " ")) { return true }
         let after: Set<String> = [
             "known", "identified", "expected", "notable", "significant", "found", "seen", "major", "obvious", "foreseen",
             "that", "to", "i", "really", "in", "beyond", "worth", "particular", "special",
         ]
         if ["none", "nothing", "n/a", "na", "nil"].contains(first) {
-            return words.count == 1 || after.contains(words[1]) || words.dropFirst().starts(with: ["of", "note"])
+            return words.count == 1 || after.contains(words[1]) || [["of", "note"], ["at", "all"]].contains { words.dropFirst().starts(with: $0) }
         }
-        // "No known risks", "no risk to speak of": "no" with "risk" in a few words and no reason after a dash.
-        let separated = [" - ", " — ", " – ", " because "].contains { item.contains($0) }
-        return first == "no" && words.contains { $0.hasPrefix("risk") } && words.count <= 6 && !separated
+        // "No known risks", "no risk to speak of": "no" and the word "risk" or "risks" in a few words.
+        return first == "no" && words.contains { $0 == "risk" || $0 == "risks" } && words.count <= 6
     }
 }
