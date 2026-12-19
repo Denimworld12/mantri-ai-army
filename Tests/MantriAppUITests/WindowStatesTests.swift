@@ -210,7 +210,11 @@ private func isOrder(_ command: CourtCommand) -> Bool {
         #expect(try await !page.bool("court.isLoaded"))
 
         try await page.takeTheClock()
-        try await page.run("waitForTheCourt()")
+        // The page began its own wait as it loaded, on the real clock, and drew on that clock whenever it was
+        // told of the stop or drew itself: a loaded machine can take more than the 1.5 seconds before
+        // "Opening the court…" to get this far, and then that is rightly on the page already. The wait
+        // begins again here on the test's clock and is drawn at once, as Reconnect does (states.js).
+        try await page.run("waitForTheCourt(); drawWindowState()")
         try await page.runFor(seconds: 0.5)
         #expect(try await !page.bool("$('#window-state .opening')"))
         try await page.runFor(seconds: 1.5)

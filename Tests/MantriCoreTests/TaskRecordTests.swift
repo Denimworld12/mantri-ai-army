@@ -196,7 +196,16 @@ import Testing
         #expect(second.request.resumeSessionID == "s-1")
         #expect(second.request.message == CourtCore.kingRetryMessage)
         #expect(second.request.folder.path == build.folder)
-        #expect(await log.activity.contains { $0.persona == .senapati && $0.text == "Starting the task again, at the King's word." })
+        // Said in the same step as the session starts, so the log, which takes the court's events one at a
+        // time, may not have heard it yet when the session is there.
+        _ = try await log.first(after: seen) { event -> Bool? in
+            if case .activity(let activity) = event, activity.persona == .senapati,
+                activity.text == "Starting the task again, at the King's word."
+            {
+                return true
+            }
+            return nil
+        }
         // Its folder is in use again, so it is no longer kept aside.
         #expect(try await log.snapshot(from: core).keptWorktrees.isEmpty)
         // Asking again while it is at work does nothing.
