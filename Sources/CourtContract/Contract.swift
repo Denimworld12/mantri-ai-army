@@ -35,8 +35,9 @@ public enum CourtContract {
     /// `SignInWait`, `HeldWords`, `TaskStopIntent`, `stopTask(intent:)`, `keepWaiting`, `moveTask`,
     /// `signInWaitsChanged`, `heldWordsChanged`, `retryingTasksChanged`); 27 an approved plan's steps
     /// given out as tasks that wait on each other (`DelegationStatus.waiting`, `Delegation.partOf`,
-    /// `Delegation.waitsFor`, `startWaitingTask`, and `stopTask` dropping a step before it starts).
-    public static let version = 27
+    /// `Delegation.waitsFor`, `startWaitingTask`, and `stopTask` dropping a step before it starts);
+    /// 28 a task's timeline lanes (`TimeLane`, `Activity.lane`).
+    public static let version = 28
 }
 
 // MARK: - The court
@@ -378,6 +379,27 @@ public enum ActivityKind: String, Codable, Sendable {
     case note
 }
 
+/// Where a task's time goes from a line of activity on, for the task's
+/// timeline, when the line's kind does not already say so. A client reads
+/// most of a task's time from what its lines are (a question asked waits
+/// on the King, an answer sets it to work again); the court marks the
+/// lines where nothing else tells it: a pause before the task is tried
+/// again, the work being brought in, and ACHARYA's review of held work.
+public enum TimeLane: String, Codable, Sendable, CaseIterable {
+    /// At work on the task.
+    case working
+    /// Waiting for the King: an answer, a word after an interruption, or
+    /// a click on held work.
+    case waiting
+    /// ACHARYA reading held work before it is merged.
+    case review
+    /// Waiting its turn to run again: after an error, or while its order
+    /// is set aside.
+    case queued
+    /// Its work being brought into the King's folder, or held there.
+    case merging
+}
+
 /// One entry of live activity, attributed to the persona it belongs to.
 public struct Activity: Codable, Sendable, Hashable, Identifiable {
     public var id: String
@@ -391,10 +413,15 @@ public struct Activity: Codable, Sendable, Hashable, Identifiable {
     /// display, and one too long to keep in full says where it was cut.
     public var text: String
     public var at: Date
+    /// From this line on, the task's time counts in this lane, until a
+    /// later line says otherwise. On a line of the order's own (no
+    /// `delegationID`), it is so for every task of the order at work then.
+    /// `nil` on most lines: see `TimeLane`.
+    public var lane: TimeLane?
 
     public init(
         id: String, orderID: String, persona: PersonaID, delegationID: String? = nil, kind: ActivityKind,
-        text: String, at: Date
+        text: String, at: Date, lane: TimeLane? = nil
     ) {
         self.id = id
         self.orderID = orderID
@@ -403,6 +430,7 @@ public struct Activity: Codable, Sendable, Hashable, Identifiable {
         self.kind = kind
         self.text = text
         self.at = at
+        self.lane = lane
     }
 }
 

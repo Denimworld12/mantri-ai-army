@@ -48,7 +48,9 @@ import Testing
         #expect(fixture.read("app.py", in: fixture.workspace) == "half")
         let record = try await log.record(of: order.id, from: core)
         #expect(record.delegations.map(\.status) == [.completed])
-        #expect(record.activity.contains { $0.text == "Taking the task up again after the order was set aside." })
+        #expect(record.activity.contains { $0.text == "Taking the task up again after the order was set aside." && $0.lane == .working })
+        // Set aside, each task waited in line: the order's own line says so, for all of them.
+        #expect(record.activity.contains { $0.delegationID == nil && $0.text.hasPrefix("Setting the order aside.") && $0.lane == .queued })
     }
 
     @Test func anOrderSetAsideKeepsItsCopyAndConversationAndGoesOnFromThereWhenTakenUp() async throws {

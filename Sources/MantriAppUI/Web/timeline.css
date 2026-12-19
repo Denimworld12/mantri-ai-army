@@ -1,0 +1,161 @@
+/* A task's Timeline and History tabs (timeline.js). Each lane is a row of its own, named
+   and totalled in words, so a lane is never told by its colour alone. */
+
+/* ---------- Timeline: one lane for each kind of time, on one clock ---------- */
+.timeline {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.timeline .clock,
+.timeline .lane {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 10px;
+}
+/* The clock's marks stand over the tracks, in the column between the names and the totals. */
+.timeline .clock {
+  position: relative;
+  height: 16px;
+  margin: 0 74px 0 142px;
+  display: block;
+  font-size: 10px;
+  color: var(--mute);
+}
+.timeline .tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+.timeline .tick:first-child {
+  transform: none;
+}
+.timeline .tick:last-child {
+  transform: translateX(-100%);
+}
+.timeline .lanes {
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.timeline .lane-name {
+  font-size: 12px;
+  color: var(--soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.timeline .lane.is-empty .lane-name,
+.timeline .lane.is-empty .lane-total {
+  color: var(--mute);
+}
+.timeline .track {
+  position: relative;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--card);
+  /* Quarter marks of the clock, so a stretch can be read against it. */
+  background-image: linear-gradient(to right, var(--line) 1px, transparent 1px);
+  background-size: 25% 100%;
+}
+.timeline .lane-total {
+  font-size: 11px;
+  text-align: right;
+  color: var(--text);
+}
+.timeline .stretch {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  min-width: 2px;
+  border-radius: 2px;
+  outline-offset: 2px;
+}
+.timeline .stretch:hover,
+.timeline .stretch:focus-visible {
+  top: 0;
+  bottom: 0;
+  box-shadow: 0 0 0 1px var(--text);
+}
+.stretch.lane-working {
+  background: var(--warm);
+}
+/* Testing is work too: the same colour, striped. */
+.stretch.lane-testing {
+  background: repeating-linear-gradient(135deg, var(--warm) 0 3px, var(--card) 3px 5px);
+}
+.stretch.lane-review {
+  background: var(--soft);
+}
+.stretch.lane-waiting {
+  background: var(--cyan);
+}
+.stretch.lane-queued {
+  background: var(--mute);
+}
+.stretch.lane-merging {
+  background: var(--cyan-dim);
+  box-shadow: inset 0 0 0 1px var(--cyan);
+}
+/* A stretch still going fades at its end, toward now. */
+.stretch.is-open {
+  mask-image: linear-gradient(to right, #000 calc(100% - 6px), rgba(0, 0, 0, 0.45));
+}
+
+/* ---------- History: everything said and done on the task ---------- */
+.history .events {
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+}
+.history .event {
+  display: grid;
+  grid-template-columns: 64px 104px minmax(0, 1fr);
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.history .event:nth-child(odd) {
+  background: var(--well);
+}
+.history time {
+  font-size: 11px;
+  color: var(--mute);
+  line-height: 19px;
+}
+.history .doer {
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+/* What the King did stands out in his own colour. */
+.history .event.by-king .doer {
+  color: var(--cyan);
+}
+.history .what {
+  min-width: 0;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.history .event-kind {
+  margin-right: 4px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.history .event details {
+  margin-top: 4px;
+}

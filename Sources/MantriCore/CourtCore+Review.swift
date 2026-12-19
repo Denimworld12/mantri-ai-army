@@ -121,7 +121,7 @@ extension CourtCore {
             Self.reviewer,
             "Reviewing the work of task \(id) (\(merge.summary)) before it is merged\(why). \(persona.info.name) only reads; "
                 + "nothing is merged by the review.",
-            orderID: merge.orderID, delegationID: id)
+            orderID: merge.orderID, delegationID: id, lane: .review)
         announceWaitingMerges()
 
         let token = session.token
@@ -275,7 +275,8 @@ extension CourtCore {
             }
         }
         persist { try store.saveMergeReview(review, forDelegation: id) }
-        note(Self.reviewer, Self.reviewWords(review, by: reviewer), orderID: merge.orderID, delegationID: id)
+        // The work waits for the King again, whatever the review said.
+        note(Self.reviewer, Self.reviewWords(review, by: reviewer), orderID: merge.orderID, delegationID: id, lane: .waiting)
         announceWaitingMerges()
     }
 

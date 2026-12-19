@@ -68,6 +68,8 @@ import Testing
         #expect(
             await log.activity.contains {
                 $0.delegationID == wait.delegationID && $0.text.hasPrefix("No Codex account is signed in, so ACHARYA waits, with the work so far kept.")
+                    // Its timeline counts the wait as the King's, not as work.
+                    && $0.lane == .waiting
             })
 
         // What the King writes meanwhile is held, not refused.
@@ -94,6 +96,7 @@ import Testing
         // The words are on record as told when they were told, and MANTRI hears of them with the result.
         let record = try await log.record(of: wait.orderID, from: core)
         #expect(record.activity.filter { $0.kind == .told }.map(\.text) == ["Keep it to one page."])
+        #expect(record.activity.first { $0.text == "Codex can take the task now, so ACHARYA carries on." }?.lane == .working)
         #expect(backend.sessions(of: .mantri).last?.request.message.contains("- \"Keep it to one page.\"") == true)
         let after = try await log.snapshot(from: core)
         #expect(after.signInWaits.isEmpty)
@@ -121,7 +124,7 @@ import Testing
         let switched = try #require(record.toolUses.first { $0.persona == .acharya && $0.backend == .claude })
         #expect(switched.switchedFrom == .codex)
         #expect(switched.switchReason == .signedOut)
-        #expect(record.activity.contains { $0.persona == .sarathi && $0.text == "The King moved the task to Claude Code." })
+        #expect(record.activity.contains { $0.persona == .sarathi && $0.text == "The King moved the task to Claude Code." && $0.lane == .working })
         #expect(try await log.snapshot(from: core).signInWaits.isEmpty)
 
         // Once it has moved there is nothing left to move.

@@ -139,6 +139,9 @@ import Testing
         #expect(given.allSatisfy { $0.status == .waiting && $0.partOf == proposed.id && $0.persona == .senapati })
         #expect(given.map { $0.waitsFor ?? [] } == [[], [given[0].id], [given[1].id]])
         #expect(given.allSatisfy { $0.key != nil })
+        // In a step's timeline its wait is time in line, and its start sets it to work.
+        let waitLanes = await log.activity.filter { $0.text.hasPrefix("Given out with the plan.") }.map { [$0.delegationID, $0.lane?.rawValue] }
+        #expect(waitLanes == [[given[1].id, "queued"], [given[2].id, "queued"]])
         // The member who proposed it is told to do none of it.
         let words = try #require(proposer.answer(to: "plan-1")?.text)
         #expect(words.contains("Do not carry out any step yourself"))
@@ -163,6 +166,7 @@ import Testing
         try await TestSupport.eventually { session(ofStep: 2) != nil }
         _ = try await log.settled(core)
         #expect(fixture.read("one.txt", in: workspace) == "one\n")
+        #expect(await log.activity.first { $0.delegationID == given[1].id && $0.text.hasPrefix("Starting") }?.lane == .working)
         let second = try #require(await latest(given[1].id, log))
         #expect(second.status == .running)
         #expect(fixture.read("one.txt", in: URL(fileURLWithPath: try #require(second.folder))) == "one\n")
@@ -212,6 +216,7 @@ import Testing
         let asked = try #require(await log.activity.last { $0.delegationID == given[1].id })
         #expect(asked.text.hasPrefix("\(given[0].key!) (Write one), which it waits for, was not merged"))
         #expect(asked.text.contains("Start it anyway, from the folder as it is, or drop it too."))
+        #expect(asked.lane == .waiting)
         #expect(await latest(given[1].id, log)?.status == .waiting)
         #expect(await log.activity.contains { $0.delegationID == given[2].id && $0.text.contains("not merged") } == false)
         #expect(try await log.snapshot(from: core).orders.first?.order.status == .running)
