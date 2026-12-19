@@ -188,7 +188,43 @@ struct CodexEventParser {
             let inner = command.dropFirst(prefix.count).dropLast()
             return ClaudeStreamParser.wholeCommand(inner.replacingOccurrences(of: "\\\"", with: "\""))
         }
+        if let inner = windowsShellBody(command) { return ClaudeStreamParser.wholeCommand(inner) }
         return ClaudeStreamParser.wholeCommand(command)
+    }
+
+    /// The command inside a Windows shell's wrapper, as Codex on Windows
+    /// reports it: `powershell.exe -NoProfile -Command "..."`, `pwsh -c ...`,
+    /// `cmd.exe /c ...`, the program possibly a full, quoted path. `nil`
+    /// when `command` is not so wrapped.
+    static func windowsShellBody(_ command: String) -> String? {
+        var rest = Substring(command)
+        let program: Substring
+        if rest.hasPrefix("\"") {
+            guard let close = rest.dropFirst().firstIndex(of: "\"") else { return nil }
+            program = rest[rest.index(after: rest.startIndex)..<close]
+            rest = rest[rest.index(after: close)...]
+        } else {
+            guard let space = rest.firstIndex(of: " ") else { return nil }
+            program = rest[..<space]
+            rest = rest[space...]
+        }
+        let name = (program.split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map(String.init) ?? "").lowercased()
+        let markers: [String]
+        switch name {
+        case "powershell.exe", "powershell", "pwsh.exe", "pwsh": markers = ["-command", "-c"]
+        case "cmd.exe", "cmd": markers = ["/c", "/s /c"]
+        default: return nil
+        }
+        // Options before the marker, such as `-NoProfile` or `/d`, are passed over.
+        var words = rest.split(separator: " ", omittingEmptySubsequences: true)[...]
+        while let word = words.first, !markers.contains(word.lowercased()) {
+            guard word.hasPrefix("-") || word.hasPrefix("/") else { return nil }
+            words = words.dropFirst()
+        }
+        guard let marker = words.first, let at = rest.range(of: " " + marker + " ") else { return nil }
+        var body = rest[at.upperBound...].trimmingCharacters(in: .whitespaces)
+        if body.count >= 2, body.hasPrefix("\""), body.hasSuffix("\"") { body = String(body.dropFirst().dropLast()) }
+        return body.isEmpty ? nil : body
     }
 
     /// The account's allowance from one rate-limit snapshot: the tighter of

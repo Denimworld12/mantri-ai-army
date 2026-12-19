@@ -528,13 +528,13 @@ enum CloneDestination: Equatable {
     static func clear(_ finderFiles: [String], in folder: String) -> Bool {
         guard case .empty(let found) = at(folder), Set(found) == Set(finderFiles) else { return false }
         for file in finderFiles where (file as NSString).lastPathComponent == ".DS_Store" {
-            guard unlink(file) == 0 else { return false }
+            guard FileSystem.removeFile(file) else { return false }
         }
         let inner = (FileManager.default.subpaths(atPath: folder) ?? [])
             .map { (folder as NSString).appendingPathComponent($0) }
             .sorted { $0.split(separator: "/").count > $1.split(separator: "/").count }
         for path in inner {
-            guard rmdir(path) == 0 else { return false }
+            guard FileSystem.removeEmptyFolder(path) else { return false }
         }
         return (try? FileManager.default.contentsOfDirectory(atPath: folder))?.isEmpty ?? false
     }

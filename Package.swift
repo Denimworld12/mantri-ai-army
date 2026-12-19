@@ -11,10 +11,13 @@ import PackageDescription
 //   LocalTerminal                                         the King's own shell for the window's terminal
 //                                                         pane; nothing of the court's can reach it
 //
-// On Linux only the engine is built: CourtContract, MantriCore and
-// mantri-court, with their tests. The window, its terminal pane and the app
-// are Mac-only, and CLinuxSystem gives MantriCore what the Mac's SDK has and
-// Linux's Swift does not (SQLite, and a file-clone call).
+// On Linux and Windows only the engine is built: CourtContract, MantriCore
+// and mantri-court, with their tests. The window, its terminal pane and the
+// app are Mac-only. CLinuxSystem gives MantriCore what the Mac's SDK has and
+// Linux's Swift does not (SQLite, and a file-clone call). Windows has no
+// SQLite of its own that a program may use, so it comes from swiftlang's own
+// package, which Swift's toolchain is built with; everything else comes from
+// WinSDK.
 var products: [Product] = [
     .library(name: "CourtContract", targets: ["CourtContract"]),
     .library(name: "MantriCore", targets: ["MantriCore"]),
@@ -22,6 +25,7 @@ var products: [Product] = [
 ]
 
 var mantriCoreDependencies: [Target.Dependency] = ["CourtContract"]
+var dependencies: [Package.Dependency] = []
 
 var targets: [Target] = [
     .target(name: "CourtContract"),
@@ -52,6 +56,9 @@ targets += [
     // unless MANTRI_LIVE_ACCEPTANCE=1; see Tests/AcceptanceTests.
     .testTarget(name: "AcceptanceTests", dependencies: ["MantriAppUI", "MantriCore", "CourtContract"]),
 ]
+#elseif os(Windows)
+dependencies.append(.package(url: "https://github.com/swiftlang/swift-toolchain-sqlite", exact: "1.0.13"))
+mantriCoreDependencies.append(.product(name: "SwiftToolchainCSQLite", package: "swift-toolchain-sqlite"))
 #else
 #error("Add this platform's targets: the engine, and what it needs that its Swift does not give it.")
 #endif
@@ -67,5 +74,6 @@ let package = Package(
     name: "MantriAIArmy",
     platforms: [.macOS(.v15)],
     products: products,
+    dependencies: dependencies,
     targets: targets
 )

@@ -2,6 +2,8 @@
 import Darwin
 #elseif os(Linux)
 import Glibc
+#elseif os(Windows)
+import WinSDK
 #else
 #error("Measure this platform's free memory and load.")
 #endif
@@ -48,6 +50,14 @@ struct MachineRoom: Sendable, Equatable {
         var loads = [Double](repeating: 0, count: 3)
         guard getloadavg(&loads, 3) >= 1 else { return nil }
         return MachineRoom(freeMemory: kilobytes * 1024, load: loads[0], processors: ProcessInfo.processInfo.activeProcessorCount)
+        #elseif os(Windows)
+        // Windows's own reckoning of the memory that can be had at once, its
+        // cache included. Windows keeps no load average, so on Windows only
+        // memory is weighed: the load is given as none.
+        var status = MEMORYSTATUSEX()
+        status.dwLength = DWORD(MemoryLayout<MEMORYSTATUSEX>.size)
+        guard GlobalMemoryStatusEx(&status) else { return nil }
+        return MachineRoom(freeMemory: status.ullAvailPhys, load: 0, processors: ProcessInfo.processInfo.activeProcessorCount)
         #endif
     }
 }

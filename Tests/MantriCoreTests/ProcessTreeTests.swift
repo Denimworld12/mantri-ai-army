@@ -1,3 +1,6 @@
+// POSIX processes, signals and pipes throughout: not built on Windows (see
+// WindowsEngineTests for Windows' own).
+#if !os(Windows)
 import Foundation
 import Testing
 
@@ -71,3 +74,4 @@ struct ProcessTreeTests {
         #expect(startedAfter > now)
     }
 }
+#endif

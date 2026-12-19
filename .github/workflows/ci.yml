@@ -2,7 +2,8 @@
 # by hand for a Swift package whose app is macOS-only: a macOS runner in
 # place of ubuntu-latest, no setup-go step, a first job that decides whether
 # the macOS job is needed at all, a job that builds and tests the engine on
-# Linux, and a Linux job that builds the court contract alone.
+# Linux, a Linux job that builds the court contract alone, and a job that
+# builds and tests the engine on native Windows.
 # See .no-mistakes.yaml before regenerating.
 #
 # GitHub bills a macOS minute at about ten times a Linux one. The full macOS
@@ -130,3 +131,39 @@ jobs:
       - name: Build
         run: |
           swift build --target CourtContract
+
+  # The engine on native Windows. It is the only place the Windows code is
+  # compiled: a Mac cannot build it. Every test is compiled; those run are
+  # the suites that need no POSIX shell, Python or Perl stand-ins (the rest
+  # play `claude`, `codex` and their commands with those, and run on macOS
+  # and Linux). WindowsEngineTests checks the calls into Windows itself.
+  windows-engine:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+
+      - name: Build
+        run: |
+          swift --version
+          swift build --build-tests
+
+      - name: Test
+        shell: pwsh
+        run: |
+          $temporary = Join-Path $env:RUNNER_TEMP 'mantri-test-temp'
+          New-Item -ItemType Directory -Force $temporary | Out-Null
+          $env:MANTRI_TEST_TEMP = $temporary
+          swift test --skip-build --filter 'WindowsEngineTests|WindowsLaunchTests|WindowsPolicyTests|PlainTextTests|CourtDefinitionTests|ClaudeStreamParserTests|StoreTests'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $left = @(Get-ChildItem -Force $temporary)
+          if ($left.Count -ne 0) {
+            Write-Error "The tests left $($left.Count) item(s) in $temporary"
+            exit 1
+          }

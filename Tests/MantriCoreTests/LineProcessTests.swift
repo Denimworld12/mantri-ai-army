@@ -1,3 +1,5 @@
+// The POSIX LineProcess: process groups and signals. Windows' own is checked in WindowsEngineTests.
+#if !os(Windows)
 import CourtContract
 import Foundation
 import Testing
@@ -343,3 +345,4 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: workspace.path).isEmpty)
     }
 }
+#endif

@@ -1,3 +1,52 @@
+#if os(Windows)
+import Foundation
+
+/// The court's tools for a GitHub Copilot session. On the Mac and Linux a
+/// small tool server on a Unix socket, joined to Copilot by the system's
+/// `nc` (see the other half of this file). Windows has no `nc`, and MANTRI
+/// has no joining program of its own for Windows yet, so there no Copilot
+/// session can reach the court's tools: Copilot is not ready on Windows,
+/// and says why (`missingJoiner`), rather than work without them.
+final class CourtRelay: @unchecked Sendable {
+    /// One call of a court tool that came through the relay.
+    struct Call: Sendable {
+        var callID: String
+        var tool: CourtTool
+        var arguments: [String: String]
+    }
+
+    let socketPath = ""
+    let key = ""
+
+    init(folder: URL, offering tools: [CourtTool]) throws {
+        throw RelayError.notOnWindows
+    }
+
+    /// There is no joining program on Windows.
+    static let joiner = ""
+
+    /// Why no Copilot session could reach the court's tools here: always, on Windows.
+    static func missingJoiner(at path: String = joiner) -> String? {
+        "Copilot reaches the court's tools through a small joining program that MANTRI does not have on Windows "
+            + "yet, so Copilot cannot work on this PC. Claude Code and Codex can."
+    }
+
+    var serverDeclaration: [String: Any] { [:] }
+    func start(onCall: @escaping @Sendable (Call) -> Void) {}
+    func answer(callID: String, text: String, isError: Bool) {}
+    func close() {}
+
+    enum RelayError: Error, CustomStringConvertible {
+        case notOnWindows
+
+        var description: String {
+            switch self {
+            case .notOnWindows: "The court's relay for Copilot is not made on Windows."
+            }
+        }
+    }
+}
+#else
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -350,3 +399,4 @@ final class CourtRelay: @unchecked Sendable {
         }
     }
 }
+#endif

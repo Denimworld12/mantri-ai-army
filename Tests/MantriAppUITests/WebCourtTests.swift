@@ -449,6 +449,40 @@ private let kept = KeptWorktree(
             try await page.text("#card-tools li:last-child")
                 == "SENAPATI Claude Code (claude-opus-5-5), then Codex (gpt-5.5), then Claude Code (claude-opus-5-5)"
                 + " Claude Code reached its limit, so it went on on Codex.")
+
+        // On a PC where Claude Code cannot be relied on to confine commands, the move says so.
+        try await page.say(
+            .toolUsed(
+                ToolUse(
+                    orderID: "a", persona: .acharya, delegationID: "t3", backend: .codex, model: "gpt-5.5", switchedFrom: .claude,
+                    switchReason: .notOnThisComputer, at: start)))
+        let moved = try await page.text("#card-tools li:last-child")
+        #expect(moved == "ACHARYA Codex (gpt-5.5) Claude Code cannot be relied on to confine commands on this PC, so it went on on Codex.")
+        // And a tool that kept failing, which the King moved the task off.
+        try await page.say(
+            .toolUsed(
+                ToolUse(
+                    orderID: "a", persona: .acharya, delegationID: "t4", backend: .claude, model: "claude-opus-5-5", switchedFrom: .codex,
+                    switchReason: .keptFailing, at: start)))
+        #expect(
+            try await page.text("#card-tools li:last-child")
+                == "ACHARYA Codex (gpt-5.5), then Claude Code (claude-opus-5-5) Claude Code cannot be relied on to confine commands on this PC,"
+                + " so it went on on Codex. Codex kept failing, so it went on on Claude Code.")
+
+        // A task's own record gives the same words for each move.
+        let switches = try await page.web.webView.callAsyncJavaScript(
+            """
+            const uses = ["limit", "signedOut", "keptFailing", "notOnThisComputer"].map((why) =>
+              ({delegationID: "t9", backend: "codex", switchedFrom: "claude", switchReason: why}));
+            return taskTools({toolUses: uses}, {id: "t9", status: "completed", persona: "senapati"}).switches;
+            """, arguments: [:], contentWorld: .page)
+        #expect(
+            switches as? [String] == [
+                "Claude Code reached its limit, so it went on on Codex.",
+                "No Claude Code account was signed in, so it went on on Codex.",
+                "Claude Code kept failing, so it went on on Codex.",
+                "Claude Code cannot be relied on to confine commands on this PC, so it went on on Codex.",
+            ])
     }
 
     @Test func aReportWaitsQuietlyWhileTheKingIsWriting() async throws {
@@ -971,6 +1005,25 @@ private let kept = KeptWorktree(
         let page = try await OpenPage()
         let drawn = try await page.web.webView.callAsyncJavaScript("return markdown(text)", arguments: ["text": text], contentWorld: .page)
         #expect(drawn as? String == html)
+    }
+
+    /// On Windows Claude Code's own sandbox is not relied on, and its row also
+    /// carries a note saying it has one: the capability line must not deny it.
+    @Test func aToolWithNoSandboxMantriReliesOnIsWordedAlikeInBothWindows() async throws {
+        let abilities = BackendAbilities(
+            steering: .whileWorking, commandConfinement: .none, editConfinement: .declared, canRemoveBuiltInTools: true,
+            resumes: true, listsModels: false, streamsReplies: true)
+        let expected =
+            "Takes new instructions while it works; no sandbox MANTRI relies on: personas that change files cannot run on it; "
+            + "file changes kept to the folder only by the tool's own check, not by the system; continues earlier conversations; "
+            + "replies appear as they are written."
+        #expect(abilities.summary == expected)
+        let page = try await OpenPage()
+        let drawn = try await page.web.webView.callAsyncJavaScript(
+            "return abilityWords({steering: 'whileWorking', commandConfinement: 'none', editConfinement: 'declared', "
+                + "resumes: true, streamsReplies: true})",
+            arguments: [:], contentWorld: .page)
+        #expect(drawn as? String == expected)
     }
 
     @Test func textMadeToBeSlowOrDeepIsStillDrawn() async throws {

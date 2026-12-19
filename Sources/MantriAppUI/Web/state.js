@@ -207,7 +207,11 @@ function toolsUsed(record) {
       const said =
         use.switchReason === "limit"
           ? `${from} reached its limit, so it went on on ${to}.`
-          : `No ${from} account was signed in, so it went on on ${to}.`;
+          : use.switchReason === "keptFailing"
+            ? `${from} kept failing, so it went on on ${to}.`
+            : use.switchReason === "notOnThisComputer"
+              ? `${from} cannot be relied on to confine commands on this PC, so it went on on ${to}.`
+              : `No ${from} account was signed in, so it went on on ${to}.`;
       if (!line.switches.includes(said)) line.switches.push(said);
     }
   }
