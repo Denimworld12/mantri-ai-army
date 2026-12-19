@@ -189,6 +189,8 @@ extension CourtCore {
         }
         announceBackends()
         settleReadiness()
+        // The member's tool, or the court's leave to switch, may have changed.
+        if readiness.isReady, takesUpWork { resumeSignInWaits() }
     }
 
     // MARK: - Accounts
@@ -386,6 +388,8 @@ extension CourtCore {
         if readiness.isReady, takesUpWork {
             recover()
             pump()
+            // A task that waited for a sign-in carries on once its tool has one.
+            resumeSignInWaits()
         }
     }
 
@@ -446,6 +450,8 @@ extension CourtCore {
 
     func announceBackends() {
         emit(.backendsChanged(backendStatuses(), effectiveChoice))
+        // Where a task waiting for a sign-in could be moved follows the accounts.
+        if !signInHolds.isEmpty { announceSignInWaits() }
     }
 
     // MARK: - Where a session runs
@@ -550,7 +556,7 @@ extension CourtCore {
     /// even then while every account of the tool is at its limit. `away` is
     /// set when `backend` is not the persona's own tool.
     /// Returns `nil` when no account of `backend` is signed in.
-    private func resolvePlace(
+    func resolvePlace(
         for persona: CourtDefinition.Persona, on backend: any SessionBackend, after previous: ResumePoint?, away: ToolSwitch?
     ) -> Resolution? {
         let lastAccount = previous?.backend.map { previous?.accountID ?? BackendAccount.ordinary($0).id }

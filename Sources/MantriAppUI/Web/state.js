@@ -36,6 +36,12 @@ const court = {
   signIns: {},
   /** The working folder's directions with their history and its own rules, and the King's saved orders (standing.js). */
   standing: { directions: [], history: [], folderRules: null, templates: [], stepMode: "askEveryTime", stepRules: {}, decisionMode: "bringToKing" },
+  /** Tasks waiting for a sign-in to their member's tool, oldest first (waits.js). */
+  signInWaits: [],
+  /** The King's words held for tasks that had no session to take them, oldest first. */
+  heldWords: [],
+  /** Tasks whose failed session waits to be tried again, oldest first. */
+  retryingTaskIDs: [],
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -76,6 +82,11 @@ const member = (id) => court.members.find((m) => m.id === id) || { id, name: id.
 const nameOf = (id) => member(id).name;
 const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === delegationID) || null;
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
+/** The sign-in a task waits for, if it waits for one. */
+const signInWaitOf = (delegationID) => court.signInWaits.find((w) => w.delegationID === delegationID) || null;
+/** Whether a task waits for the King's word after an interruption. One whose tool was signed out meanwhile waits for
+    a sign-in instead, and carries on by itself once it has one. */
+const isInterruptedTask = (task) => !!task.interruptedAt && !signInWaitOf(task.id);
 const mergeOf = (delegationID) => court.waitingMerges.find((m) => m.delegationID === delegationID) || null;
 /** A task of any order on record, by its id. */
 const taskOf = (id) => court.records.flatMap((r) => r.delegations).find((t) => t.id === id) || null;
@@ -241,6 +252,9 @@ const TAKE = {
       githubActions: s.githubActions ?? [],
       signIns: Object.fromEntries((s.signIns ?? []).map((p) => [p.id, p])),
       standing: standingOf(s.standing),
+      signInWaits: s.signInWaits ?? [],
+      heldWords: s.heldWords ?? [],
+      retryingTaskIDs: s.retryingTaskIDs ?? [],
       loadedOrderID: null,
       writing: {},
     });
@@ -358,6 +372,8 @@ const TAKE = {
     court.keptWorktrees = court.keptWorktrees.filter((k) => k.orderID !== orderID);
     court.waitingMerges = court.waitingMerges.filter((m) => m.orderID !== orderID);
     court.githubActions = court.githubActions.filter((a) => a.orderID !== orderID || a.status === "running");
+    court.signInWaits = court.signInWaits.filter((w) => w.orderID !== orderID);
+    court.heldWords = court.heldWords.filter((w) => w.orderID !== orderID);
     court.askedFor.delete(orderID);
     if (court.loadedOrderID === orderID) court.loadedOrderID = null;
     filesForgotten(orderID);
@@ -401,6 +417,17 @@ const TAKE = {
   },
   signInChanged({ _0: progress }) {
     court.signIns[progress.id] = progress;
+  },
+  signInWaitsChanged({ _0: waits }) {
+    const before = court.signInWaits;
+    court.signInWaits = waits;
+    signInWaitsChanged(before);
+  },
+  heldWordsChanged({ _0: words }) {
+    court.heldWords = words;
+  },
+  retryingTasksChanged({ _0: ids }) {
+    court.retryingTaskIDs = ids;
   },
   notice({ _0: text }) {
     addNotice(text);
