@@ -457,6 +457,7 @@ extension CourtCore {
             let launched = ProcessTree.Entry(pid: processID, parent: 0, group: getpgid(processID), startTime: startTime)
             session.process = launched
             seenProcesses[id, default: []].append(launched)
+            if launched.group == processID { seenGroups[id, default: [:]][processID] = Date().timeIntervalSince1970 }
 
         case .said(.delegate, _), .saying(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat,
             .inputAcknowledged, .toolStarted, .toolReturned:
@@ -639,6 +640,14 @@ extension CourtCore {
         let orderEnding = endings[order.id] != nil
         let orderStopping = orderEnding && endings[order.id]?.status != .setAside
         closeDelegation(delegation, as: .completed, result: result, outcome: outcome, delivery: delivery, tellMantri: !orderStopping)
+        // The King stopped the order meanwhile: MANTRI hears where the work went with its next turn in the folder.
+        if endings[order.id]?.status == .stopped {
+            tellMantriLater(
+                "Task \(delegation.id) (\"\(delegation.summary)\") had handed its work back as the King stopped the order \""
+                    + ClaudeStreamParser.shorten(order.text, to: 200) + "\", and that work was not stopped: "
+                    + (outcome ?? "it had no files of its own to bring in."),
+                in: order.workspacePath)
+        }
         // Once the task is on record as ended, with what it handed back.
         if held {
             announceWaitingMerges()
@@ -861,7 +870,7 @@ extension CourtCore {
         "The work is recorded as commit \(commit) and is now in the King's working folder, on \(target.description)."
     }
 
-    private func worktree(of delegation: Delegation) -> TaskWorktree? {
+    func worktree(of delegation: Delegation) -> TaskWorktree? {
         guard let root = worktreeRoots[delegation.id], let folder = delegation.folder, let branch = delegation.branch else {
             return nil
         }

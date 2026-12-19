@@ -315,7 +315,7 @@ public struct CourtState: Equatable, Sendable {
                     + "action: \(action.command). Choose View > Fallback Window to go back to the app's window and run it or not.")
 
         // This window shows a reply only once it is finished (.replyWriting).
-        case .githubChanged, .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .replyWriting,
+        case .githubChanged, .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .taskChangesRead, .replyWriting,
              .reviewBeforeMergingChanged, .signInWaitsChanged, .heldWordsChanged, .retryingTasksChanged, .stuckTasksChanged,
              .taskProcessesRead:
             break

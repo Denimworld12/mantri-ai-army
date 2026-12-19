@@ -26,12 +26,20 @@ enum ProcessStatus {
         /// What to remember for the next look: what was found, and the group
         /// leaders that have ended while something of their group runs on.
         var remembered: [ProcessTree.Entry] = []
+        /// When each group led by one of those was last seen with something
+        /// in it, by its leader's id: see `find`.
+        var groupsSeen: [pid_t: TimeInterval] = [:]
     }
 
     /// Finds a task's processes. `session` is its session's process while
-    /// it runs; `seen` what the court found under it before.
-    static func find(session: ProcessTree.Entry?, seen: [ProcessTree.Entry]) -> Found {
+    /// it runs; `seen` what the court found under it before; `groupsSeen`
+    /// when the court last saw each group one of those led with something in
+    /// it, by the leader's id.
+    static func find(
+        session: ProcessTree.Entry?, seen: [ProcessTree.Entry], groupsSeen: [pid_t: TimeInterval] = [:]
+    ) -> Found {
         let all = ProcessTree.all()
+        let lookedAt = Date().timeIntervalSince1970
         let alive = Dictionary(all.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
         func isSame(_ entry: ProcessTree.Entry) -> Bool {
             guard let now = alive[entry.pid] else { return false }
@@ -48,15 +56,25 @@ enum ProcessStatus {
         for root in Array(found.values) {
             for child in ProcessTree.descendants(of: root.pid, in: all) { found[child.pid] = child }
         }
-        // A group whose leader the court started and which has ended: its id cannot be given to another
-        // process while anything is in the group, so what is in it now is what the leader's commands left.
-        // If a process has that id again, the group is gone and the id is someone else's.
+        // A group whose leader the court started and which has ended. Its id cannot be given to another
+        // process while anything is in the group, so the group is still the leader's if something in it now
+        // was already running when the court last saw the group with something in it: then it has never
+        // been empty since. Otherwise the group may have emptied, and its id gone to a process of someone
+        // else's that leads a group of its own: nothing of it is the task's. If a process has the leader's
+        // id now, the group is someone else's.
         var leaders = seen.filter { $0.group == $0.pid }
         if let session, session.group == session.pid { leaders.append(session) }
+        var groupsSeenNow: [pid_t: TimeInterval] = [:]
         var endedLeaders: [ProcessTree.Entry] = []
-        for leader in leaders where alive[leader.pid] == nil {
-            let members = all.filter { $0.group == leader.pid && $0.startTime >= leader.startTime - 0.001 }
-            guard !members.isEmpty else { continue }
+        for leader in leaders {
+            if isSame(leader) {
+                groupsSeenNow[leader.pid] = lookedAt
+                continue
+            }
+            guard alive[leader.pid] == nil, let lastSeen = groupsSeen[leader.pid] else { continue }
+            let members = all.filter { $0.group == leader.pid }
+            guard members.contains(where: { $0.startTime <= lastSeen }) else { continue }
+            groupsSeenNow[leader.pid] = lookedAt
             endedLeaders.append(leader)
             for member in members {
                 found[member.pid] = member
@@ -64,11 +82,12 @@ enum ProcessStatus {
             }
         }
         let entries = found.values.sorted { $0.pid < $1.pid }
-        guard !entries.isEmpty else { return Found(entries: [], processes: []) }
+        guard !entries.isEmpty else { return Found(entries: [], processes: [], groupsSeen: groupsSeenNow) }
         guard let figures = figures(of: entries.map(\.pid)) else {
             let processes = entries.map { TaskProcess(pid: $0.pid, command: "", cpuPercent: 0, memoryBytes: 0, isSession: $0.pid == sessionPID) }
             return Found(
-                entries: entries, processes: processes, problem: "How much each one uses could not be read.", remembered: entries + endedLeaders)
+                entries: entries, processes: processes, problem: "How much each one uses could not be read.", remembered: entries + endedLeaders,
+                groupsSeen: groupsSeenNow)
         }
         // A process that ended between the two looks is left out.
         let processes = entries.compactMap { entry -> TaskProcess? in
@@ -79,7 +98,7 @@ enum ProcessStatus {
         .sorted { ($0.isSession ? 0 : 1, $0.pid) < ($1.isSession ? 0 : 1, $1.pid) }
         let shown = Set(processes.map(\.pid))
         let kept = entries.filter { shown.contains($0.pid) }
-        return Found(entries: kept, processes: processes, remembered: kept + endedLeaders)
+        return Found(entries: kept, processes: processes, remembered: kept + endedLeaders, groupsSeen: groupsSeenNow)
     }
 
     /// Ends each of `entries` that is still the process it was, with what it

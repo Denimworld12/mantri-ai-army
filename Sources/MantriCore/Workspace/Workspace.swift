@@ -563,9 +563,11 @@ extension Workspace {
         "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative", "--submodule=short",
     ]
 
-    private func changes(from base: String, to tip: String, git: Git) throws -> [ChangedFile] {
+    /// From `base` to `tip`, or with no `tip` to the files in `folder` as they
+    /// are now: those git knows of, not the new ones it has not been told of.
+    private func changes(from base: String, to tip: String?, in folder: URL? = nil, git: Git) throws -> [ChangedFile] {
         // "<added>\t<removed>\t<path>" for each, with "-" for both for a file not counted in lines.
-        try git.list(["diff", "--numstat", "-z"] + Self.diffOptions + [base, tip, "--"], in: url).compactMap { entry in
+        try git.list(["diff", "--numstat", "-z"] + Self.diffOptions + [base] + (tip.map { [$0] } ?? []) + ["--"], in: folder ?? url).compactMap { entry in
             let parts = entry.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
             guard parts.count == 3 else { return nil }
             return ChangedFile(path: String(parts[2]), added: Int(parts[0]), removed: Int(parts[1]))
@@ -593,14 +595,92 @@ extension Workspace {
         of worktree: TaskWorktree, git: Git, lineLimit: Int = 20_000, fileLimit: Int = 300,
         byteLimit: Int = 2_000_000, fileByteLimit: Int = 256_000
     ) throws -> (files: [FileChanges], isCut: Bool) {
-        let base = try changeBase(of: worktree, git: git)
-        let files = try changes(from: base, to: worktree.branch, git: git)
-        var budget = lineLimit
+        let limits = ChangeLimits(lines: lineLimit, files: fileLimit, bytes: byteLimit, fileBytes: fileByteLimit)
+        let read = try heldLineChanges(of: worktree, git: git, limits: limits)
+        return (read.files, read.isCut)
+    }
+
+    /// `heldChanges`, with each file's lines added and removed.
+    func heldLineChanges(of worktree: TaskWorktree, git: Git, limits: ChangeLimits = ChangeLimits()) throws -> LineChanges {
+        try lineChanges(from: try changeBase(of: worktree, git: git), to: worktree.branch, git: git, limits: limits)
+    }
+
+    /// How much of a task's changes is shown, line by line: see `heldChanges`.
+    struct ChangeLimits: Sendable {
+        var lines = 20_000
+        var files = 300
+        var bytes = 2_000_000
+        var fileBytes = 256_000
+    }
+
+    /// A task's changes: each file counted, and each told line by line as far as the limits let it.
+    struct LineChanges: Sendable, Equatable {
+        var counts: [ChangedFile]
+        var files: [FileChanges]
+        var isCut: Bool
+    }
+
+    /// What a task has written in its own copy so far, against what
+    /// `changes(of:)` counts its work from: what it committed and what it
+    /// has not, and the new files git has not been told of, each told as
+    /// added whole. The court's own housekeeping, folders that are
+    /// repositories of their own, and copied dependencies are left out, as
+    /// they are from the commit made of its work.
+    ///
+    /// Git only reads (`diffOptions`) and takes no lock it can do without,
+    /// and a new file is read, never run; a link is told by where it points,
+    /// and not followed.
+    func changesSoFar(of worktree: TaskWorktree, git: Git, limits: ChangeLimits = ChangeLimits()) throws -> LineChanges {
+        let git = git.withoutOptionalLocks()
+        let leftOut = try copiedFoldersNoLongerIgnored(in: worktree, git: git).map { ":(top,exclude,literal)\($0)" }
+        let new = try git.list(["ls-files", "--others", "--exclude-standard", "-z", "--", ":/"] + leftOut, in: worktree.root)
+            // A folder named with a slash is a repository of its own: git does not look into it, and nor does the commit.
+            .filter { !$0.hasSuffix("/") && !$0.hasPrefix(".claude/") && !$0.contains("/.claude/") }
+        return try lineChanges(
+            from: try changeBase(of: worktree, git: git), to: nil, in: worktree.root, newFiles: new, git: git, limits: limits)
+    }
+
+    /// What a task's work changed once it was merged or kept: from `base`,
+    /// what its copy was made from, to `commit`, the tip of its branch as it
+    /// was delivered. Both are read in the King's repository. Git only reads.
+    func deliveredChanges(from base: String, to commit: String, git: Git, limits: ChangeLimits = ChangeLimits()) throws -> LineChanges {
+        try lineChanges(from: base, to: commit, git: git, limits: limits)
+    }
+
+    /// Each file changed from `base` to `tip` (or with no `tip`, to the files
+    /// in `folder` as they are, with `newFiles` added whole), counted, and
+    /// told line by line while they fit the limits: in `limits.lines` changed
+    /// lines and `limits.files` files, and in `limits.bytes` bytes, none over
+    /// `limits.fileBytes` on its own. The rest are named without their lines,
+    /// and `isCut` says so. A file git does not tell in lines is named as such.
+    private func lineChanges(
+        from base: String, to tip: String?, in folder: URL? = nil, newFiles: [String] = [], git: Git, limits: ChangeLimits
+    ) throws -> LineChanges {
+        let folder = folder ?? url
+        let known = try changes(from: base, to: tip, in: folder, git: git)
+        let knownPaths = Set(known.map(\.path))
+        let isNew = Set(newFiles)
+        var newPatches: [String: String] = [:]
+        var newCounts: [ChangedFile] = []
+        var binary = Set<String>()
+        for (index, path) in newFiles.enumerated() where !knownPaths.contains(path) {
+            guard index < limits.files, let read = Self.newFile(path, in: folder, byteLimit: limits.fileBytes) else {
+                newCounts.append(ChangedFile(path: path, added: nil, removed: nil))
+                continue
+            }
+            newCounts.append(ChangedFile(path: path, added: read.lines == nil ? nil : read.added, removed: read.lines == nil ? nil : 0))
+            if let lines = read.lines { newPatches[path] = lines } else { binary.insert(path) }
+        }
+        let files = newCounts.isEmpty ? known : (known + newCounts).sorted { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) }
+        var budget = limits.lines
         var shown: [String] = []
         var isCut = false
         for (index, file) in files.enumerated() {
-            guard let added = file.added, let removed = file.removed else { continue }
-            if index < fileLimit, added + removed <= budget {
+            guard let added = file.added, let removed = file.removed else {
+                if isNew.contains(file.path), !binary.contains(file.path) { isCut = true }
+                continue
+            }
+            if index < limits.files, added + removed <= budget {
                 budget -= added + removed
                 shown.append(file.path)
             } else {
@@ -608,35 +688,67 @@ extension Workspace {
             }
         }
         var patches: [String: String] = [:]
-        if !shown.isEmpty {
+        let shownKnown = shown.filter(knownPaths.contains)
+        if !shownKnown.isEmpty {
             // Every file is asked for, those not told in lines too, unless some are left out.
-            let every = shown.count == files.filter { $0.added != nil }.count
-            let asked = every ? files.map(\.path) : shown
-            let paths = every ? [] : shown.map { ":(top,literal)\($0)" }
-            let patch = try git.output(of: ["diff", "-U3"] + Self.diffOptions + [base, worktree.branch, "--"] + paths, in: url)
+            let every = shownKnown.count == known.filter { $0.added != nil }.count
+            let asked = every ? known.map(\.path) : shownKnown
+            let paths = every ? [] : shownKnown.map { ":(top,literal)\($0)" }
+            let patch = try git.output(
+                of: ["diff", "-U3"] + Self.diffOptions + [base] + (tip.map { [$0] } ?? []) + ["--"] + paths, in: folder)
             let parts = Self.filePatches(patch)
             // Git tells the files in the same order as it counted them.
             guard parts.count == asked.count else {
                 throw Git.Failure(command: "diff", output: "it told \(parts.count) files where \(asked.count) were asked for")
             }
             patches = Dictionary(zip(asked, parts), uniquingKeysWith: { first, _ in first })
-            var bytes = byteLimit
-            for path in shown {
-                let size = patches[path]?.utf8.count ?? 0
-                if size <= fileByteLimit, size <= bytes {
-                    bytes -= size
-                } else {
-                    patches[path] = nil
-                    isCut = true
-                }
+        }
+        for path in shown where !knownPaths.contains(path) { patches[path] = newPatches[path] }
+        var bytes = limits.bytes
+        for path in shown {
+            let size = patches[path]?.utf8.count ?? 0
+            if size <= limits.fileBytes, size <= bytes {
+                bytes -= size
+            } else {
+                patches[path] = nil
+                isCut = true
             }
         }
         let told = files.map { file in
-            file.added == nil
+            file.added == nil && (binary.contains(file.path) || !isNew.contains(file.path))
                 ? FileChanges(path: file.path, lines: nil, isBinary: true)
                 : FileChanges(path: file.path, lines: patches[file.path])
         }
-        return (told, isCut)
+        return LineChanges(counts: files, files: told, isCut: isCut)
+    }
+
+    /// A new file in a task's copy, as git would tell it added whole: its
+    /// lines, each marked added, from "@@" on, and how many there are. A file
+    /// with a NUL byte near its start is not told in lines (`lines` is nil),
+    /// as git would not. A link is told by where it points. `nil` when it
+    /// cannot be read, or is over `byteLimit`.
+    static func newFile(_ path: String, in top: URL, byteLimit: Int) -> (added: Int, lines: String?)? {
+        let file = top.appendingPathComponent(path)
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path) else { return nil }
+        let data: Data
+        if attributes[.type] as? FileAttributeType == .typeSymbolicLink {
+            guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: file.path) else { return nil }
+            data = Data(target.utf8)
+        } else {
+            guard attributes[.type] as? FileAttributeType == .typeRegular, (attributes[.size] as? Int ?? .max) <= byteLimit,
+                let read = try? Data(contentsOf: file)
+            else { return nil }
+            data = read
+        }
+        if data.prefix(8000).contains(0) { return (0, nil) }
+        let text = String(decoding: data, as: UTF8.self)
+        if text.isEmpty { return (0, "") }
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let endsInNewline = lines.last == ""
+        if endsInNewline { lines.removeLast() }
+        let head = lines.count == 1 ? "@@ -0,0 +1 @@" : "@@ -0,0 +1,\(lines.count) @@"
+        let body = [head] + lines.map { "+" + $0 } + (endsInNewline ? [] : ["\\ No newline at end of file"])
+        return (lines.count, body.joined(separator: "\n"))
     }
 
     /// Each file's part of a unified diff, from its first "@@" on. A file

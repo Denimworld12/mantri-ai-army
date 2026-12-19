@@ -880,10 +880,18 @@ import Testing
             .stopTask(delegationID: "t1"), .loadOrder(orderID: "o1"), .deleteOrder(orderID: "o1"),
             .removeKeptWorktree(delegationID: "t1"), .tellTask(delegationID: "t1", text: "Use pnpm."),
             .followUp(orderID: "o1", text: "And the README."), .setAskBeforeMerging(asks: true), .mergeWork(delegationID: "t1"),
-            .discardWork(delegationID: "t1"),
+            .discardWork(delegationID: "t1"), .putBackOnMergeCard(delegationID: "t1"),
         ]
         let decodedCommands = try JSONDecoder().decode([CourtCommand].self, from: JSONEncoder().encode(commands))
         #expect(decodedCommands == commands)
+
+        // A kept folder from a sender that does not say whether its work can be merged is not offered for merging.
+        let kept = KeptWorktree(
+            delegationID: "t1", orderID: "o1", persona: .senapati, summary: "Build it", status: .completed, path: "/kept/t1",
+            branch: "mantri/task-t1", endedAt: nil, mergeable: true)
+        #expect(try JSONDecoder().decode(KeptWorktree.self, from: JSONEncoder().encode(kept)) == kept)
+        let older = #"{"delegationID":"t1","orderID":"o1","persona":"senapati","summary":"Build it","status":"completed","path":"/kept/t1","branch":"mantri/task-t1"}"#
+        #expect(try JSONDecoder().decode(KeptWorktree.self, from: Data(older.utf8)).mergeable == false)
 
         let at = Date(timeIntervalSince1970: 1000)
         let events: [CourtEvent] = [

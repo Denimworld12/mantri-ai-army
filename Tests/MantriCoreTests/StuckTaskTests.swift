@@ -391,14 +391,17 @@ import Testing
         #expect(ProcessStatus.find(session: nil, seen: [entry]).processes.map(\.pid) == [kings])
     }
 
-    @Test func whatIsLeftInAGroupTheCourtStartedIsTheTasksThoughNeverSeen() throws {
-        // A shell leading a group of its own leaves `sleep 64` in the background, and ends.
+    /// Starts a shell leading a group of its own, which leaves `sleep <seconds>` in the background in its
+    /// group; with `stays`, the shell waits for it, else it ends at once. Returns both ids.
+    private func groupWithAMember(sleeping seconds: Int, stays: Bool) throws -> (shell: pid_t, member: pid_t) {
         let python = Process()
         python.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        let shell = "/bin/sleep \(seconds) </dev/null >/dev/null 2>&1 & echo $!\(stays ? "; exec >/dev/null; wait" : "")"
         python.arguments = [
             "python3", "-c",
-            "import subprocess; p = subprocess.Popen(['/bin/sh', '-c', '/bin/sleep 64 </dev/null >/dev/null 2>&1 & echo $!'], "
-                + "stdout=subprocess.PIPE, start_new_session=True); print(p.pid); print(p.stdout.readline().decode().strip()); p.wait()",
+            "import subprocess, sys; p = subprocess.Popen(['/bin/sh', '-c', sys.argv[1]], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, "
+                + "start_new_session=True); print(p.pid); print(p.stdout.readline().decode().strip())\(stays ? "" : "; p.wait()")",
+            shell,
         ]
         let out = Spawning.pipe()
         python.standardOutput = out
@@ -407,13 +410,50 @@ import Testing
         python.waitUntilExit()
         let pids = lines.compactMap { pid_t($0) }
         try #require(pids.count == 2)
-        let (shell, left) = (pids[0], pids[1])
+        return (pids[0], pids[1])
+    }
+
+    @Test func whatIsLeftInAGroupTheCourtStartedIsTheTasksThoughNeverSeen() throws {
+        // A shell leading a group of its own leaves `sleep 64` in the background, and ends.
+        let (shell, left) = try groupWithAMember(sleeping: 64, stays: false)
         defer { kill(left, SIGKILL) }
         let leader = ProcessTree.Entry(pid: shell, parent: 0, group: shell, startTime: 0)
-        #expect(ProcessStatus.find(session: nil, seen: [leader]).processes.map(\.pid) == [left])
+        let seenNow = [shell: Date().timeIntervalSince1970]
+        #expect(ProcessStatus.find(session: nil, seen: [leader], groupsSeen: seenNow).processes.map(\.pid) == [left])
         // A process the court never started is not taken for one of the group's.
         let stranger = ProcessTree.Entry(pid: shell, parent: 0, group: 0, startTime: 0)
-        #expect(ProcessStatus.find(session: nil, seen: [stranger]).processes.isEmpty)
+        #expect(ProcessStatus.find(session: nil, seen: [stranger], groupsSeen: seenNow).processes.isEmpty)
+    }
+
+    @Test func aGroupLastSeenBeforeAnythingNowInItIsNotTheTasks() throws {
+        // The group may have emptied since the court last saw it, and its id gone to someone else's group:
+        // what is in it now, all started since, is not the task's.
+        let (shell, left) = try groupWithAMember(sleeping: 66, stays: false)
+        defer { kill(left, SIGKILL) }
+        let started = try #require(ProcessTree.startTime(of: left))
+        let leader = ProcessTree.Entry(pid: shell, parent: 0, group: shell, startTime: 0)
+        let found = ProcessStatus.find(session: nil, seen: [leader], groupsSeen: [shell: started - 1])
+        #expect(found.processes.isEmpty)
+        #expect(found.groupsSeen.isEmpty)
+        // Never seen with anything in it: nothing either.
+        #expect(ProcessStatus.find(session: nil, seen: [leader]).processes.isEmpty)
+    }
+
+    @Test func aProcessGivenALeadersIdAgainIsNeverClaimedNorStopped() async throws {
+        // A live shell leads a group with `sleep 65` in it; the court remembers a leader that had the same id
+        // but started at another time, so the id has been given out again.
+        let (shell, member) = try groupWithAMember(sleeping: 65, stays: true)
+        defer { killpg(shell, SIGKILL) }
+        let earlier = ProcessTree.Entry(pid: shell, parent: 0, group: shell, startTime: 1)
+        let found = ProcessStatus.find(session: nil, seen: [earlier], groupsSeen: [shell: Date().timeIntervalSince1970])
+        #expect(found.processes.isEmpty)
+        // Ending what the task left does not touch it, nor its group.
+        let shellStarted = try #require(ProcessTree.startTime(of: shell))
+        let memberStarted = try #require(ProcessTree.startTime(of: member))
+        #expect(ProcessStatus.end([earlier], grace: 0.2) == 0)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(ProcessTree.isAlive(shell, startedAt: shellStarted))
+        #expect(ProcessTree.isAlive(member, startedAt: memberStarted))
     }
 
     @Test func aCommandIsShownByItsProgramWithSecretsAndHomeFoldersHidden() {
