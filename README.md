@@ -6,7 +6,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 <p align="center">
-  <img width="620" alt="शिवकवी कविराज भूषण" src="https://github.com/user-attachments/assets/4f485c9b-cc6f-4889-b4b0-6254ec29eaa5" />
+  <img width="2720" height="1530" alt="King_giving_order_to_courtiers_5193782b" src="https://github.com/user-attachments/assets/09c1c0f5-aa8a-41f9-8d7b-2bc0b828afa1" />
 </p>
 
 MANTRI AI Army is a native macOS app today (macOS 15 or later, Apple silicon), with Windows support in progress. In it, a royal court of AI agents plans and carries out your coding orders. You give an order to MANTRI (मंत्री), the chief minister. MANTRI answers it, or hands the work to the court: ACHARYA reads and plans, SENAPATI edits files and runs commands, SARATHI watches every session at work, and DOOT brings you the news. The agents run on your own Claude Code, Codex and GitHub Copilot installs and sign-ins; the app never sees or stores your sign-in.
