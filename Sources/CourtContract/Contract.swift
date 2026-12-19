@@ -47,9 +47,8 @@ public enum CourtContract {
     /// `AccountUse`, `chooseAccount`, `BackendStatus.accountForMantri`, `BackendStatus.accountForMembers`);
     /// 33 a question about one part of its card's words, and new wording it proposes
     /// (`QuestionItem.section`, `QuestionItem.rewording`, `Rewording`);
-    /// TODO-contract (its number is given when it lands): taking back an order just given
-    /// (`CourtCommand.takeBackOrder`, `CourtContract.takeBackSeconds`).
-    public static let version = 33
+    /// 34 taking back an order just given (`CourtCommand.takeBackOrder`, `CourtContract.takeBackSeconds`).
+    public static let version = 34
 
     /// How many seconds after it is given an order may be taken back (`CourtCommand.takeBackOrder`).
     public static let takeBackSeconds: TimeInterval = 10
