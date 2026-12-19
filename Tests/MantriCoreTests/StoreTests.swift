@@ -22,6 +22,10 @@ import Testing
             id: "d1", orderID: "o1", persona: .acharya, summary: "Plan", brief: "Plan it",
             status: .completed, result: "The plan", startedAt: date(110), endedAt: date(120))
         let activity = Activity(id: "a1", orderID: "o1", persona: .senapati, kind: .tool, text: "Write: a.txt", at: date(130))
+        // A line that starts a stretch of the task's timeline keeps its lane.
+        let paused = Activity(
+            id: "a2", orderID: "o1", persona: .acharya, delegationID: "d1", kind: .note, text: "Trying again in 1 seconds.", at: date(131),
+            lane: .queued)
         let report = Report(id: "r1", orderID: "o1", text: "My King, it is done.", createdAt: date(200))
 
         do {
@@ -29,11 +33,12 @@ import Testing
             try store.save(order)
             try store.save(delegation)
             try store.save(activity)
+            try store.save(paused)
             try store.save(report)
         }
 
         let records = try CourtStore(url: databaseURL).loadRecords()
-        #expect(records == [OrderRecord(order: order, delegations: [delegation], activity: [activity], report: report)])
+        #expect(records == [OrderRecord(order: order, delegations: [delegation], activity: [activity, paused], report: report)])
     }
 
     @Test func aTimeReadBackEqualsTheTimeWritten() throws {

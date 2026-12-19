@@ -27,9 +27,10 @@ extension CourtCore {
                         + "no work is given out twice."))
             return
         }
+        // Each task at work waits in line from here, until it is taken up again.
         note(
             .sarathi, "Setting the order aside. Each task keeps its copy of the folder and its conversation.",
-            orderID: orderID)
+            orderID: orderID, lane: .queued)
         end(orderID, as: .setAside, reason: "")
     }
 

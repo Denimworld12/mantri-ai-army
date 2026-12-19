@@ -32,6 +32,18 @@ final class CourtStore {
         try addInterruptions()
         try addTaskKeys()
         try addMergeReviews()
+        try addTimeLanes()
+    }
+
+    /// The lane a line of activity starts in a task's timeline
+    /// (`Activity.lane`). Added when missing rather than by a numbered
+    /// migration, as `interrupted_at` is: a build without it reads and
+    /// writes activity as before, and its lines simply have no lane.
+    private func addTimeLanes() throws {
+        let columns = try database.query("PRAGMA table_info(activity)").compactMap { $0[1].string }
+        if !columns.contains("lane") {
+            try database.execute("ALTER TABLE activity ADD COLUMN lane TEXT")
+        }
     }
 
     /// ACHARYA's reviews of held work, one to a piece, kept whole as JSON.
@@ -643,11 +655,11 @@ final class CourtStore {
 
     func save(_ activity: Activity) throws {
         try database.execute(
-            "INSERT INTO activity (id, order_id, persona, kind, text, at, delegation_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO activity (id, order_id, persona, kind, text, at, delegation_id, lane) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 .text(activity.id), .text(activity.orderID), .text(activity.persona.rawValue),
                 .text(activity.kind.rawValue), .text(activity.text), .real(activity.at.timeIntervalSinceReferenceDate),
-                Self.value(activity.delegationID),
+                Self.value(activity.delegationID), Self.value(activity.lane?.rawValue),
             ])
     }
 
@@ -848,7 +860,7 @@ final class CourtStore {
 
         if includeActivity {
             for row in try database.query(
-                "SELECT id, order_id, persona, kind, text, at, delegation_id FROM activity \(condition) ORDER BY at, rowid",
+                "SELECT id, order_id, persona, kind, text, at, delegation_id, lane FROM activity \(condition) ORDER BY at, rowid",
                 arguments)
             {
                 guard
@@ -860,7 +872,7 @@ final class CourtStore {
                 records[index].activity.append(
                     Activity(
                         id: id, orderID: orderID, persona: persona, delegationID: row[6].string, kind: kind, text: text,
-                        at: Date(timeIntervalSinceReferenceDate: at)))
+                        at: Date(timeIntervalSinceReferenceDate: at), lane: row[7].string.flatMap(TimeLane.init(rawValue:))))
             }
         }
 

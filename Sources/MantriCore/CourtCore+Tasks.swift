@@ -553,6 +553,12 @@ extension CourtCore {
         // Until it is done the task is neither at work nor ended: `landing`
         // keeps its order from being closed underneath it.
         landing.insert(delegation.id)
+        // Taken up again after a quit, the note that says so marks it already.
+        if again == nil, worktree(of: delegation) != nil {
+            note(
+                delegation.persona, "Bringing in the work it handed back.", orderID: order.id, delegationID: delegation.id,
+                lane: .merging)
+        }
         let (outcome, held, delivery) = await bringIn(delegation, for: order, result: result, again: again)
         landing.remove(delegation.id)
         // The King may have stopped the order while git was at work. The
@@ -592,7 +598,7 @@ extension CourtCore {
         taskRetries[id] = tried + 1
         note(
             delegation.persona, "The session ended with an error: \(retryWords(after: reason, tried: tried))",
-            orderID: delegation.orderID, delegationID: id)
+            orderID: delegation.orderID, delegationID: id, lane: .queued)
         taskRetryWaits[id] = afterPause(tried: tried) { await $0.taskRetryWaitEnded(id) }
         refreshCourt()
         return true
@@ -608,6 +614,7 @@ extension CourtCore {
             closeDelegation(delegation, as: .failed, result: gone, tellMantri: true)
             return
         }
+        note(delegation.persona, "Trying the task again.", orderID: delegation.orderID, delegationID: id, lane: .working)
         carryOn(delegation, after: resumable[id], resuming: Self.retryMessage)
     }
 
@@ -951,7 +958,7 @@ extension CourtCore {
                     delegation.persona,
                     "The work had been handed back \(pause.when), so the task is not run again. Bringing it in is "
                         + "finished from where it stopped.",
-                    orderID: order.id, delegationID: delegation.id)
+                    orderID: order.id, delegationID: delegation.id, lane: .merging)
                 // At once, so that nothing takes the task for one at work meanwhile.
                 landing.insert(delegation.id)
                 Task { await bringInAndClose(delegation, of: order, result: handBack.result, again: handBack) }
@@ -966,7 +973,7 @@ extension CourtCore {
                 note(
                     delegation.persona,
                     "The King had interrupted this task \(pause.when). It carries on at the King's word on its card.",
-                    orderID: delegation.orderID, delegationID: delegation.id)
+                    orderID: delegation.orderID, delegationID: delegation.id, lane: .waiting)
                 continue
             }
             // It was waiting for the King's answer: it goes on once the King answers.
@@ -975,7 +982,7 @@ extension CourtCore {
                     delegation.persona,
                     "The task was waiting for the King's answer to \"\(question.title)\" \(pause.when). It carries on "
                         + "once the King answers on its card.",
-                    orderID: delegation.orderID, delegationID: delegation.id)
+                    orderID: delegation.orderID, delegationID: delegation.id, lane: .waiting)
                 continue
             }
             let previous = resumable[delegation.id]
@@ -983,7 +990,7 @@ extension CourtCore {
                 delegation.persona,
                 previous?.sessionID == nil
                     ? "Starting the task again \(pause.after)." : "Taking the task up again \(pause.after).",
-                orderID: delegation.orderID, delegationID: delegation.id)
+                orderID: delegation.orderID, delegationID: delegation.id, lane: .working)
             if let failure = startTask(delegation, after: previous, resuming: pause.resuming) {
                 closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
             }

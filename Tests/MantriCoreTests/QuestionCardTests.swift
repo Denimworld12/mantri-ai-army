@@ -463,7 +463,9 @@ import Testing
         #expect(snapshot.orders.first?.delegations.first?.status == .running)
         #expect(snapshot.runningOrderIDs == [asked.orderID])
         try await TestSupport.eventually {
-            await log.activity.contains { $0.text.hasPrefix("The task was waiting for the King's answer to \"How to install\" when the app closed.") }
+            await log.activity.contains {
+                $0.text.hasPrefix("The task was waiting for the King's answer to \"How to install\" when the app closed.") && $0.lane == .waiting
+            }
         }
         try await Task.sleep(for: .milliseconds(100))
         #expect(backend.sessions(of: .senapati).count == 1)
