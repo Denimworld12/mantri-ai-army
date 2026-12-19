@@ -454,6 +454,18 @@ Things to know:
 - It keeps what it stores in `~/.context-mode`, one database per project: the long outputs, and the messages each task was given. Tasks in the same folder can search each other's stored output.
 - The wiring was checked against Context Mode 2.2.18. Versions before 2.2 and from 3.0 on are not used.
 
+### Room on this Mac, and long sessions
+
+A task whose member runs commands (SENAPATI: builds, test runs) does not start while this Mac is short of room: under 2 GB of memory free, or a load over 1.5 for each processor over the last minute. It waits with no session, and its card says what the Mac is short of. The room is measured again every 15 seconds; once there is room the task that has waited longest starts, and the next one looks again 15 seconds later, so they do not all start into the same room. A new task waits behind those already waiting, and no heavy task starts within 15 seconds of another, because the load a start adds takes a while to show. **Start now** on its card starts it at once. ACHARYA's tasks, which only read, are not measured.
+
+Long sessions are kept within their model's limits:
+
+- Claude Code summarises a session's conversation once it is 80% of what the model can take, earlier than it would by itself, so one long command output still fits (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`; one you set yourself is kept). Codex summarises at its own size. Each time, the task's proceedings say so.
+- An answer from the court's own `github` tool longer than 20,000 characters is put in a file beside the records (`long-answers`), and the session is given its start and the file's path. The file goes when the task ends. The runtimes' own long tool output is theirs to handle: Claude Code keeps it in a file by itself, and Context Mode, where it is installed, does the rest (see [Context Mode](#context-mode)).
+- A session whose conversation still fills up (Claude Code's "Prompt is too long", Codex's context window exceeded) goes on in a new session on the same account, from a summary of the court's records, in the same folder, with what the King said to it. A task does this up to three times. MANTRI's conversation in a folder does it once per turn.
+
+GitHub Copilot does not say when it summarises or fills up, so none of this is shown for it.
+
 ### Choosing a tool per persona
 
 Each persona can run on Claude Code, Codex or GitHub Copilot. **Tools and Accounts…** in the window, or `mantri-court backends` and `mantri-court use`, set a court-wide default and an override for any persona. A Codex session is one `codex app-server` process, given the persona's prompt and the court's tools when its conversation opens, steered with `turn/steer`, stopped with `turn/interrupt`, and continued later with `thread/resume`.
@@ -505,6 +517,7 @@ Environment variables read at launch, all optional:
 | `MANTRI_MAX_TASKS_PER_ORDER` | The most tasks one order may give out, counting those that have ended. Past it `delegate` is refused and MANTRI is told to report what was done; the King sees a notice once. | 30 |
 | `MANTRI_GH_PATH` | Use this exact `gh` for the GitHub actions the King runs. | |
 | `MANTRI_MAX_TASKS_AT_ONCE` | The most tasks, across all orders, that may be at work at the same moment. Past it `delegate` is refused (not queued) until results come back; the King sees a notice once per order. | 12 |
+| `MANTRI_WAIT_FOR_ROOM` | `off` to start SENAPATI's tasks whatever the room on this Mac (see [Room on this Mac, and long sessions](#room-on-this-mac-and-long-sessions)). | |
 
 ## Not decided yet
 

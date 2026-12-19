@@ -290,6 +290,8 @@ struct FakeClaude {
             "MANTRI_CLAUDE_PATH": claude.folder.appendingPathComponent("claude").path,
             "MANTRI_CODEX_PATH": claude.folder.appendingPathComponent("no-codex").path,
             "MANTRI_CONTEXT_MODE": "off",
+            // The task is SENAPATI's: on a busy machine (a CI runner) it would wait for room and never end.
+            "MANTRI_WAIT_FOR_ROOM": "off",
         ]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
