@@ -1375,11 +1375,59 @@ public struct ChangedFile: Codable, Sendable, Hashable {
     /// `nil` for a file git does not count in lines, such as an image.
     public var added: Int?
     public var removed: Int?
+    /// Whether the work deletes the file. A file told before this was kept reads as not deleted.
+    public var deleted: Bool
 
-    public init(path: String, added: Int?, removed: Int?) {
+    public init(path: String, added: Int?, removed: Int?, deleted: Bool = false) {
         self.path = path
         self.added = added
         self.removed = removed
+        self.deleted = deleted
+    }
+
+    private enum CodingKeys: String, CodingKey { case path, added, removed, deleted }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        path = try container.decode(String.self, forKey: .path)
+        added = try container.decodeIfPresent(Int.self, forKey: .added)
+        removed = try container.decodeIfPresent(Int.self, forKey: .removed)
+        deleted = try container.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
+    }
+}
+
+/// Something about held work that could go wrong once it is merged, named
+/// in plain words for its Merge card: what it is, why, in one line, and how
+/// much it weighs. The court reads most from the work itself (the files it
+/// changes); the member may name more at the end of its report.
+public struct MergeRisk: Codable, Sendable, Hashable {
+    public enum Level: String, Codable, Sendable, Comparable {
+        case low, medium, high
+
+        private var rank: Int {
+            switch self {
+            case .low: 0
+            case .medium: 1
+            case .high: 2
+            }
+        }
+
+        public static func < (a: Level, b: Level) -> Bool { a.rank < b.rank }
+    }
+
+    /// What could go wrong, in a few words, such as "Changes stored data".
+    public var name: String
+    /// Why, in one line: the files that make it so, or the member's words.
+    public var reason: String
+    public var level: Level
+    /// Whether the member named it in its report, rather than the court reading it from the work.
+    public var byMember: Bool
+
+    public init(name: String, reason: String, level: Level, byMember: Bool = false) {
+        self.name = name
+        self.reason = reason
+        self.level = level
+        self.byMember = byMember
     }
 }
 
@@ -1423,6 +1471,9 @@ public struct WaitingMerge: Codable, Sendable, Hashable, Identifiable {
     /// (none given, one under way or unfinished, or a verdict other than
     /// sound). It is then merged only with `mergeWithoutReview`.
     public var awaitsReview: Bool
+    /// What could go wrong once it is merged, weightiest first. Empty when
+    /// nothing stands out, which the card says in one line.
+    public var risks: [MergeRisk]
 
     public var id: String { delegationID }
 
@@ -1430,7 +1481,7 @@ public struct WaitingMerge: Codable, Sendable, Hashable, Identifiable {
         delegationID: String, orderID: String, persona: PersonaID, summary: String, orderText: String, why: String,
         workspacePath: String, branch: String, commit: String, files: [ChangedFile], checked: [String] = [],
         notChecked: [String] = [], problem: String? = nil, createdAt: Date, builtOn: String? = nil, review: MergeReview? = nil,
-        awaitsReview: Bool = false
+        awaitsReview: Bool = false, risks: [MergeRisk] = []
     ) {
         self.delegationID = delegationID
         self.orderID = orderID
@@ -1449,6 +1500,7 @@ public struct WaitingMerge: Codable, Sendable, Hashable, Identifiable {
         self.builtOn = builtOn
         self.review = review
         self.awaitsReview = awaitsReview
+        self.risks = risks
     }
 }
 

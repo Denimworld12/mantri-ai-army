@@ -289,6 +289,37 @@ import Testing
         #expect(ended.source == .noCopy && ended.problem == nil && ended.counts.isEmpty)
     }
 
+    @Test func heldWorkNamesItsRisksFromWhatItChangesAndWhatItsMemberSaid() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        let report = """
+            Wrote the greeting.
+
+            Checked: read the diff
+            Not checked: the tests
+            Risks: high: changes how greetings are kept - older greetings read wrong
+            """
+        try await order(core, log, files: [("greet.swift", "print(\"hello\")\n")], report: report)
+        // A member is asked to name what could go wrong.
+        #expect(try #require(backend.sessions(of: .senapati).first).request.message.contains("\"Risks:\""))
+
+        let merge = try #require(try await log.snapshot(from: core).waitingMerges.first)
+        #expect(merge.risks == [
+            MergeRisk(
+                name: "No test written for it",
+                reason: "It changes code (greet.swift) and adds or changes no test, and SENAPATI did not check: the tests.", level: .high),
+            MergeRisk(name: "Changes how greetings are kept", reason: "Older greetings read wrong", level: .high, byMember: true),
+        ])
+        #expect(await latestWaiting(log).first?.risks == merge.risks)
+    }
+
+    @Test func heldWorkWithNothingNotableNamesNoRisk() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        try await order(core, log)
+        let merge = try #require(try await log.snapshot(from: core).waitingMerges.first)
+        #expect(merge.files == [ChangedFile(path: "hello.txt", added: 1, removed: 0)])
+        #expect(merge.risks.isEmpty)
+    }
+
     @Test func twoTasksWaitAtOnceAndEachMergesAfterTheFolderMovedOn() async throws {
         let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
         let tasks = try await order(core, log, text: "Two files", files: [("one.txt", "one\n"), ("two.txt", "two\n")])
@@ -889,6 +920,12 @@ import Testing
         #expect(notes == MergeNotes())
     }
 
+    @Test func theRisksAMemberNamesAreRead() {
+        let notes = MergeNotes(reading: "Done.\n\nChecked: the build\n**Risks:** high: drops old rows - they cannot be had back; low: a slower start\nRisk: the logo moves")
+        #expect(notes.checked == ["the build"])
+        #expect(notes.risks == ["high: drops old rows - they cannot be had back", "low: a slower start", "the logo moves"])
+    }
+
     @Test func aListAfterABlankLineStillBelongsToItsLabel() {
         let notes = MergeNotes(reading: "Checked:\n\n- the tests\n- the build")
         #expect(notes.checked == ["the tests", "the build"])
@@ -1124,6 +1161,21 @@ import Testing
         #expect(cut.files.map(\.lines) == [nil, "@@ -0,0 +1 @@\n+b", nil])
         let roomy = try workspace.heldChanges(of: worktree, git: git, fileByteLimit: 400_000)
         #expect(!roomy.isCut && roomy.files[0].lines?.count == 300_015)
+    }
+
+    @Test func aFileTheWorkDeletesIsToldAsDeleted() throws {
+        try write("keep\n", to: "a.txt", in: folder)
+        try write("old\nlines\n", to: "old.txt", in: folder)
+        let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
+        try write("keep\nmore\n", to: "a.txt", in: worktree.url)
+        try FileManager.default.removeItem(at: worktree.url.appendingPathComponent("old.txt"))
+        guard case .held = try workspace.hold(worktree, message: "Drop old.txt", git: git) else {
+            Issue.record("expected the work to be held")
+            return
+        }
+        #expect(try workspace.changes(of: worktree, git: git) == [
+            ChangedFile(path: "a.txt", added: 1, removed: 0), ChangedFile(path: "old.txt", added: 0, removed: 2, deleted: true),
+        ])
     }
 
     @Test func aTaskThatChangedNothingHasNothingToHold() throws {
