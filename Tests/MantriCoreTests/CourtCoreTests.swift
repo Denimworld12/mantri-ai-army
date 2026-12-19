@@ -939,6 +939,25 @@ struct CourtFixture {
         for task in tasks { #expect(told.contains("task \(task.id) (\"\(task.summary)\")")) }
     }
 
+    @Test func mantriHearsOfAnOrderStoppedWhileItsTurnWaitsToBeTriedAgain() async throws {
+        // The wait is far longer than the test may take.
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [600])
+        backend.script(
+            .mantri, [fixture.mantriStarts, .turnResult(text: "API Error: overloaded", isError: true), .ended(exitCode: 1, errorOutput: "")])
+        await core.send(.issueOrder(text: "Think it over"))
+        let order = try await log.order(.running)
+        try await TestSupport.eventually { await log.activity.contains { $0.text.hasPrefix("This turn ended with an error") } }
+
+        await core.send(.stopOrder(orderID: order.id))
+        _ = try await log.order(.stopped)
+        backend.script(.mantri, fixture.turn(saying: "My King, yes."))
+        await core.send(.issueOrder(text: "Next"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 2 }
+        #expect(
+            backend.sessions(of: .mantri)[1].request.message.contains(
+                "- The King stopped the order \"Think it over\" before it finished. It is over"))
+    }
+
     @Test func mantriHearsOfAStoppedOrderOnlyIfItHadTakenItUp() async throws {
         let (core, log) = try await fixture.readyCore()
         backend.script(.mantri, [fixture.mantriStarts])

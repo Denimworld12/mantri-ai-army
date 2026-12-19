@@ -1004,9 +1004,12 @@ public actor CourtCore: CourtClient {
 
     /// Keeps word for MANTRI that the King stopped an order it had taken
     /// up, so that it does not take the order's work for still at work.
+    /// A turn that failed and waits to be tried again may have reached
+    /// MANTRI's conversation in part, so it counts as taken up.
     private func tellMantriOfStop(_ orderID: String) {
         guard let order = orders[orderID],
-            turn?.orderID == orderID || delegations.values.contains(where: { $0.orderID == orderID })
+            turn?.orderID == orderID || turnRetries[orderID] != nil || retryWaits[orderID] != nil
+                || delegations.values.contains(where: { $0.orderID == orderID })
         else { return }
         func named(_ tasks: [(id: String, summary: String)]) -> String {
             tasks.map { "task \($0.id) (\"\($0.summary)\")" }.joined(separator: ", ")
@@ -1014,7 +1017,8 @@ public actor CourtCore: CourtClient {
         var words =
             "The King stopped the order \"\(ClaudeStreamParser.shorten(order.text, to: 200))\" before it finished. "
             + "It is over, and nothing more will come of it."
-        let atWork = tasksAtWork(on: orderID).map { (id: $0.id, summary: $0.summary) }
+        // Work being brought in is not cut short: what became of it is told once git is done (`bringInAndClose`).
+        let atWork = tasksAtWork(on: orderID).filter { !landing.contains($0.id) }.map { (id: $0.id, summary: $0.summary) }
         if !atWork.isEmpty {
             words +=
                 " Its tasks still at work were stopped, and nothing they wrote was merged; it is kept in their own copies: "
