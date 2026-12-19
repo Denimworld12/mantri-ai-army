@@ -11,8 +11,10 @@ import Testing
     /// and waits for the program. A pipe handed to one of the programs that
     /// stay would not end until that program did; nor would the program it
     /// was made for be seen to end, on Linux, if what Foundation watches it
-    /// by were handed on.
-    @Test func aPipeMadeWhileAnotherProgramStartsIsNeverHandedToIt() async throws {
+    /// by were handed on. Only Linux's Foundation hands on what another
+    /// thread opens, so only there can this fail.
+    @Test(.enabled(if: SpawningTests.onLinux))
+    func aPipeMadeWhileAnotherProgramStartsIsNeverHandedToIt() async throws {
         let staying = Staying()
         let starterDone = DispatchSemaphore(value: 0)
         let starter = Thread {
@@ -44,7 +46,7 @@ import Testing
             program.standardOutput = pipe
             try Spawning.run(program)
             let reader = pipe.fileHandleForReading
-            nonisolated(unsafe) let started = program
+            let started = program
             // One still waiting after five seconds is not waited for further.
             let ended = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
                 let once = Once(done)
@@ -60,6 +62,12 @@ import Testing
         #expect(held == 0)
     }
 
+    #if os(Linux)
+    static let onLinux = true
+    #else
+    static let onLinux = false
+    #endif
+
     /// The programs that stay, ended when the test is.
     final class Staying: @unchecked Sendable {
         private let lock = NSLock()
@@ -69,12 +77,18 @@ import Testing
             lock.withLock { programs.append(program) }
         }
 
-        /// Ends them all once the thread starting them has signalled `finished`.
+        /// Ends them all once the thread starting them has signalled
+        /// `finished`, then waits a few seconds at most for them to be seen
+        /// to end, so the test never keeps the run waiting.
         func end(once finished: DispatchSemaphore) {
-            finished.wait()
-            for program in lock.withLock({ programs }) where program.isRunning {
+            _ = finished.wait(timeout: .now() + 60)
+            let all = lock.withLock { programs }
+            for program in all where program.isRunning {
                 kill(program.processIdentifier, SIGKILL)
-                program.waitUntilExit()
+            }
+            let deadline = Date().addingTimeInterval(10)
+            while all.contains(where: \.isRunning), Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.01)
             }
         }
     }
