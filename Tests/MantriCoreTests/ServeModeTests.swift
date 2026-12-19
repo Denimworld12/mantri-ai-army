@@ -2,6 +2,10 @@ import CourtContract
 import Foundation
 import Testing
 
+#if os(Linux)
+import Glibc
+#endif
+
 @testable import MantriCore
 
 /// `mantri-court serve --stdio` as a window holds it: the real program over
@@ -347,6 +351,10 @@ private final class Served: @unchecked Sendable {
     private var outputEnded = false
     /// Whether its lines out are read: a court nobody reads never ends them.
     private var reads: Bool
+    #if os(Linux)
+    /// Signalled when the thread reading its lines has stopped.
+    private var readerStopped: DispatchSemaphore?
+    #endif
 
     init(fixture: CourtFixture, claude: FakeClaude, reads: Bool = true) throws {
         self.reads = reads
@@ -384,6 +392,33 @@ private final class Served: @unchecked Sendable {
     }
 
     private func readOutput() {
+        #if os(Linux)
+        // Linux's Foundation calls a readability handler once each time the
+        // pipe is written to, and it reads one piece: what waits behind a
+        // full pipe, for a client that reads late, was not all read, nor its
+        // end seen. A thread of the test's own reads it instead.
+        let handle = output.fileHandleForReading
+        let stopped = DispatchSemaphore(value: 0)
+        lock.withLock { readerStopped = stopped }
+        Thread { [weak self] in
+            defer { stopped.signal() }
+            var piece = [UInt8](repeating: 0, count: 65_536)
+            while true {
+                guard let self, self.lock.withLock({ self.reads }) else { return }
+                var waiting = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                let ready = poll(&waiting, 1, 100)
+                if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+                let count = ready < 0 ? -1 : Glibc.read(handle.fileDescriptor, &piece, piece.count)
+                if count > 0 {
+                    self.take(Data(piece[..<count]))
+                    continue
+                }
+                if count < 0, errno == EINTR || errno == EAGAIN { continue }
+                self.endOutput()
+                return
+            }
+        }.start()
+        #else
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else {
@@ -393,6 +428,7 @@ private final class Served: @unchecked Sendable {
             }
             self?.take(data)
         }
+        #endif
     }
 
     private func take(_ data: Data) {
@@ -471,6 +507,10 @@ private final class Served: @unchecked Sendable {
     func closeOutput() {
         lock.withLock { reads = false }
         output.fileHandleForReading.readabilityHandler = nil
+        #if os(Linux)
+        // The reading thread is let stop first, so it never reads a file closed under it.
+        _ = lock.withLock { readerStopped }?.wait(timeout: .now() + 5)
+        #endif
         try? output.fileHandleForReading.close()
     }
 
