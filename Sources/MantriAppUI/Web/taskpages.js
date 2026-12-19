@@ -121,12 +121,12 @@ function changesSource(record, task) {
   return null;
 }
 
-/** The reading of a task's changes that is good for it now: one of the same source, or the court's word that
-    it could not read what was asked for. A reading of another source (the task ended as it was read) is asked again. */
+/** The reading of a task's changes that is good for it now: the court's answer to an ask made while the task
+    stood as it stands now, whatever the court found. One asked before the task moved on (it ended as it was
+    read, say) is of what it was then, and is asked again. */
 function taskChangesOf(record, task) {
   const read = court.taskChanges[task.id];
-  const source = changesSource(record, task);
-  return read && (read.source === source || (read.problem && read.askedAs === source)) ? read : null;
+  return read && read.askedAs === changesSource(record, task) ? read : null;
 }
 
 /** Asks the court for what a task's work changes, as the window sees the task now (`source`), unless it is on its way. */
@@ -176,7 +176,12 @@ function filesTab(record, task) {
   if (!source) {
     const named = editedByItsSteps(record, task);
     const isKept = court.keptWorktrees.some((k) => k.delegationID === task.id);
-    const why = task.status === "waiting" ? `${who} has not started on it yet.` : `${who}'s work was not brought in, so there is no change to read here.`;
+    const why =
+      task.status === "waiting"
+        ? `${who} has not started on it yet.`
+        : !task.branch
+          ? `${who} had no copy of the folder of its own, so there are no files of its own to show.`
+          : `${who}'s work was not brought in, so there is no change to read here.`;
     const kept = isKept ? ` ${button("openPage", "kept", "Kept folders", { look: "button small" })}` : "";
     const list = named.length
       ? `<p class="label">${plural(named.length, "file")} its steps edited</p><ul class="task-files named">${named.map((p) => `<li class="task-file"><span class="mono clip" data-tip="${escape(p)}">${escape(p)}</span></li>`).join("")}</ul>`
@@ -185,6 +190,7 @@ function filesTab(record, task) {
   }
   const read = taskChangesOf(record, task);
   if (!read) readTaskChanges(task.id, source);
+  if (read?.source === "noCopy") return `<p class="note task-empty">${who} works without a copy of the folder of its own, so there are no files of its own to show.</p>`;
   const known = source === "held" ? mergeOf(task.id).files : source === "delivered" ? task.delivery.files : null;
   const files = read && !read.problem ? read.counts : known;
   const where =

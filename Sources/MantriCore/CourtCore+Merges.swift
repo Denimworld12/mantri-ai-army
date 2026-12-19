@@ -339,9 +339,11 @@ extension CourtCore {
     /// its record, and sends it as `taskChangesRead`: for a task at work, what
     /// it has written in its own copy so far; for held work, what merging it
     /// would bring; for work merged or kept, what its own commits changed.
-    /// Git only reads: see `Workspace.lineChanges`. A task with nothing left
-    /// to read (it changed no file, or its copy and records are gone) is told
-    /// with a `problem` that says so.
+    /// Git only reads: see `Workspace.lineChanges`. A task whose member works
+    /// without a copy of its own is told as `noCopy`, and one at work whose
+    /// copy is still being made as having changed nothing yet. A task with
+    /// nothing left to read (it changed no file, or its copy and records are
+    /// gone) is told with a `problem` that says so.
     func readTaskChanges(delegationID id: String) async {
         let git = git
         let readAt = now()
@@ -362,6 +364,14 @@ extension CourtCore {
             told(.soFar, await offActor { Result { try workspace.changesSoFar(of: copy, git: git) } })
             return
         }
+        let noCopy = TaskChanges(delegationID: id, source: .noCopy, counts: [], files: [], readAt: readAt)
+        // At work, with no copy: its member works without one, or its copy is still being made.
+        if let delegation = delegations[id], delegation.status == .running {
+            emit(.taskChangesRead(
+                court.persona(delegation.persona)?.worksInOwnCopy == true
+                    ? TaskChanges(delegationID: id, source: .soFar, counts: [], files: [], readAt: readAt) : noCopy))
+            return
+        }
         // Held for the King's word: what merging it would bring.
         if let record = waitingMergeRecords().first(where: { $0.merge.delegationID == id }) {
             let workspace = Workspace(url: URL(fileURLWithPath: record.merge.workspacePath))
@@ -374,6 +384,10 @@ extension CourtCore {
         persist {
             guard let delegation = try store.delegation(id: id) else { return }
             task = try store.tasks(ofOrder: delegation.orderID).first { $0.delegation.id == id }
+        }
+        if let task, task.delegation.delivery == nil, court.persona(task.delegation.persona)?.worksInOwnCopy != true {
+            emit(.taskChangesRead(noCopy))
+            return
         }
         guard let task, let delivery = task.delegation.delivery,
             let base = task.builtOn.flatMap(BuiltOn.init(recorded:))?.commit ?? task.startedFrom.map(CheckedOut.init(recorded:))?.commit

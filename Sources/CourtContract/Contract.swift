@@ -1541,6 +1541,10 @@ public struct TaskChanges: Codable, Sendable, Hashable {
         case held
         /// Its work merged into the King's folder, or kept on its branch.
         case delivered
+        /// Its member works without a copy of the folder of its own (it
+        /// only reads, say), so it has no files of its own: `counts` and
+        /// `files` are empty, and this is no `problem`.
+        case noCopy
     }
 
     /// The task whose work it is.

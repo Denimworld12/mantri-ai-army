@@ -36,11 +36,14 @@ private func snapshot(_ orders: [OrderRecord], actions: [GitHubAction] = []) -> 
             waitingOrderIDs: [], stalls: [], keptWorktrees: [], githubActions: actions))
 }
 
-/// SENAPATI's task ALM-4 of order "a", at work or ended.
-private func record(_ status: DelegationStatus = .running, delivery: Delivery? = nil, questions: [CourtQuestion] = []) -> OrderRecord {
+/// SENAPATI's task ALM-4 of order "a", at work or ended; or another member's, which may have no branch of its own.
+private func record(
+    _ status: DelegationStatus = .running, delivery: Delivery? = nil, questions: [CourtQuestion] = [], persona: PersonaID = .senapati,
+    branch: String? = "mantri/task-t1"
+) -> OrderRecord {
     let task = Delegation(
-        id: "t1", orderID: "a", persona: .senapati, summary: "Add the flag", brief: "Add a --loud flag, and test it.", status: status,
-        result: status == .completed ? "Added **--loud**, with a test." : nil, branch: "mantri/task-t1", startedAt: given,
+        id: "t1", orderID: "a", persona: persona, summary: "Add the flag", brief: "Add a --loud flag, and test it.", status: status,
+        result: status == .completed ? "Added **--loud**, with a test." : nil, branch: branch, startedAt: given,
         endedAt: status == .running ? nil : at(95), key: "ALM-4", delivery: delivery)
     let order = Order(
         id: "a", text: "Add a loud flag", workspacePath: "/work/almanac", status: status == .running ? .running : .reported, createdAt: given,
@@ -232,20 +235,46 @@ extension WebCourtTests {
         try await page.press("#task-panel [data-key='taskfile:t1:Sources/Flags.swift']")
         #expect(try await page.text("#task-panel .task-file details .note") == "Reading the change…")
 
-        // A reading of what it wrote while it worked is not of the work delivered, and is not taken for it.
-        try await page.say(
-            .taskChangesRead(
-                TaskChanges(
-                    delegationID: "t1", source: .soFar, counts: [ChangedFile(path: "old.txt", added: 1, removed: 0)],
-                    files: [FileChanges(path: "old.txt", lines: "@@ -0,0 +1 @@\n+old")], readAt: at(50))))
-        #expect(try await page.rows("#task-panel .task-file summary") == ["Sources/Flags.swift / +12 −3"])
-
         // One the court could not make says why, and the files stay listed.
         try await page.say(
             .taskChangesRead(TaskChanges(delegationID: "t1", source: .delivered, counts: [], files: [], problem: "git diff failed", readAt: at(300))))
         #expect(try await page.text("#task-panel .fact.bad") == "The changes could not be read: git diff failed")
         #expect(try await page.rows("#task-panel .task-file summary") == ["Sources/Flags.swift / +12 −3"])
         #expect(try await page.text("#task-panel .task-file details .note") == "Its change could not be read.")
+        #expect(await page.readsOf("t1") == 1)
+
+        // A reading not asked for as the task stands now (one asked while it worked, come late) is not taken for the
+        // work delivered: the files stay as delivered, and the court is asked again.
+        try await page.say(
+            .taskChangesRead(
+                TaskChanges(
+                    delegationID: "t1", source: .soFar, counts: [ChangedFile(path: "old.txt", added: 1, removed: 0)],
+                    files: [FileChanges(path: "old.txt", lines: "@@ -0,0 +1 @@\n+old")], readAt: at(50))))
+        #expect(try await page.rows("#task-panel .task-file summary") == ["Sources/Flags.swift / +12 −3"])
+        try await waitUntil("a second reading") { await page.readsOf("t1") == 2 }
+    }
+
+    @Test func theFilesTabOfAMemberWithNoCopyOfItsOwnSaysPlainlyItHasNoFilesOfItsOwn() async throws {
+        // At work: asked like any other, the court answers that it works without a copy, which is no fault.
+        let page = try await OpenPage()
+        try await page.openRecord(record(persona: .acharya, branch: nil), on: "files")
+        try await page.waitForCommand(.readTaskChanges(delegationID: "t1"))
+        try await page.say(.taskChangesRead(TaskChanges(delegationID: "t1", source: .noCopy, counts: [], files: [], readAt: at(120))))
+        #expect(
+            try await page.text("#task-panel .task-empty")
+                == "ACHARYA works without a copy of the folder of its own, so there are no files of its own to show.")
+        #expect(try await page.bool("!$('#task-panel .fact.bad') && !$('#task-panel .files-head')"))
+        // That answer is taken: the court is not asked again and again.
+        try await page.run("draw(); draw()")
+        #expect(await page.readsOf("t1") == 1)
+
+        // Ended: said plainly at once, and the court is not asked.
+        let ended = try await OpenPage()
+        try await ended.openRecord(record(.completed, persona: .acharya, branch: nil), on: "files")
+        #expect(
+            try await ended.text("#task-panel .task-empty")
+                == "ACHARYA had no copy of the folder of its own, so there are no files of its own to show.")
+        #expect(await ended.readsOf("t1") == 0)
     }
 
     @Test func theFilesTabOfATaskWhoseWorkWasNotBroughtInNamesTheFilesItsStepsEdited() async throws {

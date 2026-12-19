@@ -262,6 +262,33 @@ import Testing
         #expect(none.problem != nil && none.counts.isEmpty)
     }
 
+    @Test func aMemberWithNoCopyOfItsOwnIsToldToHaveNoFilesOfItsOwnAndNoProblem() async throws {
+        let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
+        try git.run(["init", "--quiet"], in: workspace)
+        try fixture.write("one\n", to: "notes.txt", in: workspace)
+        try kingCommits("Notes")
+        backend.script(.mantri, fixture.turn(fixture.delegates("c0", to: "acharya", "Read the notes"), saying: "My King, ACHARYA reads."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "s-read")])
+        let seen = await log.events.count
+        await core.send(.issueOrder(text: "Read"))
+        try await TestSupport.eventually { backend.sessions(of: .acharya).count == 1 }
+        _ = try await log.settled(core)
+        let task = try #require(await log.tasksGivenOut.first { $0.persona == .acharya })
+        #expect(task.branch == nil)
+
+        // At work in the King's own folder: no files of its own, which is no fault.
+        let atWork = try await readTaskChanges(task.id, core, log)
+        #expect(atWork.source == .noCopy && atWork.problem == nil && atWork.counts.isEmpty && atWork.files.isEmpty)
+
+        // Handed back: still none, and still no fault.
+        backend.script(.mantri, fixture.turn(saying: "My King, it is read."))
+        try #require(backend.sessions(of: .acharya).last).push(fixture.reports(Self.report))
+        _ = try await log.delegation(.completed, persona: .acharya, after: seen)
+        _ = try await log.settled(core)
+        let ended = try await readTaskChanges(task.id, core, log)
+        #expect(ended.source == .noCopy && ended.problem == nil && ended.counts.isEmpty)
+    }
+
     @Test func twoTasksWaitAtOnceAndEachMergesAfterTheFolderMovedOn() async throws {
         let (core, log) = try await fixture.readyCore(newFoldersAskBeforeMerging: true)
         let tasks = try await order(core, log, text: "Two files", files: [("one.txt", "one\n"), ("two.txt", "two\n")])
