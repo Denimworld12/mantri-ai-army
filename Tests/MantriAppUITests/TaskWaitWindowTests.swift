@@ -245,6 +245,31 @@ private let waitingForCodex = PersonaState(persona: .acharya, status: .waiting, 
         #expect(try await page.text("#card-ask .sign-in") == "missing")
     }
 
+    @Test func anInterruptedTaskWaitingForASignInShowsTheSignInAndNoCarryOnUntilItIsOver() async throws {
+        let page = try await WaitPage()
+        var interrupted = task("t1", of: "a")
+        interrupted.interruptedAt = now
+        let record = OrderRecord(order: order("a"), delegations: [interrupted])
+        try await page.say(snapshot(orders: [record], personas: [waitingForCodex]), .orderLoaded(record))
+        try await page.say(.signInWaitsChanged([codexWait]))
+        #expect(try await page.string("ui.card") == "a")
+
+        // The thread's live row says what it waits on, with no way to let it carry on that would do nothing.
+        let row = "#thread-rows [data-row='working:t1']"
+        #expect(try await page.text(row).contains("ACHARYA · waits for a sign-in to Codex. It carries on by itself once you sign in"))
+        #expect(!(try await page.text(row).contains("Interrupted")))
+        #expect(!(try await page.bool("document.querySelector(\"\(row) [data-action=carryOnTask]\")")))
+        // Its record and its state word say the same.
+        #expect(try await page.string("taskWait(recordOf('a'), taskOf('t1')).words") == "Needs a sign-in to Codex")
+        #expect(try await page.string("taskStanding(recordOf('a'), taskOf('t1')).word") != "Interrupted")
+        #expect(try await page.string("taskState(taskOf('t1')).word") != "Interrupted")
+
+        // With the wait over and the task still interrupted, it waits for the King's word again.
+        try await page.say(.signInWaitsChanged([]))
+        #expect(try await page.bool("document.querySelector(\"\(row) [data-action=carryOnTask]\")"))
+        #expect(try await page.string("taskState(taskOf('t1')).word") == "Interrupted")
+    }
+
     @Test func wordsThatCannotBeTakenUpYetAreSavedAndTheLineSaysWhatTheyWaitOn() async throws {
         let page = try await WaitPage()
         let record = OrderRecord(order: order("a"), delegations: [task("t1", of: "a")])

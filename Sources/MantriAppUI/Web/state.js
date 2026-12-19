@@ -84,6 +84,9 @@ const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === de
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
 /** The sign-in a task waits for, if it waits for one. */
 const signInWaitOf = (delegationID) => court.signInWaits.find((w) => w.delegationID === delegationID) || null;
+/** Whether a task waits for the King's word after an interruption. One whose tool was signed out meanwhile waits for
+    a sign-in instead, and carries on by itself once it has one. */
+const isInterruptedTask = (task) => !!task.interruptedAt && !signInWaitOf(task.id);
 const mergeOf = (delegationID) => court.waitingMerges.find((m) => m.delegationID === delegationID) || null;
 /** A task of any order on record, by its id. */
 const taskOf = (id) => court.records.flatMap((r) => r.delegations).find((t) => t.id === id) || null;

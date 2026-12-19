@@ -219,6 +219,18 @@ const carryOnButton = (task) =>
     `isInTaskThread` is for the task's own thread, which shows its words already and sits beside its work. */
 function workingRow(record, task, isInTaskThread = false) {
   const who = escape(nameOf(task.persona));
+  // Waiting for a sign-in, even after an interruption: it carries on by itself once signed in (waits.js).
+  const signIn = signInWaitOf(task.id);
+  if (signIn) {
+    return {
+      id: `working:${task.id}`,
+      kind: "held",
+      who: "sign-in",
+      at: Infinity,
+      since: toDate(signIn.since),
+      html: `<p class="sign-in-wait"><b>${who}</b> · waits for a sign-in to ${escape(toolName(signIn.backend))}. It carries on by itself once you sign in, or move it to another tool, on its Sign-in card.</p>`,
+    };
+  }
   if (task.interruptedAt) {
     return {
       id: `working:${task.id}`,
@@ -433,7 +445,9 @@ function sessionView(record, task) {
     : `<p class="note">${
         !isLive
           ? "Nothing was handed back."
-          : task.interruptedAt
+          : signInWaitOf(task.id)
+            ? `Waiting for a sign-in to ${escape(toolName(signInWaitOf(task.id).backend))}. ${escape(who)} carries on by itself once signed in, with what it did kept.`
+            : task.interruptedAt
             ? `Interrupted. ${escape(who)} waits for your word, with what it did kept. Tell it what to do instead, or let it carry on.`
             : `Working. ${escape(who)} hands its report to MANTRI when it is done.`
       }</p>`;

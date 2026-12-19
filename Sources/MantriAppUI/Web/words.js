@@ -45,7 +45,7 @@ const TASK_STATES = {
   interrupted: { word: "Interrupted", colour: "cyan", look: "wait" },
 };
 /** A task's state: as recorded, or interrupted while it waits for the King's word. */
-const taskState = (task) => TASK_STATES[task.status === "running" && task.interruptedAt ? "interrupted" : task.status];
+const taskState = (task) => TASK_STATES[task.status === "running" && isInterruptedTask(task) ? "interrupted" : task.status];
 const ORDER_STATES = {
   waiting: { word: "Waiting", colour: "cyan", ending: "Waiting for MANTRI" },
   running: { word: "Under way", colour: "warm", ending: "Under way" },
