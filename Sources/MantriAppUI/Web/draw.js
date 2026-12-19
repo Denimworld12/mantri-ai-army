@@ -1002,7 +1002,7 @@ function mergeBody(merge) {
   const problem = merge.problem ? `<div class="fact bad">${ICONS.warning}<span>It could not be merged, and your folder was left as it was: ${escape(merge.problem)}</span></div>` : "";
   return `${problem}${builtOver}
   <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${reviewPart(merge)}${builtOn}
-  <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${richMarkdown(merge.why) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
+  <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${richMarkdown(merge.why, recordOf(merge.orderID)?.order.workspacePath) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
   ${kingsStepsPart(taskOf(merge.delegationID) || { id: merge.delegationID, orderID: merge.orderID, persona: merge.persona }, "Yours to do once it is merged")}
   ${changedFiles(merge.files, `What changed${under.length ? ", with the work it was built on" : ""}`, "No file is changed against what the task started from.", heldChangesPart(merge))}
   ${checks(merge, who)}
@@ -1042,7 +1042,7 @@ function reviewPart(merge) {
   const findings = review.findings.length
     ? `<ol class="merge-list findings">${review.findings.map((f) => `<li>${inline(f)}</li>`).join("")}</ol>`
     : `<p class="note">${who} found nothing to put right.</p>`;
-  const note = review.note ? `<div class="prose">${markdown(review.note)}</div>` : "";
+  const note = review.note ? `<div class="prose">${markdown(review.note, recordOf(merge.orderID)?.order.workspacePath)}</div>` : "";
   const stale = review.commit !== merge.commit ? ` The work has moved on since, to ${escape(merge.commit)}.` : "";
   return `<section class="merge-part review">${head}<p class="verdict ${verdict.look}" role="status">${verdict.words}</p>${findings}${note}
   <p class="path">Read at commit ${escape(review.commit)}${review.byFolder ? ", as this folder asks" : ""}.${stale} ${merge.awaitsReview ? "" : "It only advises: the choice is yours."} ${again("Review again")}</p></section>`;
@@ -1216,7 +1216,7 @@ function drawDeliveryCard(room, task) {
   put(
     "#card-body",
     `${order ? `<div class="you-asked"><p class="label">Your order</p><p>${escape(order)}</p></div>` : ""}
-  <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${richMarkdown(task.result || "") || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
+  <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${richMarkdown(task.result || "", recordOf(task.orderID)?.order.workspacePath) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
   ${isMerged ? kingsStepsPart(task, "Yours to do now") : ""}
   ${changedFiles(d.files, "What changed", "No file change was counted.")}
   ${checks(d, who)}

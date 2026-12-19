@@ -177,6 +177,32 @@ extension WebCourtTests {
         #expect(try await page.string("inline('ALM-4 began')") == "ALM-4 began")
     }
 
+    @Test func aKeyOpensTheTaskOfItsOwnFoldersCardNeverAnotherFoldersWithTheSameKey() async throws {
+        let page = try await OpenPage()
+        // "almanac" and "almond" both give ALM: each folder has its own ALM-4.
+        var other = record(report: "ALM-4 grew the trees. See ALM-4 again.")
+        other.order.id = "b"
+        other.order.workspacePath = "/work/almond"
+        other.delegations[0].id = "t2"
+        other.delegations[0].orderID = "b"
+        other.delegations[0].summary = "Grow the trees"
+        if var report = other.report { report.orderID = "b"; other.report = report }
+        try await page.say(snapshot([record(report: "ALM-4 added the flag."), other]))
+        let key = "$('#card-body .prose button.ref')"
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+        #expect(try await page.string("\(key).dataset.tip").hasPrefix("SENAPATI's task: Add the flag\n"))
+        try await page.press("#card-body .prose button.ref")
+        #expect(try await page.string("ui.cardTask") == "t1")
+        try await page.run("ACTIONS.closeTask(); ACTIONS.openCard('b'); draw()")
+        #expect(try await page.string("\(key).dataset.tip").hasPrefix("SENAPATI's task: Grow the trees\n"))
+        // Named twice, each is a link of its own, found again by its own place when the card is drawn again.
+        #expect(try await page.string("[...document.querySelectorAll('#card-body .prose button.ref')].map((b) => b.dataset.key).join()") == "ref:ALM-4:1,ref:ALM-4:2")
+        try await page.press("#card-body .prose button.ref")
+        #expect(try await page.string("ui.cardTask") == "t2")
+        // Read for no folder at all, a key two tasks have names neither: it stays words.
+        #expect(try await page.string("markdown('ALM-4', null)") == "<p>ALM-4</p>")
+    }
+
     @Test(arguments: [
         ("<https://example.com/\(String(repeating: "a", count: 70))>", "<p><span class=\"address\">https://example.com/\(String(repeating: "a", count: 70))</span></p>"),
         (

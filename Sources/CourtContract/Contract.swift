@@ -39,8 +39,10 @@ public enum CourtContract {
     /// 28 a task's timeline lanes (`TimeLane`, `Activity.lane`); 29 held tasks and a task's processes
     /// (`StuckTask`, `stuckTasksChanged`, `waitOnStuckTask`, `SwitchReason.keptFailing`, `TaskProcesses`,
     /// `readTaskProcesses`, `endTaskProcesses`, `taskProcessesRead`);
-    /// 30 kept work put back on a Merge card (`KeptWorktree.mergeable`, `putBackOnMergeCard`).
-    public static let version = 30
+    /// 30 kept work put back on a Merge card (`KeptWorktree.mergeable`, `putBackOnMergeCard`);
+    /// 34 a question about one part of its card's words, and new wording it proposes
+    /// (`QuestionItem.section`, `QuestionItem.rewording`, `Rewording`).
+    public static let version = 34
 }
 
 // MARK: - The court

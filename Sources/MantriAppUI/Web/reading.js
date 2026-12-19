@@ -377,7 +377,8 @@ function withCodeCopy(html) {
 }
 
 /** Markdown as HTML, with a copy button on its code. */
-const richMarkdown = (text) => withCodeCopy(markdown(text));
+/** `folder` is the working folder of what is read, when it is not the open card's. */
+const richMarkdown = (text, folder) => withCodeCopy(markdown(text, folder));
 
 document.addEventListener("click", (event) => {
   const copier = event.target.closest(".code-copy");

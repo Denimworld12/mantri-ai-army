@@ -24,17 +24,35 @@ const longAddress = (address) => `<span class="address">${escape(address)}</span
 
 /** A task key (ALM-12, as TaskKey makes it), or a pull request named in full (acme/finder#12). */
 const REFERENCE = /(?<![\p{L}\p{N}_./-])(?:([A-Z]{1,12}-\d{1,7})|([A-Za-z\d](?:[A-Za-z\d-]{0,38})\/[\w.-]{1,100})#(\d{1,7}))(?![\p{L}\p{N}_-])/gu;
-/** Set while `markdown` draws a report, whose keys and pull requests are links. Elsewhere words are only words. */
+/** Set while `markdown` draws a report, whose keys and pull requests are links: {folder, tasks, drawn}.
+    Elsewhere words are only words. */
 let referenceTasks = null;
 
-/** The tasks the window knows by key, made once for each report drawn. */
+/** The working folder of what is being read: the open card's order's, or else the court's. */
+function readingFolder() {
+  if (typeof court !== "object") return null;
+  const record = typeof ui === "object" && ui.card ? court.records.find((r) => r.order.id === ui.card) : null;
+  return record ? record.order.workspacePath : court.workspacePath;
+}
+
+/** The tasks of the folder being read, by key, made once for each report drawn. A key is a folder's own
+    (TaskKey): two folders whose names start alike give the same keys, so another folder's task is never
+    what a key names. Without a folder, a key that more than one task has stays words. */
 function tasksByKey() {
-  if (referenceTasks instanceof Map) return referenceTasks;
-  referenceTasks = new Map();
+  const refs = referenceTasks;
+  if (refs.tasks) return refs.tasks;
+  refs.tasks = new Map();
+  const taken = new Set();
   for (const record of typeof court === "object" ? court.records : []) {
-    for (const task of record.delegations) if (task.key) referenceTasks.set(task.key, { record, task });
+    if (refs.folder && record.order.workspacePath !== refs.folder) continue;
+    for (const task of record.delegations) {
+      if (!task.key) continue;
+      if (refs.tasks.has(task.key)) taken.add(task.key);
+      refs.tasks.set(task.key, { record, task });
+    }
   }
-  return referenceTasks;
+  for (const key of taken) refs.tasks.delete(key);
+  return refs.tasks;
 }
 
 /** Words of a report with the keys of tasks the window knows, and pull requests named in full, made links:
@@ -49,9 +67,11 @@ function withReferences(text) {
       const found = tasksByKey().get(match[1]);
       if (!found) continue;
       const { record, task } = found;
+      // A key named twice is two links, each found again by its own place when the card is drawn again.
+      const n = (referenceTasks.drawn[match[1]] = (referenceTasks.drawn[match[1]] || 0) + 1);
       const fact = `${nameOf(task.persona)}'s task: ${task.summary}\n${taskStanding(record, task).word}`;
       const name = `${match[1]}, ${fact.replace("\n", ". ")}. Open its work`;
-      link = `<button class="ref mono" data-action="openTask" data-value="${escape(`${record.order.id}|${task.id}`)}" data-key="ref:${escape(match[1])}" aria-label="${escape(name)}" data-tip="${escape(fact)}">${escape(match[1])}</button>`;
+      link = `<button class="ref mono" data-action="openTask" data-value="${escape(`${record.order.id}|${task.id}`)}" data-key="ref:${escape(match[1])}:${n}" aria-label="${escape(name)}" data-tip="${escape(fact)}">${escape(match[1])}</button>`;
     } else {
       const [, , repository, number] = match;
       const fact = `Pull request ${number} of ${repository}, on GitHub`;
@@ -205,9 +225,9 @@ function cellsOf(line) {
 }
 
 /** Text as HTML, block by block. Anything that is no other block is a paragraph, kept as written. */
-function markdown(text) {
+function markdown(text, folder = readingFolder()) {
   const lines = text.replaceAll("\r\n", "\n").split("\n");
-  referenceTasks = true;
+  referenceTasks = { folder, tasks: null, drawn: {} };
   try {
     return blocks(lines.map((line) => line.replace(/^[ \t]+/, (space) => space.replaceAll("\t", "    "))), 0);
   } finally {
