@@ -4,9 +4,9 @@ import os
 /// What the window keeps from one launch to the next: the words the King has
 /// typed and not yet given, for each box they were typed in, the size the
 /// page is shown at, whether it chimes, what shows under each figure, the
-/// keys the King gave its commands, the letters it is drawn in, the size
-/// its cards open at, the cards put to sleep until a chosen time, and how
-/// far the welcome has come.
+/// keys the King gave its commands, the key that gives an order, the letters
+/// it is drawn in, the size its cards open at, the cards put to sleep until a
+/// chosen time, and how far the welcome has come.
 ///
 /// It is a small file beside the court's records, so a trial run with a
 /// `MANTRI_DATA_DIR` of its own keeps its own. With no file it is kept for as
@@ -24,6 +24,8 @@ struct WindowMemory: Codable, Equatable {
     /// keys.js writes them ("⇧⌘K"); an empty string for a command left with no
     /// key. A command not here has the key it came with.
     var keys: [String: String] = [:]
+    /// The key that gives an order from the order box.
+    var sendKey = SendKey.returnKey
     /// The letters for the window, for reading and for code.
     var fonts = Fonts()
     /// How wide a card is when it opens.
@@ -38,14 +40,15 @@ struct WindowMemory: Codable, Equatable {
 
     init(
         drafts: [String: String] = [:], pageSize: Double = 1, sounds: Bool = true, figureLabel: FigureLabel = .doing,
-        keys: [String: String] = [:], fonts: Fonts = Fonts(), cardSize: CardSize = .standard, keepsCardsLarge: Bool = false,
-        sleeping: [String: SleepingCard] = [:], welcome: WelcomeMemory? = nil
+        keys: [String: String] = [:], sendKey: SendKey = .returnKey, fonts: Fonts = Fonts(), cardSize: CardSize = .standard,
+        keepsCardsLarge: Bool = false, sleeping: [String: SleepingCard] = [:], welcome: WelcomeMemory? = nil
     ) {
         self.drafts = drafts
         self.pageSize = pageSize
         self.sounds = sounds
         self.figureLabel = figureLabel
         self.keys = keys
+        self.sendKey = sendKey
         self.fonts = fonts
         self.cardSize = cardSize
         self.keepsCardsLarge = keepsCardsLarge
@@ -62,6 +65,7 @@ struct WindowMemory: Codable, Equatable {
         sounds = (try? values.decodeIfPresent(Bool.self, forKey: .sounds)) ?? true
         figureLabel = (try? values.decodeIfPresent(FigureLabel.self, forKey: .figureLabel)) ?? .doing
         keys = (try? values.decodeIfPresent([String: String].self, forKey: .keys)) ?? [:]
+        sendKey = (try? values.decodeIfPresent(SendKey.self, forKey: .sendKey)) ?? .returnKey
         fonts = (try? values.decodeIfPresent(Fonts.self, forKey: .fonts)) ?? Fonts()
         cardSize = (try? values.decodeIfPresent(CardSize.self, forKey: .cardSize)) ?? .standard
         keepsCardsLarge = (try? values.decodeIfPresent(Bool.self, forKey: .keepsCardsLarge)) ?? false
@@ -151,6 +155,15 @@ enum FigureLabel: String, Codable, CaseIterable, Sendable {
     case title
     /// Nothing: only the name above it.
     case nothing
+}
+
+/// The key that gives an order from the order box. The other one makes a new
+/// line there; ⌥Return makes a new line with either.
+enum SendKey: String, Codable, CaseIterable, Sendable {
+    /// Return gives the order, as the box always did.
+    case returnKey = "return"
+    /// ⌘Return gives it, and Return makes a new line.
+    case commandReturn = "command"
 }
 
 /// The letters the window is drawn in, as Settings > Appearance chose them.

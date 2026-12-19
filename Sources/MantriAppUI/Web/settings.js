@@ -57,6 +57,7 @@ const SETTINGS = [
   { page: "accounts", id: "addAccount", name: "Add another account", words: "new account configuration config folder sign in" },
   { page: "accounts", id: "accountChoice", name: "Which account MANTRI and the members use", words: "account choose prefer preferred first mantri members work own" },
   { page: "keyboard", id: "keys", name: "Keyboard shortcuts", words: "keys shortcut hotkey command record change remove restore conflict f6" },
+  { page: "keyboard", id: "sendKey", name: "Give an order with", words: "send key return command enter new line submit order box" },
   { page: "keyboard", id: "resetKeys", name: "Reset all keys", words: "keyboard shortcuts restore defaults back as they came" },
   { page: "kept", id: "kept", name: "Kept folders", words: "worktrees branches task folders remove show in finder" },
   { page: "orders", id: "orders", name: "Orders", words: "history past orders by day delete" },

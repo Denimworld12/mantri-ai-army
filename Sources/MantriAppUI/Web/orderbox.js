@@ -329,16 +329,19 @@ function turnBoxHint() {
   $("#order-box .hint .roomy").textContent = BOX_HINTS[boxHint];
 }
 
-/** The keys of the box, shown when the King types only a question mark. */
-const BOX_KEYS = "⏎ give · ⌥⏎ new line · ↑ last order · ⌘Z ⇧⌘Z a word back and on · ⌃A ⌃E line start, end · ⌃B ⌃F a letter back, on · ⌃K ⌃Y cut to the line's end, put back · / commands · @ one member";
+/** The keys of the box, shown when the King types only a question mark. Giving and a new line follow
+    the key chosen to give an order (keys.js). */
+const boxKeys = () =>
+  `${SEND_KEYS[sendKey].keys} give · ${SEND_KEYS[sendKey].newLine[0]} new line · ↑ last order · ⌘Z ⇧⌘Z a word back and on · ⌃A ⌃E line start, end · ⌃B ⌃F a letter back, on · ⌃K ⌃Y cut to the line's end, put back · / commands · @ one member`;
 
 /** The short hint over the box: after a one-letter shortcut, or for an order to one member. */
 function boxTip() {
   if (isListOpen()) return "";
   const text = ui.draft;
-  if (text === "?") return BOX_KEYS;
-  if (/^\/[a-z]+$/i.test(text)) return "No command is called that. ⏎ gives it as an order.";
-  if (heldCommand()?.command.takesWords) return "Write what you want MANTRI's makers to know. ⏎ opens it in your browser, to send.";
+  const gives = SEND_KEYS[sendKey].keys;
+  if (text === "?") return boxKeys();
+  if (/^\/[a-z]+$/i.test(text)) return `No command is called that. ${gives} gives it as an order.`;
+  if (heldCommand()?.command.takesWords) return `Write what you want MANTRI's makers to know. ${gives} opens it in your browser, to send.`;
   const member = addressedMember(text);
   if (member) return `If MANTRI gives out work for this order, only ${member.name} gets it.`;
   if (text === "@") return "No member of the court to name yet.";
@@ -369,7 +372,8 @@ document.addEventListener(
     } else if (isListOpen() && isPlain && (key === "ArrowDown" || key === "ArrowUp")) moveInBoxList(key === "ArrowDown" ? 1 : -1);
     else if (isListOpen() && isPlain && (key === "Tab" || key === "Enter")) takeListItem();
     else if (isListOpen() && isPlain && key === "Escape") closeBoxList();
-    else if (isPlain && key === "Enter" && heldCommand()) runSlash(heldCommand());
+    // A command runs on the key that gives an order (keys.js): with ⌘Return chosen, Return goes on writing.
+    else if (key === "Enter" && !ctrlKey && givesOrder(event) && heldCommand()) runSlash(heldCommand());
     else isHandled = false;
     // A ⌃K adds to what the last one cut only straight after it.
     const isModifier = ["Control", "Shift", "Meta", "Alt"].includes(key);

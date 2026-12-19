@@ -12,8 +12,8 @@ extension WebCourt {
             (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         }
         let looks = Looks(
-            sounds: memory.sounds, figureLabel: memory.figureLabel, fonts: memory.fonts, cardSize: memory.cardSize,
-            keepsCardsLarge: memory.keepsCardsLarge)
+            sounds: memory.sounds, figureLabel: memory.figureLabel, sendKey: memory.sendKey, fonts: memory.fonts,
+            cardSize: memory.cardSize, keepsCardsLarge: memory.keepsCardsLarge)
         let launchWelcome = LaunchWelcome(memory.welcome ?? WelcomeStart.settled.memory(version: appVersion), version: releaseVersion)
         let controller = view.configuration.userContentController
         controller.removeAllUserScripts()
@@ -27,6 +27,7 @@ extension WebCourt {
     private struct Looks: Encodable {
         var sounds: Bool
         var figureLabel: FigureLabel
+        var sendKey: SendKey
         var fonts: Fonts
         var cardSize: CardSize
         var keepsCardsLarge: Bool

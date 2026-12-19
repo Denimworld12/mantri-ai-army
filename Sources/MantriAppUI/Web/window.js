@@ -416,6 +416,7 @@ function draw() {
   keepReplies();
   loadActivity();
   drawnBlocker = orderBlocker();
+  const takeBackGone = takeBackGoneUnderFocus();
   startTourIfDue();
   drawSetup();
   drawBar();
@@ -439,6 +440,11 @@ function draw() {
   flights = [];
   ringIfDue();
   keepFocus();
+  // The way to take an order back went from under the focus: it goes to the box, and the reason is said.
+  if (takeBackGone) {
+    $("#order-text").focus({ preventScroll: true });
+    tell(takeBackGone);
+  }
   tellMenu();
 }
 
@@ -447,6 +453,8 @@ setInterval(() => {
   tick();
   // A resting account frees up by the clock, with no event to say so.
   if (court.isLoaded && orderBlocker() !== drawnBlocker) draw();
+  // The time left to take an order back counts down, and then says why it is gone (exchange.js).
+  else if (court.isLoaded && takeBackMoves()) draw();
 }, 1000);
 
 /** Says a change aloud to a screen reader. */
@@ -771,7 +779,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS, APPEARANCE_ACTIONS, KEY_ACTIONS, READING_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, FOLDER_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS, APPEARANCE_ACTIONS, KEY_ACTIONS, READING_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -820,6 +828,11 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("change", (event) => {
   // The window's own choice, kept by the app: the court has no say in it.
+  if (event.target.dataset.sendKey !== undefined) {
+    chooseSendKey(event.target.value);
+    draw();
+    return;
+  }
   if (event.target.dataset.figureLabel !== undefined) {
     chooseFigureLabel(event.target.value);
     draw();
@@ -965,10 +978,14 @@ $("#order-text").addEventListener("input", (event) => {
 $("#order-text").addEventListener("keydown", (event) => {
   // A Return that picks a word in an input method is not a Return.
   if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
-  if (event.shiftKey) return;
-  event.preventDefault();
-  if (event.altKey) document.execCommand("insertText", false, "\n");
-  else giveOrder();
+  if (event.altKey) {
+    event.preventDefault();
+    document.execCommand("insertText", false, "\n");
+  } else if (givesOrder(event)) {
+    event.preventDefault();
+    giveOrder();
+  }
+  // Any other Return makes a new line, as the box itself does.
 });
 $("#give").addEventListener("click", giveOrder);
 

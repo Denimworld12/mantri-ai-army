@@ -243,6 +243,8 @@ public actor CourtCore: CourtClient {
     private var gitJobs = 0
     /// Orders that are being stopped or have failed, until their sessions are gone.
     var endings: [String: Ending] = [:]
+    /// How long after it is given an order may be taken back. See `CourtCore+TakeBack`.
+    var takeBackWindow = CourtContract.takeBackSeconds
     /// What each running task is doing right now, by task id.
     var latestLine: [String: String] = [:]
     /// The message each session is part-way through writing, as last told
@@ -478,6 +480,8 @@ public actor CourtCore: CourtClient {
     struct Ending {
         var status: OrderStatus
         var reason: String
+        /// The King took the order back: once its sessions are gone it leaves the records.
+        var takesBack = false
     }
 
     /// Opens the court with its bundled personas, its records at
@@ -716,6 +720,8 @@ public actor CourtCore: CourtClient {
             issueOrder(text: text, attachments: attachments ?? [])
         case .stopOrder(let orderID):
             stopOrder(orderID: orderID)
+        case .takeBackOrder(let orderID):
+            takeBackOrder(orderID: orderID)
         case .setOrderAside(let orderID):
             setOrderAside(orderID: orderID)
         case .takeUpOrder(let orderID):
@@ -1110,6 +1116,11 @@ public actor CourtCore: CourtClient {
             // Work that is being brought in is finished first: git is not cut short.
             !landing.contains(where: { delegations[$0]?.orderID == orderID })
         else { return }
+        if ending.takesBack {
+            endings[orderID] = nil
+            withdraw(order)
+            return
+        }
         // Set aside: its tasks stay on record as at work, to be taken up again.
         if ending.status == .setAside {
             endings[orderID] = nil

@@ -31,6 +31,8 @@ function elapsed(since) {
 const running = (date) => (date ? `<span data-since="${+date}"></span>` : "");
 function tick(within = document) {
   for (const el of within.querySelectorAll("[data-since]")) el.textContent = elapsed(+el.dataset.since);
+  // The seconds left to take an order back (exchange.js), filled in place so the buttons beside them stay as they are.
+  for (const el of within.querySelectorAll("[data-until]")) el.textContent = `${Math.max(1, Math.ceil((+el.dataset.until - Date.now()) / 1000))}s`;
 }
 
 /* ---------- States ---------- */

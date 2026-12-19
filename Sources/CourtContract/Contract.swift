@@ -46,8 +46,12 @@ public enum CourtContract {
     /// `keepForChanged`, `CourtSnapshot.keepForDays`, `deleteAllContent`, `resetEverything`, `courtReset`,
     /// `AccountUse`, `chooseAccount`, `BackendStatus.accountForMantri`, `BackendStatus.accountForMembers`);
     /// 33 a question about one part of its card's words, and new wording it proposes
-    /// (`QuestionItem.section`, `QuestionItem.rewording`, `Rewording`).
-    public static let version = 33
+    /// (`QuestionItem.section`, `QuestionItem.rewording`, `Rewording`);
+    /// 34 taking back an order just given (`CourtCommand.takeBackOrder`, `CourtContract.takeBackSeconds`).
+    public static let version = 34
+
+    /// How many seconds after it is given an order may be taken back (`CourtCommand.takeBackOrder`).
+    public static let takeBackSeconds: TimeInterval = 10
 }
 
 // MARK: - The court
@@ -1889,6 +1893,13 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case issueOrder(text: String, attachments: [OrderAttachment]? = nil)
     /// Stop a running order and every session working on it.
     case stopOrder(orderID: String)
+    /// Take back an order the King has just given, as if it had never been
+    /// given: allowed within `CourtContract.takeBackSeconds` of its giving,
+    /// and only while no court member has been given work for it. MANTRI's
+    /// turn on it, if it has begun, is stopped, and MANTRI's next turn in
+    /// the folder is told to let it go. Answered with `orderDeleted` once it
+    /// is gone from the records, or refused with a `notice` that says why.
+    case takeBackOrder(orderID: String)
     /// Sets a running order aside: its sessions stop, and its tasks keep
     /// their copies and conversations until the King takes it up again.
     case setOrderAside(orderID: String)

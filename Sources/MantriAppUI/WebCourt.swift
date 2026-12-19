@@ -272,6 +272,7 @@ public final class WebCourt: NSObject {
         case .changePageSize(let change): changePageSize(change)
         case .setSounds(let isOn): keepLooks { $0.sounds = isOn }
         case .setFigureLabel(let label): keepLooks { $0.figureLabel = label }
+        case .setSendKey(let key): keepLooks { $0.sendKey = key }
         case .setFonts(let fonts): keepLooks { $0.fonts = fonts }
         case .setCardSize(let size): keepLooks { $0.cardSize = size }
         case .setKeepsCardsLarge(let isOn): keepLooks { $0.keepsCardsLarge = isOn }
@@ -434,6 +435,7 @@ public final class WebCourt: NSObject {
         configuration.preferences.tabFocusesLinks = true
         configuration.userContentController.add(WeakHandler(self), name: "court")
         let view = PageView(frame: .zero, configuration: configuration)
+        view.folderDropped = { [weak self] folder, files in self?.folderDropped(folder, files: files) }
         installStartScript(in: view)
         view.pageZoom = pageSize
         view.navigationDelegate = self
@@ -535,6 +537,8 @@ enum PageMessage: Decodable {
     case setSounds(isOn: Bool)
     /// The King chose what shows under each figure.
     case setFigureLabel(FigureLabel)
+    /// The King chose the key that gives an order from the order box.
+    case setSendKey(SendKey)
     /// The King chose the letters for the window, for reading or for code: all three as they are now.
     case setFonts(Fonts)
     /// The King chose how wide cards open.
@@ -624,9 +628,21 @@ private final class WeakHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-/// A web view that takes the keyboard as soon as it is in a window, and leaves
-/// a browser's own commands out of its context menu.
+/// A web view that takes the keyboard as soon as it is in a window, leaves
+/// a browser's own commands out of its context menu, and takes a dropped
+/// folder itself, since the page is never told where a dropped folder is.
 private final class PageView: WKWebView {
+    /// A folder was dropped: the first one, and how many files came with it.
+    var folderDropped: ((URL, Int) -> Void)?
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let urls =
+            sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let dropped = DroppedItems(urls)
+        guard let folder = dropped.folders.first, let folderDropped else { return super.performDragOperation(sender) }
+        folderDropped(folder, dropped.files.count)
+        return true
+    }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.makeFirstResponder(self)

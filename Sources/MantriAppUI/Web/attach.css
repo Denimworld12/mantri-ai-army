@@ -231,3 +231,8 @@ button.chip-face:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* A folder dropped on the window, offered as the working folder (attach.js). */
+.folder-offer .mono {
+  overflow-wrap: anywhere;
+}
