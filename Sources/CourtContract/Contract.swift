@@ -432,6 +432,21 @@ public struct Activity: Codable, Sendable, Hashable, Identifiable {
         self.at = at
         self.lane = lane
     }
+
+    private enum CodingKeys: String, CodingKey { case id, orderID, persona, delegationID, kind, text, at, lane }
+
+    /// A lane this build does not know, from a newer sender, reads as no
+    /// lane: the line still arrives, and its task's time is read from its
+    /// kind, as on a line from before lanes were marked.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(String.self, forKey: .id), orderID: try values.decode(String.self, forKey: .orderID),
+            persona: try values.decode(PersonaID.self, forKey: .persona),
+            delegationID: try values.decodeIfPresent(String.self, forKey: .delegationID),
+            kind: try values.decode(ActivityKind.self, forKey: .kind), text: try values.decode(String.self, forKey: .text),
+            at: try values.decode(Date.self, forKey: .at), lane: try? values.decodeIfPresent(TimeLane.self, forKey: .lane))
+    }
 }
 
 /// What a member has written so far of a message it is still writing, so a
