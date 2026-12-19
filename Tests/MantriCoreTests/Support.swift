@@ -281,7 +281,8 @@ enum TestSupport {
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
         shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
-        newFoldersAskBeforeMerging: Bool = false,
+        newFoldersAskBeforeMerging: Bool = false, crashLoop: CourtCore.CrashLoop = .standard,
+        stuckWait: TimeInterval = CourtCore.standardStuckWait,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws -> CourtCore {
         try CourtCore(
@@ -289,18 +290,21 @@ enum TestSupport {
             backend: backend, notifier: notifier, stallAfter: stallAfter,
             worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, taskLimits: taskLimits,
             newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, git: git,
-            shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays, awake: awake)
+            shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays,
+            crashLoop: crashLoop, stuckWait: stuckWait, awake: awake)
     }
 
     /// A core over several backends, with its records and its tasks' folders in `folder`.
     static func core(
         in folder: URL, registry: BackendRegistry, backendOverride: BackendID? = nil, shutdownTimeout: TimeInterval = 120,
-        turnRetryDelays: [TimeInterval] = [], now: @escaping @Sendable () -> Date = { Date() }
+        turnRetryDelays: [TimeInterval] = [], crashLoop: CourtCore.CrashLoop = .standard,
+        stuckWait: TimeInterval = CourtCore.standardStuckWait, notifier: FakeNotifier? = nil,
+        now: @escaping @Sendable () -> Date = { Date() }
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")), registry: registry,
-            backendOverride: backendOverride, notifier: nil, stallAfter: 60, worktreesFolder: folder.appendingPathComponent("worktrees"),
-            shutdownTimeout: shutdownTimeout, turnRetryDelays: turnRetryDelays, now: now)
+            backendOverride: backendOverride, notifier: notifier, stallAfter: 60, worktreesFolder: folder.appendingPathComponent("worktrees"),
+            shutdownTimeout: shutdownTimeout, turnRetryDelays: turnRetryDelays, crashLoop: crashLoop, stuckWait: stuckWait, now: now)
     }
 
     /// Waits until `condition` holds.

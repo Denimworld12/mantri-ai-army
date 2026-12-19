@@ -86,24 +86,24 @@ extension WebCourtTests {
     @Test func aTasksRecordHasCardsFilesAndSessionTabsTheArrowKeysReach() async throws {
         let page = try await OpenPage()
         try await page.openRecord(record())
-        #expect(try await page.tabs() == "Info,Activity*,Timeline,History,Cards,Files,Session")
+        #expect(try await page.tabs() == "Info,Activity*,Timeline,History,Cards,Files,Session,Processes")
 
         try await page.run("$('#task-tab-history').focus()")
         try await page.press(key: "ArrowRight")
-        #expect(try await page.tabs() == "Info,Activity,Timeline,History,Cards*,Files,Session")
+        #expect(try await page.tabs() == "Info,Activity,Timeline,History,Cards*,Files,Session,Processes")
         #expect(try await page.string("$('#task-panel').getAttribute('aria-labelledby')") == "task-tab-cards")
         #expect(try await page.string("document.activeElement.id") == "task-tab-cards")
         try await page.press(key: "ArrowRight")
-        #expect(try await page.tabs() == "Info,Activity,Timeline,History,Cards,Files*,Session")
+        #expect(try await page.tabs() == "Info,Activity,Timeline,History,Cards,Files*,Session,Processes")
         try await page.press(key: "ArrowRight")
-        #expect(try await page.tabs() == "Info,Activity,Timeline,History,Cards,Files,Session*")
-        // From the last, round to the first; End and Home go to either end.
-        try await page.press(key: "ArrowRight")
-        #expect(try await page.tabs() == "Info*,Activity,Timeline,History,Cards,Files,Session")
-        try await page.press(key: "End")
-        #expect(try await page.tabs() == "Info,Activity,Timeline,History,Cards,Files,Session*")
+        #expect(try await page.tabs() == "Info,Activity,Timeline,History,Cards,Files,Session*,Processes")
+        // End and Home go to either end; from the first, the left arrow goes round to the last.
+        try await page.press(key: "Home")
+        #expect(try await page.tabs() == "Info*,Activity,Timeline,History,Cards,Files,Session,Processes")
         try await page.press(key: "ArrowLeft")
-        #expect(try await page.tabs() == "Info,Activity,Timeline,History,Cards,Files*,Session")
+        #expect(try await page.tabs() == "Info,Activity,Timeline,History,Cards,Files,Session,Processes*")
+        try await page.press(key: "ArrowLeft")
+        #expect(try await page.tabs() == "Info,Activity,Timeline,History,Cards,Files,Session*,Processes")
     }
 
     @Test func theCardsTabListsEveryCardTheTaskRaisedWithItsAnswerEachToBeRead() async throws {

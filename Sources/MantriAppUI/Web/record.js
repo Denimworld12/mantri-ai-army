@@ -1,15 +1,17 @@
 "use strict";
 /* A task's record and what the King can do with a task.
 
-   Behind "Open its work" a task has a record of its own, in seven tabs: Info,
+   Behind "Open its work" a task has a record of its own, in eight tabs: Info,
    the facts of it (its key, who has it, how it stands and why it waits, the
    tool it ran on, when it was given and how long it took, its branch and
    what became of its files); Activity, its work step by step and what it
    handed back (thread.js draws that); Timeline, where its time went; and
    History, everything said and done on it (timeline.js draws those two); Cards, the cards it put before
-   the King; Files, what its work changes, file by file and line by line; and Session, what it is doing
-   now, or its report once it has ended (taskpages.js draws those three). Each task has a key the King can
-   call it by, such as ALM-12, which the court gives it (Delegation.key).
+   the King; Files, what its work changes, file by file and line by line; Session, what it is doing now,
+   or its report once it has ended (taskpages.js draws those three); and Processes, what it has running
+   and how much of the Mac each one takes, read again every few seconds while it is at work. Whatever a
+   stopped task left running can be ended from there. Each task has a key the King can call it by, such
+   as ALM-12, which the court gives it (Delegation.key).
 
    A task at work can be stopped, or closed as done before its member hands
    it back; one that failed or was stopped can be tried again. A row in the
@@ -38,6 +40,7 @@ function taskStanding(record, task) {
   if (task.status === "waiting" && record.order.status === "running" && droppedWaits(task).length) return { word: "Needs your choice", colour: "red", look: "ask" };
   const isLive = task.status === "running" && record.order.status === "running";
   if (isLive && stallOf(task.id)) return { word: "Gone quiet", colour: "red", look: "flag" };
+  if (isLive && stuckOf(task.id)) return { word: "Held", colour: "red", look: "flag" };
   if (isLive && questionOf(task.id)) return { word: "Awaits your word", colour: "cyan", look: "wait" };
   if (isLive && isInterruptedTask(task)) return taskState(task);
   if (isLive && taskWait(record, task)) return { word: "Waiting", colour: "cyan", look: "wait" };
@@ -59,6 +62,13 @@ function taskWait(record, task) {
   if (asked) return { words: `Waits on your answer to its ${asked.kind === "plan" ? "plan" : "question"}`, since: toDate(asked.askedAt) };
   const signIn = signInWaitOf(task.id);
   if (signIn) return { words: `Needs a sign-in to ${toolName(signIn.backend)}`, since: toDate(signIn.since) };
+  const stuck = stuckOf(task.id);
+  if (stuck) {
+    const tool = toolName(stuck.backend);
+    if (stuck.triesAgainAt) return { words: `Held, tries ${tool} again`, until: toDate(stuck.triesAgainAt) };
+    const why = isCrashLoop(stuck) ? "keeps crashing on" : stuck.why === "crashing" ? "ended abruptly on" : stuck.why === "lengthLimit" ? "cut off at the length limit of" : "keeps being refused by";
+    return { words: `Held: ${who} ${why} ${tool}`, since: toDate(stuck.since) };
+  }
   if (isInterruptedTask(task)) return { words: "Interrupted, waits for your word", since: toDate(task.interruptedAt) };
   const hold = toolHold(task.persona);
   if (hold?.kind === "signIn") return { words: `Needs a sign-in to ${hold.tool}` };
@@ -86,7 +96,13 @@ function taskTools(record, task) {
     if (!tools.includes(tool)) tools.push(tool);
     if (use.switchedFrom && use.switchReason) {
       const from = toolName(use.switchedFrom);
-      const said = use.switchReason === "limit" ? `${from} reached its limit, so it went on on ${toolName(use.backend)}.` : `No ${from} account was signed in, so it went on on ${toolName(use.backend)}.`;
+      const to = toolName(use.backend);
+      const said =
+        use.switchReason === "limit"
+          ? `${from} reached its limit, so it went on on ${to}.`
+          : use.switchReason === "keptFailing"
+            ? `${from} kept failing, so it went on on ${to}.`
+            : `No ${from} account was signed in, so it went on on ${to}.`;
       if (!switches.includes(said)) switches.push(said);
     }
   }
@@ -161,6 +177,7 @@ const TASK_TABS = [
   { id: "cards", title: "Cards" },
   { id: "files", title: "Files" },
   { id: "session", title: "Session" },
+  { id: "processes", title: "Processes" },
 ];
 /** Which tab a task's record opens on, until the King picks another. */
 const FIRST_TASK_TAB = "activity";
@@ -186,10 +203,11 @@ function taskRecord(record, task, activity) {
       cards: () => cardsTab(record, task),
       files: () => filesTab(record, task),
       session: () => sessionTab(record, task),
+      processes: () => taskProcessesPanel(task),
     }[shown]?.() ?? activity;
   const actions = taskActionButtons(record, task);
   // Interrupt its turn, or let an interrupted one carry on (thread.js); not while it waits on the King's answer or a sign-in.
-  const control = !isLive || signInWaitOf(task.id) ? "" : task.interruptedAt ? carryOnButton(task) : questionOf(task.id) ? "" : interruptButton(task);
+  const control = !isLive || signInWaitOf(task.id) || stuckOf(task.id) ? "" : task.interruptedAt ? carryOnButton(task) : questionOf(task.id) ? "" : interruptButton(task);
   return `<section class="session task-record" aria-label="${escape(`${who}'s task ${taskKey(task)}`)}">
     <div class="session-top">${button("closeTask", "", `${ICONS.back}<span>The order</span>`, { look: "text-button back", name: "Back to the order" })}<span class="emblem ${standing.colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="key mono">${escape(taskKey(task))}</span><span class="clip">${escape(task.summary)}</span><span class="spacer"></span>${control}<span class="mono ${standing.colour}">${standing.word.toLowerCase()} ${isLive ? running(toDate(task.interruptedAt || task.startedAt)) : ""}</span></div>
     <div class="task-tabs" role="tablist" aria-label="${escape(`The record of ${taskKey(task)}`)}">${tabs}</div>
@@ -232,6 +250,77 @@ function taskInfo(record, task) {
   </dl>
   <details data-opens="brief:${escape(task.id)}" ${ui.opened[`brief:${task.id}`] ? "open" : ""}><summary class="label" data-key="brief:${escape(task.id)}">The brief</summary><p class="note brief">${escape(task.brief)}</p></details>`;
 }
+
+/* ---------- The Processes tab ---------- */
+
+/** How often a task's processes are read again while it is at work and the tab is shown. */
+const PROCESSES_EVERY = 5000;
+/** Tasks whose processes have been asked for and not yet told. */
+const processesAsked = new Set();
+
+/** Asks the court what a task has running. */
+function askForProcesses(taskID) {
+  if (processesAsked.has(taskID)) return;
+  processesAsked.add(taskID);
+  send({ readTaskProcesses: { delegationID: taskID } });
+}
+
+/** The task whose record shows its Processes tab now, if one does. */
+function processesShown() {
+  if (taskTab() !== "processes" || !ui.card || !ui.cardTask) return null;
+  return taskOf(ui.cardTask);
+}
+
+/** "12.5%", "0%": of one processor core. */
+const cpuWords = (percent) => `${percent >= 10 || percent === 0 ? Math.round(percent) : percent.toFixed(1)}%`;
+
+/** The Processes tab: what the task has running, and how much each one takes. */
+function taskProcessesPanel(task) {
+  const who = nameOf(task.persona);
+  const read = court.taskProcesses[task.id];
+  if (!read) {
+    queueMicrotask(() => askForProcesses(task.id));
+    return `<p class="note processes-note">Reading what ${escape(who)}'s task has running…</p>`;
+  }
+  const again = button("readTaskProcesses", task.id, processesAsked.has(task.id) ? "Reading…" : "Read again", {
+    look: "button small",
+    name: "Read the task's processes again",
+    more: processesAsked.has(task.id) ? "disabled" : "",
+  });
+  const when = clockWithSeconds(toDate(read.readAt));
+  const left = !read.isAtWork && read.processes.length > 0;
+  let head;
+  if (read.isAtWork) head = `${plural(read.processes.length, "process", "processes")} running for this task, read at ${when}. Read again every few seconds while it is at work.`;
+  else if (left) head = `The task is not at work, but ${read.processes.length === 1 ? "this process it started is" : "these processes it started are"} still running, as of ${when}.`;
+  else head = `Nothing this task started is running, as of ${when}.`;
+  const rows = read.processes
+    .map((p) => {
+      const command = p.command || "(could not be read)";
+      const shown = command.length > 160 ? `${command.slice(0, 159)}…` : command;
+      const session = p.isSession ? ` <span class="mute">· ${escape(who)}'s session</span>` : "";
+      return `<tr><td class="command" title="${escape(command)}"><span class="mono">${escape(shown)}</span>${session}</td><td class="num mono">${p.pid}</td><td class="num mono">${cpuWords(p.cpuPercent)}</td><td class="num mono">${sizeWords(p.memoryBytes)}</td></tr>`;
+    })
+    .join("");
+  const table = rows
+    ? `<table class="processes"><thead><tr><th scope="col">Command</th><th scope="col" class="num">Id</th><th scope="col" class="num" title="Share of one processor core">CPU</th><th scope="col" class="num">Memory</th></tr></thead><tbody>${rows}</tbody></table>`
+    : "";
+  const end = left
+    ? button("endTaskProcesses", task.id, read.processes.length === 1 ? "End it" : "End them", {
+        look: "button small bad",
+        name: `End ${plural(read.processes.length, "process", "processes")} the task left running`,
+      })
+    : "";
+  const problem = read.problem ? `<p class="note warn">${escape(read.problem)}</p>` : "";
+  return `<div class="processes-head"><p class="note">${escape(head)}</p><span class="spacer"></span>${end}${again}</div>${problem}${table}`;
+}
+
+// While a task at work shows its Processes tab, it is read again every few seconds.
+setInterval(() => {
+  if (document.hidden) return;
+  const task = processesShown();
+  const read = task && court.taskProcesses[task.id];
+  if (read?.isAtWork && Date.now() - toDate(read.readAt) >= PROCESSES_EVERY) askForProcesses(task.id);
+}, 1000);
 
 /* ---------- A row's summary in the Orders panel ---------- */
 
@@ -390,6 +479,19 @@ const RowFacts = (() => {
 Object.assign(ACTIONS, {
   showTaskTab(id) {
     ui.taskTab = id;
+    // Read afresh each time the tab is shown.
+    const task = processesShown();
+    if (task) askForProcesses(task.id);
+  },
+  readTaskProcesses(taskID) {
+    askForProcesses(taskID);
+  },
+  endTaskProcesses(taskID) {
+    const read = court.taskProcesses[taskID];
+    if (!read || read.isAtWork || !read.processes.length) return;
+    processesAsked.add(taskID);
+    send({ endTaskProcesses: { delegationID: taskID } });
+    toast(`Ending ${plural(read.processes.length, "process", "processes")}`);
   },
   askToCloseTask(delegationID) {
     ui.dialog = { kind: "closeTask", id: delegationID };
