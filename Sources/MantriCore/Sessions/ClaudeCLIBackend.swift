@@ -185,13 +185,26 @@ struct ClaudeCLIBackend: SessionBackend {
             answer: { io.answer(callID: $0, text: $1, isError: $2) })
     }
 
+    /// How full a session's conversation may grow, as a share of what its
+    /// model can take, before the CLI summarises it to make room. The CLI's
+    /// own point is close to full, where one long command output can be more
+    /// than is left; summarising earlier leaves that room.
+    static let summariseAtPercent = 80
+    /// The setting the CLI reads it from. Read off CLI 2.1.353.
+    static let summariseAtVariable = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+
     /// The environment `claude` runs in. An added account is its own
     /// configuration folder, named by `CLAUDE_CONFIG_DIR`; any credential in
     /// the app's environment that would be spent in its place is left out.
-    /// The ordinary account runs with the environment as it is.
-    private func environment(for program: URL, account: BackendAccount = .ordinary(.claude)) -> [String: String] {
+    /// The ordinary account runs with the environment as it is, but for the
+    /// size its sessions are summarised at (`summariseAtPercent`), unless
+    /// the user set one of their own.
+    func environment(for program: URL, account: BackendAccount = .ordinary(.claude)) -> [String: String] {
         var environment = locator.environment
         environment["PATH"] = locator.searchPath(for: program)
+        if (environment[Self.summariseAtVariable] ?? "").isEmpty {
+            environment[Self.summariseAtVariable] = String(Self.summariseAtPercent)
+        }
         if let folder = account.configDirectory {
             environment["CLAUDE_CONFIG_DIR"] = folder.path
             for name in Self.credentialVariables { environment[name] = nil }

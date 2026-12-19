@@ -100,7 +100,7 @@ SENAPATI cannot run `swift build` or `swift test`, so Swift work comes back unbu
 Each working folder has its own **Hold for my seal** setting, under **Settings > Working folder**. It is on for a folder the court has had no order in yet, and off for a folder already in use when this came in, so the work there goes on merging by itself as it did. Changing it leaves work already waiting as it is.
 
 - **While it is on**, SENAPATI's finished work is committed on its own branch and is not merged. SENAPATI is told so, and asked to end its answer with a `Checked:` line and a `Not checked:` line. MANTRI is told the work has not been merged.
-- **A Merge card** for the work shows why it is as it is (SENAPATI's own words), what changed (each file, with the lines added and removed), and what SENAPATI says it checked and did not. A line above the order box says it is ready, and the task's row in its order leads to it too. Several can wait at once.
+- **A Merge card** for the work shows why it is as it is (SENAPATI's own words), what changed (each file, with the lines added and removed), and what SENAPATI says it checked and did not. Its **Risks** name in plain words what could go wrong once it is merged, weightiest first, each with why in one line and a weight of high, medium or low: files of the kinds that hold passwords or keys (`.env`, keys and certificates, credentials and secrets files; a secret pasted into an ordinary file is not seen), changes to stored data (migrations, schemas, SQL), to a public interface, to what the project depends on, files it deletes, code with no test added or changed beside it, a large change, and any risk SENAPATI names at the end of its report (`Risks: high: what - why`). The court reads these from the files' names and SENAPATI's words, not by reading the files, so each says which files make it; work with none says so in one line. A line above the order box says it is ready, and the task's row in its order leads to it too. Several can wait at once.
 - **Seal and merge** brings the work in by the same rules as work that does not wait (see [Known limits](#known-limits-in-m2)), so it merges after your folder has moved on, as long as the branch the task started from is still checked out and still holds its start. If it cannot go through, your folder is left exactly as it was, and the card says why and offers to try again.
 - **Discard** does not merge it. The work stays on its branch, in its folder, under **Kept Folders**, until you remove it there, or put it back on its Merge card there with **Merge…**.
 - **Later tasks of the same order build on it.** While an order's work waits, the next task MANTRI gives SENAPATI for that order starts from the newest waiting work of the order, not from your folder, so it sees that work. So does a task of a follow-up you add on the order's card: it starts from the newest waiting work of the follow-up itself, or else of the order it follows up, and so on back. Its branch then holds both, and its card says what it was built on: merging it brings in the earlier work too, and the card counts the files of both. Merging the earlier work alone is still possible; the later card then counts only its own. Discarding the earlier work asks first, and discards the work built on it as well, since that holds it. Tasks given out at the same time start from the same place, and tasks of other orders start from your folder and do not see the waiting work. If your folder gains commits while that work waits, the later task's copy does not have them, and MANTRI is told how many: they come together when you merge. If what is checked out in your folder is no longer what the waiting work started from, the later task starts from your folder instead, without that work, and MANTRI is told so.
@@ -334,6 +334,10 @@ MANTRI_SWIFT_SANDBOX_CHECK=1 swift test --filter SwiftBuildInSandboxTests
 
 `mantri-court` is the same core with no window, useful for a quick check from a terminal. Only `order` carries work out, and it also takes up anything the app left unfinished. If that unfinished work belongs to a different working folder, the folder cannot change and the new order is refused. `merge` and `discard` answer work waiting on a Merge card, and like `order` refuse to start while the app is open. `check`, `backends`, `show` and `folder` only look: they start no session and leave every order as it is, though `check` may also let accounts resting at their limit be tried again (see [Choosing a tool per persona](#choosing-a-tool-per-persona)); an app that is already open does not see that, so use its own **Check Again**. `use`, `switching`, `model` and `account` change which tool each persona runs on, whether work may move to another tool when its own runs out, which model GitHub Copilot runs on, and which accounts there are; make those changes while the app is closed, since it reads them when it opens. They exit 1 when the court refuses the change, so a script can tell; `use` and `switching` show the saved choice even while `MANTRI_BACKEND` is set. Only one process at a time may carry out work on the same records: while the app is open, `order` refuses to start with a plain message (and a second copy of the app will not open its court), so close the other one first. `show` works alongside it.
 
+`serve --stdio` is the court for a window that holds the process, such as the coming Windows window: JSON lines both ways over standard input and output, and no network port. The court's first line is `{"hello":{"contractVersion":N}}`, N being the court contract's version, or `{"refused":{"reason":"…"}}` when it cannot open (for example while the app is open on the same records); the client answers with the same hello. After that each line in is one `CourtCommand` and each line out one `CourtEvent`, the same JSON the Mac window's page is given, and any number of orders may be given. A line in may be up to `CourtGreeting.longestLine` bytes (about 148 MB, room for the largest order with its files); a longer one is skipped unread, with a note on standard error. Closing standard input, or SIGTERM, SIGINT or SIGHUP, ends every session the court started, as quitting the app does, and work still running is taken up at the next start. Like `order`, it carries out work and holds the records while it runs.
+
+The web window's page reaches what holds it through `Web/transport.js`: the Mac app's bridge, or a Windows window's `mantriHost`. It also has a WebSocket way to `/court` for a page served over http or https to a browser or phone, but nothing offers `/court` yet. A server that does will have to serve the page with a content policy that lets it connect there, since the page's own policy lets it connect nowhere.
+
 `swift run` makes a debug build, which never opens the app's own records: give it a folder of its own with `MANTRI_DATA_DIR`, or set `MANTRI_USE_APP_RECORDS=1` when you do mean the app's records, for example to `show` them.
 
 ```sh
@@ -348,6 +352,7 @@ swift run mantri-court switching off
 swift run mantri-court account add codex Work ~/.codex-work
 swift run mantri-court use acharya copilot
 swift run mantri-court model copilot default
+swift run mantri-court serve --stdio
 ```
 
 ## How it is put together
@@ -450,6 +455,18 @@ Things to know:
 - It keeps what it stores in `~/.context-mode`, one database per project: the long outputs, and the messages each task was given. Tasks in the same folder can search each other's stored output.
 - The wiring was checked against Context Mode 2.2.18. Versions before 2.2 and from 3.0 on are not used.
 
+### Room on this Mac, and long sessions
+
+A task whose member runs commands (SENAPATI: builds, test runs) does not start while this Mac is short of room: under 2 GB of memory free, or a load over 1.5 for each processor over the last minute. It waits with no session, and its card says what the Mac is short of. The room is measured again every 15 seconds; once there is room the task that has waited longest starts, and the next one looks again 15 seconds later, so they do not all start into the same room. A new task waits behind those already waiting, and no heavy task starts within 15 seconds of another, because the load a start adds takes a while to show. **Start now** on its card starts it at once. ACHARYA's tasks, which only read, are not measured.
+
+Long sessions are kept within their model's limits:
+
+- Claude Code summarises a session's conversation once it is 80% of what the model can take, earlier than it would by itself, so one long command output still fits (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`; one you set yourself is kept). Codex summarises at its own size. Each time, the task's proceedings say so.
+- An answer from the court's own `github` tool longer than 20,000 characters is put in a file beside the records (`long-answers`), and the session is given its start and the file's path. The file goes when the task ends. The runtimes' own long tool output is theirs to handle: Claude Code keeps it in a file by itself, and Context Mode, where it is installed, does the rest (see [Context Mode](#context-mode)).
+- A session whose conversation still fills up (Claude Code's "Prompt is too long", Codex's context window exceeded) goes on in a new session on the same account, from a summary of the court's records, in the same folder, with what the King said to it. A task does this up to three times. MANTRI's conversation in a folder does it once per turn.
+
+GitHub Copilot does not say when it summarises or fills up, so none of this is shown for it.
+
 ### Choosing a tool per persona
 
 Each persona can run on Claude Code, Codex or GitHub Copilot. **Tools and Accounts…** in the window, or `mantri-court backends` and `mantri-court use`, set a court-wide default and an override for any persona. A Codex session is one `codex app-server` process, given the persona's prompt and the court's tools when its conversation opens, steered with `turn/steer`, stopped with `turn/interrupt`, and continued later with `thread/resume`.
@@ -501,6 +518,7 @@ Environment variables read at launch, all optional:
 | `MANTRI_MAX_TASKS_PER_ORDER` | The most tasks one order may give out, counting those that have ended. Past it `delegate` is refused and MANTRI is told to report what was done; the King sees a notice once. | 30 |
 | `MANTRI_GH_PATH` | Use this exact `gh` for the GitHub actions the King runs. | |
 | `MANTRI_MAX_TASKS_AT_ONCE` | The most tasks, across all orders, that may be at work at the same moment. Past it `delegate` is refused (not queued) until results come back; the King sees a notice once per order. | 12 |
+| `MANTRI_WAIT_FOR_ROOM` | `off` to start SENAPATI's tasks whatever the room on this Mac (see [Room on this Mac, and long sessions](#room-on-this-mac-and-long-sessions)). | |
 
 ## Not decided yet
 
