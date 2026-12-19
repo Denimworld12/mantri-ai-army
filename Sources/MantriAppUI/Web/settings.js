@@ -494,11 +494,15 @@ function drawDialog() {
   const el = $("#scrim");
   const wasHidden = el.hidden;
   el.hidden = !ui.dialog;
+  if (!ui.dialog || ui.dialog.kind !== "tour") el.classList.remove("touring");
   if (!ui.dialog) {
     put(el, "");
+    el.tourAt = null;
     if (!wasHidden) focusAfterDialog();
     return;
   }
+  // The court tour stands in front the way a dialog does (welcome.js).
+  if (ui.dialog.kind === "tour") return drawTour(el, wasHidden);
   const { title, text, yes } = dialogWords(ui.dialog);
   put(
     el,

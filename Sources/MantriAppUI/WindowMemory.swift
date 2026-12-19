@@ -3,8 +3,8 @@ import os
 
 /// What the window keeps from one launch to the next: the words the King has
 /// typed and not yet given, for each box they were typed in, the size the
-/// page is shown at, whether it chimes, what shows under each figure, and
-/// the keys the King gave its commands.
+/// page is shown at, whether it chimes, what shows under each figure, the
+/// keys the King gave its commands, and how far the welcome has come.
 ///
 /// It is a small file beside the court's records, so a trial run with a
 /// `MANTRI_DATA_DIR` of its own keeps its own. With no file it is kept for as
@@ -22,16 +22,20 @@ struct WindowMemory: Codable, Equatable {
     /// keys.js writes them ("⇧⌘K"); an empty string for a command left with no
     /// key. A command not here has the key it came with.
     var keys: [String: String] = [:]
+    /// The tour, the notes and the later features (Welcome.swift). Nil in a
+    /// memory kept before there was a welcome, and in a new one until the window decides.
+    var welcome: WelcomeMemory?
 
     init(
         drafts: [String: String] = [:], pageSize: Double = 1, sounds: Bool = true, figureLabel: FigureLabel = .doing,
-        keys: [String: String] = [:]
+        keys: [String: String] = [:], welcome: WelcomeMemory? = nil
     ) {
         self.drafts = drafts
         self.pageSize = pageSize
         self.sounds = sounds
         self.figureLabel = figureLabel
         self.keys = keys
+        self.welcome = welcome
     }
 
     /// A file from a later or earlier app may lack a part, or hold one it
@@ -43,6 +47,7 @@ struct WindowMemory: Codable, Equatable {
         sounds = (try? values.decodeIfPresent(Bool.self, forKey: .sounds)) ?? true
         figureLabel = (try? values.decodeIfPresent(FigureLabel.self, forKey: .figureLabel)) ?? .doing
         keys = (try? values.decodeIfPresent([String: String].self, forKey: .keys)) ?? [:]
+        welcome = (try? values.decodeIfPresent(WelcomeMemory.self, forKey: .welcome)) ?? nil
     }
 
     private static let log = Logger(subsystem: "MantriAppUI", category: "WindowMemory")

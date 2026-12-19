@@ -686,6 +686,9 @@ const VIEWS = [
   { id: "chronicle", word: "Chronicle", keys: "⌃⌘3", name: "The chronicle: the order's whole exchange, in full, by day" },
 ];
 
+/** The ways the court can be shown now: the chronicle only once it is out (welcome.js). */
+const shownViews = () => VIEWS.filter((v) => v.id !== "chronicle" || hasFeature("chronicle"));
+
 /** Whether the open card is read as its chronicle. A task's own work, opened from it, is shown on the card. */
 const readsChronicle = () => ui.reads && !!recordOf(ui.card) && !ui.cardTask;
 
@@ -794,7 +797,7 @@ const THREAD_ACTIONS = {
   },
   /** Shows the court one way: "list" closes the card; "card" and "chronicle" open one if none is open. */
   showView(view) {
-    if (!showsCourt() || ui.page || ui.dialog || !VIEWS.some((v) => v.id === view)) return;
+    if (!showsCourt() || ui.page || ui.dialog || !shownViews().some((v) => v.id === view)) return;
     if (view === "list") {
       if (ui.card) ACTIONS.closeCard();
       return;

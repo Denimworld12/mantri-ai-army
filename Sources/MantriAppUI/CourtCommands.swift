@@ -8,6 +8,10 @@ enum MenuCommand: String, Codable, CaseIterable {
     case terminal
     /// The command search (⌘K). Only the app's window has it.
     case commandSearch
+    /// The court tour, again, from the Help menu. Only the app's window has it.
+    case tour
+    /// The note of what changed in this version, again, from the Help menu. Only the app's window has it.
+    case whatChanged
 
     /// The keys it came with, written as the page writes them (`KEY_COMMANDS` in keys.js).
     var defaultKeys: String {
@@ -21,6 +25,7 @@ enum MenuCommand: String, Codable, CaseIterable {
         case .findPastWork: "⇧⌘F"
         case .terminal: "⌃`"
         case .commandSearch: "⌘K"
+        case .tour, .whatChanged: ""
         }
     }
 }
@@ -62,6 +67,8 @@ extension WebCourt {
 protocol CourtMenuTarget {
     func canDo(_ command: MenuCommand) -> Bool
     func perform(_ command: MenuCommand)
+    /// Whether the command is in the menu bar at all: one for a feature still to come is left out.
+    func isShown(_ command: MenuCommand) -> Bool
     /// Puts an order on show, as a click on its notification asks.
     func showOrder(_ orderID: String)
 }
@@ -78,8 +85,11 @@ extension CourtViewModel: CourtMenuTarget {
         // Only the app's window can look through past work.
         case .findPastWork: false
         case .commandSearch: false
+        case .tour, .whatChanged: false
         }
     }
+
+    func isShown(_ command: MenuCommand) -> Bool { true }
 
     func perform(_ command: MenuCommand) {
         guard canDo(command) else { return }
@@ -92,6 +102,7 @@ extension CourtViewModel: CourtMenuTarget {
         case .terminal: break
         case .findPastWork: break
         case .commandSearch: break
+        case .tour, .whatChanged: break
         }
     }
 
@@ -168,6 +179,10 @@ public struct CourtCommands: Commands {
                     .disabled(target == nil)
             }
         }
+        CommandGroup(replacing: .help) {
+            CourtCommandButton("Court Tour", .tour, target: target, keys: keys)
+            CourtCommandButton("What Changed", .whatChanged, target: target, keys: keys)
+        }
     }
 }
 
@@ -199,6 +214,10 @@ private struct CourtCommandButton: View {
     }
 
     var body: some View {
+        if target?.isShown(command) ?? true { button }
+    }
+
+    private var button: some View {
         Button(title) {
             guard isEnabled else { return }
             // Brings forward the one window there is; it never makes another.

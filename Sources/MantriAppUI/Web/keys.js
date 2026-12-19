@@ -24,6 +24,8 @@ const KEY_COMMANDS = [
   { id: "keptFolders", name: "Kept folders", keys: "⇧⌘K", group: "window", menu: true },
   { id: "tools", name: "Tools and accounts", keys: "⌘,", group: "window", menu: true },
   { id: "terminal", name: "Your terminal", keys: "⌃`", group: "window", menu: true },
+  { id: "tour", name: "Court tour", keys: "", group: "window", menu: true },
+  { id: "whatChanged", name: "What changed", keys: "", group: "window", menu: true },
   { id: "toggleActivity", name: "Activity panel", keys: "⌥⌘1", group: "window" },
   { id: "toggleOrders", name: "Orders panel", keys: "⌥⌘2", group: "window" },
   { id: "toggleThread", name: "Fold or open the proceedings", keys: "⌥⌘3", group: "card" },

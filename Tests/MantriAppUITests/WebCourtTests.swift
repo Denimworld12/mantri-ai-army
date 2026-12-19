@@ -64,14 +64,16 @@ final class OpenPage {
     /// The sounds the app played, oldest first.
     private(set) var rung: [Chime] = []
 
-    /// `machine` measures the Mac's disks and memory in place of the Mac itself.
-    init(memoryFile: URL? = nil, machine: MachineWatch? = nil) async throws {
+    /// `machine` measures the Mac's disks and memory in place of the Mac itself. `welcome` is where a
+    /// window with no welcome on record starts: unless a test asks, as a King who has seen it all.
+    init(memoryFile: URL? = nil, machine: MachineWatch? = nil, welcome: WelcomeStart = .settled, version: String? = nil) async throws {
         var copy: (String) -> Void = { _ in }
         var open: (URL) -> Void = { _ in }
         var ring: (Chime) -> Void = { _ in }
+        if let version { mac.version = version }
         web = WebCourt(
             client: court, memoryFile: memoryFile, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, machine: machine,
-            ring: { ring($0) })
+            ring: { ring($0) }, welcome: welcome)
         copy = { [unowned self] in copied.append($0) }
         open = { [unowned self] in opened.append($0) }
         ring = { [unowned self] in rung.append($0) }
@@ -679,9 +681,9 @@ private let kept = KeptWorktree(
         #expect(usable().isEmpty)
         try await page.say(snapshot(readiness: .notInstalled))
         // The King's own terminal can be opened even before the court can work, to sign in from it.
-        try await expectUsable([.tools, .commandSearch, .terminal])
+        try await expectUsable([.tools, .commandSearch, .terminal, .whatChanged])
         try await page.say(snapshot(kept: [kept]))
-        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .chooseFolder, .keptFolders, .terminal])
+        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .chooseFolder, .keptFolders, .terminal, .tour, .whatChanged])
         page.web.perform(.chooseFolder)
         try await waitUntil("the folder dialog") { page.web.isChoosingFolder }
         #expect(usable().isEmpty)
@@ -693,11 +695,11 @@ private let kept = KeptWorktree(
 
         // Stop Order acts on the one order at work, or the one whose card is open, and never guesses.
         try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"))]))
-        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .stopOrder, .terminal])
+        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .stopOrder, .terminal, .tour, .whatChanged])
         try await page.say(.orderChanged(order("b", "Second")))
-        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .terminal])
+        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .terminal, .tour, .whatChanged])
         try await page.run("ACTIONS.openCard('a'); draw()")
-        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .stopOrder, .terminal])
+        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .stopOrder, .terminal, .tour, .whatChanged])
         page.web.perform(.stopOrder)
         try await page.waitForCommand(.stopOrder(orderID: "a"))
         #expect(await !page.court.commands.contains(.stopOrder(orderID: "b")))
