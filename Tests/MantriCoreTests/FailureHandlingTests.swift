@@ -12,6 +12,9 @@ import Testing
 /// with nobody signed in, whatever was planned; the plan is kept for later.
 /// A step with `limited` reports the account's limit reached until that
 /// time, as the CLI's `rate_limit_event` does, and fails as the refusal does.
+/// A step with `linger` starts `sleep 61` under the session, and a shell in
+/// a group of its own that leaves `sleep 62` running in the background once
+/// a file named `released` is in its folder; then waits until it is stopped.
 ///
 /// A persona named in the `no-sandbox` folder runs where the sandbox cannot
 /// be applied: asked to fail without it, it refuses to start, as the real
@@ -85,6 +88,17 @@ struct FakeClaude {
             send({"type": "control_request", "request_id": rid, "request": {"subtype": "mcp_message", "server_name": "court",
                   "message": {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}}})
             while read("control_response")["response"]["request_id"] != rid: pass
+        if "linger" in step:
+            # A command left at work, and a shell in a group of its own that starts `sleep 62` in the
+            # background and ends once a file named `released` is in its folder, leaving it running.
+            import subprocess
+            null = open(os.devnull, "r+")
+            subprocess.Popen(["/bin/sleep", "61"], stdin=null, stdout=null, stderr=null)
+            subprocess.Popen(
+                ["/bin/sh", "-c", "/bin/sleep 62 & while [ ! -e released ]; do /bin/sleep 0.1; done"],
+                stdin=null, stdout=null, stderr=null, start_new_session=True)
+            for raw in sys.stdin: pass
+            sys.exit(0)
         for member in step.get("delegate", []):
             call("delegate", {"to": member, "summary": "Work for " + member, "brief": "Do the work."})
         if "report" in step: call("report", {"result": step["report"]})
@@ -204,17 +218,26 @@ struct FakeClaude {
         #expect(try claude.calls(of: .mantri).allSatisfy { !$0.message.contains("did not finish") })
     }
 
-    @Test func aMemberWhoseErrorDoesNotPassFailsOnceTheTriesRunOut() async throws {
+    @Test func aMemberWhoseErrorDoesNotPassIsHeldOnceTheTriesRunOut() async throws {
         let (core, log) = try await readyCore(retries: [0.05, 0.05])
         try claude.plan(.mantri, [["delegate": ["acharya"], "say": "At work."], ["say": "It failed."]])
         try claude.plan(.acharya, [["error": "API Error: 1"], ["error": "API Error: 2"], ["error": "API Error: 3"], ["report": "Too late."]])
         await core.send(.issueOrder(text: "Plan"))
 
+        // Held for the King once the tries are used, naming what the real CLI said last.
+        let stuck = try await log.first { event -> StuckTask? in
+            if case .stuckTasksChanged(let stuck) = event { return stuck.first }
+            return nil
+        }
+        #expect(stuck.why == .refused)
+        #expect(stuck.tries == 3)
+        #expect(stuck.lastError == "API Error: 3")
+        await core.send(.stopTask(delegationID: stuck.delegationID))
         #expect(try await ended("Plan", log).status == .reported)
         #expect(try claude.calls(of: .acharya).count == 3)
         let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
-        #expect(task.status == .failed)
-        #expect(task.result == "API Error: 3")
+        #expect(task.status == .stopped)
+        #expect(task.result?.hasSuffix("answered every try with an error: API Error: 3.") == true)
         #expect(try claude.calls(of: .mantri).last?.message.contains("did not finish") == true)
     }
 
@@ -354,7 +377,8 @@ struct FakeClaude {
         let posted = try #require(fixture.notifier.posted.first)
         #expect(posted.body.contains("Think hard"))
         #expect(posted.body.contains(Self.unreachable))
-        #expect(await log.activity.contains { $0.persona == .doot })
+        // DOOT notes the post after the notifier has it: wait for the note, not a fixed time.
+        try await TestSupport.eventually { await log.activity.contains { $0.persona == .doot } }
 
         try claude.plan(.mantri, [["error": Self.unreachable], ["error": Self.unreachable]])
         await core.send(.issueOrder(text: "Stop this"))

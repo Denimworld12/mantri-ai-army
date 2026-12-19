@@ -48,6 +48,11 @@ extension CourtCore {
                 "\(who) is waiting for a sign-in to \(tool), so there is no work going on to interrupt. Sign in or move "
                     + "it to another tool on its card, or stop the task.")
         }
+        if let hold = stuckHolds[id] {
+            return refuse(
+                "\(who)'s task is held because \(toolDisplayName(hold.backend)) kept failing, so there is no work going on to "
+                    + "interrupt. Move it, wait and try again, or stop it, on its card.")
+        }
         // Asked twice, as by a second press while the first is under way: once is enough.
         guard delegation.interruptedAt == nil else { return }
         guard !landing.contains(id) else {
@@ -82,7 +87,8 @@ extension CourtCore {
     /// Lets an interrupted task carry on where it stopped, with no new words.
     func carryOnTask(delegationID id: String) {
         guard takesUpWork, !shuttingDown, let delegation = delegations[id], delegation.status == .running,
-            delegation.interruptedAt != nil, endings[delegation.orderID] == nil, !landing.contains(id), signInHolds[id] == nil
+            delegation.interruptedAt != nil, endings[delegation.orderID] == nil, !landing.contains(id), signInHolds[id] == nil,
+            stuckHolds[id] == nil
         else { return }
         note(delegation.persona, "The King let the work carry on.", orderID: delegation.orderID, delegationID: id)
         takeUp(delegation, resuming: Self.carryOnMessage)
@@ -122,7 +128,7 @@ extension CourtCore {
 
     /// A task the King interrupted whose session is gone, waiting for the King's word.
     func isInterrupted(_ id: String) -> Bool {
-        tasks[id] == nil && !landing.contains(id) && signInHolds[id] == nil && delegations[id]?.status == .running
+        tasks[id] == nil && !landing.contains(id) && signInHolds[id] == nil && stuckHolds[id] == nil && delegations[id]?.status == .running
             && delegations[id]?.interruptedAt != nil
     }
 

@@ -112,6 +112,32 @@ private actor AskedCourt: CourtClient {
         #expect(enabled() == [true, true, true, true])
     }
 
+    @Test func newOrderGoToOrderBoxAndChooseFolderBringUpAWindowThatIsNotUp() {
+        let bringUp: Set<MenuCommand> = [.newOrder, .orderBox, .chooseFolder]
+        let model = CourtViewModel(client: AskedCourt())
+        let page = WebCourt(client: AskedCourt())
+        for target in [model, page] as [any CourtMenuTarget] {
+            // A launch that left no window up: the court has not been heard yet.
+            for command in MenuCommand.allCases {
+                #expect(CourtCommands.isEnabled(command, target: target) == bringUp.contains(command))
+            }
+        }
+        // Once the window is up, a command can be used exactly when its button can.
+        model.isOnShow = true
+        page.isOnShow = true
+        for command in MenuCommand.allCases {
+            #expect(!CourtCommands.isEnabled(command, target: model))
+            #expect(!CourtCommands.isEnabled(command, target: page))
+        }
+        model.apply(snapshot(readiness: ready, running: ["a"]))
+        #expect(CourtCommands.isEnabled(.newOrder, target: model))
+        #expect(!CourtCommands.isEnabled(.chooseFolder, target: model))
+        model.isOnShow = false
+        #expect(CourtCommands.isEnabled(.chooseFolder, target: model))
+        // A court that could not open has no commands.
+        #expect(!CourtCommands.isEnabled(.newOrder, target: nil))
+    }
+
     @Test func aNotificationPutsItsOrderOnShowInTheFallbackWindow() {
         let model = CourtViewModel(client: AskedCourt())
         model.apply(snapshot(readiness: ready))

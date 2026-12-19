@@ -82,6 +82,12 @@ function orderWait(record) {
     const what = asked.kind === "plan" ? "plan" : "question";
     return { kind: "question", words: `${nameOf(asked.persona)} waits on your answer to its ${what}`, since: toDate(asked.askedAt), needsYou: true };
   }
+  // A task the court stopped trying (waits.js).
+  const held = court.stuckTasks.find((s) => s.orderID === order.id);
+  if (held) {
+    const words = isCrashLoop(held) ? `${nameOf(held.persona)} keeps crashing on ${toolName(held.backend)}` : `${nameOf(held.persona)} is held: ${toolName(held.backend)} keeps failing`;
+    return { kind: "held", words, since: toDate(held.since), needsYou: !held.triesAgainAt };
+  }
   // A step of a plan that waits for work that will never be merged, or for the King to merge it (state.js).
   const parts = record.delegations.filter((t) => t.status === "waiting");
   const stuck = parts.find((t) => droppedWaits(t).length);

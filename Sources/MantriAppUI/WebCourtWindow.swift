@@ -43,6 +43,8 @@ public struct WebCourtWindow: View {
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .preferredColorScheme(.dark)
         .fileImporter(isPresented: $court.isChoosingFolder, allowedContentTypes: [.folder]) { court.folderChoiceEnded($0) }
+        .onAppear { court.isOnShow = true }
+        .onDisappear { court.isOnShow = false }
     }
 
     private struct Page: NSViewRepresentable {
