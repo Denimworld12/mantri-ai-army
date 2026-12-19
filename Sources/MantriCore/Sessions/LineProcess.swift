@@ -89,12 +89,18 @@ final class LineProcess: @unchecked Sendable {
         try? stdout.fileHandleForWriting.close()
         try? stderr.fileHandleForWriting.close()
 
+        #if os(Linux)
+        let errorHandle = stderr.fileHandleForReading
+        Self.read(stdout, to: { [weak self] in self?.receive($0) }, until: { [weak self] in self?.isFinished ?? true })
+        Self.read(stderr, to: { [weak self] in self?.receiveError($0, from: errorHandle) }, until: { [weak self] in self?.isFinished ?? true })
+        #else
         stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
             self?.receive(handle.availableData)
         }
         stderr.fileHandleForReading.readabilityHandler = { [weak self] handle in
             self?.receiveError(handle.availableData, from: handle)
         }
+        #endif
         // Waits for the exit on a thread of its own, holding on to the
         // process so that the exit is always collected.
         let pid = processIdentifier
@@ -111,6 +117,44 @@ final class LineProcess: @unchecked Sendable {
     }
 
     #if os(Linux)
+    /// Reads `pipe` to its end on a thread of its own, handing each piece to
+    /// `take`, and an empty piece at the end; or until `isDone`.
+    ///
+    /// Linux's Foundation, asked to call a handler as data comes, calls it
+    /// once each time the pipe is written to, and the handler reads one
+    /// piece. What a program wrote all at once and then left, past that
+    /// piece, was never read, nor its end seen: of 600 lines a program
+    /// printed and ended, about 450 came, after the whole `drainGrace`.
+    private static func read(_ pipe: Pipe, to take: @escaping @Sendable (Data) -> Void, until isDone: @escaping @Sendable () -> Bool) {
+        // The thread holds the pipe, so its descriptor stays open, and is
+        // never another file's, for as long as it reads.
+        let reader = Thread {
+            let descriptor = pipe.fileHandleForReading.fileDescriptor
+            var piece = [UInt8](repeating: 0, count: 65_536)
+            while !isDone() {
+                var waiting = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+                let ready = poll(&waiting, 1, 200)
+                if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+                let count = ready < 0 ? -1 : Glibc.read(descriptor, &piece, piece.count)
+                if count > 0 {
+                    take(Data(piece[..<count]))
+                    continue
+                }
+                if count < 0, errno == EINTR || errno == EAGAIN { continue }
+                take(Data())
+                return
+            }
+        }
+        reader.name = "mantri.line-process.read"
+        reader.start()
+    }
+
+    private var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return finished
+    }
+
     /// Linux cannot turn SIGPIPE off for one pipe, as the Mac can, so it is
     /// ignored by the whole process, once. Each program started here has
     /// it back as usual: `spawn` sets every signal to its default.
