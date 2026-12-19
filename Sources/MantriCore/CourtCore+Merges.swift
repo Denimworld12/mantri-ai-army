@@ -223,6 +223,7 @@ extension CourtCore {
             above.map { "The King merged the work of task \($0.delegationID) (\($0.summary)), which was built on this, and so this. " }
             ?? "The King merged the work. "
         note(merge.persona, how + outcome, orderID: merge.orderID, delegationID: id)
+        tellMantriLater(about: merge, how + outcome)
         return true
     }
 
@@ -305,6 +306,14 @@ extension CourtCore {
             + "folders, until it is removed."
         setOutcome(outcome, ofTask: merge.delegationID, delivery: Self.delivery(of: merge, as: .kept, at: now()))
         note(merge.persona, outcome, orderID: merge.orderID, delegationID: merge.delegationID)
+        tellMantriLater(about: merge, outcome)
+    }
+
+    /// Keeps word of what became of held work for MANTRI, who last heard that it waits on its Merge card.
+    private func tellMantriLater(about merge: WaitingMerge, _ what: String) {
+        let order = ClaudeStreamParser.shorten(merge.orderText, to: 200)
+        tellMantriLater(
+            "Task \(merge.delegationID) (\"\(merge.summary)\"), given under the order \"\(order)\": \(what)", in: merge.workspacePath)
     }
 
     /// Held work, delivered at the King's word, with the facts its Merge card showed.
