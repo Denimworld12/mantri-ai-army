@@ -532,8 +532,16 @@ case "order":
             }
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
             .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .reviewBeforeMergingChanged,
-            .attachmentsKept, .attachmentLoaded, .heldWordsChanged, .retryingTasksChanged, .roomWaitsChanged:
+            .attachmentsKept, .attachmentLoaded, .heldWordsChanged, .retryingTasksChanged, .taskProcessesRead, .roomWaitsChanged:
             break
+        case .stuckTasksChanged(let stuck):
+            // Nobody here can choose from a card: the held task is stopped, and MANTRI hears why.
+            for task in stuck where task.orderID == orderID {
+                line(
+                    "HELD", "\(names[task.persona] ?? "?")'s task kept failing on \(task.backend.rawValue): \(task.lastError) The terminal "
+                        + "court cannot wait for a choice, so the task is stopped.")
+                await core.send(.stopTask(delegationID: task.delegationID))
+            }
         case .replyWriting:
             // A line is printed once its words are finished, as an `activity`.
             break

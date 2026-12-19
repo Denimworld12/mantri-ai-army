@@ -44,6 +44,10 @@ const court = {
   retryingTaskIDs: [],
   /** Tasks that wait for room on this Mac before they start, oldest first (waits.js). They are among retryingTaskIDs too. */
   roomWaits: [],
+  /** Tasks the court stopped trying, held for the King to move, wait on or stop, oldest first (waits.js). */
+  stuckTasks: [],
+  /** Each task's processes as last read, by task id (record.js). */
+  taskProcesses: {},
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -90,7 +94,9 @@ const signInWaitOf = (delegationID) => court.signInWaits.find((w) => w.delegatio
 const roomWaitOf = (delegationID) => court.roomWaits.find((w) => w.delegationID === delegationID) || null;
 /** Whether a task waits for the King's word after an interruption. One whose tool was signed out meanwhile waits for
     a sign-in instead, and carries on by itself once it has one. */
-const isInterruptedTask = (task) => !!task.interruptedAt && !signInWaitOf(task.id);
+const isInterruptedTask = (task) => !!task.interruptedAt && !signInWaitOf(task.id) && !stuckOf(task.id);
+/** The hold on a task the court stopped trying, if it is held. */
+const stuckOf = (delegationID) => court.stuckTasks.find((s) => s.delegationID === delegationID) || null;
 const mergeOf = (delegationID) => court.waitingMerges.find((m) => m.delegationID === delegationID) || null;
 /** A task of any order on record, by its id. */
 const taskOf = (id) => court.records.flatMap((r) => r.delegations).find((t) => t.id === id) || null;
@@ -292,6 +298,8 @@ const TAKE = {
       heldWords: s.heldWords ?? [],
       retryingTaskIDs: s.retryingTaskIDs ?? [],
       roomWaits: s.roomWaits ?? [],
+      stuckTasks: s.stuckTasks ?? [],
+      taskProcesses: {},
       loadedOrderID: null,
       writing: {},
     });
@@ -416,6 +424,7 @@ const TAKE = {
     court.signInWaits = court.signInWaits.filter((w) => w.orderID !== orderID);
     court.roomWaits = court.roomWaits.filter((w) => w.orderID !== orderID);
     court.heldWords = court.heldWords.filter((w) => w.orderID !== orderID);
+    court.stuckTasks = court.stuckTasks.filter((s) => s.orderID !== orderID);
     court.askedFor.delete(orderID);
     if (court.loadedOrderID === orderID) court.loadedOrderID = null;
     filesForgotten(orderID);
@@ -473,6 +482,15 @@ const TAKE = {
   },
   roomWaitsChanged({ _0: waits }) {
     court.roomWaits = waits;
+  },
+  stuckTasksChanged({ _0: stuck }) {
+    const before = court.stuckTasks;
+    court.stuckTasks = stuck;
+    stuckTasksChanged(before);
+  },
+  taskProcessesRead({ _0: read }) {
+    court.taskProcesses[read.delegationID] = read;
+    processesAsked.delete(read.delegationID);
   },
   notice({ _0: text }) {
     addNotice(text);

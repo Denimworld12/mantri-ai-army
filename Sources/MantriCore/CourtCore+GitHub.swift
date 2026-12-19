@@ -144,16 +144,22 @@ extension CourtCore {
     /// The King's own words for an order: its text, and the text of each
     /// earlier order it follows up. A member's words are never among them.
     func kingsWords(for order: Order) -> [String] {
-        var words = [order.text]
+        ordersFollowedUp(by: order).map(\.text)
+    }
+
+    /// `order`, then the order it follows up, and that one's earlier order
+    /// in turn, nearest first: at most 50.
+    func ordersFollowedUp(by order: Order) -> [Order] {
+        var chain = [order]
         var earlierID = order.followUpOf
-        while let id = earlierID, words.count < 50 {
+        while let id = earlierID, chain.count < 50, !chain.contains(where: { $0.id == id }) {
             var earlier = orders[id]
             if earlier == nil { persist { earlier = try store.order(id: id) } }
             guard let earlier else { break }
-            words.append(earlier.text)
+            chain.append(earlier)
             earlierID = earlier.followUpOf
         }
-        return words
+        return chain
     }
 
     /// Whether the folder at `path` asks before every step, or runs the safe ones by themselves.
