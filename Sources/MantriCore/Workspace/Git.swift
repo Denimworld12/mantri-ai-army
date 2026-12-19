@@ -36,7 +36,7 @@ struct Git: Sendable {
         }
     }
 
-    private let environment: [String: String]
+    private var environment: [String: String]
     /// How long a command waits, all told, for another git process's lock.
     var lockPatience: TimeInterval = 3
     /// Calls this `Git`'s commands off, for the few that may be cut short.
@@ -57,6 +57,14 @@ struct Git: Sendable {
     func stoppable(by stop: GitStop?) -> Git {
         var git = self
         git.stop = stop
+        return git
+    }
+
+    /// The same git, taking no lock it can do without: what it reads in a
+    /// copy a task is at work in never keeps the court's own commit waiting.
+    func withoutOptionalLocks() -> Git {
+        var git = self
+        git.environment["GIT_OPTIONAL_LOCKS"] = "0"
         return git
     }
 

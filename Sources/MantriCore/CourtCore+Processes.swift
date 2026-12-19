@@ -50,8 +50,10 @@ extension CourtCore {
     private func taskProcesses(_ id: String, problem: String? = nil) async -> TaskProcesses {
         let session = tasks[id]?.process
         let seen = seenProcesses[id] ?? []
-        let found = await Task.detached { ProcessStatus.find(session: session, seen: seen) }.value
+        let groups = seenGroups[id] ?? [:]
+        let found = await Task.detached { ProcessStatus.find(session: session, seen: seen, groupsSeen: groups) }.value
         seenProcesses[id] = found.remembered.isEmpty ? nil : found.remembered
+        seenGroups[id] = found.groupsSeen.isEmpty ? nil : found.groupsSeen
         return TaskProcesses(
             delegationID: id, isAtWork: tasks[id] != nil, processes: found.processes, readAt: now(),
             problem: problem ?? found.problem)
@@ -81,6 +83,9 @@ extension CourtCore {
             }
             // The newest few hundred are plenty to find what was left.
             seenProcesses[id] = Array(seen.suffix(256))
+            // The groups they lead have something in them now: the leaders.
+            let lookedAt = Date().timeIntervalSince1970
+            for entry in [root] + under where entry.group == entry.pid { seenGroups[id, default: [:]][entry.pid] = lookedAt }
         }
     }
 }

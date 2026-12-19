@@ -308,7 +308,7 @@ function drawDetails() {
   const record = x.record || (persona === "mantri" ? runningRecords().find((r) => !isWaiting(r)) : null);
   const state = personaState(persona);
   const word = x.word || { idle: "Idle", working: "Working", waiting: "Waiting", flagged: "Flagged" }[state.status];
-  const colour = { work: "warm", fail: "red", flag: "red", wait: "cyan", ask: "cyan", done: "cyan" }[x.state] || "mute";
+  const colour = LOOK_COLOURS[x.state] || "mute";
   const mark = lookMark(x.state, colour);
   const row = (name, html, isStrong) => (html ? `<dt>${name}</dt><dd class="${isStrong ? "strong" : ""}">${html}</dd>` : "");
   const now = !task
@@ -831,6 +831,7 @@ function drawCard() {
   const merge = mergeOnShow();
   const record = recordOf(ui.card);
   room.classList.toggle("full", ui.isCardFull);
+  room.dataset.size = looks.cardSize;
   room.inert = !!(ui.page || ui.dialog);
   room.hidden = !!ui.page;
   if (merge) return drawMergeCard(room, merge);
