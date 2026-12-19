@@ -40,10 +40,10 @@ public enum CourtContract {
     /// (`StuckTask`, `stuckTasksChanged`, `waitOnStuckTask`, `SwitchReason.keptFailing`, `TaskProcesses`,
     /// `readTaskProcesses`, `endTaskProcesses`, `taskProcessesRead`);
     /// 30 kept work put back on a Merge card (`KeptWorktree.mergeable`, `putBackOnMergeCard`);
-    /// 33 the records kept and cleared, and the account MANTRI and the members go to first (`setKeepFor`,
+    /// 31 the records kept and cleared, and the account MANTRI and the members go to first (`setKeepFor`,
     /// `keepForChanged`, `CourtSnapshot.keepForDays`, `deleteAllContent`, `resetEverything`, `courtReset`,
     /// `AccountUse`, `chooseAccount`, `BackendStatus.accountForMantri`, `BackendStatus.accountForMembers`).
-    public static let version = 33
+    public static let version = 31
 }
 
 // MARK: - The court

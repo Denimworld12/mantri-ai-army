@@ -75,7 +75,7 @@ function recordsPage() {
     "",
     `${item(`<div class="item-row"><div class="words"><span>Delete every order</span><span class="note">Settings, accounts, directions and saved orders stay</span></div>${button("askToClear", "deleteAllContent", "Delete all\u2026", { look: "button small bad" })}</div>`, "deleteAll")}
     ${item(`<div class="item-row"><div class="words"><span>Reset MANTRI</span><span class="note">Back to how it was when first opened</span></div>${button("askToClear", "resetEverything", "Reset\u2026", { look: "button small bad" })}</div>`, "resetAll")}
-    <p class="note">Each asks you first. Neither works while an order is running or set aside, or while work waits for your seal. Your sign-ins stay where each tool keeps them, and so do the conversations each tool keeps in its own folder.</p>`,
+    <p class="note">Each asks you first. Neither works while an order is running or set aside, or while work waits for your seal. Your sign-ins stay where each tool keeps them, and so do the conversations Claude Code keeps in its own folder.</p>`,
   );
   const rows = GOES_OUT.map(
     (row) => `<li><b>${escape(row.what)}</b><span><span class="label">To</span> ${escape(row.to)}</span><span><span class="label">When</span> ${escape(row.when)}</span></li>`,
@@ -95,7 +95,7 @@ function clearingWords(kind) {
   if (kind === "deleteAllContent") {
     return {
       title: "Delete every order?",
-      text: "Every order is removed from the records, with its report, tasks, activity and the files sent with it, and so are the task folders kept aside, with their branches. Work there that was never brought in is lost. Settings, accounts, directions and saved orders stay.",
+      text: "Every order is removed from the records, with its report, tasks, activity and the files sent with it, and so are the task folders kept aside, with their branches. Work there that was never brought in is lost. MANTRI's conversation goes too, so its next order starts afresh, and so do the conversations Codex and GitHub Copilot keep in MANTRI's own folders. Settings, accounts, directions and saved orders stay.",
       yes: "Delete all",
     };
   }
