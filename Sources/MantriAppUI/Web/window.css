@@ -43,6 +43,8 @@
   --red: #ff7f6e;
   --sans: "MANTRI Sans", "MANTRI Deva", system-ui, sans-serif;
   --mono: "MANTRI Mono", ui-monospace, monospace;
+  /* What reports and answers are read in: the window's own letters, unless the King chose others. */
+  --read: var(--sans);
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --quick: 140ms;
   --move: 320ms;
@@ -951,6 +953,7 @@ button.panel-head:hover {
 }
 /* A report, or what a member handed back. */
 .prose {
+  font-family: var(--read);
   color: var(--soft);
   line-height: 1.6;
   max-width: 72ch;
