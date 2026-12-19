@@ -4,7 +4,7 @@ import PackageDescription
 // Layering, enforced by target dependencies:
 //
 //   MantriApp (executable)  -> MantriAppUI + MantriCore   composition root only
-//   MantriAppUI (the window) -> CourtContract             cannot see sessions, store or models
+//   MantriAppUI (the window) -> CourtContract + LocalTerminal  cannot see sessions, store or models
 //   mantri-court (CLI)      -> CourtContract + MantriCore a second client of the same seam
 //   MantriCore              -> CourtContract              Foundation + SQLite, no UI imports
 //   CourtContract                                         the command/event shapes, Foundation only

@@ -439,6 +439,38 @@ import Testing
         #expect(ProcessStatus.find(session: nil, seen: [leader]).processes.isEmpty)
     }
 
+    /// A session ends before the court has looked at what runs under it,
+    /// leaving a command in its group: the group was seen as the session
+    /// started, with that command already in it, so the command is still
+    /// the task's. On Linux that holds only if the moment the group was
+    /// seen is told as start times are.
+    @Test func whatASessionLeftInItsGroupIsTheTasksThoughItEndedBeforeTheCourtLooked() async throws {
+        // A shell leading a group of its own, with `sleep 67` in it, stands for the session.
+        let (shell, left) = try groupWithAMember(sleeping: 67, stays: true)
+        defer { killpg(shell, SIGKILL) }
+        let started = try #require(ProcessTree.startTime(of: shell))
+        let (core, log) = try await fixture.readyCore()
+        let backend = fixture.backend
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Look into it"), saying: "At work."))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a1"), .launched(processID: shell, startTime: started)])
+        await core.send(.issueOrder(text: "Look"))
+        let task = try await log.first { event -> Delegation? in
+            if case .delegationChanged(let delegation) = event, delegation.status == .running { return delegation }
+            return nil
+        }
+        // As soon as the court has the session's group, the session ends, leaving `sleep 67`.
+        try await TestSupport.eventually { await core.seenGroups[task.id]?[shell] != nil }
+        kill(shell, SIGKILL)
+        let session = try #require(backend.sessions(of: .acharya).first)
+        session.push(fixture.reports("Looked."))
+        _ = try await log.first { event -> Bool? in
+            if case .delegationChanged(let delegation) = event, delegation.id == task.id, delegation.status != .running { return true }
+            return nil
+        }
+        let ended = try await read(task.id, core, log) { !$0.isAtWork }
+        #expect(ended.processes.map(\.pid) == [left])
+    }
+
     @Test func aProcessGivenALeadersIdAgainIsNeverClaimedNorStopped() async throws {
         // A live shell leads a group with `sleep 65` in it; the court remembers a leader that had the same id
         // but started at another time, so the id has been given out again.

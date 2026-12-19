@@ -1,6 +1,7 @@
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
+import CLinuxSystem
 import Glibc
 #endif
 import Foundation
@@ -8,8 +9,16 @@ import Foundation
 // The few calls whose names or types differ between macOS and Linux. The
 // relay's own `close()`, `listen()` and `send(_:on:)` hide the C calls of
 // the same names, so these reach the C library by its module's name.
+//
+// On Linux the relay's socket and each connection it takes are marked to be
+// closed in every program started from this process as they are made: a
+// program another thread started at that moment would otherwise keep a
+// copy, and a connection whose other end is held that way never ends while
+// that program runs. The Mac starts every program with only the files it
+// is given (`Spawning`, `LineProcess`).
 #if canImport(Darwin)
 private let streamSocket = SOCK_STREAM
+private func acceptConnection(_ listener: Int32) -> Int32 { accept(listener, nil, nil) }
 private let shutBoth = SHUT_RDWR
 private func closeDescriptor(_ descriptor: Int32) { _ = Darwin.close(descriptor) }
 private func listenOn(_ descriptor: Int32, backlog: Int32) -> Int32 { Darwin.listen(descriptor, backlog) }
@@ -22,7 +31,8 @@ private func refuseSignalOnWrite(_ descriptor: Int32) {
     setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
 }
 #elseif canImport(Glibc)
-private let streamSocket = Int32(SOCK_STREAM.rawValue)
+private let streamSocket = Int32(SOCK_STREAM.rawValue) | Int32(SOCK_CLOEXEC.rawValue)
+private func acceptConnection(_ listener: Int32) -> Int32 { mantri_accept_closed_on_exec(listener) }
 private let shutBoth = Int32(SHUT_RDWR)
 private func closeDescriptor(_ descriptor: Int32) { _ = Glibc.close(descriptor) }
 private func listenOn(_ descriptor: Int32, backlog: Int32) -> Int32 { Glibc.listen(descriptor, backlog) }
@@ -216,7 +226,7 @@ final class CourtRelay: @unchecked Sendable {
                 if ready < 0, errno != EINTR { return }
                 continue
             }
-            let connection = accept(listener, nil, nil)
+            let connection = acceptConnection(listener)
             guard connection >= 0 else {
                 if errno == EINTR || errno == EAGAIN { continue }
                 return

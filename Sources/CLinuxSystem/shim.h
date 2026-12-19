@@ -19,4 +19,18 @@ static inline int mantri_clone_file(int target, int source) {
     return ioctl(target, FICLONE, source);
 }
 
+#include <sys/socket.h>
+
+// Glibc declares accept4 only for _GNU_SOURCE, which Swift's Glibc module
+// is not built with; this is its declaration there.
+int accept4(int listener, struct sockaddr *address, socklen_t *length, int flags);
+
+// Takes a waiting connection on `listener`, already marked to be closed in
+// any program started from this process: in one step, so no thread can
+// start a program between the two. Returns the connection, or -1 with
+// errno set.
+static inline int mantri_accept_closed_on_exec(int listener) {
+    return accept4(listener, 0, 0, SOCK_CLOEXEC);
+}
+
 #endif

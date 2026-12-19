@@ -2,6 +2,10 @@ import CourtContract
 import Foundation
 import Testing
 
+#if os(Linux)
+import Glibc
+#endif
+
 @testable import MantriCore
 
 @Suite(.serialized, .removesItsFolders)
@@ -504,6 +508,50 @@ struct CopilotBackendTests {
         #expect(listed.contains(#""name":"report""#))
         #expect(!listed.contains("delegate"))
     }
+
+    #if os(Linux)
+    /// The relay's socket, and each connection it takes, are closed in any
+    /// program started from here, so none is held open by a program another
+    /// thread starts at that moment.
+    @Test func theRelaysSocketsAreClosedInProgramsStartedFromHere() async throws {
+        let relay = try CourtRelay(folder: folder, offering: [.report])
+        defer { relay.close() }
+        relay.start { _ in }
+        let client = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        try #require(client >= 0)
+        defer { _ = Glibc.close(client) }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let path = Array(relay.socketPath.utf8)
+        withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+            for (index, byte) in path.enumerated() { buffer[index] = byte }
+            buffer[path.count] = 0
+        }
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(client, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        try #require(connected == 0)
+        // The relay's ends in this process: its socket, and the connection it took, both known by its path.
+        func relaysEnds() throws -> [Int32] {
+            let table = try String(contentsOfFile: "/proc/net/unix", encoding: .utf8)
+            let inodes = Set(table.split(separator: "\n").compactMap { line -> String? in
+                let fields = line.split(separator: " ")
+                return fields.count >= 8 && fields[7] == relay.socketPath ? "socket:[\(fields[6])]" : nil
+            })
+            return try FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd").compactMap { name in
+                guard let descriptor = Int32(name),
+                    let target = try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/fd/\(name)"),
+                    inodes.contains(target)
+                else { return nil }
+                return descriptor
+            }
+        }
+        try await TestSupport.eventually { try relaysEnds().count == 2 }
+        for descriptor in try relaysEnds() {
+            #expect(fcntl(descriptor, F_GETFD) & FD_CLOEXEC != 0)
+        }
+    }
+    #endif
 
     @Test func theHomeTakesOnlyTheSignInFromTheUsersFolder() throws {
         let account = BackendAccount(id: "copilot:abc", backend: .copilot, label: "Work", configDirectory: signIn)

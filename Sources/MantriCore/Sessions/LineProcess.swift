@@ -82,7 +82,7 @@ final class LineProcess: @unchecked Sendable {
             continuation.finish()
             throw error
         }
-        startTime = ProcessTree.startTime(of: processIdentifier) ?? Date().timeIntervalSince1970
+        startTime = ProcessTree.startTime(of: processIdentifier) ?? ProcessTree.now()
         // The program has its own copies now. Holding these would keep
         // its output open after it exits.
         try? stdin.fileHandleForReading.close()
