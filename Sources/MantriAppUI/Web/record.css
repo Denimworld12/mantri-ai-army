@@ -165,3 +165,53 @@
   font-weight: 500;
   color: var(--text);
 }
+
+/* ---------- Processes: what the task has running ---------- */
+.processes-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.processes-head .note {
+  margin: 0;
+  min-width: 0;
+}
+.task-panel .note.warn {
+  margin: 0;
+  color: var(--warm);
+}
+table.processes {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+table.processes th {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--mute);
+  text-align: left;
+  padding: 8px 10px 6px;
+}
+table.processes td {
+  padding: 5px 10px;
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+  vertical-align: top;
+}
+table.processes .num {
+  width: 76px;
+  text-align: right;
+  white-space: nowrap;
+}
+table.processes .command {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
