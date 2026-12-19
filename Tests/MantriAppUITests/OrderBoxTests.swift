@@ -335,7 +335,7 @@ private func jsString(_ text: String) -> String {
         try await page.boxKey("Tab")
         #expect(try await page.box == "@SENAPATI ")
         #expect(try await page.bool("$('#box-list').hidden"))
-        #expect(try await page.text("#box-tip") == "Only SENAPATI is given this order. MANTRI passes it on and tells you how it went.")
+        #expect(try await page.text("#box-tip") == "If MANTRI gives out work for this order, only SENAPATI gets it.")
         try await page.write("@SENAPATI build it")
         try await page.boxKey("Enter")
         try await page.waitForCommand(.issueOrder(text: "@SENAPATI build it"))

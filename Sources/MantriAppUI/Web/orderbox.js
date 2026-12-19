@@ -32,14 +32,15 @@ function markStep() {
 }
 
 /** What kind of edit is about to be made, for telling where a step ends. A word goes on until a space
-    follows it and then another word starts; deleting goes the same way, backwards. Anything else, a paste,
-    a new line or a word chosen from a list, is a step of its own. */
+    follows it and then another word starts; deleting goes the same way, backwards. What an input method
+    writes, from the first letter it shows to the words chosen in their place, is one step. Anything else,
+    a paste, a new line or a word chosen from a list, is a step of its own. */
 function editKind({ inputType, data }) {
   const { value, selectionStart: at } = orderText;
   if (inputType === "insertText") return /^\s+$/.test(data || "") ? "space" : "word";
   if (inputType === "deleteContentBackward") return /\s/.test(value[at - 1] || "") ? "unspace" : "unword";
   if (inputType === "deleteContentForward") return /\s/.test(value[at] || "") ? "unspace" : "unword";
-  if (inputType === "insertCompositionText") return "compose";
+  if (/^(insertCompositionText|deleteCompositionText|insertFromComposition)$/.test(inputType)) return "compose";
   return "whole";
 }
 /** The kind of edit each one goes on from in the same step: a space ends the word before it. */
@@ -48,6 +49,7 @@ const GOES_ON_FROM = { space: "word", unspace: "unword" };
 function startsStep(kind) {
   const last = boxSteps.kind;
   const moved = orderText.selectionStart !== orderText.selectionEnd || orderText.selectionEnd !== boxSteps.caret;
+  if (kind === "compose" && last === "compose") return false;
   return !last || moved || kind === "whole" || (kind !== last && GOES_ON_FROM[kind] !== last);
 }
 
@@ -335,7 +337,7 @@ function boxTip() {
   if (/^\/[a-z]+$/i.test(text)) return "No command is called that. ⏎ gives it as an order.";
   if (heldCommand()?.command.takesWords) return "Write what you want MANTRI's makers to know. ⏎ opens it in your browser, to send.";
   const member = addressedMember(text);
-  if (member) return `Only ${member.name} is given this order. MANTRI passes it on and tells you how it went.`;
+  if (member) return `If MANTRI gives out work for this order, only ${member.name} gets it.`;
   if (text === "@") return "No member of the court to name yet.";
   return "";
 }
