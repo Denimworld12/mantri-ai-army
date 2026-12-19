@@ -59,7 +59,9 @@ extension CourtCore {
             // Or waiting for a sign-in, or between tries.
             note(.sarathi, "Stopping the task.", orderID: delegation.orderID, delegationID: id)
             let tool = signInHolds[id].flatMap { registry.backend($0.backend)?.displayName } ?? backend(for: delegation.persona).displayName
-            closeDelegation(delegation, as: .stopped, result: Self.stopReason(intent, tool: tool), tellMantri: true)
+            // One the court had stopped trying: MANTRI hears why, after the King's own reason.
+            let result = [Self.stopReason(intent, tool: tool), stuckStopNote(id)].compactMap { $0 }.joined(separator: " ")
+            closeDelegation(delegation, as: .stopped, result: result, tellMantri: true)
             return
         }
         guard !session.stoppedByKing else { return }
@@ -100,8 +102,9 @@ extension CourtCore {
             // At once, so that a try that was due cannot start it again while its work is brought in.
             landing.insert(id)
             taskRetryWaits.removeValue(forKey: id)?.cancel()
-            // Nor can a sign-in, or a move to another tool.
+            // Nor can a sign-in, or a move to another tool, or the end of a wait the King chose.
             if signInHolds.removeValue(forKey: id) != nil { announceSignInWaits() }
+            releaseStuck(id)
             let result = Self.closedAsDoneResult(lastWords: nil)
             persist { try store.saveHandedBack(result, forDelegation: id) }
             Task { await bringInAndClose(delegation, of: order, result: result) }
@@ -448,8 +451,15 @@ extension CourtCore {
             await finishTask(id, exitCode: exitCode, errorOutput: errorOutput)
             return
 
+        case .launched(let processID, let startTime):
+            // Sessions are started leading a group of their own; the group is asked, not assumed, since
+            // what is left in it is taken for the task's (`ProcessStatus`).
+            let launched = ProcessTree.Entry(pid: processID, parent: 0, group: getpgid(processID), startTime: startTime)
+            session.process = launched
+            seenProcesses[id, default: []].append(launched)
+
         case .said(.delegate, _), .saying(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat,
-            .inputAcknowledged, .toolStarted, .toolReturned, .launched:
+            .inputAcknowledged, .toolStarted, .toolReturned:
             break
         }
         tasks[id] = session
@@ -576,7 +586,29 @@ extension CourtCore {
             } else {
                 reason = "The session ended without handing its work back with the report tool (exit code \(exitCode))."
             }
-            if session.lastResult?.isError != false, !session.reachedLimit, retry(delegation, reason: reason) { return }
+            // Ended abruptly: the tool never answered the turn, and its process failed. A member that does
+            // that again and again in a short time is held, not started again (`CourtCore+Stuck`).
+            let crashed = session.lastResult == nil && exitCode != 0
+            let crashes = crashed ? countCrash(of: delegation.persona, on: session.backend) : 0
+            if crashes >= crashLoop.count {
+                if let gone = folderGone(for: delegation) {
+                    closeDelegation(delegation, as: .failed, result: gone, tellMantri: true)
+                } else {
+                    holdStuck(
+                        delegation, on: session.backend, why: .crashing, lastError: reason, tries: taskRetries[id, default: 0] + 1,
+                        crashes: crashes)
+                }
+                return
+            }
+            let mayTryAgain = session.lastResult?.isError != false && !session.reachedLimit
+            if mayTryAgain, retry(delegation, reason: reason, on: session.backend) { return }
+            // Every try is used: the court stops trying, and holds the task for the King, when the tool
+            // refused it or the session ended abruptly. One that simply ended without a word has failed.
+            if mayTryAgain, crashed || session.lastResult?.isError == true {
+                let why: StuckTask.Why = crashed ? .crashing : Self.isLengthLimit(reason) ? .lengthLimit : .refused
+                holdStuck(delegation, on: session.backend, why: why, lastError: reason, tries: taskRetries[id, default: 0] + 1)
+                return
+            }
             closeDelegation(delegation, as: .failed, result: reason, tellMantri: true)
             return
         }
@@ -626,7 +658,7 @@ extension CourtCore {
     /// waits are `turnRetryDelays`, counted over the whole task. Where the
     /// folder is gone the task ends here instead. Returns `false` when every
     /// try has been used, and the task is then for the caller to end.
-    private func retry(_ delegation: Delegation, reason: String) -> Bool {
+    private func retry(_ delegation: Delegation, reason: String, on backend: BackendID) -> Bool {
         let id = delegation.id
         if let gone = folderGone(for: delegation) {
             closeDelegation(delegation, as: .failed, result: gone, tellMantri: true)
@@ -636,7 +668,7 @@ extension CourtCore {
         guard tried < turnRetryDelays.count else { return false }
         taskRetries[id] = tried + 1
         note(
-            delegation.persona, "The session ended with an error: \(retryWords(after: reason, tried: tried))",
+            delegation.persona, troubleWords(reason, tool: backend) + retryWords(after: reason, tried: tried),
             orderID: delegation.orderID, delegationID: id, lane: .queued)
         taskRetryWaits[id] = afterPause(tried: tried) { await $0.taskRetryWaitEnded(id) }
         refreshCourt()
@@ -684,7 +716,7 @@ extension CourtCore {
 
     /// Why a task cannot be tried again where it was working, if it cannot:
     /// the King's folder is gone, or the task's own copy of it.
-    private func folderGone(for delegation: Delegation) -> String? {
+    func folderGone(for delegation: Delegation) -> String? {
         if let kingsFolder = orders[delegation.orderID]?.workspacePath, let gone = folderGone(kingsFolder) { return gone }
         guard let folder = delegation.folder, FileManager.default.fileExists(atPath: folder) else { return Self.taskFolderGone }
         return nil
