@@ -10,7 +10,9 @@ import Foundation
 /// of, and the room is measured again every `RoomGauge.interval`. Once there
 /// is room, the task that has waited longest starts, and the rest look again
 /// after the next interval, so that they do not all start together into the
-/// room one of them is about to take. The King may start one at once.
+/// room one of them is about to take. A task that comes new does not go
+/// ahead of those waiting, nor start within an interval of another: the
+/// load it adds takes a while to show. The King may start one at once.
 ///
 /// While it waits the task is between tries, as one waiting to start again
 /// after an error is (`taskRetryWaits`): it counts as at work, the King's
@@ -22,14 +24,40 @@ extension CourtCore {
         var start: TaskStart
     }
 
-    /// What this Mac is short of for `delegation` to start now, in plain
-    /// words, or `nil` when it may start. Only a task whose member runs
-    /// commands is measured.
+    /// Whether `delegation` is measured against the room on this Mac before
+    /// it starts: only a task whose member runs commands is.
+    func isMeasured(_ delegation: Delegation) -> Bool {
+        roomGauge != nil && court.persona(delegation.persona)?.abilities.contains(.shell) == true
+    }
+
+    /// Why `delegation` may not start now, in plain words, or `nil` when it
+    /// may: this Mac is short of room, another task waits for room ahead of
+    /// it, or another has just started and what it takes does not show yet.
     func roomShortage(for delegation: Delegation) -> String? {
-        guard let roomGauge, court.persona(delegation.persona)?.abilities.contains(.shell) == true,
-            let room = roomGauge.measure()
-        else { return nil }
-        return roomGauge.rule.shortage(room)
+        guard let roomGauge, isMeasured(delegation) else { return nil }
+        if let room = roomGauge.measure(), let short = roomGauge.rule.shortage(room) { return short }
+        if roomWaitList().contains(where: { $0.delegationID != delegation.id && isAhead($0, of: delegation.id) }) {
+            return Self.waitsBehindWords
+        }
+        if let last = lastMeasuredStart, now().timeIntervalSince(last) < roomGauge.interval {
+            return Self.justStartedWords
+        }
+        return nil
+    }
+
+    static let waitsBehindWords = "another task is waiting for room ahead of it"
+    static let justStartedWords = "another task has just started, and what it takes does not show yet"
+
+    /// Whether `wait` goes before the task `id`: it has waited longer, or
+    /// `id` is not waiting at all.
+    private func isAhead(_ wait: RoomWait, of id: String) -> Bool {
+        guard let own = roomHolds[id]?.wait, taskRetryWaits[id] != nil else { return true }
+        return (wait.since, wait.delegationID) < (own.since, own.delegationID)
+    }
+
+    /// Notes that a measured task starts now, so the next one waits an interval.
+    func tookRoom(_ delegation: Delegation) {
+        if isMeasured(delegation) { lastMeasuredStart = now() }
     }
 
     /// Holds a task until this Mac has room for it. Returns `nil`: waiting is not failing.
@@ -50,7 +78,7 @@ extension CourtCore {
         }
         note(
             delegation.persona,
-            "This Mac is short of room: \(short). So \(name(delegation.persona)) waits to start, and starts once there is room again.",
+            "\(name(delegation.persona)) waits for room on this Mac before it starts: \(short). It starts by itself once there is room.",
             orderID: delegation.orderID, delegationID: id, lane: .waiting)
         refreshCourt()
         return nil
@@ -71,11 +99,8 @@ extension CourtCore {
             }
             return false
         }
-        // One at a time, the longest waiting first.
-        let interval = roomGauge?.interval ?? RoomGauge.live.interval
-        if roomWaitList().first?.delegationID != id { return false }
-        if let last = lastLeftRoomWait, now().timeIntervalSince(last) < interval { return false }
-        lastLeftRoomWait = now()
+        // There is room, it is the longest waiting, and nothing has just started.
+        tookRoom(delegation)
         leaveRoomWait(id)
         note(
             delegation.persona, "This Mac has room again, so \(name(delegation.persona)) starts.", orderID: delegation.orderID,
@@ -96,6 +121,7 @@ extension CourtCore {
             return
         }
         wait.cancel()
+        tookRoom(delegation)
         leaveRoomWait(id)
         note(
             delegation.persona, "The King started \(name(delegation.persona)) without waiting for room on this Mac.",

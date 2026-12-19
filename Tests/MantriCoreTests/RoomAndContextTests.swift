@@ -9,9 +9,14 @@ import Testing
 private final class Readings: @unchecked Sendable {
     private let lock = NSLock()
     private var _room: MachineRoom
+    private var _first: [MachineRoom]
     private var _count = 0
 
-    init(_ room: MachineRoom) { _room = room }
+    /// Reads `first`, one by one, then `room`.
+    init(_ room: MachineRoom, first: [MachineRoom] = []) {
+        _room = room
+        _first = first
+    }
 
     var room: MachineRoom {
         get { lock.withLock { _room } }
@@ -22,7 +27,7 @@ private final class Readings: @unchecked Sendable {
     func read() -> MachineRoom {
         lock.withLock {
             _count += 1
-            return _room
+            return _first.isEmpty ? _room : _first.removeFirst()
         }
     }
 }
@@ -104,7 +109,7 @@ private let shortWords = "only 1.2 GB of memory is free, under the 2 GB it waits
         #expect(
             await log.activity.contains {
                 $0.delegationID == wait.delegationID && $0.lane == .waiting
-                    && $0.text == "This Mac is short of room: \(shortWords). So SENAPATI waits to start, and starts once there is room again."
+                    && $0.text == "SENAPATI waits for room on this Mac before it starts: \(shortWords). It starts by itself once there is room."
             })
         // MANTRI hears that the task waits, and why.
         let given = try #require(backend.sessions(of: .mantri).first?.answer(to: "c1")?.text)
@@ -177,6 +182,67 @@ private let shortWords = "only 1.2 GB of memory is free, under the 2 GB it waits
         try await TestSupport.eventually { readings.count >= before + 6 }
         #expect(backend.sessions(of: .senapati).count == 1)
         #expect(try await log.snapshot(from: core).roomWaits.count == 1)
+
+        clock.advance(by: 1)
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 2 }
+        #expect(try await log.snapshot(from: core).roomWaits.isEmpty)
+    }
+
+    @Test func aNewTaskDoesNotGoAheadOfOneWaitingForRoom() async throws {
+        // Short for the first task only: the second comes to a Mac with room, while the first still waits.
+        let readings = Readings(roomy, first: [shortOfMemory])
+        let clock = StillDate()
+        let (core, log) = try await readyCore(readings, now: clock)
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "senapati", "Build the server", brief: "Build the server.")
+                    + fixture.delegates("c2", to: "senapati", "Build the client", brief: "Build the client."),
+                saying: "At work."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-2")])
+        await core.send(.issueOrder(text: "Build both"))
+
+        // The one that waited first starts first; the new one waits its turn, and an interval after that.
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 1 }
+        #expect(backend.sessions(of: .senapati).first?.request.message.contains("Build the server") == true)
+        let before = readings.count
+        try await TestSupport.eventually { readings.count >= before + 6 }
+        #expect(backend.sessions(of: .senapati).count == 1)
+        let waits = try await log.snapshot(from: core).roomWaits
+        #expect(waits.count == 1)
+        #expect(waits.first?.short == CourtCore.justStartedWords)
+        #expect(
+            await log.activity.contains {
+                $0.delegationID == waits.first?.delegationID && $0.lane == .waiting
+                    && $0.text.hasPrefix("SENAPATI waits for room on this Mac before it starts: ")
+            })
+
+        clock.advance(by: 1)
+        try await TestSupport.eventually { backend.sessions(of: .senapati).count == 2 }
+        #expect(backend.sessions(of: .senapati).last?.request.message.contains("Build the client") == true)
+        #expect(try await log.snapshot(from: core).roomWaits.isEmpty)
+    }
+
+    @Test func tasksThatComeTogetherToAMacWithRoomStartOneAnIntervalApart() async throws {
+        let readings = Readings(roomy)
+        let clock = StillDate()
+        let (core, log) = try await readyCore(readings, now: clock)
+        backend.script(
+            .mantri,
+            fixture.turn(
+                fixture.delegates("c1", to: "senapati", "Build the server") + fixture.delegates("c2", to: "senapati", "Build the client"),
+                saying: "At work."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-2")])
+        await core.send(.issueOrder(text: "Build both"))
+
+        try await TestSupport.eventually { try await log.snapshot(from: core).roomWaits.count == 1 }
+        #expect(backend.sessions(of: .senapati).count == 1)
+        #expect(try await log.snapshot(from: core).roomWaits.first?.short == CourtCore.justStartedWords)
+        let before = readings.count
+        try await TestSupport.eventually { readings.count >= before + 6 }
+        #expect(backend.sessions(of: .senapati).count == 1)
 
         clock.advance(by: 1)
         try await TestSupport.eventually { backend.sessions(of: .senapati).count == 2 }
@@ -341,7 +407,8 @@ private let shortWords = "only 1.2 GB of memory is free, under the 2 GB it waits
         let given = LongAnswer.fit(long, writingTo: file)
         #expect(given.hasPrefix(String(long.prefix(LongAnswer.shown)) + "\n\n[The answer goes on: it is \(long.count) characters long"))
         #expect(given.hasSuffix("All of it is in the file \(file.path). Read that file, as far as you need, for the rest.]"))
-        #expect(given.count < LongAnswer.shown + 300)
+        // The kept part, and a note that names the file, whose path is as long as this run's folder makes it.
+        #expect(given.count < LongAnswer.shown + 250 + file.path.count)
         #expect(try String(contentsOf: file, encoding: .utf8) == long)
     }
 

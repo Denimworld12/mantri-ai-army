@@ -333,7 +333,7 @@ private let waitingForCodex = PersonaState(persona: .acharya, status: .waiting, 
             short: "only 1.2 GB of memory is free, under the 2 GB it waits for", since: now)
         try await page.say(.retryingTasksChanged(["t1"]), .roomWaitsChanged([wait]))
         #expect(try await page.text("#card-ask .room .kind") == "Room")
-        #expect(try await page.text("#card-ask .room h3") == "This Mac is short of room, so SENAPATI waits before it starts.")
+        #expect(try await page.text("#card-ask .room h3") == "SENAPATI waits for room on this Mac before it starts.")
         #expect(try await page.text("#card-ask .room .wait-facts dd") == "only 1.2 GB of memory is free, under the 2 GB it waits for")
         #expect(try await page.text("#card-ask .room").contains("It starts by itself once there is room, or start it now."))
         #expect(

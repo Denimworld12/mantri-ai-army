@@ -284,14 +284,14 @@ function roomCard(wait, isKeyed) {
   const id = `room-${escape(wait.delegationID)}`;
   const start = button("startWithoutRoom", wait.delegationID, `Start now${k(1)}`, {
     look: "button main",
-    name: `Start ${who} now, though the Mac is short of room`,
+    name: `Start ${who} now, without waiting for room`,
   });
   const stop = button("stopTask", wait.delegationID, `Stop the task${k(2)}`, { look: "button bad", name: `Stop ${who}'s task` });
   return `<section class="decision wait-card room" data-wait="room:${escape(wait.delegationID)}" aria-labelledby="${id}">
   <div class="decision-top"><span class="kind">Room</span> <span class="emblem warm">${emblem(wait.persona, 0.1)}</span><b>${escape(who)}</b> <span class="mute">waits to start</span><span class="spacer"></span> <span class="mono mute">${clock(toDate(wait.since))}</span></div>
-  <h3 id="${id}">This Mac is short of room, so ${escape(who)} waits before it starts.</h3>
-  <dl class="wait-facts"><dt>Short of</dt><dd>${escape(wait.short)}</dd></dl>
-  <p class="note">${escape(who)} runs commands such as builds, which would slow everything on a Mac this busy. It starts by itself once there is room, or start it now.</p>
+  <h3 id="${id}">${escape(who)} waits for room on this Mac before it starts.</h3>
+  <dl class="wait-facts"><dt>Why</dt><dd>${escape(wait.short)}</dd></dl>
+  <p class="note">${escape(who)} runs commands such as builds, which slow everything on a busy Mac, so heavy tasks start one at a time. It starts by itself once there is room, or start it now.</p>
   <footer class="decision-foot"><span class="spacer"></span>${stop}${start}</footer></section>`;
 }
 

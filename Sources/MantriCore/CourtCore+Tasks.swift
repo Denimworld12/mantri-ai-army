@@ -173,8 +173,9 @@ extension CourtCore {
     /// waited for a sign-in.
     ///
     /// A task whose member runs commands does not start while this Mac is
-    /// short of room: it waits, and starts once there is room again (see
-    /// `CourtCore+Room`). That is not a failure, so `nil` is returned.
+    /// short of room, while another waits for room ahead of it, or just
+    /// after another started: it waits, and starts once there is room again
+    /// (see `CourtCore+Room`). That is not a failure, so `nil` is returned.
     func startTask(
         _ delegation: Delegation, after previous: ResumePoint?, lost: ResumePoint? = nil, why: String = CourtCore.lostReason,
         resuming: String = CourtCore.resumeMessage, chosen: Resolution? = nil
@@ -183,6 +184,7 @@ extension CourtCore {
         if let short = roomShortage(for: delegation) {
             return holdForRoom(delegation, short: short, start: start)
         }
+        tookRoom(delegation)
         return startTaskNow(delegation, start)
     }
 

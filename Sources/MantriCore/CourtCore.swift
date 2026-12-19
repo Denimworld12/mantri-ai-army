@@ -331,8 +331,9 @@ public actor CourtCore: CourtClient {
     var roomHolds: [String: RoomHold] = [:]
     /// The tasks waiting for room, as last announced.
     var announcedRoomWaits: [RoomWait] = []
-    /// When a task last left its wait for room, so that tasks leave it one at a time.
-    var lastLeftRoomWait: Date?
+    /// When a measured task last started, so that the next waits an interval:
+    /// the load a start adds takes a while to show.
+    var lastMeasuredStart: Date?
     /// Tasks the court stopped trying, held for the King, by task id. See `CourtCore+Stuck`.
     var stuckHolds: [String: StuckHold] = [:]
     /// When each member's sessions ended abruptly lately, by member and tool (`crashKey`).

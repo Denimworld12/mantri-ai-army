@@ -38,8 +38,9 @@ public enum CourtContract {
     /// `Delegation.waitsFor`, `startWaitingTask`, and `stopTask` dropping a step before it starts);
     /// 28 a task's timeline lanes (`TimeLane`, `Activity.lane`); 29 held tasks and a task's processes
     /// (`StuckTask`, `stuckTasksChanged`, `waitOnStuckTask`, `SwitchReason.keptFailing`, `TaskProcesses`,
-    /// `readTaskProcesses`, `endTaskProcesses`, `taskProcessesRead`).
-    public static let version = 29
+    /// `readTaskProcesses`, `endTaskProcesses`, `taskProcessesRead`); 31 tasks waiting for room on this
+    /// Mac (`RoomWait`, `CourtSnapshot.roomWaits`, `roomWaitsChanged`, `startWithoutRoom`).
+    public static let version = 31
 }
 
 // MARK: - The court
