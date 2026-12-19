@@ -1359,6 +1359,61 @@ private let kept = KeptWorktree(
         #expect(try await page.number("document.querySelectorAll('#card-foot [data-action=discardWork]').length") == 1)
     }
 
+    @Test func keptWorkThatFinishedIsMergedFromKeptFoldersByWayOfItsMergeCard() async throws {
+        let page = try await OpenPage()
+        let finished = KeptWorktree(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Write the greeting", status: .completed, path: "/kept/t1",
+            branch: "mantri/task-t1", endedAt: start, mergeable: true)
+        // A stopped task's work was never committed: it can only be looked at or removed.
+        try await page.say(snapshot(kept: [kept, finished]))
+        try await page.run("ACTIONS.openPage('kept'); draw()")
+        #expect(try await page.number("document.querySelectorAll('#page [data-action=putBackOnMergeCard]').length") == 1)
+        #expect(try await page.string("$('#page [data-action=putBackOnMergeCard]').dataset.value") == "t1")
+        #expect(try await page.string("$('#page [data-action=putBackOnMergeCard]').textContent") == "Merge…")
+        #expect(try await page.text("#page").contains("Merge… puts it back on a Merge card"))
+
+        try await page.press("#page [data-action=putBackOnMergeCard]")
+        try await page.waitForCommand(.putBackOnMergeCard(delegationID: "t1"))
+        // Nothing is merged by the click: its Merge card opens once the court has put it there, for Seal and merge.
+        #expect(try await page.string("ui.page") == "kept")
+        let merge = WaitingMerge(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Write the greeting", orderText: "Greet the King",
+            why: "Done.", workspacePath: "/work/almanac", branch: "mantri/task-t1", commit: "abc1234",
+            files: [ChangedFile(path: "hello.txt", added: 1, removed: 0)], createdAt: start)
+        try await page.say(.waitingMergesChanged([merge]))
+        try await page.say(.keptWorktreesChanged([kept]))
+        #expect(try await page.bool("ui.page === null"))
+        #expect(try await page.text("#card-title") == "Ready to merge: Write the greeting")
+        try await page.press("#card-foot [data-action=mergeWork]")
+        try await page.waitForCommand(.mergeWork(delegationID: "t1"))
+    }
+
+    @Test func keptWorkTheCourtDidNotPutBackDoesNotOpenItsCardLater() async throws {
+        let page = try await OpenPage()
+        let finished = KeptWorktree(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Write the greeting", status: .completed, path: "/kept/t1",
+            branch: "mantri/task-t1", endedAt: start, mergeable: true)
+        try await page.say(snapshot(kept: [finished]))
+        try await page.run("ACTIONS.openPage('kept'); draw()")
+        try await page.press("#page [data-action=putBackOnMergeCard]")
+        try await page.waitForCommand(.putBackOnMergeCard(delegationID: "t1"))
+        #expect(try await page.bool("ui.puttingBack.has('t1')"))
+
+        // The court could not put it back (its branch could not be read), says so, and tells the folder as still kept.
+        try await page.say(.notice("The work could not be put back on a Merge card: its branch mantri/task-t1 could not be read."))
+        try await page.say(.keptWorktreesChanged([finished]))
+        #expect(try await page.bool("!ui.puttingBack.has('t1')"))
+
+        // Should it reach a card some other way later, the card does not open by itself.
+        let merge = WaitingMerge(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Write the greeting", orderText: "Greet the King",
+            why: "Done.", workspacePath: "/work/almanac", branch: "mantri/task-t1", commit: "abc1234",
+            files: [ChangedFile(path: "hello.txt", added: 1, removed: 0)], createdAt: start)
+        try await page.say(.waitingMergesChanged([merge]))
+        #expect(try await page.string("ui.page") == "kept")
+        #expect(try await page.bool("ui.card === null"))
+    }
+
     @Test func heldWorkIsReadLineByLineOnItsMergeCardAndNothingInItIsRun() async throws {
         let page = try await OpenPage()
         let merge = WaitingMerge(
@@ -2914,7 +2969,7 @@ extension WebCourtTests {
         #expect(try await page.string("document.activeElement.id") == "search-text")
         let rows = try await foundRows(page)
         #expect(
-            Array(rows.prefix(15)) == [
+            Array(rows.prefix(18)) == [
                 "New order | ⌘N | ",
                 "Go to the order box | ⌘L | ",
                 "Find past work… | ⇧⌘F | ",
@@ -2929,6 +2984,9 @@ extension WebCourtTests {
                 "Show the Activity panel | ⌥⌘1 | ",
                 "Show the Orders panel | ⌥⌘2 | ",
                 "Let the court move |  | ",
+                "Draw the court larger | ⌃⌘= | ",
+                "Draw the court smaller | ⌃⌘- | ",
+                "The whole court in view again | ⌃⌘0 | ",
                 "Check the tools again |  | ",
             ])
         #expect(rows.contains("Settings… | ⌘, | "))

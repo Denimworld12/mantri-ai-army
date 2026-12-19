@@ -459,6 +459,7 @@ extension CourtCore {
             let launched = ProcessTree.Entry(pid: processID, parent: 0, group: getpgid(processID), startTime: startTime)
             session.process = launched
             seenProcesses[id, default: []].append(launched)
+            if launched.group == processID { seenGroups[id, default: [:]][processID] = Date().timeIntervalSince1970 }
 
         case .said(.delegate, _), .saying(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat,
             .inputAcknowledged, .toolStarted, .toolReturned:
