@@ -1292,6 +1292,31 @@ private let kept = KeptWorktree(
         #expect(try await page.text("#page").contains("Finished work is merged into this folder at once"))
     }
 
+    @Test func aMergeCardNamesTheWorksRisksInWordsOrSaysInOneLineThatNoneStandsOut() async throws {
+        let page = try await OpenPage()
+        let done = OrderRecord(
+            order: order("a", "Greet the King", .reported), delegations: [task("t1", of: "a", "Write the greeting", .completed, result: "Done.")])
+        var merge = WaitingMerge(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Write the greeting", orderText: "Greet the King",
+            why: "Done.", workspacePath: "/work/almanac", branch: "mantri/task-t1", commit: "abc1234",
+            files: [ChangedFile(path: "hello.txt", added: 3, removed: 1)], createdAt: start)
+        try await page.say(snapshot(orders: [done], asksBeforeMerging: true, merges: [merge]))
+        try await page.press("#lines [data-action=openMerge]")
+        #expect(try await page.text("#card-body .risks") == "RisksNothing stands out as a risk, by the files it changes and what SENAPATI said.")
+
+        merge.risks = [
+            MergeRisk(name: "Changes stored data", reason: "It changes db/0002_dates.sql, which shapes data already kept.", level: .high),
+            MergeRisk(name: "The menu moves", reason: "People may look for it in the old place", level: .low, byMember: true),
+        ]
+        try await page.say(.waitingMergesChanged([merge]))
+        #expect(try await page.text("#card-body .risks h3") == "Risks")
+        #expect(try await page.string("[...$('#card-body .risk-list').children].map(li => li.textContent).join('|')")
+            == "HighChanges stored dataIt changes db/0002_dates.sql, which shapes data already kept.|"
+            + "LowThe menu moves · named by SENAPATIPeople may look for it in the old place")
+        // Each weight is in its words; the colour only repeats them.
+        #expect(try await page.string("[...$('#card-body .risk-list').children].map(li => li.className).join('|')") == "risk high|risk low")
+    }
+
     @Test func workBuiltOnHeldWorkIsOneStackAndDiscardingTheEarlierAsksFirst() async throws {
         let page = try await OpenPage()
         func merge(_ id: String, _ summary: String, builtOn: String? = nil) -> WaitingMerge {
