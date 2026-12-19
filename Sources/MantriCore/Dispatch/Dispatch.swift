@@ -80,6 +80,16 @@ struct Dispatch: Sendable {
             orderID: orderID)
     }
 
+    /// Word that the court has stopped trying a task, and holds it for the King.
+    func deliverStuckTask(title: String, orderID: String, identifier: String) async -> Bool {
+        guard let poster else { return false }
+        return await poster.post(
+            title: title,
+            body: "The task waits, with its work kept. Move it to another tool, wait and try again, or stop it, on its card.",
+            identifier: identifier,
+            orderID: orderID)
+    }
+
     /// A text cut down to notification size: plain sentences, one paragraph.
     static func body(for text: String) -> String {
         let plain = PlainText.reading(text)

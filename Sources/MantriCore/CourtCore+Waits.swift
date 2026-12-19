@@ -86,7 +86,7 @@ extension CourtCore {
 
     /// The tools a member's task could be moved to now: signed in, with room,
     /// and allowed to run it, in the order the court would switch to them.
-    private func toolsToMoveTo(_ persona: PersonaID, leaving tool: BackendID) -> [BackendID] {
+    func toolsToMoveTo(_ persona: PersonaID, leaving tool: BackendID) -> [BackendID] {
         guard let member = court.persona(persona) else { return [] }
         return registry.backends.filter { $0.id != tool && policyRefusal(for: member, on: $0) == nil && nothingLeft(on: $0.id) == nil }
             .map(\.id)
@@ -132,6 +132,8 @@ extension CourtCore {
     /// Carries a task that waits for a sign-in on to another tool, at the
     /// King's word: afresh there, with a summary of the work so far.
     func moveTask(delegationID id: String, to backendID: BackendID) {
+        // One the court stopped trying moves on its own terms (`CourtCore+Stuck`).
+        if stuckHolds[id] != nil { return moveStuckTask(delegationID: id, to: backendID) }
         guard takesUpWork, let hold = signInHolds[id], let delegation = delegations[id], delegation.status == .running,
             endings[delegation.orderID] == nil, tasks[id] == nil, !landing.contains(id)
         else {
@@ -201,6 +203,7 @@ extension CourtCore {
     /// it never heard go back to the King's card.
     func forgetWaits(of delegationID: String) {
         if signInHolds.removeValue(forKey: delegationID) != nil { announceSignInWaits() }
+        releaseStuck(delegationID)
         guard let held = heldWords.removeValue(forKey: delegationID) else { return }
         persist { try store.deleteHeldWords(delegationID: delegationID) }
         emit(.heldWordsChanged(heldWordList()))

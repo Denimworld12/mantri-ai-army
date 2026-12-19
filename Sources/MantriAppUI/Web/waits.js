@@ -10,6 +10,11 @@
    work kept, and gets a Sign-in card in plain words: sign in, check again,
    or move the task to another tool that is signed in.
 
+   A task the court stopped trying, because its tool answered every try with
+   an error, cut its reply off at its length limit, or its member's session
+   kept ending abruptly, gets a Held card: which tool, what it said last, how
+   many tries, and Wait and try again, Move to another tool, or Stop.
+
    Words the King writes that cannot be taken up yet are saved: for a task
    with no session (waiting for a sign-in, or to start again after an error)
    the court holds them, and a follow-up waits in MANTRI's queue. The line at
@@ -37,7 +42,7 @@ const promptWords = (stall) =>
   "Say in a line where you are and what, if anything, you are waiting on. Then carry on, or, if you are stuck, hand back what you have with the report tool.";
 
 /** Whether a task has no session to take the King's words now: they are saved and told to it when it carries on. */
-const isHeldTask = (task) => !!signInWaitOf(task.id) || court.retryingTaskIDs.includes(task.id);
+const isHeldTask = (task) => !!signInWaitOf(task.id) || !!stuckOf(task.id) || court.retryingTaskIDs.includes(task.id);
 
 /* ---------- What the open card shows ---------- */
 
@@ -58,12 +63,20 @@ function signInWaitsInView(record, task) {
   return court.signInWaits.filter((w) => ids.includes(w.orderID));
 }
 
-/** The Sign-in and Stuck cards at the top of an order's card, or of a task's own work. The first has the card's keys,
-    unless a question on the card has them. */
+/** The tasks held by what the card shows. */
+function stuckInView(record, task) {
+  if (task) return court.stuckTasks.filter((s) => s.delegationID === task.id);
+  const ids = threadOrderIDs(record);
+  return court.stuckTasks.filter((s) => ids.includes(s.orderID));
+}
+
+/** The Sign-in, Held and Stuck cards at the top of an order's card, or of a task's own work. The first has the card's
+    keys, unless a question on the card has them. */
 function waitCards(record, task) {
   const isKeyed = !activeQuestion(record);
   const cards = [
     ...signInWaitsInView(record, task).map((w) => (i) => signInCard(w, isKeyed && i === 0)),
+    ...stuckInView(record, task).map((s) => (i) => heldCard(s, isKeyed && i === 0)),
     ...stallsInView(record, task).map((s) => (i) => stuckCard(s, isKeyed && i === 0)),
   ];
   return cards.map((card, i) => card(i)).join("");
@@ -94,7 +107,7 @@ function triedLines(stall, record, task) {
     const when = stuckTime(toDate(a.at));
     if (a.kind === "told" && firstFlag >= 0 && i > firstFlag) lines.push(`You prompted it at ${when}: “${a.text.split("\n")[0]}”`);
     else if (a.persona === "sarathi" && a.text.startsWith("The King gave it more time")) lines.push(`You gave it more time at ${when}.`);
-    else if (a.kind === "note" && a.text.startsWith("The session ended with an error")) lines.push(`It was started again after an error at ${when}.`);
+    else if (a.kind === "note" && isTroubleNote(a.text)) lines.push(`It was started again after an error at ${when}.`);
   });
   // The flag first, then the newest of the rest.
   return lines.length > 6 ? [lines[0], ...lines.slice(-5)] : lines;
@@ -138,6 +151,62 @@ function stuckCard(stall, isKeyed) {
   <dl class="wait-facts"><dt>Waits on</dt><dd>${waitsOnWords(record, task)}</dd><dt>Tried</dt><dd><ul>${tried}</ul></dd></dl>
   <p class="note">${escape(help)}</p>
   <footer class="decision-foot"><span class="spacer"></span>${buttons}</footer></section>`;
+}
+
+/** Whether a line of a task's activity says its session ended with an error and it is tried again. */
+const isTroubleNote = (text) => text.startsWith("The session ended with an error") || / cut the reply off at its length limit: /.test(text);
+
+/* ---------- The Held card ---------- */
+
+/** What the Held card's heading says has gone wrong, in the King's words. */
+function heldHeading(stuck) {
+  const who = nameOf(stuck.persona);
+  const tool = toolName(stuck.backend);
+  if (stuck.why === "crashing") return `${who} keeps crashing on ${tool}, so its task is held.`;
+  if (stuck.why === "lengthLimit") return `${tool} keeps cutting ${who}'s reply off at its length limit, so the task is held.`;
+  return `${tool} keeps refusing ${who}'s task, so the task is held.`;
+}
+
+/** What the tries came to, in a line. */
+function heldTries(stuck) {
+  const tries = plural(stuck.tries, "try", "tries");
+  if (stuck.why === "crashing") return `Its session ended abruptly, without an answer from the tool, on each of its last ${tries}.`;
+  if (stuck.why === "lengthLimit") return `${tries}; the reply was cut off at the tool's length limit, not refused for another reason.`;
+  return `${tries}, each answered with an error.`;
+}
+
+function heldCard(stuck, isKeyed) {
+  const who = nameOf(stuck.persona);
+  const tool = toolName(stuck.backend);
+  const k = (n) => (isKeyed ? ` <kbd>⌘${n}</kbd>` : "");
+  const isWaiting = !!stuck.triesAgainAt;
+  const error = stuck.lastError.length > 400 ? `${stuck.lastError.slice(0, 399)}…` : stuck.lastError;
+  const others = stuck.movableTo.map(toolName);
+  const move = others.length
+    ? `Or move it to ${escape(others.join(" or "))}: it starts afresh there, with a summary of the work so far.`
+    : `No other tool that ${escape(who)} may run on is signed in, so it can go on only on ${escape(tool)}.`;
+  const waiting = isWaiting
+    ? `<p><b>Waiting.</b> It tries again on ${escape(tool)} at ${escape(stuckTime(toDate(stuck.triesAgainAt)))}, as many times as at first.</p>`
+    : `<p>Its work so far is kept. Wait, and it tries again on ${escape(tool)} in a few minutes, as many times as at first.</p>`;
+  const moves = stuck.movableTo
+    .map((id, i) =>
+      button("moveTask", `${stuck.delegationID}|${id}`, `Move to ${escape(toolName(id))}${i === 0 ? k(2) : ""}`, {
+        name: `Move the task to ${toolName(id)}: it starts afresh there with a summary of the work so far`,
+      }),
+    )
+    .join("");
+  const wait = button("waitOnStuckTask", stuck.delegationID, isWaiting ? "Waiting…" : `Wait and try again${k(1)}`, {
+    look: "button main",
+    name: `Wait and try again: ${who} tries ${tool} again in a few minutes`,
+    more: isWaiting ? "disabled" : "",
+  });
+  const id = `held-${escape(stuck.delegationID)}`;
+  return `<section class="decision wait-card held" data-wait="held:${escape(stuck.delegationID)}" aria-labelledby="${id}">
+  <div class="decision-top"><span class="kind for-attention">Held</span> <span class="emblem red">${emblem(stuck.persona, 0.1)}</span><b>${escape(who)}</b> <span class="mute">${stuck.why === "crashing" ? "keeps crashing" : `stuck on ${escape(tool)}`}</span><span class="spacer"></span> <span class="mono mute">${clock(toDate(stuck.since))}</span></div>
+  <h3 id="${id}">${escape(heldHeading(stuck))}</h3>
+  <dl class="wait-facts"><dt>Tool</dt><dd>${escape(tool)}</dd><dt>${stuck.why === "crashing" ? "Last end" : "Last error"}</dt><dd class="held-error">${escape(error)}</dd><dt>Tries</dt><dd>${escape(heldTries(stuck))}</dd></dl>
+  ${waiting}<p class="note">${move}</p>
+  <footer class="decision-foot"><span class="spacer"></span>${button("stopTask", stuck.delegationID, `Stop the task${k(3)}`, { look: "button bad", name: `Stop ${who}'s task` })}${moves}${wait}</footer></section>`;
 }
 
 /* ---------- The Sign-in card ---------- */
@@ -193,7 +262,14 @@ function savedLine(record, task) {
     const own = tasks.find((t) => t.id === held.at(-1).delegationID);
     const who = nameOf(own.persona);
     const wait = signInWaitOf(own.id);
-    const on = wait ? `a sign-in to ${toolName(wait.backend)}` : court.retryingTaskIDs.includes(own.id) ? `${who}, starting again after an error` : `${who}'s next session`;
+    const stuck = stuckOf(own.id);
+    const on = wait
+      ? `a sign-in to ${toolName(wait.backend)}`
+      : stuck
+        ? `your word on ${who}'s held task`
+        : court.retryingTaskIDs.includes(own.id)
+          ? `${who}, starting again after an error`
+          : `${who}'s next session`;
     return { on, next: `${who} reads ${held.length > 1 ? "them" : "it"} first when it carries on` };
   }
   if (task) return null;
@@ -235,6 +311,17 @@ function signInWaitsChanged(before) {
   }
 }
 
+/** A task was held: it is told, and its order's card comes to the front unless the King is busy. */
+function stuckTasksChanged(before) {
+  for (const stuck of court.stuckTasks) {
+    if (before.some((s) => s.delegationID === stuck.delegationID)) continue;
+    fly(stuck.delegationID, "mid");
+    tell(heldHeading(stuck));
+    const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member;
+    if (!isBusy && recordOf(stuck.orderID)) Object.assign(ui, { card: stuck.orderID, cardOpener: null, cardTask: null, front: `held:${stuck.delegationID}` });
+  }
+}
+
 /* ---------- Keys and buttons ---------- */
 
 /** ⌘1 to ⌘4 on the first Sign-in or Stuck card of the open card. Returns whether the key was one of them. */
@@ -243,6 +330,17 @@ function waitKey(record, n) {
   const wait = signInWaitsInView(record, task)[0];
   if (wait) {
     const act = [() => ACTIONS.signIn(wait.accountID), wait.movableTo[0] && (() => ACTIONS.moveTask(`${wait.delegationID}|${wait.movableTo[0]}`)), () => ACTIONS.stopTask(wait.delegationID)][n - 1];
+    if (!act) return false;
+    act();
+    return true;
+  }
+  const stuck = stuckInView(record, task)[0];
+  if (stuck) {
+    const act = [
+      !stuck.triesAgainAt && (() => ACTIONS.waitOnStuckTask(stuck.delegationID)),
+      stuck.movableTo[0] && (() => ACTIONS.moveTask(`${stuck.delegationID}|${stuck.movableTo[0]}`)),
+      () => ACTIONS.stopTask(stuck.delegationID),
+    ][n - 1];
     if (!act) return false;
     act();
     return true;
@@ -282,6 +380,12 @@ Object.assign(ACTIONS, {
   discardTask(taskID) {
     send({ stopTask: { delegationID: taskID, intent: "discard" } });
     toast("Discarded. Its work so far is kept aside.");
+  },
+  waitOnStuckTask(taskID) {
+    const stuck = stuckOf(taskID);
+    if (!stuck || stuck.triesAgainAt) return;
+    send({ waitOnStuckTask: { delegationID: taskID } });
+    toast(`Waiting. ${nameOf(stuck.persona)} tries ${toolName(stuck.backend)} again in a few minutes.`);
   },
   moveTask(value) {
     const [delegationID, backend] = value.split("|");

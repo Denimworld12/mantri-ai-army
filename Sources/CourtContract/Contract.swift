@@ -424,6 +424,8 @@ public struct ToolUse: Codable, Sendable, Hashable {
         case limit
         /// No account of the chosen tool was signed in.
         case signedOut
+        /// The chosen tool kept failing the task, and the King moved it.
+        case keptFailing
     }
 
     public var orderID: String
@@ -723,6 +725,7 @@ public enum ToolsUsed {
                     switch why {
                     case .limit: "\(toolName(from)) reached its limit, so it went on on \(toolName(use.backend))."
                     case .signedOut: "No \(toolName(from)) account was signed in, so it went on on \(toolName(use.backend))."
+                    case .keptFailing: "\(toolName(from)) kept failing, so it went on on \(toolName(use.backend))."
                     }
                 if switches[use.persona, default: []].contains(said) == false { switches[use.persona, default: []].append(said) }
             }
@@ -1259,6 +1262,8 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var heldWords: [HeldWords]
     /// Tasks whose failed session waits to be tried again, oldest first.
     public var retryingTaskIDs: [String]
+    /// Tasks the court stopped trying, for the King to move, wait on or stop, oldest first.
+    public var stuckTasks: [StuckTask]
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
@@ -1268,7 +1273,8 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         keptWorktrees: [KeptWorktree] = [], asksBeforeMerging: Bool = false, waitingMerges: [WaitingMerge] = [],
         reviewsBeforeMerging: Bool = false, github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [],
         signIns: [SignInProgress] = [], standing: Standing? = nil,
-        signInWaits: [SignInWait] = [], heldWords: [HeldWords] = [], retryingTaskIDs: [String] = []
+        signInWaits: [SignInWait] = [], heldWords: [HeldWords] = [], retryingTaskIDs: [String] = [],
+        stuckTasks: [StuckTask] = []
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -1288,6 +1294,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.signInWaits = signInWaits
         self.heldWords = heldWords
         self.retryingTaskIDs = retryingTaskIDs
+        self.stuckTasks = stuckTasks
         self.asksBeforeMerging = asksBeforeMerging
         self.waitingMerges = waitingMerges
         self.reviewsBeforeMerging = reviewsBeforeMerging
@@ -1646,10 +1653,20 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// it is flagged again if it stays quiet. `delegationID` is `nil` for
     /// MANTRI's own turn.
     case keepWaiting(orderID: String, delegationID: String?)
-    /// Carry a task that waits for a sign-in (`SignInWait`) on to another
-    /// tool that is signed in. It starts afresh there with a summary of the
-    /// work so far, as when the court switches tools by itself.
+    /// Carry a task that waits for a sign-in (`SignInWait`), or that the
+    /// court stopped trying (`StuckTask`), on to another tool that is signed
+    /// in. It starts afresh there with a summary of the work so far, as when
+    /// the court switches tools by itself.
     case moveTask(delegationID: String, backend: BackendID)
+    /// Have a task the court stopped trying (`StuckTask`) wait a while on
+    /// its tool, then try again there, as many times as at first.
+    case waitOnStuckTask(delegationID: String)
+    /// Read the processes a task has running now: answered with `taskProcessesRead`.
+    case readTaskProcesses(delegationID: String)
+    /// End whatever a task that has stopped left running. Refused, with a
+    /// notice, for a task still at work: stop the task for that. Answered
+    /// with `taskProcessesRead`, read again once they are ended.
+    case endTaskProcesses(delegationID: String)
     /// End one running task as done at the King's word, before its member
     /// has handed the work back: its session is stopped, and what it wrote
     /// is brought into the King's folder (or held for a Merge card) as if it
@@ -1835,6 +1852,10 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case heldWordsChanged([HeldWords])
     /// The full list of tasks waiting to be tried again after an error, whenever it changes.
     case retryingTasksChanged([String])
+    /// The full list of tasks the court stopped trying, whenever it changes.
+    case stuckTasksChanged([StuckTask])
+    /// A task's processes, as the King asked for them.
+    case taskProcessesRead(TaskProcesses)
     /// Something the King should be told that belongs to no order.
     case notice(String)
     /// The court's answer to a change to a setting that it did not take, or took with a word of warning.

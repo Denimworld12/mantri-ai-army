@@ -82,6 +82,12 @@ function orderWait(record) {
     const what = asked.kind === "plan" ? "plan" : "question";
     return { kind: "question", words: `${nameOf(asked.persona)} waits on your answer to its ${what}`, since: toDate(asked.askedAt), needsYou: true };
   }
+  // A task the court stopped trying (waits.js).
+  const held = court.stuckTasks.find((s) => s.orderID === order.id);
+  if (held) {
+    const words = held.why === "crashing" ? `${nameOf(held.persona)} keeps crashing on ${toolName(held.backend)}` : `${nameOf(held.persona)} is held: ${toolName(held.backend)} keeps failing`;
+    return { kind: "held", words, since: toDate(held.since), needsYou: !held.triesAgainAt };
+  }
   // A task that stopped for want of a sign-in (waits.js).
   const signing = court.signInWaits.find((w) => w.orderID === order.id);
   if (signing) {
