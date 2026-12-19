@@ -226,6 +226,10 @@ private let beforeFeatures = WelcomeMemory(tourSeen: true, firstWorkSeen: true, 
         #expect(try await page.fixedKeys().contains("Show the list or the card: ⌃⌘1 ⌃⌘2"))
         #expect(try await !page.fixedKeys().joined().contains("⌃⌘3"))
         try await page.run("ACTIONS.closePage(); draw()")
+        // Nor after a slash in the order box; typed whole, it says it is not here yet.
+        let slashedBefore = try await page.slashListed()
+        #expect(slashedBefore.contains("/list") && !slashedBefore.contains("/find") && !slashedBefore.contains("/chronicle"))
+        #expect(try await page.bool("slashWhy(SLASH_COMMANDS.find((c) => c.word === 'chronicle')) === NOT_YET"))
 
         // The third finished task brings them out, with a note that introduces them.
         try await page.say(court(orders: [finished(3)]))
@@ -241,6 +245,8 @@ private let beforeFeatures = WelcomeMemory(tourSeen: true, firstWorkSeen: true, 
         #expect(try await page.bool("$('#page-body [data-setting=key-findPastWork]')"))
         #expect(try await page.fixedKeys().contains("Show the list, the card or the chronicle: ⌃⌘1 ⌃⌘2 ⌃⌘3"))
         try await page.run("ACTIONS.closePage(); draw()")
+        let slashedAfter = try await page.slashListed()
+        #expect(slashedAfter.contains("/find") && slashedAfter.contains("/chronicle"))
 
         try await page.press("#welcome [data-action=noteRead]")
         #expect(try await page.bool("$('#welcome').hidden"))
@@ -365,6 +371,14 @@ extension OpenPage {
         try await string(
             "[...document.querySelectorAll('[data-setting=fixedKeys] .key-row')].map((r) => r.querySelector('.words').textContent + ': ' + [...r.querySelectorAll('kbd')].map((k) => k.textContent).join(' ')).join('\\n')"
         ).components(separatedBy: "\n")
+    }
+
+    /// The commands listed over the order box once a slash is typed in it, and the box left empty.
+    func slashListed() async throws -> [String] {
+        let all = try await string(
+            "(() => { orderText.value = '/'; orderText.setSelectionRange(1, 1); boxChanged(); const all = [...document.querySelectorAll('#box-list [role=option] b')].map((b) => b.textContent).join('|'); orderText.value = ''; boxChanged(); return all })()"
+        )
+        return all.isEmpty ? [] : all.components(separatedBy: "|")
     }
 
     /// Whether the page has said something aloud that begins with `start`, since `listen`.

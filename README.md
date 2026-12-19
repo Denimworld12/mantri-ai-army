@@ -196,7 +196,7 @@ Choose a working folder, type an order, press Return.
 
 - **A tour of the court.** The first time the court is on show (after the setup screen), a short tour goes round it in seven steps: the figures, the order box, the Orders panel, Activity, the view switch, the command search and Settings. Each step lights the part it is about. **Skip the tour** or Escape puts it by for good; **Help > Court Tour** takes it again.
 - **A note when a member first takes work.** The first time a member of the court is at work on a task, a note says who has taken up what, and that you can keep giving orders meanwhile, with **Open its work** and **Got it**. It comes once.
-- **Features when you are ready.** **Find past work** and **the chronicle** are not there at first: not in the bar, the menu bar, the command search, Settings > Keyboard or on their keys. Once the court has finished three tasks they come out, and a note introduces them, once.
+- **Features when you are ready.** **Find past work** and **the chronicle** are not there at first: not in the bar, the menu bar, the command search, the order box's slash commands, Settings > Keyboard or on their keys. Once the court has finished three tasks they come out, and a note introduces them, once.
 - **What changed.** After an update, a note lists what is new in this version, once. **Help > What Changed** shows it again. A copy built from source has no version, so it shows the note only when asked.
 - The notes sit at the top right of the court, as a part of the window F6 reaches, and each is read aloud as it comes.
 
