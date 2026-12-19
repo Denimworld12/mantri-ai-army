@@ -62,7 +62,8 @@ enum WelcomeStart: Equatable, Sendable {
 }
 
 extension WebCourt {
-    /// What the page is told of the welcome as it loads: what is kept, and the version running now.
+    /// What the page is told of the welcome as it loads: what is kept, and the version running now,
+    /// which is empty for a copy built from source.
     struct LaunchWelcome: Encodable {
         var tourSeen: Bool
         var firstWorkSeen: Bool

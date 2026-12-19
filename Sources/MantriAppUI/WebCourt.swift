@@ -374,6 +374,8 @@ public final class WebCourt: NSObject {
 
     /// The app's version and build, as the King reads it in Settings, General.
     var appVersion: String { settings.version }
+    /// The version changes are told by: none for a copy built from source, which has no release to speak of.
+    var releaseVersion: String { appVersion == SystemMacSettings.builtFromSource ? "" : appVersion }
 
     func generalSettings() async -> GeneralSettings {
         GeneralSettings(

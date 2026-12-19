@@ -166,6 +166,9 @@ private let beforeFeatures = WelcomeMemory(tourSeen: true, firstWorkSeen: true, 
         // An order with no task given out yet: nobody has taken work.
         try await page.say(court(orders: [OrderRecord(order: order("a"))]))
         #expect(try await page.bool("$('#welcome').hidden"))
+        // A task that ended while the King was elsewhere is not being taken up: the note waits for one at work.
+        try await page.say(court(orders: [OrderRecord(order: order("z", .reported), delegations: [task("t0", of: "z", .completed, "Read the old notes")])]))
+        #expect(try await page.bool("$('#welcome').hidden"))
         try await page.say(court(orders: [OrderRecord(order: order("a"), delegations: [task("t1", of: "a", .running, "Mend the almanac")])]))
         try await waitUntil("the note") { try await page.bool("$('#welcome [data-note=firstWork]')") }
         #expect(try await page.text("#welcome [data-note=firstWork] h2") == "A member of the court is at work")
@@ -217,6 +220,12 @@ private let beforeFeatures = WelcomeMemory(tourSeen: true, firstWorkSeen: true, 
             "document.dispatchEvent(new KeyboardEvent('keydown', { key: '3', code: 'Digit3', metaKey: true, ctrlKey: true, bubbles: true }))")
         #expect(try await page.bool("!ui.reads"))
         #expect(try await page.bool("$('#welcome').hidden"))
+        // Nor in Settings, Keyboard.
+        try await page.run("ACTIONS.openPage('keyboard'); draw()")
+        #expect(try await !page.bool("$('#page-body [data-setting=key-findPastWork]')"))
+        #expect(try await page.fixedKeys().contains("Show the list or the card: ⌃⌘1 ⌃⌘2"))
+        #expect(try await !page.fixedKeys().joined().contains("⌃⌘3"))
+        try await page.run("ACTIONS.closePage(); draw()")
 
         // The third finished task brings them out, with a note that introduces them.
         try await page.say(court(orders: [finished(3)]))
@@ -228,6 +237,10 @@ private let beforeFeatures = WelcomeMemory(tourSeen: true, firstWorkSeen: true, 
         #expect(try await page.bool("$('#bar [data-action=findPastWork]')"))
         #expect(try await page.string("[...$('#bar .view-switch').querySelectorAll('button')].map((b) => b.textContent).join(',')") == "List,Card,Chronicle")
         try await waitUntil("Find Past Work in the menu") { page.web.isShown(.findPastWork) && page.web.canDo(.findPastWork) }
+        try await page.run("ACTIONS.openPage('keyboard'); draw()")
+        #expect(try await page.bool("$('#page-body [data-setting=key-findPastWork]')"))
+        #expect(try await page.fixedKeys().contains("Show the list, the card or the chronicle: ⌃⌘1 ⌃⌘2 ⌃⌘3"))
+        try await page.run("ACTIONS.closePage(); draw()")
 
         try await page.press("#welcome [data-action=noteRead]")
         #expect(try await page.bool("$('#welcome').hidden"))
@@ -306,6 +319,32 @@ private let beforeFeatures = WelcomeMemory(tourSeen: true, firstWorkSeen: true, 
         #expect(read == WelcomeMemory(tourSeen: false, firstWorkSeen: true, introduced: WelcomeMemory.laterFeatures, seenVersion: nil))
     }
 
+    @Test func aCopyBuiltFromSourceHasNoVersionToTellChangesBy() async throws {
+        // A King whose window kept its memory before there was a welcome, on a copy run from a build folder.
+        let file = try memoryFile(WelcomeStart.fromEarlierBuild.memory(version: "0.1.0 (1)"))
+        let page = try await OpenPage(memoryFile: file, version: SystemMacSettings.builtFromSource)
+        try await page.say(court())
+        #expect(try await page.bool("$('#welcome').hidden"))
+        // Help > What Changed still shows the list, under no version.
+        try await waitUntil("What Changed in the menu") { page.web.canDo(.whatChanged) }
+        page.web.perform(.whatChanged)
+        try await waitUntil("the note") { try await page.bool("$('#welcome [data-note=whatChanged]')") }
+        #expect(try await page.text("#welcome [data-note=whatChanged] h2") == "What changed")
+        try await page.press("#welcome [data-action=noteRead]")
+        #expect(try await page.bool("$('#welcome').hidden"))
+        // Nothing is kept as read, so the next released version still tells its changes.
+        #expect(kept(file)?.seenVersion == nil)
+    }
+
+    @Test func theTourNamesTheKeysTheKingGaveThePanels() async throws {
+        let page = try await OpenPage()
+        try await page.say(court())
+        #expect(try await page.string("TOUR[2].text()").hasSuffix("Open it from its head, or with ⌥⌘2."))
+        try await page.run("keyChanges.toggleOrders = '⌃⌥O'; keyChanges.toggleActivity = ''")
+        #expect(try await page.string("TOUR[2].text()").hasSuffix("Open it from its head, or with ⌃⌥O."))
+        #expect(try await page.string("TOUR[3].text()").hasSuffix("Open it from its head."))
+    }
+
     @Test func theLaterFeaturesAreTheSameOnBothSides() async throws {
         let page = try await OpenPage()
         #expect(try await page.string("FEATURES.map((f) => f.id).join(',')") == WelcomeMemory.laterFeatures.joined(separator: ","))
@@ -319,6 +358,13 @@ extension OpenPage {
     /// Keeps everything the page says to a screen reader from now on: the live region holds only the last.
     func listen() async throws {
         try await run("window.saidAloud = []; const tellAlone = tell; tell = (text) => { saidAloud.push(text); tellAlone(text); }")
+    }
+
+    /// The rows of Settings, Keyboard's keys that stay as they are: "what: keys".
+    func fixedKeys() async throws -> [String] {
+        try await string(
+            "[...document.querySelectorAll('[data-setting=fixedKeys] .key-row')].map((r) => r.querySelector('.words').textContent + ': ' + [...r.querySelectorAll('kbd')].map((k) => k.textContent).join(' ')).join('\\n')"
+        ).components(separatedBy: "\n")
     }
 
     /// Whether the page has said something aloud that begins with `start`, since `listen`.

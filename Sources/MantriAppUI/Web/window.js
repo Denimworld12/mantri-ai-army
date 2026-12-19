@@ -112,7 +112,7 @@ function usableCommands() {
   if (!court.isLoaded || ui.dialog || sent.view) return [];
   // The search stands in front of everything; its own key closes it.
   if (ui.search) return ["commandSearch"];
-  if (!showsCourt()) return ["tools", "commandSearch", "terminal", "whatChanged"];
+  if (!showsCourt()) return ["tools", "commandSearch", "terminal"];
   const commands = ["tools", "commandSearch", "newOrder", "orderBox", "terminal", "tour", "whatChanged"];
   // A later feature is not there until the court has finished a few tasks (welcome.js).
   if (hasFeature("findPastWork")) commands.push("findPastWork");

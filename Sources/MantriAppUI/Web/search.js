@@ -193,7 +193,7 @@ const COMMANDS = [
     id: "whatChanged",
     name: () => "What changed in this version",
     words: "help new update release latest changes",
-    why: () => null,
+    why: () => (showsCourt() ? null : NOT_READY),
     run: () => runCommand("whatChanged"),
   },
 ];

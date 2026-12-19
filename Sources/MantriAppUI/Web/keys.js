@@ -301,9 +301,12 @@ function keyRow(c) {
 }
 
 function keyboardPage() {
-  const rows = (group) => KEY_COMMANDS.filter((c) => c.group === group).map(keyRow).join("");
+  // A later feature's command is listed once the feature is out (welcome.js).
+  const rows = (group) => KEY_COMMANDS.filter((c) => c.group === group && isCommandOut(c.id)).map(keyRow).join("");
   const reset = button("askToResetKeys", "", "Reset all…", { look: "button small", more: keysChanged() ? "" : "disabled" });
-  const fixed = FIXED_KEYS.map(
+  // The chronicle's key is left out with it until it is out.
+  const views = hasFeature("chronicle") ? null : ["Show the list or the card", ["⌃⌘1", "⌃⌘2"]];
+  const fixed = FIXED_KEYS.map((row) => (views && row[1].includes("⌃⌘3") ? views : row)).map(
     ([what, keys]) => `<div class="item-row key-row"><div class="words"><span>${escape(what)}</span></div><span class="keys">${keys.map((k) => `<kbd>${escape(k)}</kbd>`).join("")}</span></div>`,
   ).join("");
   return (

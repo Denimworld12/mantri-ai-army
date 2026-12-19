@@ -67,12 +67,17 @@ const finishedTasks = () => court.records.reduce((n, r) => n + r.delegations.fil
 const hasFeature = (id) => welcome.introduced.includes(id) || finishedTasks() >= FEATURES_AFTER;
 /** The later features that are ready and have not been introduced. */
 const featuresToIntroduce = () => (finishedTasks() >= FEATURES_AFTER ? FEATURES.filter((f) => !welcome.introduced.includes(f.id)) : []);
+/** Whether a command is there to be used: one for a later feature only once the feature is out. */
+const isCommandOut = (id) => !FEATURES.some((f) => f.id === id) || hasFeature(id);
 /** The menu bar's commands left out of it until their feature is out. */
 const hiddenCommands = () => (hasFeature("findPastWork") ? [] : ["findPastWork"]);
 /** Why a feature that is not out yet cannot be used, for the command search. */
 const NOT_YET = `This comes once the court has finished ${FEATURES_AFTER} tasks.`;
 
 /* ---------- The court tour ---------- */
+
+/** ", or with" the keys the King has for a command now, or nothing when it has none. */
+const orWith = (id) => (keyOf(id) ? `, or with ${keyOf(id)}` : "");
 
 /** Each step: the part of the window it lights, and what it says of it. */
 const TOUR = [
@@ -91,12 +96,12 @@ const TOUR = [
   {
     at: () => $("#orders .panel-head"),
     title: "Every order",
-    text: () => "The Orders panel lists each order and the tasks given out for it. Open it from its head, or with ⌥⌘2.",
+    text: () => `The Orders panel lists each order and the tasks given out for it. Open it from its head${orWith("toggleOrders")}.`,
   },
   {
     at: () => $("#activity .panel-head"),
     title: "Each step",
-    text: () => "Activity follows the court's steps on the order on show, line by line. Open it from its head, or with ⌥⌘1.",
+    text: () => `Activity follows the court's steps on the order on show, line by line. Open it from its head${orWith("toggleActivity")}.`,
   },
   {
     at: () => $("#bar .view-switch"),
@@ -109,7 +114,7 @@ const TOUR = [
   {
     at: () => withKey("findCommand:", $("#bar")),
     title: "Find anything",
-    text: () => `Every command, setting and order can be found by name here${keyOf("commandSearch") ? `, or with ${keyOf("commandSearch")}` : ""}.`,
+    text: () => `Every command, setting and order can be found by name here${orWith("commandSearch")}.`,
   },
   {
     at: () => withKey("openPage:general", $("#bar")),
@@ -186,9 +191,9 @@ function placeTour(el, target) {
 
 /* ---------- Notes ---------- */
 
-/** The task a member took up first: the first one given out that has started. */
+/** A task a member is at work on now. The note waits for one: a task that has already ended is not being taken up. */
 function firstWork() {
-  for (const record of court.records) for (const task of record.delegations) if (task.status !== "waiting") return { record, task };
+  for (const record of court.records) for (const task of record.delegations) if (task.status === "running") return { record, task };
   return null;
 }
 
@@ -196,7 +201,8 @@ function firstWork() {
 function dueNotes() {
   if (!showsCourt()) return [];
   const notes = [];
-  if (ui.showsWhatChanged || welcome.seenVersion !== welcome.version) {
+  // A copy built from source has no version, and so nothing changed since one.
+  if (ui.showsWhatChanged || (welcome.version && welcome.seenVersion !== welcome.version)) {
     notes.push({
       id: "whatChanged",
       title: welcome.version ? `What changed in ${welcome.version}` : "What changed",
@@ -289,7 +295,7 @@ Object.assign(ACTIONS, {
   noteRead(id) {
     if (id === "whatChanged") {
       ui.showsWhatChanged = false;
-      welcome.seenVersion = welcome.version;
+      if (welcome.version) welcome.seenVersion = welcome.version;
     } else if (id === "features") welcome.introduced = [...new Set([...welcome.introduced, ...featuresToIntroduce().map((f) => f.id)])];
     else if (id === "firstWork") welcome.firstWorkSeen = true;
     keepWelcome();

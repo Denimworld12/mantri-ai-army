@@ -681,7 +681,8 @@ private let kept = KeptWorktree(
         #expect(usable().isEmpty)
         try await page.say(snapshot(readiness: .notInstalled))
         // The King's own terminal can be opened even before the court can work, to sign in from it.
-        try await expectUsable([.tools, .commandSearch, .terminal, .whatChanged])
+        // What changed is told over the court, so it waits for the court too.
+        try await expectUsable([.tools, .commandSearch, .terminal])
         try await page.say(snapshot(kept: [kept]))
         try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .chooseFolder, .keptFolders, .terminal, .tour, .whatChanged])
         page.web.perform(.chooseFolder)

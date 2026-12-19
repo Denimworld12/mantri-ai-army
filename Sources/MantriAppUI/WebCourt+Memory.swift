@@ -12,7 +12,7 @@ extension WebCourt {
             (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         }
         let looks = Looks(sounds: memory.sounds, figureLabel: memory.figureLabel)
-        let launchWelcome = LaunchWelcome(memory.welcome ?? WelcomeStart.settled.memory(version: appVersion), version: appVersion)
+        let launchWelcome = LaunchWelcome(memory.welcome ?? WelcomeStart.settled.memory(version: appVersion), version: releaseVersion)
         let controller = view.configuration.userContentController
         controller.removeAllUserScripts()
         controller.addUserScript(
