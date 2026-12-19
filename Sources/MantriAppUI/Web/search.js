@@ -39,7 +39,8 @@ const COMMANDS = [
     id: "findPastWork",
     name: () => "Find past work…",
     words: "search history reports tasks old earlier",
-    why: () => (showsCourt() ? null : NOT_READY),
+    isShown: () => hasFeature("findPastWork"),
+    why: () => (!showsCourt() ? NOT_READY : hasFeature("findPastWork") ? null : NOT_YET),
     run: () => runCommand("findPastWork"),
   },
   {
@@ -98,6 +99,7 @@ const COMMANDS = [
     name: () => ({ list: "Show the list", card: "Show the card", chronicle: "Read the chronicle" })[v.id],
     keys: v.keys,
     words: { list: "view close awaits", card: "view stack open order", chronicle: "view whole exchange conversation history read full day decisions" }[v.id],
+    isShown: () => shownViews().includes(v),
     why: () => {
       if (!showsCourt()) return NOT_READY;
       if (ui.page) return "Settings is open. Go back to the court first.";
@@ -203,6 +205,20 @@ const COMMANDS = [
     words: "preferences tools accounts",
     why: () => null,
     run: () => runCommand("tools"),
+  },
+  {
+    id: "tour",
+    name: () => "Take the court tour",
+    words: "help welcome guide start introduction learn",
+    why: () => (showsCourt() ? null : NOT_READY),
+    run: () => runCommand("tour"),
+  },
+  {
+    id: "whatChanged",
+    name: () => "What changed in this version",
+    words: "help new update release latest changes",
+    why: () => (showsCourt() ? null : NOT_READY),
+    run: () => runCommand("whatChanged"),
   },
 ];
 

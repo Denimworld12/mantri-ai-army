@@ -41,8 +41,11 @@ public enum CourtContract {
     /// `readTaskProcesses`, `endTaskProcesses`, `taskProcessesRead`);
     /// 30 kept work put back on a Merge card (`KeptWorktree.mergeable`, `putBackOnMergeCard`);
     /// 31 tasks waiting for room on this Mac (`RoomWait`, `CourtSnapshot.roomWaits`, `roomWaitsChanged`,
-    /// `startWithoutRoom`).
-    public static let version = 31
+    /// `startWithoutRoom`);
+    /// 32 the records kept and cleared, and the account MANTRI and the members go to first (`setKeepFor`,
+    /// `keepForChanged`, `CourtSnapshot.keepForDays`, `deleteAllContent`, `resetEverything`, `courtReset`,
+    /// `AccountUse`, `chooseAccount`, `BackendStatus.accountForMantri`, `BackendStatus.accountForMembers`).
+    public static let version = 32
 }
 
 // MARK: - The court
@@ -1020,11 +1023,18 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
     public var defaultModel: String?
     /// The model the King chose for the tool, if any. See `CourtCommand.chooseModel`.
     public var chosenModel: String?
+    /// The account MANTRI's own sessions on this tool go to first, when the
+    /// King chose one. `nil`: the account with most room, as for anyone.
+    public var accountForMantri: String?
+    /// The account the members' work on this tool goes to first, when the
+    /// King chose one. See `CourtCommand.chooseAccount`.
+    public var accountForMembers: String?
 
     public init(
         id: BackendID, displayName: String, readiness: BackendReadiness, abilities: BackendAbilities,
         models: [ModelChoice] = [], accounts: [AccountStatus] = [], signInHint: String = "",
-        defaultModel: String? = nil, chosenModel: String? = nil
+        defaultModel: String? = nil, chosenModel: String? = nil, accountForMantri: String? = nil,
+        accountForMembers: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -1035,10 +1045,19 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
         self.signInHint = signInHint
         self.defaultModel = defaultModel
         self.chosenModel = chosenModel
+        self.accountForMantri = accountForMantri
+        self.accountForMembers = accountForMembers
     }
 
     /// The model the tool's sessions run on: the King's choice, or the default.
     public var modelInUse: String? { chosenModel ?? defaultModel }
+}
+
+/// Whose sessions an account choice is for: MANTRI's own, or the work
+/// MANTRI gives the other members. See `CourtCommand.chooseAccount`.
+public enum AccountUse: String, Codable, Sendable, Hashable, CaseIterable {
+    case mantri
+    case members
 }
 
 /// Which tool each persona runs on: one court-wide default, and an
@@ -1324,6 +1343,8 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var heldWords: [HeldWords]
     /// Tasks whose failed session waits to be tried again, oldest first.
     public var retryingTaskIDs: [String]
+    /// How long ended orders are kept, in days. `nil`: for as long as the King keeps them.
+    public var keepForDays: Int?
     /// Tasks the court stopped trying, for the King to move, wait on or stop, oldest first.
     public var stuckTasks: [StuckTask]
     /// Tasks that wait for room on this Mac before they start, oldest first.
@@ -1339,7 +1360,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         reviewsBeforeMerging: Bool = false, github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [],
         signIns: [SignInProgress] = [], standing: Standing? = nil,
         signInWaits: [SignInWait] = [], heldWords: [HeldWords] = [], retryingTaskIDs: [String] = [],
-        stuckTasks: [StuckTask] = [], roomWaits: [RoomWait] = []
+        stuckTasks: [StuckTask] = [], roomWaits: [RoomWait] = [], keepForDays: Int? = nil
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -1361,6 +1382,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.retryingTaskIDs = retryingTaskIDs
         self.stuckTasks = stuckTasks
         self.roomWaits = roomWaits
+        self.keepForDays = keepForDays
         self.asksBeforeMerging = asksBeforeMerging
         self.waitingMerges = waitingMerges
         self.reviewsBeforeMerging = reviewsBeforeMerging
@@ -2015,6 +2037,21 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case changeTemplate(id: String, name: String, text: String)
     /// Forget a saved order.
     case removeTemplate(id: String)
+    /// Keep ended orders for `days`, or for as long as the King keeps them
+    /// with `nil`. Older ones are removed each time the court opens.
+    case setKeepFor(days: Int?)
+    /// Remove every order from the records, with its report, tasks,
+    /// activity, files and kept task folders. Refused while any order is
+    /// running or set aside, or any work waits for the King's seal.
+    case deleteAllContent
+    /// Everything `deleteAllContent` removes, and every setting, added
+    /// account, direction and saved order besides: the court as it was
+    /// first opened. Refused when `deleteAllContent` would be.
+    case resetEverything
+    /// Sends MANTRI's sessions (`.mantri`), or the members' work
+    /// (`.members`), on `backend` to `accountID` first, while it can be
+    /// used. `nil` goes back to the account with most room.
+    case chooseAccount(backend: BackendID, use: AccountUse, accountID: String?)
 }
 
 /// Everything the core tells its clients.
@@ -2102,6 +2139,11 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     /// The working folder's directions or rules, or the King's saved orders,
     /// changed, or another folder was chosen. Always the whole of them.
     case standingChanged(Standing)
+    /// How long ended orders are kept changed. See `CourtCommand.setKeepFor`.
+    case keepForChanged(days: Int?)
+    /// The court was reset to how it was when first opened: a client
+    /// forgets what it kept of its own too. A snapshot follows.
+    case courtReset
 }
 
 /// The first line each side writes when a client reaches the court over a
