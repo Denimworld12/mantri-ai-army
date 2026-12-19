@@ -53,8 +53,11 @@ function isNewOnCard(record) {
   return ui.freshCard === id || waitingItems().some((i) => isOnCard(i, id) && !isSeen(i));
 }
 
-/** The "New" mark in a card's head. */
-const newTag = (record) => (isNewOnCard(record) ? '<span class="new-tag" role="note">New</span> ' : "");
+/** Whether what the card of `record` shows came back from sleep (sleep.js). */
+const isBackOnCard = (record) => waitingItems().some((i) => isOnCard(i, record.order.id) && ui.back[i.key] === i.stamp);
+
+/** The "New" mark in a card's head: "Back" for a card that came back from sleep. */
+const newTag = (record) => (isNewOnCard(record) ? `<span class="new-tag" role="note">${isBackOnCard(record) ? "Back" : "New"}</span> ` : "");
 
 /* ---------- What the Mac is short of ---------- */
 

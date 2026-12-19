@@ -13,7 +13,8 @@
    Decisions, Attention (a task gone quiet, an order that failed) and Notes
    (a report not yet read). The card in front shows where it is in the stack
    and how many the King has not yet seen ("2 unseen").
-   Something kept for later leaves the stack until it changes. */
+   Something kept for later leaves the stack until it changes; a card put to
+   sleep leaves it until its time, and comes back marked Back (sleep.js). */
 
 /* ---------- Questions ---------- */
 
@@ -257,8 +258,12 @@ function waitingItems() {
 
 const isAside = (item) => ui.aside[item.key] === item.stamp;
 const isSeen = (item) => ui.seen[item.key] === item.stamp;
-/** The stack: what waits on the King and was not kept for later. */
-const stack = () => waitingItems().filter((i) => !isAside(i));
+/** Asleep until its time, unless it changed meanwhile (sleep.js). */
+const isAsleep = (item) => ui.sleeping[item.key]?.stamp === item.stamp;
+/** Back from sleep, and not yet seen. */
+const isBack = (item) => ui.back[item.key] === item.stamp && !isSeen(item);
+/** The stack: what waits on the King and was neither kept for later nor put to sleep. */
+const stack = () => waitingItems().filter((i) => !isAside(i) && !isAsleep(i));
 
 /** Where the card in front is in the stack, or -1 when it is not in it. */
 function frontIndex(items) {
@@ -291,16 +296,17 @@ function waitingRow(item, index) {
   const breathes = item.kind === "decision" ? " breathes" : "";
   const mark = !isSeen(item) ? dot(`cyan unread${breathes}`) : breathes ? dot("cyan breathes") : othersWork(item) ? dot("warm working") : dot("mute");
   const key = index < 4 && !ui.card && !ui.page ? `<kbd>⌘${index + 1}</kbd>` : "";
-  const state = !isSeen(item) ? "new" : othersWork(item) ? "the rest of its order is at work" : "seen";
+  const state = isBack(item) ? "back from sleep" : !isSeen(item) ? "new" : othersWork(item) ? "the rest of its order is at work" : "seen";
+  const back = isBack(item) ? '<span class="back-tag">Back</span> ' : "";
   return button(
     "openWaiting",
     item.key,
-    `${mark}<span class="kind for-${item.kind}">${item.pill}</span> <b>${escape(nameOf(item.persona))}</b> <span class="clip">${escape(item.title)}</span><span class="spacer"></span> ${key} <time class="mono">${clock(item.at)}</time>`,
+    `${mark}${back}<span class="kind for-${item.kind}">${item.pill}</span> <b>${escape(nameOf(item.persona))}</b> <span class="clip">${escape(item.title)}</span><span class="spacer"></span> ${key} <time class="mono">${clock(item.at)}</time>`,
     { look: `wait-row is-${item.kind}`, name: `${item.pill}, ${state}: ${nameOf(item.persona)}, ${item.title}. Open it` },
   );
 }
 
-/** The "Awaits your word" list: decisions and what needs attention, and the fold of what was kept for later.
+/** The "Awaits your word" list: decisions and what needs attention, and the folds of what was kept for later and what sleeps.
     Reports not yet read keep their own rows (unreadRow); a stall is told of by MANTRI's line, except over a card. */
 function waitingList({ isCovered }) {
   const items = stack();
@@ -308,19 +314,29 @@ function waitingList({ isCovered }) {
   const front = frontIndex(items);
   const rows = shown.filter((i) => items.indexOf(i) !== front);
   const aside = waitingItems().filter(isAside);
+  const asleep = sleepingNow();
   const ended = endedRows();
-  if (!rows.length && !aside.length && !ended.length) return "";
+  if (!rows.length && !aside.length && !ended.length && !asleep.length) return "";
   const fresh = items.filter((i, n) => n !== front && !isSeen(i)).length;
   const head = `<div class="wait-head"><span class="caps">Awaits your word</span> <span class="mono mute">${items.length}</span> ${
     fresh ? button("showNew", "", `${fresh} unseen`, { look: "new-pill", name: `${fresh} unseen. Open the first` }) : ""
-  }<span class="spacer"></span>${aside.length ? button("toggleAside", "", `${aside.length} set aside for later`, { look: "text-button", more: `aria-expanded="${!!ui.showsAside}"` }) : ""}</div>`;
+  }<span class="spacer"></span>${asleep.length ? button("toggleAsleep", "", `${asleep.length} asleep`, { look: "text-button", name: `${plural(asleep.length, "card")} asleep`, more: `aria-expanded="${!!ui.showsAsleep}"` }) : ""}${
+    aside.length ? button("toggleAside", "", `${aside.length} set aside for later`, { look: "text-button", more: `aria-expanded="${!!ui.showsAside}"` }) : ""
+  }</div>`;
   const asideRows = ui.showsAside
     ? aside.map(
         (i) =>
           `<div class="aside-row"><span class="kind for-${i.kind}">${i.pill}</span> <span class="clip">${escape(i.title)}</span>${button("bringBack", i.key, "Bring back", { look: "text-button", name: `Bring back: ${i.title}` })}</div>`,
       )
     : [];
-  return `<div class="waiting" role="group" aria-label="Awaits your word">${head}${rows.map((i) => waitingRow(i, items.indexOf(i))).join("")}${ended.join("")}${asideRows.join("")}</div>`;
+  // What sleeps, soonest to wake first, each with when it wakes and a way to wake it now.
+  const asleepRows = ui.showsAsleep
+    ? asleep.map((s) => {
+        const when = sleepWhen(new Date(s.until));
+        return `<div class="aside-row asleep-row"><span class="kind for-${escape(s.kind)}">${escape(s.pill)}</span> <span class="clip">${escape(s.title)}</span> <span class="mono wakes">wakes ${escape(when)}</span>${button("wakeNow", s.key, "Wake it now", { look: "text-button", name: `Wake it now: ${s.title}, which wakes ${when}` })}</div>`;
+      })
+    : [];
+  return `<div class="waiting" role="group" aria-label="Awaits your word">${head}${rows.map((i) => waitingRow(i, items.indexOf(i))).join("")}${ended.join("")}${asleepRows.join("")}${asideRows.join("")}</div>`;
 }
 
 /** The kind of the open card, the pager through the stack and the "N unseen" pill, for its head. */

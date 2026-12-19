@@ -64,15 +64,19 @@ final class OpenPage {
     /// The sounds the app played, oldest first.
     private(set) var rung: [Chime] = []
 
-    /// `machine` measures the Mac's disks and memory in place of the Mac itself. `welcome` is where a
-    /// window with no welcome on record starts: unless a test asks, as a King who has seen it all.
-    init(memoryFile: URL? = nil, machine: MachineWatch? = nil, welcome: WelcomeStart = .settled, version: String? = nil) async throws {
+    /// `machine` measures the Mac's disks and memory in place of the Mac itself; `notifier` takes the window's own
+    /// notifications. `welcome` is where a window with no welcome on record starts: unless a test asks, as a King
+    /// who has seen it all.
+    init(
+        memoryFile: URL? = nil, machine: MachineWatch? = nil, notifier: (any NotificationPosting)? = nil,
+        welcome: WelcomeStart = .settled, version: String? = nil
+    ) async throws {
         var copy: (String) -> Void = { _ in }
         var open: (URL) -> Void = { _ in }
         var ring: (Chime) -> Void = { _ in }
         if let version { mac.version = version }
         web = WebCourt(
-            client: court, memoryFile: memoryFile, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, machine: machine,
+            client: court, memoryFile: memoryFile, notifier: notifier, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, machine: machine,
             ring: { ring($0) }, welcome: welcome)
         copy = { [unowned self] in copied.append($0) }
         open = { [unowned self] in opened.append($0) }
