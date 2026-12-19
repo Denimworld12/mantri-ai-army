@@ -376,4 +376,104 @@ extension OpenPage {
         #expect(try await page.string("$('#card-ask .decision .plain-words').textContent") == context)
         #expect(try await page.number("document.querySelectorAll('#card-ask .decision [data-action=pickOption]').length") == 4)
     }
+
+    @Test func everyWordOnACardTooLongToLayOutOrThatFailsToBeIsShownAsPlainText() async throws {
+        let page = try await OpenPage()
+        let long = String(repeating: "A **long** line of the work.\n", count: 7500)
+        let tooLong = "This is too long to lay out, so it is shown as plain text."
+        func plainWords(_ part: String) async throws -> String {
+            try await page.string("$('\(part) .plain-words')?.textContent ?? ''")
+        }
+        // A running order: MANTRI's newest word, and a task's result under the court's work.
+        let said = Activity(id: "s1", orderID: "a", persona: .mantri, kind: .said, text: long, at: start)
+        var handedBack = task("t2", of: "a", .completed)
+        handedBack.result = long
+        let running = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a"), handedBack], activity: [said])
+        try await page.say(snapshot([running]))
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openCard('a'); draw()")
+        #expect(try await page.text("#card-body .plain-why") == tooLong)
+        #expect(try await plainWords("#card-body") == long)
+        #expect(try await page.bool("!$('#card-body .prose b')"))
+        #expect(try await page.text("#card-tasks .plain-why") == tooLong)
+        #expect(try await plainWords("#card-tasks") == long)
+
+        // A Merge card's Why.
+        let done = OrderRecord(order: order("b", "Greet the King", .reported), delegations: [task("t9", of: "b", .completed)])
+        let merge = WaitingMerge(
+            delegationID: "t9", orderID: "b", persona: .senapati, summary: "Write the greeting", orderText: "Greet the King",
+            why: long, workspacePath: "/work/almanac", branch: "mantri/task-t9", commit: "abc1234",
+            files: [ChangedFile(path: "hello.txt", added: 3, removed: 1)], checked: [], createdAt: start)
+        try await page.say(snapshot([running, done], merges: [merge]))
+        try await page.run("ACTIONS.openMerge('t9'); draw()")
+        #expect(try await page.text("#card-body .merge-part .plain-why") == tooLong)
+        #expect(try await plainWords("#card-body .merge-part") == long)
+
+        // A note on work merged on its own: its Why is the task's result.
+        var delivered = task("t5", of: "c", .completed)
+        delivered.result = long
+        delivered.delivery = Delivery(
+            way: .merged, byKing: false, workspacePath: "/work/almanac", branch: "mantri/task-t5", commit: "def5678",
+            files: [ChangedFile(path: "flag.swift", added: 2, removed: 0)], checked: [], at: start)
+        let merged = OrderRecord(order: order("c", "Add a flag", .reported), delegations: [delivered])
+        try await page.say(snapshot([running, merged]))
+        try await page.run("ACTIONS.openDelivery('t5'); draw()")
+        #expect(try await page.text("#card-head .kind") == "Note")
+        #expect(try await page.text("#card-body .merge-part .plain-why") == tooLong)
+        #expect(try await plainWords("#card-body .merge-part") == long)
+
+        // MANTRI's word that fails to be laid out is still there to read, with a note saying so.
+        let shortSaid = Activity(id: "s2", orderID: "a", persona: .mantri, kind: .said, text: "It is **nearly** done.", at: start.addingTimeInterval(5))
+        let saidAgain = OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a"), handedBack], activity: [said, shortSaid])
+        try await page.say(snapshot([saidAgain]))
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        #expect(try await page.text("#card-body .prose b") == "nearly")
+        try await page.run("markdown = () => { throw new Error('a part it cannot read') }; draw()")
+        #expect(try await page.text("#card-body .plain-why") == "This could not be laid out, so it is shown as plain text.")
+        #expect(try await plainWords("#card-body") == "It is **nearly** done.")
+    }
+
+    @Test func wordsPutInTheOrderBoxOverUnsentChoicesLeaveTheFocusInTheQuestion() async throws {
+        let page = try await OpenPage()
+        try await page.say(snapshot([OrderRecord(order: order("a", "Build it"), delegations: [task("t1", of: "a")])]))
+        try await page.run("ui.isHeld = true; setStillness()")
+        try await page.say(.questionChanged(choice("q1")))
+        try await page.press("#card-ask [data-action=pickOption][data-value='q1|0|1']")
+        // The court behind a dialog is inert, so the order box cannot take the focus from the question.
+        try await page.run("putInOrderBox('Count the moons'); draw()")
+        #expect(try await page.string("ui.dialog?.kind") == "unsentChoices")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await page.bool("!!document.activeElement.closest('#scrim')"))
+        // The words wait in the box for when the King has answered.
+        #expect(try await page.string("ui.draft") == "Count the moons")
+    }
+
+    @Test func aNumberKeyOnACardAlreadyAnsweredSaysWhyNothingHappens() async throws {
+        let page = try await OpenPage()
+        let onItsWay = "$('#live').textContent === 'Your answer is on its way to SENAPATI.'"
+        try await page.say(
+            snapshot([
+                OrderRecord(order: order("a", "Build it"), delegations: [task("t2", of: "a")]),
+                OrderRecord(order: order("b", "Test it"), delegations: [task("t3", of: "b")]),
+            ]))
+        try await page.run("ui.isHeld = true; setStillness()")
+        try await page.say(.questionChanged(plan("p1", task: "t2")), .questionChanged(choice("q1", of: "b", task: "t3")))
+
+        // A plan answered: its number keys say why they do nothing.
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        try await page.press("#card-ask [data-action=judgePlan][data-value='p1|approve']")
+        try await page.waitForCommand(.answerQuestion(questionID: "p1", choices: [], verdict: .approve, note: nil))
+        try await page.run("$('#live').textContent = ''; numberKey(3); draw()")
+        try await waitUntil("the reason told aloud") { try await page.bool(onItsWay) }
+
+        // A choice card sent: its number keys and ⌘Return say the same.
+        try await page.run("ACTIONS.openCard('b'); draw()")
+        try await page.press("#card-ask [data-action=pickOption][data-value='q1|1|0']")
+        try await page.press("#card-ask [data-action=sendAnswer]")
+        try await page.waitForCommand(
+            .answerQuestion(questionID: "q1", choices: [QuestionChoice(option: 0), QuestionChoice(option: 0)], verdict: nil, note: nil))
+        try await page.run("$('#live').textContent = ''; numberKey(1); draw()")
+        try await waitUntil("the reason told aloud") { try await page.bool(onItsWay) }
+        try await page.run("$('#live').textContent = ''; sendChoices(activeQuestion(recordOf('b'))); draw()")
+        try await waitUntil("the reason told aloud") { try await page.bool(onItsWay) }
+    }
 }

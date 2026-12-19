@@ -599,7 +599,7 @@ const ACTIONS = {
     send({ discardWork: { delegationID } });
   },
   closeCard() {
-    // Choices made on the card and not yet sent are never dropped unasked (cards.js).
+    // Choices made on the card and not yet sent are never left behind unasked (cards.js).
     if (asksBeforeClosing()) return;
     ACTIONS.shutCard();
   },

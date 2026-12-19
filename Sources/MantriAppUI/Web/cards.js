@@ -94,7 +94,7 @@ function deliverAnswer(q, answer) {
 
 /** Sends a choice card's answer as it stands. */
 function sendChoices(q, note = null) {
-  if (ui.sentAnswers[q.id] !== undefined) return;
+  if (ui.sentAnswers[q.id] !== undefined) return tell(onItsWay(q));
   const { choices, reason } = choicesOf(q);
   if (reason) {
     ui.answerError = { questionID: q.id, reason };
@@ -107,7 +107,7 @@ function sendChoices(q, note = null) {
 /** Approves a plan, sends it back (verdict "critique") or lets it go (verdict "abandon").
     Sending it back takes its words from the reply box. */
 function judgePlan(q, verdict) {
-  if (ui.sentAnswers[q.id] !== undefined) return;
+  if (ui.sentAnswers[q.id] !== undefined) return tell(onItsWay(q));
   const key = `answer:${q.id}`;
   const note = (ui.replies[key] || "").trim();
   if (verdict === "critique" && !note) {
@@ -663,7 +663,8 @@ const CARD_ACTIONS = {
   pickOption(value) {
     const [id, i, o] = value.split("|");
     const q = openQuestions().find((x) => x.id === id);
-    if (!q || ui.sentAnswers[id] !== undefined) return;
+    if (!q) return;
+    if (ui.sentAnswers[id] !== undefined) return tell(onItsWay(q));
     const d = draftOf(q);
     const n = Number(i);
     d.picks[n] = Number(o);

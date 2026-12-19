@@ -112,18 +112,24 @@ const LAYOUT_LIMIT = 200_000;
 
 /** The HTML `make` lays out of a card's `words`; or those words as plain text, with a short note, when they are past
     LAYOUT_LIMIT or laying them out fails. The King can always read what a card says. */
-function laidOutOrPlain(make, words) {
-  if (words.length > LAYOUT_LIMIT) return shownPlain(words, "This is too long to lay out, so it is shown as plain text.");
+function laidOutOrPlain(make, words, attrs = "") {
+  if (words.length > LAYOUT_LIMIT) return shownPlain(words, "This is too long to lay out, so it is shown as plain text.", attrs);
   try {
     return make();
   } catch (error) {
     console.error(error);
-    return shownPlain(words, "This could not be laid out, so it is shown as plain text.");
+    return shownPlain(words, "This could not be laid out, so it is shown as plain text.", attrs);
   }
 }
 
-function shownPlain(words, note) {
-  return `<div class="plain-card"><p class="note plain-why" role="note">${ICONS.warning} ${note}</p>${words ? `<pre class="plain-words">${escape(words)}</pre>` : ""}</div>`;
+/** `text` laid out as prose by `lay` (richMarkdown unless told), in a `.prose` box carrying `attrs`; or, past
+    LAYOUT_LIMIT or when laying it out fails, the same words as plain text with a short note (laidOutOrPlain). */
+function proseOrPlain(text, { lay = richMarkdown, attrs = "" } = {}) {
+  return laidOutOrPlain(() => `<div class="prose"${attrs}>${lay(text)}</div>`, text, attrs);
+}
+
+function shownPlain(words, note, attrs = "") {
+  return `<div class="plain-card"${attrs}><p class="note plain-why" role="note">${ICONS.warning} ${note}</p>${words ? `<pre class="plain-words">${escape(words)}</pre>` : ""}</div>`;
 }
 
 /** Draws a part that asks something of the King. If it cannot be drawn, it says so and offers
@@ -938,7 +944,7 @@ function cardBody(record) {
     const stalls = court.stalls.filter((s) => s.orderID === order.id);
     const said = record.activity.findLast((a) => a.persona === "mantri" && a.kind === "said");
     const flag = stalls.length ? `<div class="fact bad">${ICONS.warning}<span>${escape(stallWords(stalls))}</span></div>` : "";
-    return `${flag}<div class="prose">${said ? markdown(said.text) : "<p>MANTRI has the order.</p>"}</div><p class="note">MANTRI's report will be here when the order ends.</p>`;
+    return `${flag}${said ? proseOrPlain(said.text, { lay: markdown }) : '<div class="prose"><p>MANTRI has the order.</p></div>'}<p class="note">MANTRI's report will be here when the order ends.</p>`;
   }
   const hasFailed = order.status === "failed";
   const why = order.failure ? `<div class="fact ${hasFailed ? "bad" : ""}">${hasFailed ? ICONS.warning : ICONS.info}<span>${escape(order.failure)}</span></div>` : "";
@@ -1037,7 +1043,7 @@ function mergeBody(merge) {
   const problem = merge.problem ? `<div class="fact bad">${ICONS.warning}<span>It could not be merged, and your folder was left as it was: ${escape(merge.problem)}</span></div>` : "";
   return `${problem}${builtOver}
   <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${reviewPart(merge)}${builtOn}
-  <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${richMarkdown(merge.why) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
+  <section class="merge-part"><h3 class="label">Why</h3>${merge.why ? proseOrPlain(merge.why) : `<div class="prose"><p class="note">${escape(who)} handed nothing back in words.</p></div>`}</section>
   ${kingsStepsPart(taskOf(merge.delegationID) || { id: merge.delegationID, orderID: merge.orderID, persona: merge.persona }, "Yours to do once it is merged")}
   ${changedFiles(merge.files, `What changed${under.length ? ", with the work it was built on" : ""}`, "No file is changed against what the task started from.", heldChangesPart(merge))}
   ${checks(merge, who)}
@@ -1078,7 +1084,7 @@ function reviewPart(merge) {
   const findings = review.findings.length
     ? `<ol class="merge-list findings">${review.findings.map((f) => `<li>${inline(f)}</li>`).join("")}</ol>`
     : `<p class="note">${who} found nothing to put right.</p>`;
-  const note = review.note ? `<div class="prose">${markdown(review.note)}</div>` : "";
+  const note = review.note ? proseOrPlain(review.note, { lay: markdown }) : "";
   const stale = review.commit !== merge.commit ? ` The work has moved on since, to ${escape(merge.commit)}.` : "";
   return `<section class="merge-part review">${head}<p class="verdict ${verdict.look}" role="status">${verdict.words}</p>${findings}${note}
   <p class="path">Read at commit ${escape(review.commit)}${review.byFolder ? ", as this folder asks" : ""}.${stale} ${merge.awaitsReview ? "" : "It only advises: the choice is yours."} ${again("Review again")}</p></section>`;
@@ -1255,7 +1261,7 @@ function drawDeliveryCard(room, task) {
   put(
     "#card-body",
     `${order ? `<div class="you-asked"><p class="label">Your order</p><p>${escape(order)}</p></div>` : ""}
-  <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${richMarkdown(task.result || "") || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
+  <section class="merge-part"><h3 class="label">Why</h3>${task.result ? proseOrPlain(task.result) : `<div class="prose"><p class="note">${escape(who)} handed nothing back in words.</p></div>`}</section>
   ${isMerged ? kingsStepsPart(task, "Yours to do now") : ""}
   ${changedFiles(d.files, "What changed", "No file change was counted.")}
   ${checks(d, who)}
@@ -1293,7 +1299,7 @@ function taskRow(record, task) {
   const who = nameOf(task.persona);
   const isRunning = task.status === "running" && record.order.status === "running";
   const result = task.result
-    ? `<div class="prose">${richMarkdown(task.result)}</div>`
+    ? proseOrPlain(task.result)
     : isRunning
       ? `<p class="note">Not handed back yet. Now: <span class="mono">${escapeCommand(personaState(task.persona).detail)}</span></p>`
       : task.status === "waiting"
