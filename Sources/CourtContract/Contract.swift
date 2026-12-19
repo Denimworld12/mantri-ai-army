@@ -33,8 +33,10 @@ public enum CourtContract {
     /// 26 tasks waiting for a sign-in, words held for a task, tasks waiting to be tried again, and what
     /// the King means by stopping a task (`CourtSnapshot.signInWaits`, `heldWords`, `retryingTaskIDs`,
     /// `SignInWait`, `HeldWords`, `TaskStopIntent`, `stopTask(intent:)`, `keepWaiting`, `moveTask`,
-    /// `signInWaitsChanged`, `heldWordsChanged`, `retryingTasksChanged`).
-    public static let version = 26
+    /// `signInWaitsChanged`, `heldWordsChanged`, `retryingTasksChanged`); 27 an approved plan's steps
+    /// given out as tasks that wait on each other (`DelegationStatus.waiting`, `Delegation.partOf`,
+    /// `Delegation.waitsFor`, `startWaitingTask`, and `stopTask` dropping a step before it starts).
+    public static let version = 27
 }
 
 // MARK: - The court
@@ -153,6 +155,9 @@ public struct Order: Codable, Sendable, Hashable, Identifiable {
 
 public enum DelegationStatus: String, Codable, Sendable {
     case running, completed, failed, stopped
+    /// Given out but not started: one part of an approved plan, it starts by
+    /// itself once every task in `Delegation.waitsFor` has been merged.
+    case waiting
 }
 
 /// One piece of work MANTRI handed to a court member: a task. Each task
@@ -192,12 +197,19 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
     /// King's word with no session at work. `nil` when it is not
     /// interrupted. See `CourtCommand.interruptTask`.
     public var interruptedAt: Date?
+    /// The task whose approved plan this task is one part of. `nil` for a
+    /// task MANTRI gave out.
+    public var partOf: String?
+    /// The tasks of the same plan this one waits for, by id: it starts once
+    /// each of them has been merged. Kept after it starts, as a record of
+    /// what held it. `nil` or empty for a task that waited for nothing.
+    public var waitsFor: [String]?
 
     public init(
         id: String, orderID: String, persona: PersonaID, summary: String, brief: String,
         status: DelegationStatus, result: String? = nil, folder: String? = nil, branch: String? = nil,
         outcome: String? = nil, startedAt: Date, endedAt: Date? = nil, key: String? = nil,
-        delivery: Delivery? = nil, interruptedAt: Date? = nil
+        delivery: Delivery? = nil, interruptedAt: Date? = nil, partOf: String? = nil, waitsFor: [String]? = nil
     ) {
         self.id = id
         self.orderID = orderID
@@ -214,6 +226,8 @@ public struct Delegation: Codable, Sendable, Hashable, Identifiable {
         self.key = key
         self.interruptedAt = interruptedAt
         self.delivery = delivery
+        self.partOf = partOf
+        self.waitsFor = waitsFor
     }
 }
 
@@ -1639,7 +1653,8 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     case takeUpOrder(orderID: String)
     /// Stop one running task and leave the rest of its order at work.
     /// MANTRI is told the task did not finish, and, with an `intent`, what
-    /// the King wants done about it.
+    /// the King wants done about it. A waiting part of a plan is dropped
+    /// before it starts, and the parts that wait for it ask the King.
     case stopTask(delegationID: String, intent: TaskStopIntent? = nil)
     /// Tell SARATHI the King gives a session that has gone quiet more
     /// time: its flag is lifted and its silence counted again from now, so
@@ -1661,6 +1676,11 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// its conversation where it can, and MANTRI hears of it when it ends.
     /// Refused with a `notice` when it cannot start again now.
     case retryTask(delegationID: String)
+    /// Start a waiting part of a plan now, at the King's word, though a task
+    /// it waits for was stopped, failed or was not merged. It starts from the
+    /// King's folder as it is. To drop it instead, `stopTask` it. Refused
+    /// with a `notice` when it cannot start now.
+    case startWaitingTask(delegationID: String)
     /// Say something to one running task, from its card: it goes straight
     /// into the task's session, without waiting for MANTRI, who hears of it
     /// with the task's result. Other tasks are not told. A task with no

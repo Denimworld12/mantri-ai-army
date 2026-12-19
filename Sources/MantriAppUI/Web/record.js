@@ -32,6 +32,7 @@ const taskWithID = (id) => {
 
 /** How a task stands, as its record, its row and its summary say it: {word, colour, look}. */
 function taskStanding(record, task) {
+  if (task.status === "waiting" && record.order.status === "running" && droppedWaits(task).length) return { word: "Needs your choice", colour: "red", look: "ask" };
   const isLive = task.status === "running" && record.order.status === "running";
   if (isLive && stallOf(task.id)) return { word: "Gone quiet", colour: "red", look: "flag" };
   if (isLive && questionOf(task.id)) return { word: "Awaits your word", colour: "cyan", look: "wait" };
@@ -43,6 +44,10 @@ function taskStanding(record, task) {
 /** Why a task at work is not simply at work, if it is not: {words, since?, until?}. Worked out as the
     Orders panel works out an order's (tasks.js), for the one task. */
 function taskWait(record, task) {
+  if (task.status === "waiting" && record.order.status === "running") {
+    const words = partWaitWords(task);
+    return { words: droppedWaits(task).length ? `${words}: start it anyway, or drop it` : words };
+  }
   if (task.status !== "running" || record.order.status !== "running") return null;
   const who = nameOf(task.persona);
   const stall = stallOf(task.id);
@@ -111,6 +116,16 @@ function taskActionButtons(record, task, { small = true } = {}) {
         tip: "End it now and bring in what it has written, as if it had handed the work back",
       }),
       button("stopTask", task.id, "Stop task", { look: `button${size} bad`, name: `Stop task: ${named}` }),
+    );
+  } else if (task.status === "waiting" && record.order.status === "running") {
+    const isStuck = droppedWaits(task).length > 0;
+    buttons.push(
+      button("startWaitingTask", task.id, isStuck ? "Start anyway" : "Start now", {
+        look: `button${size}`,
+        name: `${isStuck ? "Start anyway" : "Start now"}: ${named}`,
+        tip: "Start it from the folder as it is, without waiting for what it waits for to be merged",
+      }),
+      button("stopTask", task.id, "Drop it", { look: `button${size} bad`, name: `Drop it before it starts: ${named}`, tip: "The steps that wait for it ask you too" }),
     );
   } else if (task.status === "failed" || task.status === "stopped") {
     const word = task.status === "failed" ? "Try again" : "Start again";
@@ -361,6 +376,11 @@ Object.assign(ACTIONS, {
   },
   askToCloseTask(delegationID) {
     ui.dialog = { kind: "closeTask", id: delegationID };
+  },
+  startWaitingTask(delegationID) {
+    send({ startWaitingTask: { delegationID } });
+    const found = taskWithID(delegationID);
+    if (found) toast(`Starting ${taskKey(found.task)}`);
   },
   retryTask(delegationID) {
     send({ retryTask: { delegationID } });

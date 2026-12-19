@@ -107,6 +107,7 @@ extension CourtCore {
             end(orderID, as: .failed, reason: "Nothing of this order was left to take up again.")
             return
         }
+        startReadyParts()
         pump()
         refreshCourt()
     }

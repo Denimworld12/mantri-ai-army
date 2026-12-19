@@ -173,33 +173,61 @@ const ATTENDANTS = ["acharya", "sarathi", "senapati", "doot"];
 let cast = [];
 
 /** Who is in the scene: a body for each task in hand, or one for a member at rest.
-    When the last order ends, its tasks stay in place until the King has read of it. */
+    When the last order ends, its tasks stay in place until the King has read of it.
+    A step of a plan that waits to start is there too, with the tasks it waits for, so a line can join them. */
 function present() {
   const atWork = runningRecords().filter((r) => !isWaiting(r));
   const lastEnded = atWork.length ? null : recordOf(ui.lastEnded);
   const records = lastEnded ? [lastEnded] : atWork;
+  const awaited = new Set(records.flatMap((r) => r.delegations.flatMap((t) => openWaits(t).map((w) => w.id))));
   return ATTENDANTS.flatMap((persona) => {
     const tasks = records.flatMap((record) => record.delegations.filter((t) => t.persona === persona).map((task) => ({ record, task })));
-    const live = tasks.filter(({ task }) => task.status === "running");
-    const ended = tasks.filter(({ task }) => task.status !== "running").at(-1);
-    const shown = live.length ? (ended?.task.status === "failed" ? [...live, ended] : live) : ended ? [ended] : [];
+    const isLive = ({ task }) => task.status === "running" || task.status === "waiting";
+    const live = tasks.filter(isLive);
+    const ended = tasks.filter((x) => !isLive(x)).at(-1);
+    // Ended tasks a waiting step still waits for: held for the King's merge, or dropped.
+    const held = tasks.filter((x) => !isLive(x) && awaited.has(x.task.id) && x !== ended);
+    const keepsEnded = ended && (ended.task.status === "failed" || awaited.has(ended.task.id));
+    const shown = live.length ? [...held, ...live, ...(keepsEnded ? [ended] : [])] : ended ? [...held, ended] : held;
     if (!shown.length) return [memberAtRest(persona)];
     return shown.map(({ record, task }) => {
       const isQuiet = !!stallOf(task.id);
       const asking = task.status === "running" && questionOf(task.id);
+      const isStuck = droppedWaits(task).length > 0;
       const state = taskState(task);
       return {
         id: task.id,
         persona,
         record,
         task,
-        state: isQuiet ? "flag" : asking ? "ask" : state.look,
-        word: isQuiet ? "Gone quiet" : asking ? "Awaits your word" : state.word,
+        state: isQuiet ? "flag" : asking || isStuck ? "ask" : state.look,
+        word: isQuiet ? "Gone quiet" : asking ? "Awaits your word" : isStuck ? "Needs your choice" : state.word,
         since: task.status === "running" ? toDate(task.startedAt) : null,
         about: task.summary,
       };
     });
   });
+}
+
+/** The lines on the court: from each step that waits to start to each task on the court it waits for. */
+const waitLines = (shown) =>
+  shown.flatMap((x) =>
+    x.task ? openWaits(x.task).filter((w) => shown.some((y) => y.id === w.id)).map((w) => ({ from: x.id, to: w.id, isDropped: w.standing === "dropped" })) : [],
+  );
+
+/** Pointing at either end of a line names both: what a waiting step waits for, and what waits for a task. */
+function lineWords(x, lines) {
+  const name = (id) => {
+    const task = taskOf(id);
+    return task ? `${taskKey(task)} (${task.summary})` : "a task";
+  };
+  const waits = lines.filter((l) => l.from === x.id).map((l) => name(l.to));
+  const waitedOn = lines.filter((l) => l.to === x.id).map((l) => name(l.from));
+  const list = (names) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]);
+  const words = [];
+  if (waits.length) words.push(`${name(x.id)} waits for ${list(waits)}`);
+  if (waitedOn.length) words.push(`${list(waitedOn)} ${waitedOn.length === 1 ? "waits" : "wait"} for ${name(x.id)}`);
+  return words.join(". ");
 }
 
 /** A member with no task of its own: at rest, or a service at its own work. */
@@ -235,19 +263,22 @@ function drawCourt() {
     name: `MANTRI, ${member("mantri").title}. ${status === "idle" ? "Idle" : detail}. Show details`,
     more: isOpen("mantri"),
   });
-  const bodies = cast.map((x) =>
-    button(
+  const lines = waitLines(cast);
+  const bodies = cast.map((x) => {
+    const joined = lineWords(x, lines);
+    return button(
       "showDetails",
       x.id,
       // Under the name, what the King chose to see there (motion.js).
       `<span class="who">${escape(nameOf(x.persona))}</span>${underFigure(x)}`,
       {
         look: `body is-${x.state}`,
-        name: `${nameOf(x.persona)}, ${member(x.persona).title}. ${x.word || "Idle"}${x.about ? ": " + x.about : ""}. Show details`,
+        name: `${nameOf(x.persona)}, ${member(x.persona).title}. ${x.word || "Idle"}${x.about ? ": " + x.about : ""}.${joined ? ` ${joined}.` : ""} Show details`,
+        tip: joined || undefined,
         more: `${isOpen(x.id)} data-body="${escape(x.id)}"`,
       },
-    ),
-  );
+    );
+  });
   const isRedrawn = putEach("#bodies", [centre, ...bodies]);
 
   const isCovered = !!(ui.card || ui.page || !showsCourt());
@@ -256,7 +287,7 @@ function drawCourt() {
   for (const id of ["#bodies", "#talk", "#notices"]) $(id).inert = !!ui.card;
   Scene.cover(isCovered);
   if (isCovered) Caption.clear();
-  Scene.set(centreState(), cast.map(({ id, persona, state }) => ({ id, persona, state })));
+  Scene.set(centreState(), cast.map(({ id, persona, state }) => ({ id, persona, state })), lines);
   if (isRedrawn) Scene.placeLabels();
   placeOverlay();
 }
@@ -286,7 +317,9 @@ function drawDetails() {
       ? `<span class="mono">${escapeCommand(state.detail)}</span>`
       : task.status === "completed"
         ? "Handed back to MANTRI"
-        : escape(task.outcome || "Nothing was handed back");
+        : task.status === "waiting"
+          ? escape(partWaitWords(task))
+          : escape(task.outcome || "Nothing was handed back");
   const tool =
     member(persona).kind === "service"
       ? ""
@@ -294,7 +327,8 @@ function drawDetails() {
   const actions = !record
     ? ""
     : button("openWork", `${record.order.id}|${task?.id || ""}`, task ? "Open its work" : "Open the order", { look: "button small" }) +
-      (task?.status === "running" && record.order.status === "running" ? stopTaskButton(task) : "");
+      (task?.status === "running" && record.order.status === "running" ? stopTaskButton(task) : "") +
+      (task?.status === "waiting" ? taskActionButtons(record, task) : "");
   put(
     el,
     `<div class="stem"></div>
@@ -375,6 +409,7 @@ function drawTalk() {
     rows.push(`<div class="asked">${button("openDelivery", first.id, `${notes.length - SHOWN_MERGES} more merged on their own`, { look: "text-button" })}</div>`);
   }
   rows.push(...ui.kingsSteps.map(taskOf).filter((t) => t?.delivery).map(kingsStepsRow));
+  rows.push(...runningRecords().flatMap((r) => r.delegations.filter((t) => droppedWaits(t).length).map((t) => droppedWaitRow(t))));
   rows.push(...askRows());
   rows.push(...rulesAskRows());
   if (!isCovered) rows.push(...ready);
@@ -441,10 +476,31 @@ function kingsStepsRow(task) {
   )}${iconButton("doneKingsSteps", task.id, "Mark them done; they stay listed on the task", "remove")}</div>`;
 }
 
-/** The steps of a task's approved plan that only the King can do, each with its number in the plan. Its last approved plan counts. */
+/** A step of a plan that waits for a task that will never be merged: it starts only if the King says so. */
+function droppedWaitRow(task) {
+  const named = `${taskKey(task)}, ${task.summary}`;
+  const gone = droppedWaits(task);
+  const words = `waits for ${waitNames(gone)}, which ${gone.length === 1 ? "was" : "were"} not merged`;
+  return `<div class="says warm choice">${emblem(task.persona)}<p class="clip"><b class="mono">${escape(taskKey(task))}</b> ${escape(words)}: ${escape(task.summary)}</p><span class="spacer"></span>${button(
+    "startWaitingTask",
+    task.id,
+    "Start anyway",
+    { look: "button small main", name: `Start anyway, from the folder as it is: ${named}` },
+  )}${button("stopTask", task.id, "Drop it too", { look: "button small bad", name: `Drop it too: ${named}` })}</div>`;
+}
+
+/** The steps of a task's approved plan that only the King can do, each with its number in the plan. Its last approved plan counts.
+    A plan given out a task to a step leaves them to the King once the last of its steps is merged. */
 function kingsStepsOf(task) {
+  // A plan given out leaves its King's steps to its last step, not to the task that proposed it.
+  if ((recordOf(task.orderID)?.delegations || []).some((t) => t.partOf === task.id)) return [];
+  if (task.partOf) {
+    const steps = (recordOf(task.orderID)?.delegations || []).filter((t) => t.partOf === task.partOf && t.id !== task.id);
+    if (!steps.every((t) => t.status === "completed" && t.delivery?.way !== "kept" && !mergeOf(t.id))) return [];
+  }
+  const owner = task.partOf || task.id;
   const plans = (recordOf(task.orderID)?.questions || []).filter(
-    (q) => q.delegationID === task.id && q.kind === "plan" && q.status === "answered" && q.answer?.verdict === "approve",
+    (q) => q.delegationID === owner && q.kind === "plan" && q.status === "answered" && q.answer?.verdict === "approve",
   );
   const plan = plans.sort((a, b) => a.askedAt - b.askedAt).pop();
   return plan ? plan.steps.map((s, i) => ({ ...s, number: i + 1 })).filter((s) => s.byKing) : [];
@@ -1066,19 +1122,31 @@ function drawDeliveryCard(room, task) {
   if (isNew) $(".card").focus({ preventScroll: true });
 }
 
+/** For a step of a plan given out as a task: whose plan it was, and what it waited for. */
+function partOfRow(task) {
+  if (!task.partOf) return "";
+  const proposer = taskOf(task.partOf);
+  const waits = partWaits(task);
+  const waited = waits.length ? ` It ${task.status === "waiting" ? "waits" : "waited"} for ${escape(waitNames(waits, { withSummary: true }))}.` : " It waited for nothing.";
+  return `<p class="note part-of">A step of ${proposer ? `${escape(taskKey(proposer))}'s` : "an"} approved plan.${waited}</p>`;
+}
+
 /** One task: who did it, what was handed back and where its files are. Its details open in place. */
 function taskRow(record, task) {
   const stall = stallOf(task.id);
   const state = taskState(task);
   const asking = questionOf(task.id);
-  const colour = stall ? "red" : asking ? "cyan" : state.colour;
+  const isStuck = record.order.status === "running" && droppedWaits(task).length > 0;
+  const colour = stall || isStuck ? "red" : asking ? "cyan" : state.colour;
   const who = nameOf(task.persona);
   const isRunning = task.status === "running" && record.order.status === "running";
   const result = task.result
     ? `<div class="prose">${richMarkdown(task.result)}</div>`
     : isRunning
       ? `<p class="note">Not handed back yet. Now: <span class="mono">${escapeCommand(personaState(task.persona).detail)}</span></p>`
-      : '<p class="note">Nothing was handed back.</p>';
+      : task.status === "waiting"
+        ? `<p class="note">Not started yet. ${escape(partWaitWords(task))}.</p>`
+        : '<p class="note">Nothing was handed back.</p>';
   const isKept = court.keptWorktrees.some((k) => k.delegationID === task.id);
   const way = mergeOf(task.id)
     ? button("openMerge", task.id, "Review", { look: "button small main", name: `Review the work to merge: ${task.summary}` })
@@ -1094,8 +1162,8 @@ function taskRow(record, task) {
   });
   // Stop it, finish it now, or try it again (record.js).
   const actions = open + copy + taskActionButtons(record, task);
-  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="key mono">${escape(taskKey(task))}</span><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "awaits your word" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
-    ${flag}${result}${task.status === "running" ? "" : deliveredRow(task)}${outcome}${taskActions(task)}
+  return `<details data-opens="${escape(task.id)}" ${ui.opened[task.id] ? "open" : ""}><summary data-key="task:${escape(task.id)}"><span class="emblem ${colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="key mono">${escape(taskKey(task))}</span><span class="clip">${escape(task.summary)}</span><span class="spacer"></span><span class="mono ${colour}">${stall ? "gone quiet" : asking ? "awaits your word" : isStuck ? "needs your choice" : state.word.toLowerCase()}</span><span class="chevron">${ICONS.down}</span></summary><div class="task-body">
+    ${flag}${result}${task.status === "running" || task.status === "waiting" ? "" : deliveredRow(task)}${outcome}${taskActions(task)}${partOfRow(task)}
     <div><p class="label">The brief</p><p class="note brief">${escape(task.brief)}</p></div>
     <p class="path">Task ${escape(taskKey(task))} (${escape(task.id)})${task.branch ? `, on branch ${escape(task.branch)}` : ""}</p>
     ${actions ? `<div class="actions">${actions}</div>` : ""}</div></details>`;

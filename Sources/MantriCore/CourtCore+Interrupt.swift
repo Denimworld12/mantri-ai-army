@@ -107,7 +107,7 @@ extension CourtCore {
             switch delegation.status {
             case .completed: "\(who) had already handed its work back"
             case .stopped: "\(who)'s task was stopped"
-            case .failed, .running: "\(who)'s task ended before it could be told"
+            case .failed, .running, .waiting: "\(who)'s task ended before it could be told"
             }
         note(
             delegation.persona, "The King's words after the interruption were not given: \(why).", orderID: delegation.orderID,

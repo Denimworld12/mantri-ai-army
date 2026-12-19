@@ -104,6 +104,38 @@ function mergesUnder(merge) {
 /** The held work built on this task's, directly or on work built on it: discarding it discards them too. */
 const mergesOver = (delegationID) => court.waitingMerges.filter((m) => mergesUnder(m).some((u) => u.delegationID === delegationID));
 
+/* A step of an approved plan, given out as a task that waits for the tasks of earlier steps to be merged. */
+
+/** What a waiting part waits for, each `{id, task, standing}`: "atWork" (at work or waiting itself), "held" (waiting
+    for the King's merge), "merged", or "dropped" (stopped, failed, kept aside, or gone from the records). */
+function partWaits(task) {
+  return (task.waitsFor || []).map((id) => {
+    const earlier = taskOf(id);
+    let standing = "dropped";
+    if (earlier?.status === "running" || earlier?.status === "waiting") standing = "atWork";
+    else if (earlier?.status === "completed" && earlier.delivery?.way !== "kept") standing = mergeOf(id) ? "held" : "merged";
+    return { id, task: earlier, standing };
+  });
+}
+/** What a part still waits for: none once it has started. */
+const openWaits = (task) => (task.status === "waiting" ? partWaits(task).filter((w) => w.standing !== "merged") : []);
+/** The tasks a waiting part waits for that will never be merged: the King chooses whether it starts. */
+const droppedWaits = (task) => openWaits(task).filter((w) => w.standing === "dropped");
+/** Tasks as the King knows them, such as "MAA-2 (Build it)" or "MAA-2 and MAA-3". */
+function waitNames(waits, { withSummary = false } = {}) {
+  const names = waits.map((w) => (w.task ? `${taskKey(w.task)}${withSummary ? ` (${w.task.summary})` : ""}` : "a task no longer on record"));
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] || "";
+}
+/** What a waiting part waits for, in a few words: "Waits for MAA-2 to be merged". */
+function partWaitWords(task) {
+  const open = openWaits(task);
+  const dropped = open.filter((w) => w.standing === "dropped");
+  if (dropped.length) return `Waits for ${waitNames(dropped)}, which ${dropped.length === 1 ? "was" : "were"} not merged`;
+  const held = open.filter((w) => w.standing === "held");
+  if (held.length) return `Waits for you to merge ${waitNames(held)}`;
+  return open.length ? `Waits for ${waitNames(open)} to be merged` : "Starts in a moment";
+}
+
 /** The court is on show, not the setup screen: once MANTRI's tool is found ready, and while it is
     first looked for, so the King can begin typing at once. A later check leaves it there unless it
     finds the tool unusable. */

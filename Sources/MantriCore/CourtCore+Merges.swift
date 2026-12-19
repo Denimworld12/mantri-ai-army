@@ -349,6 +349,8 @@ extension CourtCore {
         persist { try store.save(delegation) }
         if delegations[id] != nil { delegations[id] = delegation }
         emit(.delegationChanged(delegation))
+        // A part of a plan that waited for this work may start now, or ask the King.
+        startReadyParts()
     }
 
     /// The message a task's work is committed with.
