@@ -21,13 +21,17 @@ enum FileSystem {
     /// on. Linux stamps files from a coarse clock, a few thousandths of a
     /// second behind the exact one, so a file made just after an exact
     /// reading can seem to be older than it; this reads that coarse clock.
+    /// A file made in the same tick has the very same stamp, but a `Date`
+    /// keeps only about a quarter of a microsecond near now, and the stamp
+    /// read back as a `Date` can come out a step lower: a quarter of such
+    /// files seemed older. So a microsecond is taken off.
     static func timeNoLaterThanTheNextFile() -> Date {
         #if os(macOS)
         return Date()
         #elseif os(Linux)
         var now = timespec()
         clock_gettime(CLOCK_REALTIME_COARSE, &now)
-        return Date(timeIntervalSince1970: TimeInterval(now.tv_sec) + TimeInterval(now.tv_nsec) / 1_000_000_000)
+        return Date(timeIntervalSince1970: TimeInterval(now.tv_sec) + TimeInterval(now.tv_nsec) / 1_000_000_000 - 0.000_001)
         #else
         #error("Read the clock this platform stamps new files with.")
         #endif

@@ -102,6 +102,8 @@ import Testing
         #expect(await questions(log, .open).isEmpty)
         #expect(answered.answer?.choices == [QuestionChoice(option: 1), QuestionChoice(option: 0)])
         #expect(answered.answer?.byItself == true)
+        // The answer reaches the session just after the card says it was given.
+        try await TestSupport.eventually { senapati.answer(to: "ask-1") != nil }
         let words = try #require(senapati.answer(to: "ask-1"))
         #expect(!words.isError)
         #expect(words.text.hasPrefix("\"How to install\" was not put to the King: in this folder the King takes the answer you recommended"))
@@ -209,6 +211,8 @@ import Testing
         let answered = try await question(log, .answered)
         #expect(answered.id == asked.id)
         #expect(answered.answer?.choices == [QuestionChoice(option: 1), QuestionChoice(other: "Only if it is small")])
+        // The answer reaches the session just after the card says it was given.
+        try await TestSupport.eventually { senapati.answer(to: "ask-1") != nil }
         let words = try #require(senapati.answer(to: "ask-1"))
         #expect(!words.isError)
         #expect(words.text.hasPrefix("The King has answered \"How to install\"."))

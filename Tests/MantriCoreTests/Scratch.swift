@@ -109,9 +109,122 @@ struct RemovesItsFolders: SuiteTrait, TestTrait, TestScoping {
     func provideScope(
         for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void
     ) async throws {
-        let folders = Scratch.Folders()
-        defer { folders.removeAll() }
-        try await Scratch.$current.withValue(folders) { try await function() }
+        try await TestTurns.run {
+            let folders = Scratch.Folders()
+            defer { folders.removeAll() }
+            try await Scratch.$current.withValue(folders) { try await function() }
+        }
+    }
+}
+
+/// How many tests run at once on Linux: at most twice as many as there are
+/// processors, however the run was started, as `Scripts/test-leaves-nothing.sh`
+/// asks of every run.
+///
+/// Plain `swift test` starts every test at once, and many tests hold pipes
+/// to programs open while they run: on Linux about a thousand files at once.
+/// Linux's Foundation cannot take that. Past the 1024 a Linux shell
+/// usually allows, it stops the run (signal 5), and past about two thousand
+/// its own `Process.run` reads beyond the end of its list of open files and
+/// crashes (signal 11). On the Mac neither happens, and tests run as Swift
+/// Testing starts them.
+actor TestTurns {
+    static let shared = TestTurns(limit: 2 * ProcessInfo.processInfo.activeProcessorCount)
+
+    /// Set while a test holds a turn, so one that two traits wrap takes only one.
+    @TaskLocal static var holdsOne = false
+
+    private var free: Int
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    init(limit: Int) {
+        free = max(1, limit)
+    }
+
+    /// Runs `body` once a turn is free on Linux, at once elsewhere.
+    static func run(_ body: @Sendable () async throws -> Void) async throws {
+        #if os(Linux)
+        try await shared.run(body)
+        #else
+        try await body()
+        #endif
+    }
+
+    /// Runs `body` once a turn is free, and gives the turn back however it ends.
+    func run(_ body: @Sendable () async throws -> Void) async throws {
+        guard !Self.holdsOne else { return try await body() }
+        await take()
+        do {
+            try await Self.$holdsOne.withValue(true) { try await body() }
+        } catch {
+            give()
+            throw error
+        }
+        give()
+    }
+
+    /// The turns no test holds.
+    var freeTurns: Int { free }
+
+    private func take() async {
+        if free > 0 {
+            free -= 1
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    private func give() {
+        if waiting.isEmpty {
+            free += 1
+        } else {
+            waiting.removeFirst().resume()
+        }
+    }
+}
+
+@Suite(.removesItsFolders) struct TestTurnsTests {
+    @Test func noMoreRunAtOnceThanThereAreTurns() async throws {
+        let turns = TestTurns(limit: 2)
+        let count = Counter()
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<12 {
+                group.addTask {
+                    try await TestTurns.$holdsOne.withValue(false) {
+                        try await turns.run {
+                            count.change(by: 1)
+                            try await Task.sleep(for: .milliseconds(20))
+                            count.change(by: -1)
+                        }
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+        #expect(count.most == 2)
+    }
+
+    @Test func aTestThatFailsGivesItsTurnBack() async throws {
+        let turns = TestTurns(limit: 1)
+        struct Failed: Error {}
+        await #expect(throws: Failed.self) {
+            try await TestTurns.$holdsOne.withValue(false) { try await turns.run { throw Failed() } }
+        }
+        #expect(await turns.freeTurns == 1)
+    }
+
+    /// How many are running now, and the most there have been.
+    final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var now = 0
+        private(set) var most = 0
+
+        func change(by step: Int) {
+            lock.withLock {
+                now += step
+                most = max(most, now)
+            }
+        }
     }
 }
 

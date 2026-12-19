@@ -281,6 +281,34 @@ enum TestSupport {
         #endif
     }
 
+    /// Writes a program for a test to run, such as a stand-in `claude`,
+    /// so that it can be started at once.
+    ///
+    /// Linux refuses to start a program while any process has it open for
+    /// writing ("Text file busy"), and a child another test starts at that
+    /// moment holds a copy of every descriptor this process has open until
+    /// it closes them on its way to running. So this process never opens
+    /// the program itself for writing: it writes a draft, a child of its
+    /// own (`cp`) makes the copy, and the copy is renamed into place.
+    static func writeProgram(_ text: String, to url: URL) throws {
+        let folder = url.deletingLastPathComponent()
+        let draft = folder.appendingPathComponent(".draft-\(UUID().uuidString)")
+        let copy = folder.appendingPathComponent(".copy-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: draft)
+            try? FileManager.default.removeItem(at: copy)
+        }
+        try text.write(to: draft, atomically: false, encoding: .utf8)
+        let cp = Process()
+        cp.executableURL = URL(fileURLWithPath: "/bin/cp")
+        cp.arguments = [draft.path, copy.path]
+        try cp.run()
+        cp.waitUntilExit()
+        guard cp.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: copy.path)
+        guard rename(copy.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
     /// A new empty folder, removed when the test ends. See `Scratch`.
     static func temporaryFolder() throws -> URL {
         try Scratch.folder()
@@ -565,7 +593,7 @@ final class GitGate: Sendable {
         let script = bin.appendingPathComponent("git")
         // Counted in turns of the loop, so a slow machine waits longer, never less.
         let turns = Int(Self.longestHold / 0.02)
-        try """
+        try TestSupport.writeProgram("""
             #!/bin/sh
             turns=0
             while [ -e '\(gate.path)' ]; do
@@ -578,8 +606,7 @@ final class GitGate: Sendable {
             done
             exec '\(real)' "$@"
 
-            """.write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+            """, to: script)
         git = Git(searchPath: "\(bin.path):\(path)")
     }
 

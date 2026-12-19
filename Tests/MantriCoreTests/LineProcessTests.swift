@@ -182,8 +182,7 @@ import Testing
 @Suite(.removesItsFolders) struct ClaudeLocatorTests {
     private func makeProgram(named name: String, in folder: URL, script: String = "#!/bin/sh\necho ok\n") throws -> URL {
         let url = folder.appendingPathComponent(name)
-        try script.write(to: url, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        try TestSupport.writeProgram(script, to: url)
         return url
     }
 

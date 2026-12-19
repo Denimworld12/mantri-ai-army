@@ -50,7 +50,12 @@ import Testing
         defer { if process.isRunning { process.terminate() } }
 
         let waiting = claude.folder.appendingPathComponent("waiting-senapati")
-        try await TestSupport.eventually { FileManager.default.fileExists(atPath: waiting.path) }
+        // Waits no longer than mantri-court runs, and says what it printed if SENAPATI never started.
+        try await TestSupport.eventually { FileManager.default.fileExists(atPath: waiting.path) || !process.isRunning }
+        guard FileManager.default.fileExists(atPath: waiting.path) else {
+            Issue.record("SENAPATI's session never started. mantri-court printed:\n\((try? String(contentsOf: output, encoding: .utf8)) ?? "")")
+            return
+        }
         let member = try #require(pid_t(try String(contentsOf: waiting, encoding: .utf8)))
         let started = try #require(ProcessTree.startTime(of: member))
         #expect(ProcessTree.isAlive(member, startedAt: started))
@@ -100,8 +105,7 @@ import Testing
         let folder = try TestSupport.temporaryFolder()
         for program in ["bwrap", "socat"] {
             let url = folder.appendingPathComponent(program)
-            try "#!/bin/sh\n".write(to: url, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            try TestSupport.writeProgram("#!/bin/sh\n", to: url)
         }
         #expect(SandboxHelp.missingForClaude(path: folder.path).isEmpty)
         #expect(SandboxHelp.whatToInstall(path: folder.path) == nil)

@@ -110,8 +110,7 @@ struct FakeClaude {
     init() throws {
         folder = try TestSupport.temporaryFolder()
         let program = folder.appendingPathComponent("claude")
-        try Self.script.write(to: program, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        try TestSupport.writeProgram(Self.script, to: program)
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("signed-out"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("no-sandbox"), withIntermediateDirectories: true)
         backend = ClaudeCLIBackend(
