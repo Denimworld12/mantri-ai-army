@@ -190,7 +190,7 @@ Choose a working folder, type an order, press Return.
 
 ### Keyboard shortcuts
 
-The main actions are in the menu bar too. A command can be used whenever its button in the window can. These are the keys each command comes with; **Settings > Keyboard** changes them (see below).
+The main actions are in the menu bar too. A command can be used whenever its button in the window can; New Order, Go to Order Box and Choose Folder can also be used while the window is not up, and bring it up. The window is up at every launch, and **Window > MANTRI AI Army** always brings it back. These are the keys each command comes with; **Settings > Keyboard** changes them (see below).
 
 | Action | Shortcut | Menu |
 |---|---|---|
@@ -202,6 +202,7 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Terminal: show or hide [your own terminal](#your-own-terminal) under the court | Control-\` | View |
 | Find Past Work…: look through past orders, reports and tasks | Shift-Cmd-F | Edit |
 | Tools and Accounts… | Cmd-Comma | MANTRI AI Army |
+| MANTRI AI Army: bring the window up | | Window |
 | Actual Size, Zoom In, Zoom Out: show the window from 80% to 150% | Cmd-0, Cmd-Plus (or Cmd-Equals), Cmd-Minus | View |
 | Bring back your last order into the empty order box | Up Arrow | |
 | Find a Command…: search every command with its keys, every Settings page, every saved order and every order | Cmd-K | View |

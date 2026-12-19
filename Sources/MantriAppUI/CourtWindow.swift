@@ -38,6 +38,8 @@ public struct CourtWindow: View {
             }
         }
         .task { model.start() }
+        .onAppear { model.isOnShow = true }
+        .onDisappear { model.isOnShow = false }
     }
 
     private var court: some View {
