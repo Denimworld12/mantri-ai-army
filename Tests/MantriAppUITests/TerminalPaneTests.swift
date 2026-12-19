@@ -154,6 +154,13 @@ private final class PageWithTerminal {
     func waitForScreen(containing text: String) async throws {
         try await waitUntil("the terminal to show \(text)") { try await self.screen().contains(text) }
     }
+
+    /// Gives the page a frame every sixtieth of a second, as a window on the screen has. This one is off
+    /// the screen, so WebKit holds the page hidden and runs no animation frames at all, and xterm draws
+    /// what the shell prints, into its rows and into the copy of them VoiceOver reads, only in a frame.
+    func drawAsOnTheScreen() async throws {
+        try await run("window.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 1000 / 60); window.cancelAnimationFrame = clearTimeout")
+    }
 }
 
 @Suite(.serialized) @MainActor struct TerminalPaneTests {
@@ -278,17 +285,20 @@ private final class PageWithTerminal {
     @Test func whileVoiceOverRunsWhatTheShellPrintsCanBeRead() async throws {
         let shells = Shells()
         let page = try await PageWithTerminal(room: shells.room(home: folder))
+        try await page.drawAsOnTheScreen()
         page.web.screenReaderChanged(isOn: true)
         try await waitUntil("the page to hear of it") { try await page.bool("pane.screenReader") }
         page.web.perform(.terminal)
         try await waitUntil("a shell") { shells.started.count == 1 }
         let shell = shells.started[0]
 
-        // Its lines are kept where VoiceOver reads them, and what comes is read aloud.
-        shell.say("$ ls\r\nprinted-by-ls\r\n")
+        // Its lines are kept where VoiceOver reads them, and what comes is read aloud. The copy starts
+        // with the lines already on the screen, its first line among them; what the shell prints after
+        // that reaches the copy only when the pane draws it.
         let lines = "[...document.querySelectorAll('#terminal .xterm-accessibility-tree > [role=listitem]')].map((row) => row.textContent).join('\\n')"
+        try await waitUntil("the first line for VoiceOver") { try await page.string(lines).contains("This is your own terminal, not the court's") }
+        shell.say("$ ls\r\nprinted-by-ls\r\n")
         try await waitUntil("the lines for VoiceOver") { try await page.string(lines).contains("printed-by-ls") }
-        #expect(try await page.string(lines).contains("This is your own terminal, not the court's"))
         #expect(try await page.string("$('#terminal .xterm-accessibility-tree').getAttribute('role')") == "list")
         try await waitUntil("it to be read aloud") {
             try await page.string("$('#terminal .live-region[aria-live]')?.textContent").contains("printed-by-ls")
