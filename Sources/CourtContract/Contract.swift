@@ -1920,6 +1920,18 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case standingChanged(Standing)
 }
 
+/// The first line each side writes when a client reaches the court over a
+/// stream of JSON lines, as with `mantri-court serve --stdio`: the court says
+/// `hello` with the contract it speaks, the client answers `hello` with the
+/// one it speaks, and from then on every line is one `CourtCommand` (from
+/// the client) or one `CourtEvent` (from the court). When the court cannot
+/// open, or the client speaks another contract, the court's line is
+/// `refused` instead and nothing follows it.
+public enum CourtGreeting: Codable, Sendable, Hashable {
+    case hello(contractVersion: Int)
+    case refused(reason: String)
+}
+
 /// The one seam between a client and the core: commands in, events out.
 public protocol CourtClient: Sendable {
     func send(_ command: CourtCommand) async

@@ -19,13 +19,16 @@ import Testing
 /// an error result; otherwise it starts with its commands unconfined. With
 /// `after-start` in the file, the sandbox is there when the session starts
 /// and gone just after, and the session ends saying so.
+///
+/// A step with `hold` stays at work until it is stopped, whatever its input
+/// does, for up to a minute, and leaves `held-<process id>` behind.
 struct FakeClaude {
     let folder: URL
     let backend: ClaudeCLIBackend
 
     static let script = #"""
         #!/usr/bin/env python3
-        import json, os, sys, uuid
+        import json, os, sys, time, uuid
         here = os.path.dirname(os.path.abspath(__file__))
         args = sys.argv[1:]
         account = os.path.basename(os.environ.get("CLAUDE_CONFIG_DIR", "ordinary"))
@@ -93,6 +96,11 @@ struct FakeClaude {
             send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": reset,
                   "unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": reset}}}})
             fail("Claude AI usage limit reached", "rate_limit")
+        if step.get("hold"):
+            open(os.path.join(here, "held-%d" % os.getpid()), "w").close()
+            end = time.time() + 60
+            while time.time() < end: time.sleep(0.1)
+            sys.exit(0)
         if "error" in step: fail(step["error"], *step.get("as", []))
         text = step.get("say", "Handed back.")
         send({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})

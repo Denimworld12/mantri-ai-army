@@ -306,6 +306,10 @@ MANTRI_SWIFT_SANDBOX_CHECK=1 swift test --filter SwiftBuildInSandboxTests
 
 `mantri-court` is the same core with no window, useful for a quick check from a terminal. Only `order` carries work out, and it also takes up anything the app left unfinished. If that unfinished work belongs to a different working folder, the folder cannot change and the new order is refused. `merge` and `discard` answer work waiting on a Merge card, and like `order` refuse to start while the app is open. `check`, `backends`, `show` and `folder` only look: they start no session and leave every order as it is, though `check` may also let accounts resting at their limit be tried again (see [Choosing a tool per persona](#choosing-a-tool-per-persona)); an app that is already open does not see that, so use its own **Check Again**. `use`, `switching`, `model` and `account` change which tool each persona runs on, whether work may move to another tool when its own runs out, which model GitHub Copilot runs on, and which accounts there are; make those changes while the app is closed, since it reads them when it opens. They exit 1 when the court refuses the change, so a script can tell; `use` and `switching` show the saved choice even while `MANTRI_BACKEND` is set. Only one process at a time may carry out work on the same records: while the app is open, `order` refuses to start with a plain message (and a second copy of the app will not open its court), so close the other one first. `show` works alongside it.
 
+`serve --stdio` is the court for a window that holds the process, such as the coming Windows window: JSON lines both ways over standard input and output, and no network port. The court's first line is `{"hello":{"contractVersion":N}}`, N being the court contract's version, or `{"refused":{"reason":"…"}}` when it cannot open (for example while the app is open on the same records); the client answers with the same hello. After that each line in is one `CourtCommand` and each line out one `CourtEvent`, the same JSON the Mac window's page is given, and any number of orders may be given. Closing standard input, or SIGTERM, SIGINT or SIGHUP, ends every session the court started, as quitting the app does, and work still running is taken up at the next start. Like `order`, it carries out work and holds the records while it runs.
+
+The web window's page reaches what holds it through `Web/transport.js`: the Mac app's bridge, a Windows window's `mantriHost`, or a WebSocket to `/court` when the page is served over http or https to a browser or phone.
+
 `swift run` makes a debug build, which never opens the app's own records: give it a folder of its own with `MANTRI_DATA_DIR`, or set `MANTRI_USE_APP_RECORDS=1` when you do mean the app's records, for example to `show` them.
 
 ```sh
@@ -320,6 +324,7 @@ swift run mantri-court switching off
 swift run mantri-court account add codex Work ~/.codex-work
 swift run mantri-court use acharya copilot
 swift run mantri-court model copilot default
+swift run mantri-court serve --stdio
 ```
 
 ## How it is put together

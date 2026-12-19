@@ -1826,6 +1826,108 @@ private let kept = KeptWorktree(
         #expect(try await page.number("recordOf('a').activity.length") == 1)
     }
 
+    // MARK: The way to what holds the page
+
+    @Test func thePageInTheMacAppTakesTheMacBridge() async throws {
+        let page = try await OpenPage()
+        #expect(try await page.string("Transport.kind") == "mac")
+        // The page posts through the transport alone, whichever way it was given.
+        #expect(try await page.string("post === Transport.post") == "true")
+        try await page.run("post('copy', {_0: 'by the bridge'})")
+        try await waitUntil("the copy") { page.copied == ["by the bridge"] }
+    }
+
+    @Test func eachHolderOfThePageIsReachedItsOwnWay() async throws {
+        let page = try await OpenPage()
+        let kinds = try await page.run(
+            """
+            const mac = { messageHandlers: { court: { postMessage() {} } } };
+            const host = { postMessage() {} };
+            class WebSocket {}
+            return JSON.stringify([
+              Transport.kindIn({ webkit: mac }),
+              Transport.kindIn({ webkit: mac, mantriHost: host, location: { protocol: "https:" }, WebSocket }),
+              Transport.kindIn({ mantriHost: host, location: { protocol: "http:" }, WebSocket }),
+              Transport.kindIn({ location: { protocol: "https:" }, WebSocket }),
+              Transport.kindIn({ location: { protocol: "http:" }, WebSocket }),
+              Transport.kindIn({ location: { protocol: "file:" }, WebSocket }),
+              Transport.kindIn({ location: { protocol: "https:" } }),
+              Transport.kindIn({ webkit: {}, mantriHost: {} }),
+              Transport.kindIn({}),
+            ])
+            """) as? String
+        #expect(kinds == #"["mac","mac","frame","socket","socket","none","none","none","none"]"#)
+    }
+
+    @Test func aWindowsWindowIsGivenTheSameMessagesAsTheMacApp() async throws {
+        let page = try await OpenPage()
+        let posted = try await page.run(
+            """
+            const posted = [];
+            const way = Transport.connect({ mantriHost: { postMessage: (json) => posted.push(json) } }, () => {});
+            way.post("ready", {});
+            way.post("send", { _0: { issueOrder: { text: "Go" } } });
+            way.post("titleBarPressed", { clicks: 2 });
+            return JSON.stringify([way.kind, ...posted])
+            """) as? String
+        #expect(
+            posted
+                == #"["frame","{\"ready\":{}}","{\"send\":{\"_0\":{\"issueOrder\":{\"text\":\"Go\"}}}}","{\"titleBarPressed\":{\"clicks\":2}}"]"#
+        )
+    }
+
+    @Test func aBrowserReachesTheCourtOverASocketThatComesBack() async throws {
+        let page = try await OpenPage()
+        let story = try await page.run(
+            """
+            const told = [], timers = [], sockets = [];
+            class WebSocket extends EventTarget {
+              static OPEN = 1;
+              constructor(address) { super(); this.address = address; this.readyState = 0; this.sent = []; sockets.push(this); }
+              send(text) { this.sent.push(text); }
+              opens() { this.readyState = 1; this.dispatchEvent(new Event("open")); }
+              says(data) { this.dispatchEvent(Object.assign(new Event("message"), { data })); }
+              drops() { this.readyState = 3; this.dispatchEvent(new Event("close")); }
+            }
+            const scope = {
+              location: { protocol: "https:", host: "court.example:8443" }, WebSocket,
+              setTimeout: (f, ms) => timers.push(ms) && f(),
+              navigator: { clipboard: { writeText: (text) => told.push(`copied ${text}`) } },
+              open: (address, target) => told.push(`opened ${address} in ${target}`),
+            };
+            const heard = [];
+            const way = Transport.connect(scope, (json) => heard.push(json));
+            way.post("ready", {}); // before the socket is open, as when the page loads
+            sockets[0].opens();
+            way.post("send", { _0: { refresh: {} } });
+            way.post("copy", { _0: "the report" });
+            way.post("openLink", { _0: "https://example.com/" });
+            way.post("titleBarPressed", { clicks: 1 });
+            way.post("menuChanged", { _0: ["tools"] });
+            sockets[0].says('{"notice":{"_0":"hi"}}');
+            sockets[0].drops();
+            way.post("send", { _0: { refresh: {} } }); // lost while it is down
+            sockets[1].opens();
+            return JSON.stringify({
+              kind: way.kind, addresses: sockets.map((s) => s.address), first: sockets[0].sent, second: sockets[1].sent,
+              heard, told, timers,
+            })
+            """) as? String ?? ""
+        struct Story: Decodable, Equatable {
+            var kind: String
+            var addresses, first, second, heard, told: [String]
+            var timers: [Int]
+        }
+        #expect(
+            try JSONDecoder().decode(Story.self, from: Data(story.utf8))
+                == Story(
+                    kind: "socket", addresses: ["wss://court.example:8443/court", "wss://court.example:8443/court"],
+                    first: [#"{"ready":{}}"#, #"{"send":{"_0":{"refresh":{}}}}"#], second: [#"{"ready":{}}"#],
+                    heard: [#"{"notice":{"_0":"hi"}}"#],
+                    told: ["copied the report", "opened https://example.com/ in _blank"], timers: [500]))
+        #expect(try await page.string(#"Transport.socketAddress({ protocol: "http:", host: "192.168.1.9:7070" })"#) == "ws://192.168.1.9:7070/court")
+    }
+
     @Test func thePageUsesTheMacsOwnClock() async throws {
         let page = try await OpenPage()
         #expect(try await page.string("LOCALE") == WebCourt.locale)
