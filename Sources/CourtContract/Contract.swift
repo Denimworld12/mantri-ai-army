@@ -39,8 +39,10 @@ public enum CourtContract {
     /// 28 a task's timeline lanes (`TimeLane`, `Activity.lane`); 29 held tasks and a task's processes
     /// (`StuckTask`, `stuckTasksChanged`, `waitOnStuckTask`, `SwitchReason.keptFailing`, `TaskProcesses`,
     /// `readTaskProcesses`, `endTaskProcesses`, `taskProcessesRead`);
-    /// 30 kept work put back on a Merge card (`KeptWorktree.mergeable`, `putBackOnMergeCard`).
-    public static let version = 30
+    /// 30 kept work put back on a Merge card (`KeptWorktree.mergeable`, `putBackOnMergeCard`);
+    /// 31 tasks waiting for room on this Mac (`RoomWait`, `CourtSnapshot.roomWaits`, `roomWaitsChanged`,
+    /// `startWithoutRoom`).
+    public static let version = 31
 }
 
 // MARK: - The court
@@ -1324,6 +1326,9 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var retryingTaskIDs: [String]
     /// Tasks the court stopped trying, for the King to move, wait on or stop, oldest first.
     public var stuckTasks: [StuckTask]
+    /// Tasks that wait for room on this Mac before they start, oldest first.
+    /// They are also among `retryingTaskIDs`: each has no session yet.
+    public var roomWaits: [RoomWait]
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
@@ -1334,7 +1339,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         reviewsBeforeMerging: Bool = false, github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [],
         signIns: [SignInProgress] = [], standing: Standing? = nil,
         signInWaits: [SignInWait] = [], heldWords: [HeldWords] = [], retryingTaskIDs: [String] = [],
-        stuckTasks: [StuckTask] = []
+        stuckTasks: [StuckTask] = [], roomWaits: [RoomWait] = []
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -1355,6 +1360,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.heldWords = heldWords
         self.retryingTaskIDs = retryingTaskIDs
         self.stuckTasks = stuckTasks
+        self.roomWaits = roomWaits
         self.asksBeforeMerging = asksBeforeMerging
         self.waitingMerges = waitingMerges
         self.reviewsBeforeMerging = reviewsBeforeMerging
@@ -1694,6 +1700,27 @@ public struct SignInWait: Codable, Sendable, Hashable {
     }
 }
 
+/// A task that waits to start because this Mac is short of room: little
+/// memory free, or its processors already busy. It starts by itself once
+/// there is room again, or at once at the King's word
+/// (`CourtCommand.startWithoutRoom`). See `CourtEvent.roomWaitsChanged`.
+public struct RoomWait: Codable, Sendable, Hashable {
+    public var orderID: String
+    public var delegationID: String
+    public var persona: PersonaID
+    /// What the Mac is short of, in plain words, as last measured.
+    public var short: String
+    public var since: Date
+
+    public init(orderID: String, delegationID: String, persona: PersonaID, short: String, since: Date) {
+        self.orderID = orderID
+        self.delegationID = delegationID
+        self.persona = persona
+        self.short = short
+        self.since = since
+    }
+}
+
 /// Words the King wrote on a task's card while it had no session to take
 /// them: it was waiting for a sign-in, or to start again after an error.
 /// They are kept, and told to the task first when it carries on.
@@ -1792,6 +1819,9 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// notice, for a task still at work: stop the task for that. Answered
     /// with `taskProcessesRead`, read again once they are ended.
     case endTaskProcesses(delegationID: String)
+    /// Start a task that waits for room on this Mac (`RoomWait`) now, short
+    /// of room or not.
+    case startWithoutRoom(delegationID: String)
     /// End one running task as done at the King's word, before its member
     /// has handed the work back: its session is stopped, and what it wrote
     /// is brought into the King's folder (or held for a Merge card) as if it
@@ -1998,6 +2028,8 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case stuckTasksChanged([StuckTask])
     /// A task's processes, as the King asked for them.
     case taskProcessesRead(TaskProcesses)
+    /// The full list of tasks waiting for room on this Mac, whenever it changes.
+    case roomWaitsChanged([RoomWait])
     /// Something the King should be told that belongs to no order.
     case notice(String)
     /// The court's answer to a change to a setting that it did not take, or took with a word of warning.
@@ -2018,6 +2050,28 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     /// The working folder's directions or rules, or the King's saved orders,
     /// changed, or another folder was chosen. Always the whole of them.
     case standingChanged(Standing)
+}
+
+/// The first line each side writes when a client reaches the court over a
+/// stream of JSON lines, as with `mantri-court serve --stdio`: the court says
+/// `hello` with the contract it speaks, the client answers `hello` with the
+/// one it speaks, and from then on every line is one `CourtCommand` (from
+/// the client) or one `CourtEvent` (from the court). When the court cannot
+/// open, or the client speaks another contract, the court's line is
+/// `refused` instead and nothing follows it.
+public enum CourtGreeting: Codable, Sendable, Hashable {
+    case hello(contractVersion: Int)
+    case refused(reason: String)
+}
+
+extension CourtGreeting {
+    /// The longest line the court reads from a client, in bytes, its end not
+    /// counted: room for the largest order there may be (`AttachmentLimits`),
+    /// its files as base64 with every character escaped, as an encoder that
+    /// writes `/` as `\/` may, and words to spare. A longer line is passed
+    /// over unread, with a note, and the court goes on with the next.
+    public static let longestLine =
+        (AttachmentLimits.pictures + AttachmentLimits.files) / 3 * 4 * 2 + 8 * AttachmentLimits.megabyte
 }
 
 /// The one seam between a client and the core: commands in, events out.
