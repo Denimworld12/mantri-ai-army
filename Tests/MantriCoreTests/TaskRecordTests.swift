@@ -51,14 +51,14 @@ import Testing
     // MARK: - Keys
 
     @Test func aFoldersLettersAreItsInitialsOrTheStartOfItsName() {
-        #expect(TaskKey.prefix(forFolder: "/Users/king/almanac") == "ALM")
-        #expect(TaskKey.prefix(forFolder: "/Users/king/mantri-ai-army") == "MAA")
-        #expect(TaskKey.prefix(forFolder: "/Users/king/MyGreatApp/") == "MGA")
+        #expect(TaskKey.prefix(forFolder: "/home/king/almanac") == "ALM")
+        #expect(TaskKey.prefix(forFolder: "/home/king/mantri-ai-army") == "MAA")
+        #expect(TaskKey.prefix(forFolder: "/home/king/MyGreatApp/") == "MGA")
         #expect(TaskKey.prefix(forFolder: "/work/two words here and more") == "TWHA")
         #expect(TaskKey.prefix(forFolder: "/work/2024_notes") == "NOT")
         #expect(TaskKey.prefix(forFolder: "/work/ab") == "AB")
         #expect(TaskKey.prefix(forFolder: "/work/मंत्री") == "TASK")
-        #expect(TaskKey.key(forFolder: "/Users/king/almanac", number: 12) == "ALM-12")
+        #expect(TaskKey.key(forFolder: "/home/king/almanac", number: 12) == "ALM-12")
     }
 
     @Test func eachTaskIsNumberedInItsFolderInTurnAndANumberIsNeverGivenTwice() async throws {

@@ -340,7 +340,7 @@ extension CourtCore {
         }
         let files = merge.files.map(\.path).joined(separator: ", ")
         return """
-            [Court note] The King asks you for a careful review of finished work before deciding whether to merge it. \
+            [Court note] The King wants your careful review of finished work before deciding whether to merge it. \
             You are in \(folder): a copy of the King's working folder, \(merge.workspacePath), holding the work on branch \
             \(merge.branch). Read whatever you need there. Change nothing, and ask nothing of anyone: your word goes \
             straight to the King, on the work's Merge card, and the King decides.

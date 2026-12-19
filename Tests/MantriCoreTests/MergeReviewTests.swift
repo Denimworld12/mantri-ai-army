@@ -313,7 +313,7 @@ import Testing
 
     @Test func aLongChangeIsCutInTheBriefAndTheReviewerIsToldToReadTheRest() {
         let merge = WaitingMerge(
-            delegationID: "t1", orderID: "o1", persona: .senapati, summary: "Big", orderText: "Do it", why: "", workspacePath: "/Users/me/work",
+            delegationID: "t1", orderID: "o1", persona: .senapati, summary: "Big", orderText: "Do it", why: "", workspacePath: "/home/me/work",
             branch: "mantri/task-t1", commit: "abc1234", files: [ChangedFile(path: "a.txt", added: 1, removed: 0)], createdAt: Date())
         let long = FileChanges(path: "a.txt", lines: String(repeating: "+x\n", count: CourtCore.reviewBriefChangesLimit))
         let small = FileChanges(path: "b.txt", lines: "@@ -0,0 +1 @@\n+b")
