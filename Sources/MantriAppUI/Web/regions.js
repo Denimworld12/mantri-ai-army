@@ -3,7 +3,7 @@
 
    - F6 and ⇧F6 (or the keys the King gave them in Settings > Keyboard) move
      the focus from one part of the window to the next: the top bar, the
-     figures, the order box, the card, the card's thread, the Activity and
+     notes for a new King, the figures, the order box, the card, the card's thread, the Activity and
      Orders panels, the terminal, or the settings' list and page. Coming back
      to a part brings the focus back to where it was in it.
    - In a list of orders, ↑ and ↓ go from row to row, Home and End to the ends,
@@ -30,6 +30,7 @@ const REGIONS = [
   { id: "settingsPage", area: () => $("#page > .scroll"), entry: () => firstStop($("#page-body")) },
   { id: "bar", area: () => $("#bar"), entry: () => firstStop($("#bar")) },
   { id: "notices", area: () => $("#notices"), entry: () => firstStop($("#notices")) },
+  { id: "welcome", area: () => $("#welcome"), entry: () => firstStop($("#welcome")) },
   { id: "court", area: () => $("#bodies"), entry: () => firstStop($("#bodies")) },
   {
     id: "card",

@@ -160,7 +160,9 @@ const SLASH_COMMANDS = [
   { word: "tools", says: "Tools and accounts", search: "tools" },
 ];
 const searchCommand = (c) => COMMANDS.find((s) => s.id === c.search);
-const slashWhy = (c) => (c.search ? searchCommand(c).why() : c.why());
+/** A command the search keeps out of sight (a later feature, welcome.js) is not listed here either. */
+const isSlashShown = (c) => !c.search || (searchCommand(c).isShown?.() ?? true);
+const slashWhy = (c) => (!isSlashShown(c) ? NOT_YET : c.search ? searchCommand(c).why() : c.why());
 
 /** Where feedback goes: MANTRI's own page of issues, which opens in the browser with the words written in. */
 const FEEDBACK_PAGE = "https://github.com/Denimworld12/mantri-ai-army/issues/new";
@@ -222,7 +224,7 @@ function addressedMember(text) {
 function listFor(text, caret) {
   if (/^\/[a-z]*$/i.test(text)) {
     const typed = text.slice(1).toLowerCase();
-    return { kind: "commands", items: SLASH_COMMANDS.filter((c) => c.word.startsWith(typed)) };
+    return { kind: "commands", items: SLASH_COMMANDS.filter((c) => isSlashShown(c) && c.word.startsWith(typed)) };
   }
   const head = /^@([\p{L}\p{N}_-]*)/u.exec(text);
   if (head && caret <= head[0].length) {

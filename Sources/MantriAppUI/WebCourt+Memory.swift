@@ -4,8 +4,8 @@ import WebKit
 /// What the window keeps between launches, and the page size.
 extension WebCourt {
     /// What the page is given before its own scripts run: the Mac's language
-    /// and clock, the words it was left with, and the keys the King gave its
-    /// commands. Put in again before the page loads again, so it comes back
+    /// and clock, the words it was left with, the keys the King gave its
+    /// commands, and how far the welcome has come. Put in again before the page loads again, so it comes back
     /// with what was typed and chosen up to then.
     func installStartScript(in view: WKWebView) {
         func json(_ value: some Encodable) -> String {
@@ -14,11 +14,12 @@ extension WebCourt {
         let looks = Looks(
             sounds: memory.sounds, figureLabel: memory.figureLabel, sendKey: memory.sendKey, fonts: memory.fonts,
             cardSize: memory.cardSize, keepsCardsLarge: memory.keepsCardsLarge)
+        let launchWelcome = LaunchWelcome(memory.welcome ?? WelcomeStart.settled.memory(version: appVersion), version: releaseVersion)
         let controller = view.configuration.userContentController
         controller.removeAllUserScripts()
         controller.addUserScript(
             WKUserScript(
-                source: "window.hostLocale = '\(Self.locale)'; window.launchDrafts = \(json(memory.drafts)); window.launchLooks = \(json(looks)); window.launchKeys = \(json(keys));",
+                source: "window.hostLocale = '\(Self.locale)'; window.launchDrafts = \(json(memory.drafts)); window.launchLooks = \(json(looks)); window.launchKeys = \(json(keys)); window.launchWelcome = \(json(launchWelcome));",
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 

@@ -120,7 +120,7 @@ extension WebCourtTests {
         #expect(try await page.string("[...document.querySelectorAll('#page-body h2')].map((h) => h.textContent).join('|')") == "Keyboard|Giving an order|Keys that stay as they are")
         // Every command whose keys can change has a row, with the keys it came with, or none.
         let names = try await page.string("[...document.querySelectorAll('#page-body [data-setting^=key-] .words')].map((w) => w.textContent).join('|')")
-        #expect(names.components(separatedBy: "|").count == 23)
+        #expect(names.components(separatedBy: "|").count == 25)
         for (id, keys) in [("commandSearch", "⌘K"), ("newOrder", "⌘N"), ("terminal", "⌃`"), ("nextRegion", "F6"), ("previousRegion", "⇧F6"),
             ("toggleActivity", "⌥⌘1"), ("copyReport", "⇧⌘C"), ("nextCard", "⇧⌘]"), ("hold", "No key"), ("zoomIn", "⌃⌘="), ("zoomReset", "⌃⌘0")]
         {
