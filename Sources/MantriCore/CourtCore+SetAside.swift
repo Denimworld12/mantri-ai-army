@@ -74,10 +74,12 @@ extension CourtCore {
         }
         var records: [CourtStore.TaskRecord] = []
         var open: [CourtQuestion] = []
+        var held: [HeldWords] = []
         guard
             persist({
                 records = try store.tasks(ofOrder: orderID)
                 open = try store.openQuestions().filter { $0.orderID == orderID }
+                held = try store.heldWords().filter { $0.orderID == orderID }
             })
         else { return }
         order.status = .running
@@ -87,6 +89,10 @@ extension CourtCore {
         for question in open where delegations[question.delegationID]?.status == .running {
             questions[question.id] = question
         }
+        for words in held where delegations[words.delegationID]?.status == .running {
+            heldWords[words.delegationID, default: []].append(words)
+        }
+        if !held.isEmpty { emit(.heldWordsChanged(heldWordList())) }
         emit(.orderChanged(order))
         note(.sarathi, "Taking the order up again.", orderID: orderID)
         takeUp(tasksAtWork(on: orderID).filter { tasks[$0.id] == nil }, after: .setAside)

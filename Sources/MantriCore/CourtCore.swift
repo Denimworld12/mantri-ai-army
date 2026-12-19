@@ -306,6 +306,13 @@ public actor CourtCore: CourtClient {
     var signIns: [String: SignInProgress] = [:]
     /// In-app sign-ins whose tool has not yet said they are done, by account id.
     var signInsUnderWay: [String: AppSignIn] = [:]
+    /// Tasks waiting for a sign-in to their member's tool, by task id. See `SignInWait`.
+    var signInHolds: [String: SignInHold] = [:]
+    /// The King's words for tasks that had no session to take them, by task
+    /// id, oldest first. Each task is told them first when it carries on.
+    var heldWords: [String: [HeldWords]] = [:]
+    /// The tasks between tries, as last announced.
+    var announcedRetrying: [String] = []
 
     /// The pauses before a failed turn of MANTRI's, or a member's failed session, is tried again.
     public static let standardTurnRetryDelays: [TimeInterval] = [3, 8, 20]
@@ -377,6 +384,8 @@ public actor CourtCore: CourtClient {
         /// The King closed this task as done: what it wrote is brought in as
         /// if it had handed the work back. See `closeTaskAsDone`.
         var closedByKing = false
+        /// What the King wants done about the task, if the card said.
+        var stopIntent: TaskStopIntent?
         /// What the court member handed back with the `report` tool.
         var reported: String?
         /// The session's account said it reached its usage limit.
@@ -566,6 +575,16 @@ public actor CourtCore: CourtClient {
                 try store.save(question)
             }
         }
+        for words in try store.heldWords() {
+            if delegations[words.delegationID]?.status == .running {
+                heldWords[words.delegationID, default: []].append(words)
+            } else if setAside.contains(words.orderID) {
+                // Kept for when the order is taken up again (takeUpOrder).
+                continue
+            } else if takesUpWork {
+                try store.deleteHeldWords(delegationID: words.delegationID)
+            }
+        }
         choice = try store.backendChoice(fallback: registry.fallback)
         for backend in registry.backends {
             if let model = try store.setting(Self.modelSettingKey(backend.id)) { chosenModels[backend.id] = model }
@@ -640,8 +659,12 @@ public actor CourtCore: CourtClient {
             setOrderAside(orderID: orderID)
         case .takeUpOrder(let orderID):
             takeUpOrder(orderID: orderID)
-        case .stopTask(let delegationID):
-            stopTask(delegationID: delegationID)
+        case .stopTask(let delegationID, let intent):
+            stopTask(delegationID: delegationID, intent: intent)
+        case .keepWaiting(let orderID, let delegationID):
+            keepWaiting(orderID: orderID, delegationID: delegationID)
+        case .moveTask(let delegationID, let backend):
+            moveTask(delegationID: delegationID, to: backend)
         case .closeTaskAsDone(let delegationID):
             closeTaskAsDone(delegationID: delegationID)
         case .retryTask(let delegationID):
@@ -803,7 +826,9 @@ public actor CourtCore: CourtClient {
             github: github,
             githubActions: githubActionList(),
             signIns: signIns.values.sorted { $0.id < $1.id },
-            standing: standing())
+            standing: standing(),
+            signInWaits: signInWaitList(),
+            heldWords: heldWordList(), retryingTaskIDs: tasksBetweenTries().map(\.id))
     }
 
     // MARK: - Commands
@@ -1011,7 +1036,11 @@ public actor CourtCore: CourtClient {
         limitsNoted = limitsNoted.filter { !$0.hasPrefix(orderID + ":") }
         switchedTools.remove(Self.switchKey(order: orderID))
         toolSwitches[orderID] = nil
+        var waitsChanged = false
         for id in delegations.values.filter({ $0.orderID == orderID }).map(\.id) {
+            // Its sign-in wait and held words go with it; held words stay in the records for a set-aside order.
+            if signInHolds.removeValue(forKey: id) != nil { waitsChanged = true }
+            if heldWords.removeValue(forKey: id) != nil { emit(.heldWordsChanged(heldWordList())) }
             movedForLimit.remove(id)
             switchedTools.remove(Self.switchKey(task: id))
             delegations[id] = nil
@@ -1027,6 +1056,7 @@ public actor CourtCore: CourtClient {
             taskRetries[id] = nil
             taskRetryWaits.removeValue(forKey: id)?.cancel()
         }
+        if waitsChanged { announceSignInWaits() }
     }
 
     func deliver(_ report: Report, for order: Order) async {
@@ -1215,6 +1245,7 @@ public actor CourtCore: CourtClient {
         let beingBroughtIn = landing.compactMap { delegations[$0] }
         let betweenTries = tasksBetweenTries()
         let parked = delegations.values.filter { isParked($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        let signingIn = tasksWaitingForSignIn()
         let interrupted = delegations.values.filter { isInterrupted($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
 
         for persona in court.agents.map(\.info.id) {
@@ -1226,6 +1257,8 @@ public actor CourtCore: CourtClient {
                     set(persona, .waiting, "Interrupted: waits for your word")
                 } else if let waiting = parked.first(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Awaits your word: \(openQuestion(of: waiting.id)?.title ?? waiting.summary)")
+                } else if let waiting = signingIn.first(where: { $0.persona == persona }), let hold = signInHolds[waiting.id] {
+                    set(persona, .waiting, "Waiting for a sign-in to \(registry.backend(hold.backend)?.displayName ?? hold.backend.rawValue)")
                 } else {
                     set(persona, .idle, "")
                 }
@@ -1245,11 +1278,13 @@ public actor CourtCore: CourtClient {
                 set(.mantri, .waiting, "Retrying: the last turn ended with an error")
             } else {
                 var waitingOn: [String] = []
-                for delegation in atWork + betweenTries + parked + interrupted {
+                for delegation in atWork + betweenTries + parked + interrupted + signingIn {
                     let who =
                         openQuestion(of: delegation.id) != nil
                         ? "your answer to \(name(delegation.persona))"
-                        : isInterrupted(delegation.id) ? "your word to \(name(delegation.persona))" : name(delegation.persona)
+                        : isInterrupted(delegation.id)
+                            ? "your word to \(name(delegation.persona))"
+                            : signInHolds[delegation.id] != nil ? "a sign-in for \(name(delegation.persona))" : name(delegation.persona)
                     if !waitingOn.contains(who) { waitingOn.append(who) }
                 }
                 if !beingBroughtIn.isEmpty { waitingOn.append("work being brought in") }
@@ -1292,6 +1327,12 @@ public actor CourtCore: CourtClient {
         if waiting != waitingOrderIDs {
             waitingOrderIDs = waiting
             emit(.waitingOrdersChanged(waiting))
+        }
+
+        let retrying = betweenTries.map(\.id)
+        if retrying != announcedRetrying {
+            announcedRetrying = retrying
+            emit(.retryingTasksChanged(retrying))
         }
     }
 

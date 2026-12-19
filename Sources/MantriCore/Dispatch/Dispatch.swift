@@ -70,6 +70,16 @@ struct Dispatch: Sendable {
             orderID: merge.orderID)
     }
 
+    /// Posts a notification that a member's task waits for a sign-in to its tool. Returns `true` if the system took it.
+    func deliverSignInWait(who: String, tool: String, orderID: String, identifier: String) async -> Bool {
+        guard let poster else { return false }
+        return await poster.post(
+            title: "\(who) needs a sign-in to \(tool)",
+            body: "Nobody is signed in to \(tool), so \(who)'s task waits, with its work kept. Sign in or move it on its card.",
+            identifier: identifier,
+            orderID: orderID)
+    }
+
     /// A text cut down to notification size: plain sentences, one paragraph.
     static func body(for text: String) -> String {
         let plain = PlainText.reading(text)

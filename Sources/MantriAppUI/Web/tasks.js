@@ -94,6 +94,11 @@ function orderWait(record) {
     const held = openWaits(forMerge).filter((w) => w.standing === "held");
     return { kind: "mergeFirst", words: `${taskKey(forMerge)} waits for you to merge ${waitNames(held)}`, needsYou: true };
   }
+  // A task that stopped for want of a sign-in (waits.js).
+  const signing = court.signInWaits.find((w) => w.orderID === order.id);
+  if (signing) {
+    return { kind: "signIn", words: `${nameOf(signing.persona)} needs a sign-in to ${toolName(signing.backend)}`, since: toDate(signing.since), needsYou: true };
+  }
   const personas = [...new Set(live.map((t) => t.persona))];
   for (const persona of personas) {
     const hold = toolHold(persona);

@@ -1,0 +1,88 @@
+/* What a task waits on (waits.js): the Stuck and Sign-in cards at the top
+   of an order's card, and the saved line at the foot of its thread. */
+
+/* ---------- The Stuck and Sign-in cards ---------- */
+.decision.wait-card {
+  border-color: color-mix(in srgb, var(--red) 45%, var(--line));
+  background: color-mix(in srgb, var(--red) 4%, var(--card));
+}
+.decision.wait-card.sign-in {
+  border-color: color-mix(in srgb, var(--warm) 50%, var(--line));
+  background: color-mix(in srgb, var(--warm) 4%, var(--card));
+}
+.decision.wait-card p {
+  margin: 0;
+}
+.wait-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.wait-facts dt {
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--mute);
+  padding-top: 3px;
+}
+.wait-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wait-facts ul {
+  margin: 0;
+  padding-left: 16px;
+}
+.wait-facts li + li {
+  margin-top: 2px;
+}
+
+/* ---------- The saved line ---------- */
+/* Always one line high, filled or not, so the thread above it never moves. */
+#thread-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  margin: 0;
+  padding: 0 16px;
+  font-size: 12.5px;
+  color: var(--soft);
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+}
+#thread-wait.is-empty {
+  border-top-color: transparent;
+}
+#thread-wait .clip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#thread-wait b {
+  font-weight: 500;
+  color: var(--text);
+}
+#thread-wait .saved-mark,
+.trow .tag {
+  flex: none;
+  font: 500 10px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cyan);
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+.trow .tag {
+  float: right;
+  margin-left: 8px;
+}
+.trow.is-saved .msg {
+  color: var(--soft);
+}
