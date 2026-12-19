@@ -19,8 +19,8 @@
 const EVENING_HOUR = 18;
 const MORNING_HOUR = 9;
 const HOUR = 60 * 60 * 1000;
-/** Wakes are looked for at least this often, so a Mac that slept, or a clock that was moved, is caught up. */
-const SLEEP_CHECK = 60 * 1000;
+/** Wakes are looked for at least this often, so a Mac that slept, or a clock that was moved, is caught up. Tests shorten it. */
+let sleepCheck = 60 * 1000;
 
 /** The time now, for the choices and for waking. Tests set their own. */
 let sleepNow = () => new Date();
@@ -131,14 +131,14 @@ function wakeDue() {
 }
 
 let wakeTimer = 0;
-/** Looks for wakes again when the next card is due, or after `wait`; and at least every SLEEP_CHECK while any card sleeps. */
+/** Looks for wakes again when the next card is due, or after `wait`; and at least every sleepCheck while any card sleeps. */
 function scheduleWake(wait) {
   clearTimeout(wakeTimer);
   wakeTimer = 0;
   const times = Object.values(ui.sleeping).map((s) => s.until);
   if (wait === undefined) {
     if (!times.length) return;
-    wait = Math.min(Math.max(Math.min(...times) - sleepNow().getTime(), 0), SLEEP_CHECK);
+    wait = Math.min(Math.max(Math.min(...times) - sleepNow().getTime(), 0), sleepCheck);
   }
   wakeTimer = setTimeout(wakeDue, wait);
 }

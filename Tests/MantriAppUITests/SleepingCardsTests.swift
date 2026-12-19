@@ -170,8 +170,15 @@ private let inStack = "stack().some((i) => i.key === 'task:t1')"
     @Test func theTimerWakesACardWithNobodyTouchingTheWindow() async throws {
         let page = try await OpenPage()
         try await page.say(twoAsks)
-        #expect(try await page.bool("putToSleep('task:t1', new Date(Date.now() + 300))"))
+        // The clock stands still, and the timer looks again every 50 ms in place of every minute.
+        try await clockAt(page, hour: 14, minute: 30)
+        try await page.run("sleepCheck = 50")
+        #expect(try await page.bool("putToSleep('task:t1', new Date(2026, 11, 19, 15, 30))"))
+        // The timer keeps looking, and the card sleeps on while its time has not come.
+        try await page.run("await new Promise((done) => setTimeout(done, 200))")
         #expect(try await page.bool("!(\(inStack))"))
+        // The clock passes its time (as when the Mac wakes from sleep): with nothing pressed, the card comes back.
+        try await clockAt(page, hour: 15, minute: 31)
         try await waitUntil("the card to wake by itself") { try await page.bool(inStack) }
         #expect(try await page.string("ui.back['task:t1']") == "q1")
         // The window was free, so it comes to the front.
