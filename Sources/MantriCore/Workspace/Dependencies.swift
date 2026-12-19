@@ -1,5 +1,12 @@
-import Darwin
 import Foundation
+
+#if os(macOS)
+import Darwin
+#elseif os(Linux)
+import Glibc
+#else
+#error("Import this platform's C library.")
+#endif
 
 /// What a task's copy was given of the King's installed dependencies. Every
 /// path is as the persona's folder sees it.
@@ -147,16 +154,17 @@ extension Workspace {
                 }
             }
             switch kind {
-            case DT_DIR:
+            case FileSystem.folder:
                 var room = mostInOneStep
                 if try !canBeClonedWhole(source, room: &room) {
                     try clone(source, to: target, stop: stop, secrets: &secrets)
                     continue
                 }
-            case DT_REG, DT_LNK: break
+            case FileSystem.file, FileSystem.link: break
             default: continue  // A socket or a pipe is not a part of a package.
             }
-            guard clonefile(source, target, UInt32(CLONE_NOFOLLOW)) == 0 else { throw CloneFailure(code: errno) }
+            let failure = FileSystem.clone(source, to: target)
+            guard failure == 0 else { throw CloneFailure(code: failure) }
         }
         var original = stat()
         if lstat(from, &original) == 0 { chmod(to, original.st_mode & 0o777 | 0o700) }
@@ -166,7 +174,7 @@ extension Workspace {
     private static func canBeClonedWhole(_ folder: String, room: inout Int) throws -> Bool {
         for (name, kind) in try entries(of: folder) {
             room -= 1
-            guard room >= 0, !isPrivate(name, kind), [DT_DIR, DT_REG, DT_LNK].contains(kind) else { return false }
+            guard room >= 0, !isPrivate(name, kind), [FileSystem.folder, FileSystem.file, FileSystem.link].contains(kind) else { return false }
             if kind == DT_DIR, try !canBeClonedWhole(folder + "/" + name, room: &room) { return false }
         }
         return true
@@ -177,9 +185,7 @@ extension Workspace {
         defer { closedir(directory) }
         var entries: [(String, Int32)] = []
         while let entry = readdir(directory) {
-            let name = withUnsafePointer(to: &entry.pointee.d_name) {
-                $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
-            }
+            let name = FileSystem.name(of: entry)
             if name != ".", name != ".." { entries.append((name, Int32(entry.pointee.d_type))) }
         }
         return entries

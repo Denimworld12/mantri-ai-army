@@ -261,6 +261,26 @@ enum TestSupport {
     /// parallel, can take many times longer than a local machine.
     static let timeout: TimeInterval = 120
 
+    /// The built `mantri-court`, beside the tests. On the Mac the tests are
+    /// a bundle in that folder; on Linux they are a program in it.
+    static var courtCommand: URL {
+        let tests = Bundle(for: FakeBackend.self).bundleURL
+        let besideBundle = tests.deletingLastPathComponent().appendingPathComponent("mantri-court")
+        return FileManager.default.isExecutableFile(atPath: besideBundle.path)
+            ? besideBundle : tests.appendingPathComponent("mantri-court")
+    }
+
+    /// Markdown as a notification shows it. The Mac reads it as plain
+    /// words; Linux's Foundation has no markdown reader, so there it stays
+    /// as written (see `PlainText.reading`).
+    static func readAsPlain(_ markdown: String) -> String {
+        #if os(macOS)
+        markdown.replacingOccurrences(of: "**", with: "")
+        #else
+        markdown
+        #endif
+    }
+
     /// A new empty folder, removed when the test ends. See `Scratch`.
     static func temporaryFolder() throws -> URL {
         try Scratch.folder()

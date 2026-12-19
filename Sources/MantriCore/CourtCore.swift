@@ -1105,7 +1105,16 @@ public actor CourtCore: CourtClient {
     /// Seconds the Mac has been awake since it started. It stands still
     /// while the Mac sleeps, unlike the wall clock.
     @Sendable static func awakeTime() -> TimeInterval {
-        TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000
+        #if os(macOS)
+        return TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000
+        #elseif os(Linux)
+        // Linux's monotonic clock also stands still while the system sleeps.
+        var now = timespec()
+        clock_gettime(CLOCK_MONOTONIC, &now)
+        return TimeInterval(now.tv_sec) + TimeInterval(now.tv_nsec) / 1_000_000_000
+        #else
+        #error("Read a clock that stands still while this platform sleeps.")
+        #endif
     }
 
     private func startTicker() {

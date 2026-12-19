@@ -118,6 +118,18 @@ struct CopilotBackendTests {
         #expect(try !FakeCopilot.received(in: folder).contains { $0["method"] as? String == "session/new" })
     }
 
+    @Test func aSystemWithoutTheProgramThatJoinsTheCourtsToolsIsToldWhatToInstall() async throws {
+        // Every Mac has /usr/bin/nc; a Linux may not, and then no session could reach the court.
+        var backend = backend
+        backend.relayJoiner = folder.appendingPathComponent("no-nc").path
+        guard case .unusable(let reason) = await backend.checkReadiness(account: .ordinary(.copilot)) else {
+            Issue.record("not refused")
+            return
+        }
+        #expect(reason.contains("no-nc") && reason.contains("netcat-openbsd"))
+        #expect(CourtRelay.missingJoiner() == nil)
+    }
+
     // MARK: - A session
 
     @Test func aSessionStreamsTakesSteeringAndCallsTheCourtsToolsThroughTheRelay() async throws {

@@ -459,9 +459,7 @@ extension Workspace {
         var names: [String] = []
         while let entry = readdir(directory) {
             guard entry.pointee.d_type == DT_DIR else { continue }
-            let name = withUnsafePointer(to: &entry.pointee.d_name) {
-                $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
-            }
+            let name = FileSystem.name(of: entry)
             if name != ".", name != ".." { names.append(name) }
         }
         return names

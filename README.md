@@ -18,6 +18,7 @@ Starting platform: macOS. iOS, Android, and Windows follow later.
 - [Requirements](#requirements)
 - [Build and run](#build-and-run)
 - [Test](#test)
+- [Linux and WSL2 (engine only, preview)](#linux-and-wsl2-engine-only-preview)
 - [How it is put together](#how-it-is-put-together)
 - [Not decided yet](#not-decided-yet)
 - [License](#license)
@@ -321,6 +322,34 @@ swift run mantri-court account add codex Work ~/.codex-work
 swift run mantri-court use acharya copilot
 swift run mantri-court model copilot default
 ```
+
+## Linux and WSL2 (engine only, preview)
+
+MANTRI's engine and `mantri-court` also build and run on Linux, and so inside WSL2 (Linux within Windows). There is no window yet: orders are typed in a terminal. A window in the browser is a later piece.
+
+**What works.** Everything `mantri-court` does on the Mac: orders, live activity, reports, accounts and the choice of Claude Code, Codex or GitHub Copilot per persona. Needs Ubuntu 22.04 or later (glibc 2.34 or later). The engine's tests run on every change in CI, on Intel/AMD (`linux-engine`, Swift 6.4.4 on Ubuntu 24.04, as an ordinary user), and have also been run by hand on arm64.
+
+```sh
+sudo apt-get install libsqlite3-dev git bubblewrap socat netcat-openbsd
+swift build --product mantri-court
+export MANTRI_DATA_DIR=~/mantri-trial
+.build/debug/mantri-court check
+.build/debug/mantri-court order --workspace ~/code/project "Have Acharya explain what is in this folder"
+```
+
+A release build (`swift build -c release`) keeps its records in `~/.local/share/MANTRI AI Army`. Keep your projects in the Linux home folder, not under `/mnt/c`.
+
+**What protection it gives.** The same as on the Mac. MANTRI stops any session whose commands are not confined to the working folder. Claude Code confines them on Linux only when `bubblewrap` and `socat` are installed: without them it runs every command unconfined, so MANTRI stops every Claude session, and `mantri-court check` and the stopped order say what to install. On Ubuntu 24.04 and later, AppArmor can still block the sandbox; MANTRI then stops the session too, and points to [the fix](https://code.claude.com/docs/en/sandbox-troubleshooting.md#apparmor-restriction-stops-bubblewrap). Nothing is installed for you. Codex uses its own Linux sandbox and is checked as on the Mac. The Windows copies of `claude` and `codex` that WSL2 puts on the `PATH` are never used, and Windows' own folders are left out of the `PATH` sessions get, since a Windows program started from WSL2 runs outside the sandbox. **On WSL2 this protection is incomplete:** a sandboxed command can still start a Windows program, such as `/mnt/c/Windows/System32/cmd.exe`, by its full path, and that runs outside the sandbox. This is not closed in this preview. It is planned for the guided-installer stage, where MANTRI's own WSL distribution turns interop off in `wsl.conf` and a probe proves `cmd.exe` cannot be started from a sandboxed command. Until then this engine-only preview is not for real work on WSL.
+
+**Closing the terminal.** Closing the terminal, Ctrl-C or `kill` in the middle of an order stops every session `mantri-court` started, with the commands they started, before it ends. Only `kill -9` leaves them running; the next `order` ends them. A session is recognised by its start tick and the boot's id, not by the clock, so a clock reset (WSL2 does this after Windows sleeps) does not hide it; one left from before a restart is never mistaken for another process.
+
+**What does not exist yet.**
+
+- No window, no notifications, no stop command: one order at a time, from the terminal.
+- No [installed dependencies](#installed-dependencies-in-a-task) in a task's copy on ext4, the disk WSL2 uses: it cannot clone, so they are left out, by the same rule as on a Mac disk that cannot. Disks that can clone (Btrfs, XFS) should get them, but that copying is untested: the disks it has been tried and tested on cannot clone.
+- Records from a Mac do not carry over: start fresh, and sign in to each tool again.
+- GitHub Copilot on Linux has run only against the tests' stand-in, never a real `copilot`: its Linux sandbox and where it keeps its sign-in are unchecked. It reaches the court's tools through `/usr/bin/nc`; without it (`netcat-openbsd` on Ubuntu) `mantri-court check` says Copilot cannot be used, and what to install.
+- Not yet tried on a real Windows computer, or with a real order on a signed-in Linux account.
 
 ## How it is put together
 

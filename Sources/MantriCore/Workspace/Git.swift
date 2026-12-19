@@ -111,7 +111,8 @@ struct Git: Sendable {
         process.standardError = errors
 
         let command = arguments.first ?? ""
-        let start = Date()
+        // Lock files made since then are this command's: see `removeLocks`.
+        let start = FileSystem.timeNoLaterThanTheNextFile()
         do {
             try process.run()
         } catch {

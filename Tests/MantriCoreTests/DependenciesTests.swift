@@ -39,6 +39,27 @@ import Testing
 
     static var hasNpm: Bool { (try? run(["npm", "--version"], in: URL(fileURLWithPath: "/")).status) == 0 }
 
+    /// Whether the disk the tests run on can clone a file, sharing its
+    /// space. The Mac's can, so there it is taken as given, never asked of
+    /// the code under test: a clone that broke would then skip these tests
+    /// instead of failing them. Linux's ext4, which WSL2 and CI use, cannot,
+    /// and there nothing is copied, by the same rule as on a Mac disk that
+    /// cannot: the tests that need a copy then do not run.
+    static let diskSharesSpace: Bool = {
+        #if os(macOS)
+        return true
+        #else
+        let probe = Scratch.run.appendingPathComponent("clone-probe-\(UUID().uuidString)")
+        let copy = probe.path + "-copy"
+        FileManager.default.createFile(atPath: probe.path, contents: Data("x".utf8))
+        defer {
+            unlink(probe.path)
+            unlink(copy)
+        }
+        return FileSystem.clone(probe.path, to: copy) == 0
+        #endif
+    }()
+
     /// Issue #51: `npm test` passed in the King's folder and failed in the task's with "Cannot find module".
     @Test(.enabled(if: hasNpm)) func npmTestPassesInATasksCopyAsItDoesInTheKingsFolder() throws {
         try write("node_modules\n", to: ".gitignore", in: folder)
@@ -77,7 +98,7 @@ import Testing
 
     // MARK: What is copied
 
-    @Test func onlyIgnoredFoldersOfDependenciesAreCopiedAtAnyDepth() throws {
+    @Test(.enabled(if: diskSharesSpace)) func onlyIgnoredFoldersOfDependenciesAreCopiedAtAnyDepth() throws {
         try write("node_modules\n/vendor/bundle\ndist/\n.env\nnotes/\n*.log\n", to: ".gitignore", in: folder)
         try write("1", to: "packages/a/index.js", in: folder)
         try write("1", to: "py/app.py", in: folder)
@@ -102,6 +123,26 @@ import Testing
         for name in others { #expect(!has(name, in: worktree.url), "\(name)") }
     }
 
+    @Test(.disabled(if: diskSharesSpace)) func onADiskThatCannotShareSpaceNothingIsCopiedAndTheTaskIsTold() throws {
+        try write("node_modules\n", to: ".gitignore", in: folder)
+        try write("1", to: "app.js", in: folder)
+        try commitAll()
+        try write("installed", to: "node_modules/x/i.js", in: folder)
+        try write("installed", to: "node_modules/.bin/x", in: folder)
+
+        let worktree = try prepare()
+
+        #expect(worktree.dependencies.copied.isEmpty)
+        #expect(
+            worktree.dependencies.leftOut
+                == [.init(folder: "node_modules", reason: "it is on a disk it cannot be copied from without taking up its space again")])
+        #expect(read("node_modules/x/i.js", in: folder) == "installed")
+        // What was begun of the copy is removed in the background.
+        let deadline = Date().addingTimeInterval(TestSupport.timeout)
+        while has("node_modules", in: worktree.url), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        #expect(!has("node_modules", in: worktree.url))
+    }
+
     @Test func aFolderOfDependenciesThatIsCommittedIsLeftAsGitHasIt() throws {
         try write("1", to: "node_modules/x/i.js", in: folder)
         try commitAll()
@@ -124,7 +165,7 @@ import Testing
         #expect(try git.run(["show", "mantri/task-t1:node_modules/x/i.js"], in: folder) == "2")
     }
 
-    @Test func aPlainFolderWithNoRulesOfItsOwnGivesATaskItsPackages() throws {
+    @Test(.enabled(if: diskSharesSpace)) func aPlainFolderWithNoRulesOfItsOwnGivesATaskItsPackages() throws {
         try write("1", to: "app.js", in: folder)
         try write("installed", to: "node_modules/x/i.js", in: folder)
         try write("SECRET=1", to: ".env", in: folder)
@@ -134,7 +175,7 @@ import Testing
         #expect(try git.list(["ls-files", "-z"], in: folder) == ["app.js"])
     }
 
-    @Test func packagesAboveTheWorkingFolderAreCopiedAndNamedFromIt() throws {
+    @Test(.enabled(if: diskSharesSpace)) func packagesAboveTheWorkingFolderAreCopiedAndNamedFromIt() throws {
         try write("node_modules\n", to: ".gitignore", in: folder)
         try write("1", to: "packages/a/index.js", in: folder)
         try commitAll()
@@ -150,7 +191,7 @@ import Testing
 
     // MARK: What is not
 
-    @Test func secretsInsideACopiedFolderAreLeftOutAndNamed() throws {
+    @Test(.enabled(if: diskSharesSpace)) func secretsInsideACopiedFolderAreLeftOutAndNamed() throws {
         try write("node_modules\n", to: ".gitignore", in: folder)
         try commitAll()
         let secrets = [
@@ -176,7 +217,7 @@ import Testing
         for name in secrets { #expect(has("node_modules/\(name)", in: folder), "\(name)") }
     }
 
-    @Test func linksStayLinksAndAFolderThatIsALinkIsNotCopied() throws {
+    @Test(.enabled(if: diskSharesSpace)) func linksStayLinksAndAFolderThatIsALinkIsNotCopied() throws {
         let elsewhere = try TestSupport.temporaryFolder()
         try write("not to be copied", to: "private.txt", in: elsewhere)
         try write("node_modules\n", to: ".gitignore", in: folder)
@@ -206,7 +247,7 @@ import Testing
     }
 
     /// More files than are cloned in one step, so this one is gone into.
-    @Test func aLargeFolderIsCopiedWhole() throws {
+    @Test(.enabled(if: diskSharesSpace)) func aLargeFolderIsCopiedWhole() throws {
         try write("node_modules\n", to: ".gitignore", in: folder)
         try commitAll()
         for package in 0..<3 {
@@ -221,7 +262,7 @@ import Testing
         #expect(read("node_modules/.store/p2/f899.js", in: worktree.url) == "899")
     }
 
-    @Test func whatATaskDoesToItsPackagesDoesNotReachTheKings() throws {
+    @Test(.enabled(if: diskSharesSpace)) func whatATaskDoesToItsPackagesDoesNotReachTheKings() throws {
         try write("node_modules\n", to: ".gitignore", in: folder)
         try commitAll()
         try write("the King's", to: "node_modules/x/i.js", in: folder)
@@ -318,7 +359,7 @@ import Testing
 
     // MARK: In the court
 
-    @Test func theKingAndSenapatiAreToldWhichDependenciesAreThere() async throws {
+    @Test(.enabled(if: diskSharesSpace)) func theKingAndSenapatiAreToldWhichDependenciesAreThere() async throws {
         let fixture = try CourtFixture()
         try write("node_modules\n", to: ".gitignore", in: fixture.workspace)
         try write("1", to: "node_modules/x/i.js", in: fixture.workspace)

@@ -104,7 +104,7 @@ struct ClaudeCLIBackend: SessionBackend {
         let task = Task {
             guard let program = await locator.locate() else {
                 io.finished()
-                continuation.yield(.ended(exitCode: -1, errorOutput: "Claude Code was not found on this Mac."))
+                continuation.yield(.ended(exitCode: -1, errorOutput: "Claude Code was not found on \(Host.thisComputer)."))
                 continuation.finish()
                 return
             }
@@ -333,7 +333,7 @@ extension ClaudeCLIBackend {
         .read: ["Read"],
         .search: ["Glob", "Grep"],
         .edit: ["Edit", "Write"],
-        .shell: ["Bash"],
+        .shell: [Host.claudeShellTool],
         .web: ["WebSearch", "WebFetch"],
     ]
 
@@ -498,7 +498,7 @@ extension ClaudeCLIBackend {
     /// back ordinary commands such as `python3 -m unittest; echo "exit=$?"`
     /// for approval and SENAPATI cannot check its own work.
     static func preapprovedTools(for persona: CourtDefinition.Persona) -> [String] {
-        let approved: Set<String> = ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash"]
+        let approved: Set<String> = ["Read", "Glob", "Grep", "WebSearch", "WebFetch", Host.claudeShellTool]
         return builtInTools(for: persona).filter(approved.contains) + persona.courtTools.map(\.sessionName)
     }
 }

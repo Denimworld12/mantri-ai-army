@@ -102,12 +102,24 @@ final class CourtRelay: @unchecked Sendable {
         }
     }
 
+    /// The program that joins Copilot's tool server to the socket. It must
+    /// take `-U`, as the Mac's does and the OpenBSD one Ubuntu installs does.
+    static let joiner = "/usr/bin/nc"
+
+    /// Why no Copilot session could reach the court's tools here, if none
+    /// could: `joiner` is missing. Every Mac has it; a Linux may not.
+    static func missingJoiner(at path: String = joiner) -> String? {
+        guard !FileManager.default.isExecutableFile(atPath: path) else { return nil }
+        return "Copilot reaches the court's tools through \(path), which is not here. "
+            + "On Ubuntu or Debian, install it with: sudo apt-get install netcat-openbsd"
+    }
+
     /// The tool server Copilot is told to start: `session/new`'s `mcpServers` entry.
     var serverDeclaration: [String: Any] {
         [
             "name": CourtTool.server,
             "command": "/bin/sh",
-            "args": ["-c", #"{ printf '%s\n' "$MANTRI_COURT_KEY"; exec /bin/cat; } | exec /usr/bin/nc -U "$MANTRI_COURT_SOCKET""#],
+            "args": ["-c", #"{ printf '%s\n' "$MANTRI_COURT_KEY"; exec /bin/cat; } | exec "# + Self.joiner + #" -U "$MANTRI_COURT_SOCKET""#],
             "env": [
                 ["name": "MANTRI_COURT_KEY", "value": key],
                 ["name": "MANTRI_COURT_SOCKET", "value": socketPath],

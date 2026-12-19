@@ -210,9 +210,10 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
         {
             return text
         }
+        if let flag = value as? Bool, type(of: value) == Bool.self { return flag ? "true" : "false" }
         if let number = value as? NSNumber {
             // A JSON true or false comes as an NSNumber; keep it as JSON writes it.
-            return CFGetTypeID(number) == CFBooleanGetTypeID() ? (number.boolValue ? "true" : "false") : number.stringValue
+            return isJSONBoolean(number) ? (number.boolValue ? "true" : "false") : number.stringValue
         }
         return "\(value)"
     }
@@ -327,7 +328,7 @@ enum KingsQuestion {
         guard let list = array(value) else { return nil }
         var numbers: [Int] = []
         for entry in list {
-            if let number = entry as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == number.doubleValue.rounded() {
+            if let number = entry as? NSNumber, !isJSONBoolean(number), number.doubleValue == number.doubleValue.rounded() {
                 numbers.append(number.intValue)
             } else if let words = entry as? String, let number = Int(words.trimmingCharacters(in: .whitespaces)) {
                 numbers.append(number)
@@ -375,4 +376,15 @@ enum KingsQuestion {
         guard !columns.isEmpty, !rows.isEmpty else { return nil }
         return Tradeoff(columns: columns, rows: rows.map { Array($0.prefix(columns.count)) })
     }
+}
+
+/// Whether a number `JSONSerialization` gave is a JSON true or false.
+func isJSONBoolean(_ number: NSNumber) -> Bool {
+    #if canImport(Darwin)
+    return CFGetTypeID(number) == CFBooleanGetTypeID()
+    #else
+    // Linux's Foundation has no CFBoolean to compare with, but its JSON true
+    // and false are the one shared NSNumber for each.
+    return number === NSNumber(value: true) || number === NSNumber(value: false)
+    #endif
 }

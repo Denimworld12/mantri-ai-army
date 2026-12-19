@@ -1,5 +1,12 @@
 import Foundation
+
+#if os(macOS)
 import SQLite3
+#elseif os(Linux)
+import CLinuxSystem
+#else
+#error("Give MantriCore SQLite on this platform.")
+#endif
 
 struct SQLiteError: Error, CustomStringConvertible {
     var message: String

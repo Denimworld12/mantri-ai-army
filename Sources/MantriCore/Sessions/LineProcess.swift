@@ -1,5 +1,13 @@
 import Foundation
 
+#if os(macOS)
+import Darwin
+#elseif os(Linux)
+import Glibc
+#else
+#error("Import this platform's C library.")
+#endif
+
 /// Runs a program and hands back its standard output one line at a time.
 ///
 /// The program is started in a process group of its own, so that stopping
@@ -54,7 +62,13 @@ final class LineProcess: @unchecked Sendable {
 
         // A program that has gone away must fail the write, not kill this
         // process with SIGPIPE.
+        #if os(macOS)
         _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        #elseif os(Linux)
+        _ = Self.ignoreBrokenPipes
+        #else
+        #error("Keep a write to a program that has gone from ending this process.")
+        #endif
 
         do {
             processIdentifier = try Self.spawn(
@@ -96,13 +110,28 @@ final class LineProcess: @unchecked Sendable {
         if !keepInputOpen { closeInput() }
     }
 
+    #if os(Linux)
+    /// Linux cannot turn SIGPIPE off for one pipe, as the Mac can, so it is
+    /// ignored by the whole process, once. Each program started here has
+    /// it back as usual: `spawn` sets every signal to its default.
+    private static let ignoreBrokenPipes: Void = {
+        signal(SIGPIPE, SIG_IGN)
+    }()
+    #endif
+
     /// Starts the program as the leader of a new process group, with only
     /// the three standard streams open.
     private static func spawn(
         executable: URL, arguments: [String], environment: [String: String], workingDirectory: URL?,
         standardIO: (Int32, Int32, Int32)
     ) throws -> pid_t {
+        #if os(macOS)
         var attributes = posix_spawnattr_t(bitPattern: 0)
+        #elseif os(Linux)
+        var attributes = posix_spawnattr_t()
+        #else
+        #error("Start a program in a process group of its own on this platform.")
+        #endif
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         var noSignals = sigset_t()
@@ -112,16 +141,27 @@ final class LineProcess: @unchecked Sendable {
         posix_spawnattr_setsigmask(&attributes, &noSignals)
         posix_spawnattr_setsigdefault(&attributes, &allSignals)
         posix_spawnattr_setpgroup(&attributes, 0)
+        #if os(macOS)
+        // Every other descriptor is closed in the program.
         posix_spawnattr_setflags(
             &attributes,
             Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT))
-
         var actions = posix_spawn_file_actions_t(bitPattern: 0)
+        #elseif os(Linux)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
+        var actions = posix_spawn_file_actions_t()
+        #endif
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_adddup2(&actions, standardIO.0, STDIN_FILENO)
         posix_spawn_file_actions_adddup2(&actions, standardIO.1, STDOUT_FILENO)
         posix_spawn_file_actions_adddup2(&actions, standardIO.2, STDERR_FILENO)
+        #if os(Linux)
+        // Linux has no flag for it, so every other descriptor is closed here.
+        // A program holding another one's pipe would keep that one's output
+        // open after it exits.
+        posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1)
+        #endif
         if let workingDirectory {
             posix_spawn_file_actions_addchdir_np(&actions, workingDirectory.path)
         }
