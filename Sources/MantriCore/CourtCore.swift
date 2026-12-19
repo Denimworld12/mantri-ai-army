@@ -928,7 +928,9 @@ public actor CourtCore: CourtClient {
             return
         }
         guard let workspace else { return }
-        startOrder(text: text, in: workspace.path, heardAs: text, attachments: given)
+        // An order the King gives to one member alone is heard as such (CourtCore+Addressed.swift).
+        let heard = addressee(of: text).map { addressedNote(for: $0) + "\n\n" + text } ?? text
+        startOrder(text: text, in: workspace.path, heardAs: heard, attachments: given)
     }
 
     /// Why no new order can be given now, or `nil` if one can.

@@ -594,6 +594,9 @@ function mantriRow() {
   return runningRecords().length ? "" : greeting();
 }
 
+/** The words the order box was last sized for. */
+let sizedFor = null;
+
 function drawOrderBox() {
   const box = $("#order-box");
   const text = $("#order-text");
@@ -609,10 +612,36 @@ function drawOrderBox() {
   text.style.height = "38px";
   box.classList.toggle("long", text.scrollHeight > 44);
   text.style.height = `${Math.min(158, Math.max(38, text.scrollHeight))}px`;
+  // Only when the words change: a box scrolled by hand is left where it is as the court is drawn again.
+  if (sizedFor !== text.value) keepCaretInSight(text);
+  sizedFor = text.value;
   if (!give.firstChild) give.innerHTML = ICONS.give;
   give.disabled = isBlocked || !ui.draft.trim();
   give.tabIndex = ui.draft ? 0 : -1;
   fit();
+}
+
+/** Scrolls a box grown as tall as it may be so the caret's line is in sight: words put in it whole, as the last
+    order brought back with ↑, or the box measured again as it grows, would otherwise leave the caret out of it. */
+function keepCaretInSight(text) {
+  if (text.scrollHeight <= text.clientHeight) return;
+  const style = getComputedStyle(text);
+  // A copy of the box's words up to the caret, laid out as the box lays them out, says where the caret's line is.
+  const copy = document.createElement("div");
+  for (const part of ["font", "lineHeight", "letterSpacing", "wordSpacing", "paddingTop", "paddingBottom", "tabSize"]) copy.style[part] = style[part];
+  Object.assign(copy.style, { position: "absolute", visibility: "hidden", left: "-10000px", top: "0", boxSizing: "border-box", width: `${text.clientWidth}px`, whiteSpace: "pre-wrap", overflowWrap: "break-word" });
+  copy.textContent = text.value.slice(0, text.selectionEnd);
+  const caret = document.createElement("span");
+  caret.textContent = "\u200b";
+  copy.append(caret);
+  document.body.append(copy);
+  const line = parseFloat(style.lineHeight) || 24;
+  const [above, below] = [parseFloat(style.paddingTop) || 0, parseFloat(style.paddingBottom) || 0];
+  // The top of the caret's line: the mark itself sits a little below it, inside the line.
+  const top = above + Math.floor((caret.offsetTop - above) / line) * line;
+  copy.remove();
+  if (top < text.scrollTop + above) text.scrollTop = top - above;
+  else if (top + line > text.scrollTop + text.clientHeight - below) text.scrollTop = top + line + below - text.clientHeight;
 }
 
 /** Tells the scene how much room it has between the panels, the bar and the order box. */
