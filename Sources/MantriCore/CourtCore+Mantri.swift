@@ -461,6 +461,9 @@ extension CourtCore {
             let members = court.agents.map(\.info.id.rawValue).joined(separator: ", ")
             return answer("There is no court member \"\(to)\" to give work to. Give it to one of: \(members).", true)
         }
+        if let refusal = addressedRefusal(for: order, to: personaID) {
+            return answer(refusal, true)
+        }
         guard !brief.isEmpty else {
             return answer("The brief is empty. \(persona.info.name) sees only the brief, so it must say what is wanted.", true)
         }
