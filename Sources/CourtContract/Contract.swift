@@ -2032,6 +2032,16 @@ public enum CourtGreeting: Codable, Sendable, Hashable {
     case refused(reason: String)
 }
 
+extension CourtGreeting {
+    /// The longest line the court reads from a client, in bytes, its end not
+    /// counted: room for the largest order there may be (`AttachmentLimits`),
+    /// its files as base64 with every character escaped, as an encoder that
+    /// writes `/` as `\/` may, and words to spare. A longer line is passed
+    /// over unread, with a note, and the court goes on with the next.
+    public static let longestLine =
+        (AttachmentLimits.pictures + AttachmentLimits.files) / 3 * 4 * 2 + 8 * AttachmentLimits.megabyte
+}
+
 /// The one seam between a client and the core: commands in, events out.
 public protocol CourtClient: Sendable {
     func send(_ command: CourtCommand) async

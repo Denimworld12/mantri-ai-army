@@ -76,6 +76,49 @@ import Testing
         #expect(try served.errors().contains("A line is not a court command and was skipped: not a command"))
     }
 
+    @Test func aLineTooLongIsPassedOverAndTheCourtGoesOn() async throws {
+        let served = try await greeted()
+        defer { served.stop() }
+        served.say(bytes: CourtGreeting.longestLine + 1, then: ["", "{" + String(repeating: "x", count: 1000), #"{"refresh":{}}"#])
+
+        _ = try await served.first { event -> CourtSnapshot? in
+            if case .snapshot(let snapshot) = event { return snapshot }
+            return nil
+        }
+        served.closeInput()
+        try await served.exited(with: 0)
+        let errors = try served.errors()
+        #expect(errors.contains("A line longer than \(CourtGreeting.longestLine) bytes was skipped unread."))
+        // A line it could not read is shown in part: its first 200 characters.
+        #expect(errors.contains("was skipped: {" + String(repeating: "x", count: 199) + "…\n"))
+        #expect(errors.utf8.count < 2000)
+    }
+
+    @Test func aFirstLineTooLongIsRefused() async throws {
+        let served = try Served(fixture: fixture, claude: claude)
+        defer { served.stop() }
+        #expect(try await served.greeting() == hello)
+        served.say(bytes: CourtGreeting.longestLine + 1)
+
+        try await served.exited(with: 2)
+        #expect(
+            try JSONDecoder().decode(CourtGreeting.self, from: Data(served.lines[1].utf8))
+                == .refused(reason: "The client's first line was not a hello: a line longer than \(CourtGreeting.longestLine) bytes"))
+    }
+
+    /// The bound leaves room for the largest order a window may give, even
+    /// from an encoder that escapes every character of its files' base64.
+    @Test func theLargestOrderThereMayBeFitsOnOneLine() throws {
+        let megabytes = { (count: Int) in Data(repeating: 0xFF, count: count * AttachmentLimits.megabyte) }
+        let attachments =
+            (1...5).map { OrderAttachment(name: "p\($0).png", kind: .picture, mimeType: "image/png", data: megabytes(5)) }
+            + (1...5).map { OrderAttachment(name: "f\($0).pdf", kind: .file, mimeType: "application/pdf", data: megabytes(5)) }
+        #expect(AttachmentLimits.refusal(of: attachments) == nil)
+        let line = try JSONEncoder().encode(
+            CourtCommand.issueOrder(text: String(repeating: "Say what is to be done. ", count: 10_000), attachments: attachments))
+        #expect(line.count <= CourtGreeting.longestLine)
+    }
+
     @Test func aWindowsClientMayEndItsLinesInACarriageReturn() async throws {
         let served = try Served(fixture: fixture, claude: claude)
         defer { served.stop() }
@@ -396,6 +439,26 @@ private final class Served: @unchecked Sendable {
 
     func say(_ value: some Encodable) throws {
         try say(line: String(decoding: try JSONEncoder().encode(value), as: UTF8.self))
+    }
+
+    /// Writes one line of `count` bytes, a megabyte at a time, and then
+    /// `lines`, on a thread of its own: a court that stops reading cannot
+    /// hold the test, which waits on what the court says instead.
+    func say(bytes count: Int, then lines: [String] = []) {
+        let handle = input.fileHandleForWriting
+        Thread.detachNewThread {
+            let block = Data(repeating: UInt8(ascii: "a"), count: 1 << 20)
+            var left = count
+            do {
+                while left > 0 {
+                    try handle.write(contentsOf: block.prefix(left))
+                    left -= min(left, block.count)
+                }
+                try handle.write(contentsOf: Data(("\n" + lines.map { $0 + "\n" }.joined()).utf8))
+            } catch {
+                // The court has gone; what the test waits for says so.
+            }
+        }
     }
 
     func say(line: String) throws {

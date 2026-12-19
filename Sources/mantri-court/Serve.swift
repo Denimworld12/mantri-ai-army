@@ -21,6 +21,9 @@ import MantriCore
 ///   app quits, and the process exits: 0, or 1 when a session would not end
 ///   in time. Work still running is on record and is taken up at the next start.
 ///
+/// A line in may be up to `CourtGreeting.longestLine` bytes; a longer one is
+/// passed over unread, so a client cannot make the court hold more than that.
+///
 /// Like `order`, it holds the court's records while it runs. What else it
 /// would say (a line it could not read, say) goes to standard error.
 enum Serve {
@@ -43,7 +46,12 @@ enum Serve {
         output.write(CourtGreeting.hello(contractVersion: CourtContract.version))
 
         var lines = input.stream.makeAsyncIterator()
-        guard case .line(let first) = await lines.next() else { await end(core) }
+        let first: String
+        switch await lines.next() {
+        case .line(let line): first = line
+        case .tooLong: first = "a line longer than \(CourtGreeting.longestLine) bytes"
+        case .stop, nil: await end(core)
+        }
         switch try? JSONDecoder().decode(CourtGreeting.self, from: Data(first.utf8)) {
         case .hello(CourtContract.version):
             break
@@ -53,7 +61,7 @@ enum Serve {
                     reason: "This court speaks contract \(CourtContract.version), and the client speaks \(version)."))
             await end(core, status: 2)
         default:
-            output.write(CourtGreeting.refused(reason: "The client's first line was not a hello: \(first)"))
+            output.write(CourtGreeting.refused(reason: "The client's first line was not a hello: \(shown(first))"))
             await end(core, status: 2)
         }
 
@@ -66,21 +74,35 @@ enum Serve {
                 }
             }
         }
-        while case .line(let line) = await lines.next() {
-            if line.allSatisfy(\.isWhitespace) { continue }
-            do {
-                await core.send(try JSONDecoder().decode(CourtCommand.self, from: Data(line.utf8)))
-            } catch {
-                note("A line is not a court command and was skipped: \(line)")
+        reading: while let next = await lines.next() {
+            switch next {
+            case .line(let line):
+                if line.allSatisfy(\.isWhitespace) { continue }
+                do {
+                    await core.send(try JSONDecoder().decode(CourtCommand.self, from: Data(line.utf8)))
+                } catch {
+                    note("A line is not a court command and was skipped: \(shown(line))")
+                }
+            case .tooLong:
+                note("A line longer than \(CourtGreeting.longestLine) bytes was skipped unread.")
+            case .stop:
+                break reading
             }
         }
         await end(core, pump: pump)
     }
 
-    private enum Input: Sendable {
+    enum Input: Sendable, Equatable {
         case line(String)
+        /// A line longer than the court reads, passed over up to its end.
+        case tooLong
         /// Standard input closed, the process was told to stop, or nobody reads its output.
         case stop
+    }
+
+    /// A line as a note shows it: its first 200 characters.
+    private static func shown(_ line: String) -> String {
+        line.count > 200 ? String(line.prefix(200)) + "…" : line
     }
 
     /// Ends every session the court started, then the process.
@@ -115,13 +137,33 @@ enum Serve {
     }
 
     /// Reads standard input on a thread of its own, so a wait for the client
-    /// holds none of the threads the court works on. A line may end in a
-    /// carriage return and a newline, as a Windows client may write it.
+    /// holds none of the threads the court works on.
     private static func readLines(into lines: AsyncStream<Input>.Continuation) {
         Thread.detachNewThread {
-            while let line = readLine(strippingNewline: true) { lines.yield(.line(line)) }
+            var reader = LineReader(longest: CourtGreeting.longestLine)
+            while let chunk = whatIsWaitingOnInput() {
+                for line in reader.take(chunk) { lines.yield(line) }
+            }
+            if let last = reader.finish() { lines.yield(last) }
             lines.yield(.stop)
         }
+    }
+
+    /// What the client has written and the court has not yet read, as soon as
+    /// there is any, or `nil` once standard input has ended.
+    private static func whatIsWaitingOnInput() -> Data? {
+        #if os(Windows)
+            let data = FileHandle.standardInput.availableData
+            return data.isEmpty ? nil : data
+        #else
+            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+            while true {
+                let count = read(STDIN_FILENO, &buffer, buffer.count)
+                if count > 0 { return Data(buffer[..<count]) }
+                if count < 0, errno == EINTR { continue }
+                return nil
+            }
+        #endif
     }
 
     /// Turns the signals that ask a process to stop into a stop, so that the
@@ -179,5 +221,59 @@ private final class LineOutput: @unchecked Sendable {
                 return false
             }
         }
+    }
+}
+
+/// Cuts what a client writes into lines, holding at most `longest` bytes of
+/// one: the rest of a longer line is passed over up to its end. A line may
+/// end in a carriage return and a newline, as a Windows client may write it.
+struct LineReader {
+    let longest: Int
+    private var pending = Data()
+    /// Within a line already too long, up to its end.
+    private var skipping = false
+
+    init(longest: Int) {
+        self.longest = longest
+    }
+
+    /// Takes the next bytes read, and gives each line they end.
+    mutating func take(_ chunk: Data) -> [Serve.Input] {
+        var lines: [Serve.Input] = []
+        var rest = chunk[...]
+        while let end = rest.firstIndex(of: UInt8(ascii: "\n")) {
+            lines.append(finishLine(with: rest[rest.startIndex..<end]))
+            rest = rest[rest.index(after: end)...]
+        }
+        keep(rest)
+        return lines
+    }
+
+    /// The last line, when the input ends before its newline.
+    mutating func finish() -> Serve.Input? {
+        guard skipping || !pending.isEmpty else { return nil }
+        return finishLine(with: Data())
+    }
+
+    private mutating func keep(_ bytes: Data.SubSequence) {
+        guard !skipping else { return }
+        if pending.count + bytes.count > longest {
+            pending = Data()
+            skipping = true
+        } else {
+            pending.append(contentsOf: bytes)
+        }
+    }
+
+    private mutating func finishLine(with bytes: Data.SubSequence) -> Serve.Input {
+        keep(bytes)
+        defer {
+            pending = Data()
+            skipping = false
+        }
+        guard !skipping else { return .tooLong }
+        var line = pending
+        if line.last == UInt8(ascii: "\r") { line.removeLast() }
+        return .line(String(decoding: line, as: UTF8.self))
     }
 }
