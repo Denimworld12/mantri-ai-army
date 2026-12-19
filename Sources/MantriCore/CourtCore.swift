@@ -689,6 +689,8 @@ public actor CourtCore: CourtClient {
             await deleteOrder(orderID: orderID)
         case .removeKeptWorktree(let delegationID):
             await removeKeptWorktree(delegationID: delegationID)
+        case .putBackOnMergeCard(let delegationID):
+            await putBackOnMergeCard(delegationID: delegationID)
         case .setAskBeforeMerging(let asks):
             setAskBeforeMerging(asks)
         case .mergeWork(let delegationID):
