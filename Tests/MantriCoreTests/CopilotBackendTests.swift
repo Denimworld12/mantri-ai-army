@@ -532,11 +532,12 @@ struct CopilotBackendTests {
         }
         try #require(connected == 0)
         // The relay's ends in this process: its socket, and the connection it took, both known by its path.
-        func relaysEnds() throws -> [Int32] {
+        let socketPath = relay.socketPath
+        @Sendable func relaysEnds() throws -> [Int32] {
             let table = try String(contentsOfFile: "/proc/net/unix", encoding: .utf8)
             let inodes = Set(table.split(separator: "\n").compactMap { line -> String? in
                 let fields = line.split(separator: " ")
-                return fields.count >= 8 && fields[7] == relay.socketPath ? "socket:[\(fields[6])]" : nil
+                return fields.count >= 8 && fields[7] == socketPath ? "socket:[\(fields[6])]" : nil
             })
             return try FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd").compactMap { name in
                 guard let descriptor = Int32(name),
