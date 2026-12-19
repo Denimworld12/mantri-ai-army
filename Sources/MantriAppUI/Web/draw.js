@@ -609,7 +609,8 @@ function drawLatestActivity(latest) {
   );
 }
 
-/** The activity grows line by line, and an order can have thousands: what is there is left alone and new lines are added. */
+/** The activity grows line by line, and an order can have thousands: what is there is left alone and new lines are added.
+    A run of edits by one member is one entry (see `foldEdits`), so the newest entry may grow: it alone is drawn again. */
 function drawActivity(record, lines) {
   const title = record ? escape(record.order.text) : "";
   put(
@@ -618,36 +619,106 @@ function drawActivity(record, lines) {
   );
   const log = $("#log");
   const isLoading = !!record && court.loadedOrderID !== record.order.id;
-  const ids = lines.map((line) => line.id);
-  const drawn = log.drawnIDs || [];
-  const isContinued = drawn.length > 0 && log.orderID === record?.order.id && drawn.every((id, i) => id === ids[i]);
+  const entries = foldEdits(lines);
+  const keys = entries.map(entryKey);
+  const drawn = log.drawnKeys || [];
+  const last = drawn.length - 1;
+  const isContinued =
+    drawn.length > 0 &&
+    log.orderID === record?.order.id &&
+    keys.length >= drawn.length &&
+    drawn.every((key, i) => key === keys[i] || (i === last && firstOfKey(key) === firstOfKey(keys[i])));
   const isAtBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
-  if (isContinued) log.insertAdjacentHTML("beforeend", lines.slice(drawn.length).map(activityLine).join(""));
-  else {
+  if (isContinued) {
+    // The newest entry was a run of edits that has grown: it is drawn again where it stands.
+    if (drawn[last] !== keys[last]) log.lastElementChild.outerHTML = activityEntry(entries[last]);
+    log.insertAdjacentHTML("beforeend", entries.slice(drawn.length).map(activityEntry).join(""));
+  } else {
     const nothing = isLoading ? "Fetching what happened…" : "Nothing has happened yet.";
-    log.innerHTML = lines.map(activityLine).join("") || `<p class="none">${nothing}</p>`;
+    log.innerHTML = entries.map(activityEntry).join("") || `<p class="none">${nothing}</p>`;
   }
-  log.drawnIDs = ids;
+  log.drawnKeys = keys;
   log.orderID = record?.order.id;
   // A running order is followed, unless the King has scrolled up to read.
   const isRunning = record?.order.status === "running";
-  if (isRunning && (isAtBottom || !isContinued) && ids.length !== drawn.length) log.scrollTop = log.scrollHeight;
+  const isGrown = keys.length !== drawn.length || keys.at(-1) !== drawn.at(-1);
+  if (isRunning && (isAtBottom || !isContinued) && isGrown) log.scrollTop = log.scrollHeight;
   if (!isRunning && !isContinued) log.scrollTop = 0;
+}
+
+/* ---------- Edits in a row, and merges ---------- */
+
+/** The tools that change a file, by every name the court's tools give them: a line of such a tool is an edit. */
+const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch", "edit", "create"]);
+/** A tool's line says the tool, then what it worked on: "Edit: Sources/a.swift". */
+const toolOfLine = (line) => line.text.split(":", 1)[0].trim();
+const isEditLine = (line) => line.kind === "tool" && EDIT_TOOLS.has(toolOfLine(line));
+/** What an edit worked on: the files it names, without the tool's name. */
+const editedPaths = (line) => line.text.slice(line.text.indexOf(":") + 1).split(",").map((p) => p.trim()).filter(Boolean);
+
+/** Lines as they are listed: each on its own, except edits one member made one after another, which are one entry
+    `{edits: [line, …]}`. A single edit stays a line of its own. */
+function foldEdits(lines) {
+  const entries = [];
+  for (const line of lines) {
+    const before = entries.at(-1);
+    const run = before?.edits || (before && isEditLine(before) ? [before] : null);
+    if (run && isEditLine(line) && run[0].persona === line.persona && run[0].delegationID === line.delegationID) {
+      entries[entries.length - 1] = { edits: [...run, line] };
+    } else entries.push(line);
+  }
+  return entries;
+}
+/** An entry's key: its first line and how many lines it holds, so a run that grows is seen to have changed. */
+const entryKey = (entry) => (entry.edits ? `${entry.edits[0].id}#${entry.edits.length}` : `${entry.id}#1`);
+const firstOfKey = (key) => key.slice(0, key.lastIndexOf("#"));
+
+/** The files a run of edits changed, in the order first changed, said in a few words. */
+function editedFiles(edits) {
+  const files = [...new Set(edits.flatMap(editedPaths))];
+  const named = files.slice(0, 2).map((f) => f.split("/").at(-1));
+  return files.length > 2 ? `${named.join(", ")} and ${files.length - 2} more` : named.join(" and ");
+}
+
+/** Whether a line is the court's word on a merge: work merged, kept unmerged, or not merged after all. It is one line. */
+const isMergeLine = (line) => line.kind === "note" && /^(The King merged the work|The King chose not to merge|The work could not be merged)/.test(line.text);
+/** The first sentence of a merge's line: what became of the work. The rest (commit, branch, folder) opens on request. */
+const mergeHeadline = (text) => text.match(/^.*?[.:](?=\s|$)/)?.[0] || text;
+
+/** A time on a line, to the second, whose exact day and time a pointer resting on it finds, or the keyboard's focus.
+    The clock is drawn by its style from `data-clock`, so the line's words stay its words; its name is the exact time. */
+function timeTag(date) {
+  const exact = escape(exactTime(date));
+  return `<time class="when" datetime="${date.toISOString()}" data-clock="${escape(clockWithSeconds(date))}" tabindex="0" role="note" aria-label="${exact}" data-tip="${exact}"></time>`;
+}
+
+/** One entry of the Activity panel: a line, or a run of edits as one line that opens to show each. */
+function activityEntry(entry) {
+  if (!entry.edits) return activityLine(entry);
+  const { edits } = entry;
+  const first = edits[0];
+  const key = `edits:${first.id}`;
+  const each = edits
+    .map((line) => `<li><span class="mono">${escapeCommand(line.text)}</span>${timeTag(toDate(line.at))}</li>`)
+    .join("");
+  return `<div class="line is-tool is-edits"><div class="from"><span>${escape(nameOf(first.persona))}</span>${timeTag(toDate(edits.at(-1).at))}</div><details data-opens="${escape(key)}" ${ui.opened[key] ? "open" : ""}><summary data-key="${escape(key)}"><span class="count mono">${plural(edits.length, "edit")}</span> <span class="mono">${escape(editedFiles(edits))}</span></summary><ol class="edit-run">${each}</ol></details></div>`;
 }
 
 /** About as many characters as fit in one line of the panel. */
 const LINE_WIDTH = 44;
 
-/** One line of activity. A long one is cut short, and always has a way to open it. */
+/** One line of activity. A long one is cut short, and always has a way to open it. A merge is one line. */
 function activityLine(line) {
-  const limit = line.kind === "said" ? 4 : 2;
+  const isMerge = isMergeLine(line);
+  const limit = isMerge ? 1 : line.kind === "said" ? 4 : 2;
   const isLong = line.text.length > limit * LINE_WIDTH || line.text.split("\n").length > limit;
   const isOpen = !!ui.opened[line.id];
   const words = line.kind === "tool" ? escapeCommand(line.text) : inline(line.text);
   // What the King told a task from its card is the King's, said to that member.
   const who = line.kind === "told" || line.kind === "answered" ? `You to ${nameOf(line.persona)}` : nameOf(line.persona);
   const toggle = isLong ? button("toggleLine", line.id, isOpen ? "Show less" : "Show all", { look: "text-button", name: lineToggleName(isOpen, who, line.text) }) : "";
-  return `<div class="line is-${line.kind}"><div class="from"><span>${escape(who)}</span>${line.kind === "refused" ? '<span class="red">refused or failed</span>' : ""}<time>${clockWithSeconds(toDate(line.at))}</time></div><p class="${isLong && !isOpen ? `cut-${limit}` : ""}">${words}</p>${toggle}</div>`;
+  const tag = line.kind === "refused" ? '<span class="red">refused or failed</span>' : isMerge ? '<span class="cyan">merge</span>' : "";
+  return `<div class="line is-${line.kind}${isMerge ? " is-merge" : ""}"><div class="from"><span>${escape(who)}</span>${tag}${timeTag(toDate(line.at))}</div><p class="${isLong && !isOpen ? `cut-${limit}` : ""}">${words}</p>${toggle}</div>`;
 }
 const lineToggleName = (isOpen, who, text) => `${isOpen ? "Show less" : "Show all"} of ${who}'s line: ${plainText(text).slice(0, 80)}`;
 
@@ -678,7 +749,7 @@ function drawOrders() {
   const more = total > list.shown ? button("openPage", "orders", `All ${total} orders`, { look: "text-button" }) : "";
   put(
     "#orders",
-    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${ordersSummary(groups)}</span><span class="spacer"></span>${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("toggleOrders", "", ui.showsOrders ? "Close the orders panel" : "Open the orders panel", ui.showsOrders ? "down" : "up", `aria-expanded="${ui.showsOrders}"`)}</div>${ui.showsOrders ? `<div class="scroll" data-scroll="orders" data-list>${rows}${more}</div>` : ""}</div>`,
+    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${ordersSummary(groups)}</span><span class="spacer"></span>${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("openPage", "watch", "The court at work: every member at work, live", "watch")}${iconButton("toggleOrders", "", ui.showsOrders ? "Close the orders panel" : "Open the orders panel", ui.showsOrders ? "down" : "up", `aria-expanded="${ui.showsOrders}"`)}</div>${ui.showsOrders ? `<div class="scroll" data-scroll="orders" data-list>${rows}${more}</div>` : ""}</div>`,
   );
   $("#orders").classList.toggle("has-kept", kept > 0);
 }

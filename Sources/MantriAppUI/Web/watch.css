@@ -1,0 +1,200 @@
+/* Edits in a row folded into one line, a merge as one line, times to the second on each line
+   (draw.js and thread.js); the page of the court at work, and a figure lit with its row (watch.js). */
+
+/* ---------- A line's time: the clock is drawn here, its name is the exact time ---------- */
+time.when::before {
+  content: attr(data-clock);
+}
+time.when {
+  flex: none;
+  font: 11px var(--mono);
+  color: var(--mute);
+  border-radius: 3px;
+}
+time.when:hover {
+  color: var(--soft);
+}
+
+/* ---------- The Activity panel ---------- */
+.line.is-edits details summary {
+  cursor: pointer;
+  list-style: none;
+  font: 12px/1.5 var(--mono);
+  color: var(--mute);
+}
+.line.is-edits details summary::-webkit-details-marker {
+  display: none;
+}
+.line.is-edits summary::before,
+.work-step.is-edits summary::before {
+  content: "▸ ";
+  color: var(--cyan);
+}
+.line.is-edits details[open] summary::before,
+.work-step.is-edits details[open] summary::before {
+  content: "▾ ";
+}
+.is-edits .count {
+  color: var(--soft);
+}
+.line .cut-1 {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.edit-run {
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 2px 14px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.edit-run li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--mute);
+  overflow-wrap: anywhere;
+}
+.edit-run li time.when {
+  margin-left: auto;
+}
+
+/* ---------- A task's record: each step has its time on the right ---------- */
+.work-step {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 10px;
+}
+.work-step > :not(time) {
+  grid-column: 1;
+}
+.work-step > time.when {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+}
+.work-step.is-edits .cmd::before {
+  content: none;
+}
+.work-step.is-merge summary {
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  color: var(--soft);
+}
+.work-step.is-merge summary::-webkit-details-marker {
+  display: none;
+}
+.work-step.is-merge summary::before {
+  content: "⇢ ";
+  color: var(--cyan);
+}
+.work-step.is-merge > span {
+  font-size: 13px;
+  color: var(--soft);
+}
+.work-step.is-merge details p {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--mute);
+}
+
+/* ---------- The court at work ---------- */
+.watch {
+  display: grid;
+  gap: 12px;
+}
+.watch-entry {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+.watch-entry header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.watch-entry header b {
+  font-weight: 500;
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+.watch-entry header .clip {
+  min-width: 0;
+  color: var(--soft);
+}
+.watch-entry header .mono {
+  flex: none;
+  font-size: 11.5px;
+}
+.watch-entry .used {
+  font-size: 11.5px;
+  color: var(--mute);
+}
+.watch-lines {
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.watch-lines li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--soft);
+}
+.watch-lines li > :not(time) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.watch-lines li time.when {
+  margin-left: auto;
+}
+.watch-lines .cmd {
+  color: var(--text);
+}
+.watch-lines .cmd::before {
+  content: "● ";
+  color: var(--cyan);
+}
+.watch-lines .is-writing .said {
+  color: var(--warm);
+}
+.watch-lines .none {
+  color: var(--mute);
+}
+.watch-entry .actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---------- A figure and its row, lit together ---------- */
+.task-chip.is-linked {
+  color: var(--text);
+  background: var(--cyan-dim);
+  box-shadow: inset 0 0 0 1px var(--cyan);
+}
+.task-chip.is-linked .clip {
+  color: var(--text);
+}
+.body.is-linked::before {
+  opacity: 1;
+  transform: none;
+  --b: var(--cyan);
+}
