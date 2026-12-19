@@ -316,6 +316,94 @@ extension CourtCore {
             "Task \(merge.delegationID) (\"\(merge.summary)\"), given under the order \"\(order)\": \(what)", in: merge.workspacePath)
     }
 
+    /// Puts the work of a kept task folder back on its Merge card, at the
+    /// King's word: work that could not be merged on its own, or that the
+    /// King chose not to merge. It is held again, as if just handed back, so
+    /// it is merged from its card the way any held work is (`mergeWork`):
+    /// with the same checks on the folder and the same review, and nothing
+    /// is merged here. Only work `isMergeable` goes back.
+    ///
+    /// What it changes and its commit are told again from its branch as it
+    /// is now. Work built on other work that is not in the folder, and not
+    /// held either, brings that in too when it is merged, and its card counts it.
+    func putBackOnMergeCard(delegationID id: String) async {
+        guard takesUpWork else {
+            emit(.notice("This court is only looking at the records, so it cannot change anything."))
+            return
+        }
+        guard let task = keptTasks().first(where: { $0.kept.delegationID == id }) else {
+            announceKeptWorktrees()
+            return
+        }
+        var recorded: Delegation?
+        persist { recorded = try store.delegation(id: id) }
+        guard task.kept.mergeable, let delegation = recorded, let delivery = delegation.delivery else {
+            emit(.notice("Only the work of a task that finished can go on a Merge card. This folder can be looked at or removed."))
+            announceKeptWorktrees()
+            return
+        }
+        // Held first, so that its record says where the task began and what it was built on.
+        persist {
+            try store.saveWaitingMerge(
+                delegationID: id, orderID: delegation.orderID, commit: delivery.commit, files: delivery.files, checked: delivery.checked,
+                notChecked: delivery.notChecked, at: now())
+        }
+        guard let record = waitingMergeRecords().first(where: { $0.merge.delegationID == id }) else {
+            persist { try store.removeWaitingMerge(delegationID: id) }
+            announceKeptWorktrees()
+            return
+        }
+        let workspace = Workspace(url: URL(fileURLWithPath: record.merge.workspacePath))
+        let worktree = worktree(of: record)
+        let git = git
+        // Work it was built on that is neither held nor in the folder comes in with it.
+        let below = record.merge.builtOn == nil ? record.builtOn.flatMap(BuiltOn.init(recorded:)) : nil
+        let told = await offActor {
+            Result {
+                let tip = try git.run(["rev-parse", "--short", "refs/heads/\(worktree.branch)"], in: workspace.url)
+                let files = try workspace.changes(of: worktree, git: git)
+                return (tip, files, below.flatMap { workspace.holds($0.commit, git: git) ? nil : $0 })
+            }
+        }
+        let tip: String
+        let files: [ChangedFile]
+        let carried: BuiltOn?
+        do {
+            (tip, files, carried) = try told.get()
+        } catch {
+            persist { try store.removeWaitingMerge(delegationID: id) }
+            emit(.notice("The work could not be put back on a Merge card: its branch \(worktree.branch) could not be read (\(error))."))
+            announceKeptWorktrees()
+            return
+        }
+        // Merged or discarded from a card meanwhile: that stands.
+        guard waitingMergeRecords().contains(where: { $0.merge.delegationID == id }) else { return }
+        persist {
+            try store.saveWaitingMerge(
+                delegationID: id, orderID: delegation.orderID, commit: tip, files: files, checked: delivery.checked,
+                notChecked: delivery.notChecked, at: now())
+        }
+        var words = "The King put this work back on a Merge card, from the kept folders. It waits there to be merged or discarded."
+        if let carried {
+            words +=
+                " It was built on the work of task \(carried.delegationID), which is not in the King's folder, and this branch holds "
+                + "that work too: merging this brings it in as well."
+        }
+        // How it was last delivered stays on record until it is merged or discarded again.
+        var updated = delegations[id] ?? delegation
+        updated.outcome = words
+        persist { try store.save(updated) }
+        if delegations[id] != nil { delegations[id] = updated }
+        emit(.delegationChanged(updated))
+        note(delegation.persona, words, orderID: delegation.orderID, delegationID: id)
+        announceWaitingMerges()
+        announceKeptWorktrees()
+        // A folder that has held work reviewed has ACHARYA read it, as when work is first held.
+        if reviewsBeforeMerging(in: record.merge.workspacePath) {
+            await reviewWork(delegationID: id, byFolder: true)
+        }
+    }
+
     /// Held work, delivered at the King's word, with the facts its Merge card showed.
     private static func delivery(of merge: WaitingMerge, as way: Delivery.Way, at date: Date) -> Delivery {
         Delivery(

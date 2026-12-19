@@ -46,6 +46,7 @@ const ui = {
   givenAgain: new Set(), // orders that came to nothing and were given to MANTRI again, until the follow-up comes
   readsWhole: null, // the order whose whole word from MANTRI is open above the order box (exchange.js)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
+  puttingBack: new Set(), // kept work the King has asked to put back on a Merge card: its card opens once it is there; let go if the court says it is still kept
   showsChanges: {}, // held work whose changes are open, line by line, on its Merge card, by task id
   askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
   askedTaskChanges: new Map(), // tasks whose changes, for their record's Files tab, have been asked of the court and have not come, with what the task was then
@@ -291,6 +292,12 @@ function mergesChanged(before) {
     const merge = court.waitingMerges.at(-1);
     tell(`Work is ready to merge: ${merge.summary}`);
     caption(`${nameOf(merge.persona)}'s work is ready to merge`);
+  }
+  // Kept work the King asked to merge is on its card now: the card opens, for Seal and merge.
+  for (const id of ui.puttingBack) {
+    if (!mergeOf(id)) continue;
+    ui.puttingBack.delete(id);
+    ACTIONS.openMerge(id);
   }
   reviewsChanged(before);
   // Changes on show that were of work told again are read again.
@@ -663,6 +670,10 @@ const ACTIONS = {
   },
   askToDelete(orderID) {
     ui.dialog = { kind: "deleteOrder", id: orderID };
+  },
+  putBackOnMergeCard(delegationID) {
+    ui.puttingBack.add(delegationID);
+    send({ putBackOnMergeCard: { delegationID } });
   },
   askToRemove(delegationID) {
     ui.dialog = { kind: "removeKept", id: delegationID };
