@@ -228,12 +228,11 @@ function orderTakenBack(record) {
   const files = takeGivenFiles(id);
   if (!isChange) return toast("Order taken back");
   const { text } = record.order;
-  ui.draft = ui.draft.trim() ? `${text}\n${ui.draft}` : text;
   filesBack(files);
-  drawOrderBox();
+  // As one edit of the box's own, which ⌘Z takes back (orderbox.js).
   const box = $("#order-text");
   box.focus();
-  box.setSelectionRange(text.length, text.length);
+  putInBox(ui.draft.trim() ? `${text}\n${ui.draft}` : text, text.length);
   tell("Order taken back. Its words are in the box to change.");
 }
 

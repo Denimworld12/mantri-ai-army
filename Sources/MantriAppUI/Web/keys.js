@@ -82,6 +82,11 @@ const fixedKeys = () => [
   ["Send what you wrote on a card", ["⏎"]],
   ["A new line in a card's box", ["⌥⏎"]],
   ["Your last order again, in the empty order box", ["↑"]],
+  ["Undo and redo in the order box, a word at a time", ["⌘Z", "⇧⌘Z"]],
+  ["The start and the end of a line in the order box", ["⌃A", "⌃E"]],
+  ["A letter back and on in the order box", ["⌃B", "⌃F"]],
+  ["Cut to the end of the line in the order box, and put it back", ["⌃K", "⌃Y"]],
+  ["Commands, or an order to one member alone, at the start of the order box", ["/", "@"]],
   ["Choose an answer on a card", ["⌘1", "⌘2", "⌘3", "⌘4"]],
   ["Show the list, the card or the chronicle", ["⌃⌘1", "⌃⌘2", "⌃⌘3"]],
   ["Send the answer on a card", ["⌘⏎"]],
@@ -127,6 +132,12 @@ const WINDOW_KEYS = {
   "⌃⌘1": "showing the list",
   "⌃⌘2": "showing the card",
   "⌃⌘3": "reading the chronicle",
+  "⌃A": "the start of a line in the order box",
+  "⌃E": "the end of a line in the order box",
+  "⌃B": "a letter back in the order box",
+  "⌃F": "a letter on in the order box",
+  "⌃K": "cutting to the end of a line in the order box",
+  "⌃Y": "putting back what ⌃K cut in the order box",
 };
 
 /* ---------- Naming a key ---------- */
