@@ -72,6 +72,19 @@ private final class BoxKeys {
     func type(_ words: String) async throws {
         for character in words { try await press(String(character), character == " " ? 49 : 0) }
     }
+
+    /// Writes through an input method, as for Japanese: each of `marked` is shown underlined in turn as
+    /// the King goes on typing, and then `chosen` is put in its place.
+    func compose(_ marked: [String], _ chosen: String) async throws {
+        let client = try #require(page.web.webView as? NSTextInputClient)
+        let none = NSRange(location: NSNotFound, length: 0)
+        for words in marked {
+            client.setMarkedText(words, selectedRange: NSRange(location: words.utf16.count, length: 0), replacementRange: none)
+            try await page.say()
+        }
+        client.insertText(chosen, replacementRange: none)
+        try await page.say()
+    }
 }
 
 extension OpenPage {
@@ -164,6 +177,26 @@ private func jsString(_ text: String) -> String {
         #expect(try await page.box == "give all of it")
         // The words kept for the box are the ones undo left.
         #expect(try await page.string("ui.draft") == "give all of it")
+    }
+
+    @Test func wordsWrittenThroughAnInputMethodAreOneStepToUndo() async throws {
+        let page = try await OpenPage()
+        try await page.say(court())
+        let keys = try await BoxKeys(page)
+        defer { keys.close() }
+
+        try await keys.type("make ")
+        try await keys.compose(["に", "にほ", "にほん"], "日本")
+        #expect(try await page.box == "make 日本")
+        // One step back is the box as it was before the input method was used, and the next is the word
+        // typed before that: never the letters the input method showed on the way.
+        try await keys.press("z", 6, .command)
+        #expect(try await page.box == "make ")
+        try await keys.press("z", 6, .command)
+        #expect(try await page.box == "")
+        try await keys.press("z", 6, [.command, .shift])
+        try await keys.press("z", 6, [.command, .shift])
+        #expect(try await page.box == "make 日本")
     }
 
     @Test func anOrderGivenLeavesNothingToUndoAndTheLastOrderBroughtBackCanBeTakenBack() async throws {
