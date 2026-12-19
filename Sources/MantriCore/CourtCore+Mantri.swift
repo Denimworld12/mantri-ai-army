@@ -35,7 +35,7 @@ extension CourtCore {
     /// that was told the same ended with an error.
     private func startTurn(
         for order: Order, items: [CourtStore.InboxItem], after previous: ResumePoint?, lost: ResumePoint? = nil,
-        toldBefore: Bool = false
+        why: String = "the earlier conversation could not be found", toldBefore: Bool = false
     ) {
         if let gone = folderGone(order.workspacePath) {
             end(order.id, as: .failed, reason: gone + Self.chooseFolderAgain)
@@ -48,7 +48,7 @@ extension CourtCore {
             resolution = .fresh(
                 SessionPlace(backend: backend, account: account),
                 handoff: Handoff(
-                    fromBackend: backendID, fromAccount: account.id, reason: "the earlier conversation could not be found"))
+                    fromBackend: backendID, fromAccount: account.id, reason: why))
         } else if let resolved = resolvePlace(for: court.orchestrator, after: previous, mayChangeTool: mayChangeTool(order.id)) {
             resolution = resolved
         } else {
@@ -206,6 +206,12 @@ extension CourtCore {
         case .conversationLost:
             current.conversationLost = true
 
+        case .summarised(let tokens):
+            note(.mantri, Self.summarisedWords(name(.mantri), tokensBefore: tokens), orderID: orderID)
+
+        case .contextFull:
+            current.contextFull = true
+
         case .signedOut:
             current.signedOut = true
 
@@ -268,6 +274,16 @@ extension CourtCore {
             startTurn(
                 for: order, items: ended.items, after: nil,
                 lost: ResumePoint(sessionID: nil, backend: ended.backend, accountID: ended.accountID))
+            return
+        }
+        // Its conversation in this folder is full: it goes on in a new one,
+        // from a summary of the court's records, unless this turn already began from one.
+        if ended.contextFull, ended.handoffID == nil {
+            persist { try store.forgetSession(forWorkspace: order.workspacePath) }
+            // Starting it says why, and that MANTRI is given a summary of the work so far.
+            startTurn(
+                for: order, items: ended.items, after: nil,
+                lost: ResumePoint(sessionID: nil, backend: ended.backend, accountID: ended.accountID), why: Self.contextFullReason)
             return
         }
         if let guardFailure = ended.guardFailure {
@@ -664,6 +680,9 @@ extension CourtCore {
         var answer =
             "Task \(id)\(Self.kingsName(delegation)) is with \(persona.info.name), who works on it alone from here. "
             + "The result will be brought to you as a message when it is ready; there is no need to wait or to check."
+        if let hold = roomHolds[id] {
+            answer += " It waits for room on this Mac before it starts (\(hold.wait.short)), and starts by itself once there is room."
+        }
         if let count = commitsNotInCopy[id], let below = builtOn?.delegationID {
             answer += " Its copy starts from task \(below)'s work, which waits for the King. " + Self.commitsNotInCopySentence(count)
         }
@@ -770,6 +789,11 @@ extension CourtCore {
         }
         guard !landing.contains(taskID) else {
             return ("Task \(taskID) has already finished its work. Its result is on its way to you.", true)
+        }
+        if roomHolds[taskID] != nil, taskRetryWaits[taskID] != nil {
+            return (
+                "Task \(taskID) has not started yet: it waits for room on this Mac. It is told its brief when it starts; "
+                    + "send the instruction again then.", true)
         }
         guard taskRetryWaits[taskID] == nil else {
             return ("Task \(taskID) is about to be tried again after an error. Send the instruction again in a minute.", true)

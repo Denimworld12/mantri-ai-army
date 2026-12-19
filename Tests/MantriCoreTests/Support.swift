@@ -281,15 +281,17 @@ enum TestSupport {
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
         shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
-        newFoldersAskBeforeMerging: Bool = false,
+        newFoldersAskBeforeMerging: Bool = false, roomGauge: RoomGauge? = nil,
+        now: @escaping @Sendable () -> Date = { Date() },
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
             backend: backend, notifier: notifier, stallAfter: stallAfter,
             worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, taskLimits: taskLimits,
-            newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, git: git,
-            shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays, awake: awake)
+            newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, roomGauge: roomGauge, git: git,
+            shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays, now: now,
+            awake: awake)
     }
 
     /// A core over several backends, with its records and its tasks' folders in `folder`.

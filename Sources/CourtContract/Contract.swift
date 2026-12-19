@@ -1316,6 +1316,9 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
     public var heldWords: [HeldWords]
     /// Tasks whose failed session waits to be tried again, oldest first.
     public var retryingTaskIDs: [String]
+    /// Tasks that wait for room on this Mac before they start, oldest first.
+    /// They are also among `retryingTaskIDs`: each has no session yet.
+    public var roomWaits: [RoomWait]
 
     public init(
         contractVersion: Int = CourtContract.version, court: [PersonaInfo], personas: [PersonaState],
@@ -1325,7 +1328,8 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         keptWorktrees: [KeptWorktree] = [], asksBeforeMerging: Bool = false, waitingMerges: [WaitingMerge] = [],
         reviewsBeforeMerging: Bool = false, github: GitHubStatus = GitHubStatus(), githubActions: [GitHubAction] = [],
         signIns: [SignInProgress] = [], standing: Standing? = nil,
-        signInWaits: [SignInWait] = [], heldWords: [HeldWords] = [], retryingTaskIDs: [String] = []
+        signInWaits: [SignInWait] = [], heldWords: [HeldWords] = [], retryingTaskIDs: [String] = [],
+        roomWaits: [RoomWait] = []
     ) {
         self.contractVersion = contractVersion
         self.court = court
@@ -1345,6 +1349,7 @@ public struct CourtSnapshot: Codable, Sendable, Hashable {
         self.signInWaits = signInWaits
         self.heldWords = heldWords
         self.retryingTaskIDs = retryingTaskIDs
+        self.roomWaits = roomWaits
         self.asksBeforeMerging = asksBeforeMerging
         self.waitingMerges = waitingMerges
         self.reviewsBeforeMerging = reviewsBeforeMerging
@@ -1620,6 +1625,27 @@ public struct SignInWait: Codable, Sendable, Hashable {
     }
 }
 
+/// A task that waits to start because this Mac is short of room: little
+/// memory free, or its processors already busy. It starts by itself once
+/// there is room again, or at once at the King's word
+/// (`CourtCommand.startWithoutRoom`). See `CourtEvent.roomWaitsChanged`.
+public struct RoomWait: Codable, Sendable, Hashable {
+    public var orderID: String
+    public var delegationID: String
+    public var persona: PersonaID
+    /// What the Mac is short of, in plain words, as last measured.
+    public var short: String
+    public var since: Date
+
+    public init(orderID: String, delegationID: String, persona: PersonaID, short: String, since: Date) {
+        self.orderID = orderID
+        self.delegationID = delegationID
+        self.persona = persona
+        self.short = short
+        self.since = since
+    }
+}
+
 /// Words the King wrote on a task's card while it had no session to take
 /// them: it was waiting for a sign-in, or to start again after an error.
 /// They are kept, and told to the task first when it carries on.
@@ -1708,6 +1734,9 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// tool that is signed in. It starts afresh there with a summary of the
     /// work so far, as when the court switches tools by itself.
     case moveTask(delegationID: String, backend: BackendID)
+    /// Start a task that waits for room on this Mac (`RoomWait`) now, short
+    /// of room or not.
+    case startWithoutRoom(delegationID: String)
     /// End one running task as done at the King's word, before its member
     /// has handed the work back: its session is stopped, and what it wrote
     /// is brought into the King's folder (or held for a Merge card) as if it
@@ -1898,6 +1927,8 @@ public enum CourtEvent: Codable, Sendable, Hashable {
     case heldWordsChanged([HeldWords])
     /// The full list of tasks waiting to be tried again after an error, whenever it changes.
     case retryingTasksChanged([String])
+    /// The full list of tasks waiting for room on this Mac, whenever it changes.
+    case roomWaitsChanged([RoomWait])
     /// Something the King should be told that belongs to no order.
     case notice(String)
     /// The court's answer to a change to a setting that it did not take, or took with a word of warning.

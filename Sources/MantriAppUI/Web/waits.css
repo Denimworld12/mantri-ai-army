@@ -10,6 +10,10 @@
   border-color: color-mix(in srgb, var(--warm) 50%, var(--line));
   background: color-mix(in srgb, var(--warm) 4%, var(--card));
 }
+.decision.wait-card.room {
+  border-color: color-mix(in srgb, var(--warm) 40%, var(--line));
+  background: color-mix(in srgb, var(--warm) 3%, var(--card));
+}
 .decision.wait-card p {
   margin: 0;
 }

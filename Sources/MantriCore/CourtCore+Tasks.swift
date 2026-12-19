@@ -168,10 +168,56 @@ extension CourtCore {
     /// member's tool has nothing left may go on on another tool, once: see
     /// `resolvePlace`. `chosen` is where the King moved it, for a task that
     /// waited for a sign-in.
+    ///
+    /// A task whose member runs commands does not start while this Mac is
+    /// short of room: it waits, and starts once there is room again (see
+    /// `CourtCore+Room`). That is not a failure, so `nil` is returned.
     func startTask(
-        _ delegation: Delegation, after previous: ResumePoint?, lost: ResumePoint? = nil,
+        _ delegation: Delegation, after previous: ResumePoint?, lost: ResumePoint? = nil, why: String = CourtCore.lostReason,
         resuming: String = CourtCore.resumeMessage, chosen: Resolution? = nil
     ) -> String? {
+        let start = TaskStart(previous: previous, lost: lost, why: why, resuming: resuming, chosen: chosen)
+        if let short = roomShortage(for: delegation) {
+            return holdForRoom(delegation, short: short, start: start)
+        }
+        return startTaskNow(delegation, start)
+    }
+
+    /// Why a task starts afresh in place of a conversation it was to continue, by default.
+    static let lostReason = "its earlier conversation could not be found"
+    /// Why a session starts afresh in place of one whose conversation filled up.
+    static let contextFullReason = "its conversation came to hold as much as its model can take"
+    /// How many times one task may go on in a new session after its
+    /// conversation filled up. Past that the task fails as any other error does.
+    static let mostFreshStarts = 3
+
+    /// The note the King sees when a session's conversation was summarised.
+    static func summarisedWords(_ who: String, tokensBefore tokens: Int?) -> String {
+        let size = tokens.map { " (about \(Self.roughly($0)) tokens)" } ?? ""
+        return "\(who)'s conversation had grown long\(size), so it was summarised to make room. The work carries on."
+    }
+
+    /// 182,400 as "182,000"; small numbers as they are.
+    static func roughly(_ count: Int) -> String {
+        let rounded = count >= 10_000 ? (count / 1_000) * 1_000 : count
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "en_US")
+        return formatter.string(from: NSNumber(value: rounded)) ?? String(rounded)
+    }
+
+    /// How a task is to start, as `startTask` was asked.
+    struct TaskStart {
+        var previous: ResumePoint?
+        var lost: ResumePoint?
+        var why: String
+        var resuming: String
+        var chosen: Resolution?
+    }
+
+    /// Starts a session on `delegation` now, whatever the room on this Mac.
+    func startTaskNow(_ delegation: Delegation, _ start: TaskStart) -> String? {
+        let (previous, lost, resuming, chosen) = (start.previous, start.lost, start.resuming, start.chosen)
         guard let persona = court.persona(delegation.persona), let folder = delegation.folder else {
             return "The task has no court member or no folder."
         }
@@ -183,8 +229,7 @@ extension CourtCore {
         {
             resolution = .fresh(
                 SessionPlace(backend: backend, account: account),
-                handoff: Handoff(
-                    fromBackend: backendID, fromAccount: account.id, reason: "its earlier conversation could not be found"))
+                handoff: Handoff(fromBackend: backendID, fromAccount: account.id, reason: start.why))
         } else if let resolved = resolvePlace(for: persona, after: previous, mayChangeTool: mayChangeTool(delegation)) {
             resolution = resolved
         } else {
@@ -427,6 +472,14 @@ extension CourtCore {
         case .conversationLost:
             session.conversationLost = true
 
+        case .summarised(let tokens):
+            note(
+                delegation.persona, Self.summarisedWords(name(delegation.persona), tokensBefore: tokens), orderID: orderID,
+                delegationID: id, lane: .working)
+
+        case .contextFull:
+            session.contextFull = true
+
         case .signedOut:
             session.signedOut = true
 
@@ -523,6 +576,20 @@ extension CourtCore {
             return
         }
 
+        // Its conversation holds as much as the model can take: the task goes
+        // on in a new session on the same account, from a summary of the
+        // court's records, in the same folder, with what the King said to it.
+        if session.reported == nil, session.contextFull, freshStarts[id, default: 0] < Self.mostFreshStarts {
+            freshStarts[id, default: 0] += 1
+            persist { try store.saveSessionID(nil, forDelegation: id) }
+            // Starting it says why, and that it is given a summary of the work so far.
+            let full = ResumePoint(sessionID: nil, backend: session.backend, accountID: session.accountID)
+            if let failure = startTask(delegation, after: nil, lost: full, why: Self.contextFullReason) {
+                closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
+            }
+            return
+        }
+
         // Nobody is signed in to its account any more: the task goes on on
         // one that is signed in, if there is one, and is not tried again there.
         if session.reported == nil, session.signedOut {
@@ -582,6 +649,22 @@ extension CourtCore {
         }
 
         await bringInAndClose(delegation, of: order, result: result)
+    }
+
+    /// Where the long answers of the court's tools to one task are kept,
+    /// beside the court's records, until the task ends. See `LongAnswer`.
+    func longAnswerFolder(of delegationID: String) -> URL {
+        store.url.deletingLastPathComponent().appendingPathComponent("long-answers", isDirectory: true)
+            .appendingPathComponent(delegationID, isDirectory: true)
+    }
+
+    /// A court tool's answer to a task, as its session is given it: a long
+    /// one is put in a file, if the member can read files. See `LongAnswer`.
+    func fitted(_ text: String, for delegationID: String, name: String) -> String {
+        guard let persona = delegations[delegationID].flatMap({ court.persona($0.persona) }),
+            persona.abilities.contains(.read)
+        else { return text }
+        return LongAnswer.fit(text, writingTo: longAnswerFolder(of: delegationID).appendingPathComponent(name + ".txt"))
     }
 
     /// Brings a task's work in and records the task as ended with what it
@@ -864,6 +947,7 @@ extension CourtCore {
         taskRetries[delegation.id] = nil
         taskRetryWaits.removeValue(forKey: delegation.id)?.cancel()
         forgetWaits(of: delegation.id)
+        try? FileManager.default.removeItem(at: longAnswerFolder(of: delegation.id))
         persist { try store.save(delegation) }
         emit(.delegationChanged(delegation))
         if worktreeRoots[delegation.id] != nil { announceKeptWorktrees() }

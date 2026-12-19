@@ -42,6 +42,8 @@ const court = {
   heldWords: [],
   /** Tasks whose failed session waits to be tried again, oldest first. */
   retryingTaskIDs: [],
+  /** Tasks that wait for room on this Mac before they start, oldest first (waits.js). They are among retryingTaskIDs too. */
+  roomWaits: [],
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -84,6 +86,8 @@ const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === de
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
 /** The sign-in a task waits for, if it waits for one. */
 const signInWaitOf = (delegationID) => court.signInWaits.find((w) => w.delegationID === delegationID) || null;
+/** The room on this Mac a task waits for before it starts, if it waits for it. */
+const roomWaitOf = (delegationID) => court.roomWaits.find((w) => w.delegationID === delegationID) || null;
 /** Whether a task waits for the King's word after an interruption. One whose tool was signed out meanwhile waits for
     a sign-in instead, and carries on by itself once it has one. */
 const isInterruptedTask = (task) => !!task.interruptedAt && !signInWaitOf(task.id);
@@ -287,6 +291,7 @@ const TAKE = {
       signInWaits: s.signInWaits ?? [],
       heldWords: s.heldWords ?? [],
       retryingTaskIDs: s.retryingTaskIDs ?? [],
+      roomWaits: s.roomWaits ?? [],
       loadedOrderID: null,
       writing: {},
     });
@@ -409,6 +414,7 @@ const TAKE = {
     court.waitingMerges = court.waitingMerges.filter((m) => m.orderID !== orderID);
     court.githubActions = court.githubActions.filter((a) => a.orderID !== orderID || a.status === "running");
     court.signInWaits = court.signInWaits.filter((w) => w.orderID !== orderID);
+    court.roomWaits = court.roomWaits.filter((w) => w.orderID !== orderID);
     court.heldWords = court.heldWords.filter((w) => w.orderID !== orderID);
     court.askedFor.delete(orderID);
     if (court.loadedOrderID === orderID) court.loadedOrderID = null;
@@ -464,6 +470,9 @@ const TAKE = {
   },
   retryingTasksChanged({ _0: ids }) {
     court.retryingTaskIDs = ids;
+  },
+  roomWaitsChanged({ _0: waits }) {
+    court.roomWaits = waits;
   },
   notice({ _0: text }) {
     addNotice(text);

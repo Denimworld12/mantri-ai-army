@@ -265,7 +265,9 @@ extension CourtCore {
 
     /// What the member is told once its action has run.
     static func answer(for action: GitHubAction, outcome: GitHubCLI.Outcome) -> String {
-        let said = outcome.said.isEmpty ? "" : "\n\nWhat gh said:\n\(outcome.said)"
+        // All of it: a long answer reaches the task as a file (`fitted`).
+        let printed = outcome.whole ?? outcome.said
+        let said = printed.isEmpty ? "" : "\n\nWhat gh said:\n\(printed)"
         guard outcome.succeeded else {
             let who = action.ranByItself ? "The app ran `\(action.command)` by itself" : "The King clicked and the app ran `\(action.command)`"
             return "\(who), but it did not succeed. Do not try to reach "
@@ -304,7 +306,7 @@ extension CourtCore {
         supervisor.waitEnded(key: wait.delegationID, id: actionID, at: moment())
         // The task may have ended, or started a new session, meanwhile.
         if let session = tasks[wait.delegationID], session.token == wait.session {
-            session.run.answer(wait.callID, text, isError)
+            session.run.answer(wait.callID, fitted(text, for: wait.delegationID, name: actionID), isError)
             latestLine[wait.delegationID] = nil
         }
         refreshCourt()

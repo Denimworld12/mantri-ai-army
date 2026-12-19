@@ -60,6 +60,9 @@ public actor CourtCore: CourtClient {
         /// before merging a task's work into it. A folder already in use
         /// does not, until the King says so. See `CourtCore+Merges`.
         public var newFoldersAskBeforeMerging = true
+        /// Whether a task whose member runs commands waits to start while
+        /// this Mac is short of memory or its processors are busy. See `RoomRule`.
+        public var waitsForRoom = true
 
         public init(
             databaseURL: URL, stallAfter: TimeInterval = 120, claudePath: String? = nil, modelOverride: String? = nil
@@ -77,7 +80,8 @@ public actor CourtCore: CourtClient {
         /// `MANTRI_DATA_DIR`, `MANTRI_STALL_SECONDS`, `MANTRI_TOOL_STALL_SECONDS`,
         /// `MANTRI_CLAUDE_PATH`, `MANTRI_MODEL`, `MANTRI_CONTEXT_MODE`, `MANTRI_CODEX_PATH`,
         /// `MANTRI_CODEX_MODEL`, `MANTRI_COPILOT_PATH`, `MANTRI_COPILOT_MODEL`, `MANTRI_BACKEND`,
-        /// `MANTRI_MAX_TASKS_PER_ORDER`, `MANTRI_MAX_TASKS_AT_ONCE`, `MANTRI_GH_PATH`.
+        /// `MANTRI_MAX_TASKS_PER_ORDER`, `MANTRI_MAX_TASKS_AT_ONCE`, `MANTRI_GH_PATH`,
+        /// `MANTRI_WAIT_FOR_ROOM` (`off` to start heavy tasks whatever the room).
         public static func standard(environment: [String: String] = ProcessInfo.processInfo.environment) -> Configuration {
             let folder: URL
             if let override = environment["MANTRI_DATA_DIR"], !override.isEmpty {
@@ -106,6 +110,9 @@ public actor CourtCore: CourtClient {
             }
             if let count = environment["MANTRI_MAX_TASKS_AT_ONCE"].flatMap(Int.init), count > 0 {
                 configuration.taskLimits.atOnce = count
+            }
+            if environment["MANTRI_WAIT_FOR_ROOM"]?.trimmingCharacters(in: .whitespaces).lowercased() == "off" {
+                configuration.waitsForRoom = false
             }
             return configuration
         }
@@ -155,6 +162,9 @@ public actor CourtCore: CourtClient {
     /// Held for as long as this court is open, when it takes up work, so no
     /// other process takes up the same work. See `CourtLock`.
     private let lock: CourtLock?
+    /// Measures the room on this Mac before a heavy task starts. `nil` to
+    /// start every task whatever the room. See `CourtCore+Room`.
+    let roomGauge: RoomGauge?
 
     /// How long `shutdown` waits for sessions to end. Longer than the time
     /// a stopped process is given before it is killed and its output drained.
@@ -259,6 +269,9 @@ public actor CourtCore: CourtClient {
     /// Tasks whose session reached its account's limit and were moved to
     /// another account. A task is moved once.
     var movedForLimit: Set<String> = []
+    /// How many times each task's conversation filled up and it went on in
+    /// a new session, by task id. See `CourtCore.mostFreshStarts`.
+    var freshStarts: [String: Int] = [:]
     /// Tasks the King had started again after they failed or were stopped,
     /// until MANTRI hears how the new try ended. See `retryTask`.
     var retriedByKing: Set<String> = []
@@ -313,6 +326,13 @@ public actor CourtCore: CourtClient {
     var heldWords: [String: [HeldWords]] = [:]
     /// The tasks between tries, as last announced.
     var announcedRetrying: [String] = []
+    /// Tasks that wait for room on this Mac before they start, by task id.
+    /// Each also has its wait in `taskRetryWaits`. See `CourtCore+Room`.
+    var roomHolds: [String: RoomHold] = [:]
+    /// The tasks waiting for room, as last announced.
+    var announcedRoomWaits: [RoomWait] = []
+    /// When a task last left its wait for room, so that tasks leave it one at a time.
+    var lastLeftRoomWait: Date?
 
     /// The pauses before a failed turn of MANTRI's, or a member's failed session, is tried again.
     public static let standardTurnRetryDelays: [TimeInterval] = [3, 8, 20]
@@ -353,6 +373,8 @@ public actor CourtCore: CourtClient {
         var signedOut = false
         /// The turn's account said it reached its usage limit.
         var reachedLimit = false
+        /// Its conversation holds as much as the model can take.
+        var contextFull = false
         /// Set when a safety check on the session failed; the order fails with it.
         var guardFailure: String?
         var lastResult: (text: String, isError: Bool)?
@@ -392,6 +414,8 @@ public actor CourtCore: CourtClient {
         var reachedLimit = false
         /// Nobody is signed in to the account it ran on any more.
         var signedOut = false
+        /// Its conversation holds as much as the model can take.
+        var contextFull = false
         var lastResult: (text: String, isError: Bool)?
     }
 
@@ -459,6 +483,7 @@ public actor CourtCore: CourtClient {
             taskLimits: configuration.taskLimits,
             newFoldersAskBeforeMerging: configuration.newFoldersAskBeforeMerging,
             lock: lock,
+            roomGauge: configuration.waitsForRoom ? .live : nil,
             // An app started from the Dock has a bare PATH; look where the locator looks.
             git: Git(searchPath: locator.searchPath(for: URL(fileURLWithPath: "/usr/bin/git"))))
     }
@@ -491,7 +516,7 @@ public actor CourtCore: CourtClient {
         notifier: (any NotificationPosting)?, gitHubCLI: GitHubCLI = GitHubCLI(), desktop: (any DesktopOpening)? = nil,
         stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
         worktreesFolder: URL, takesUpWork: Bool = true, taskLimits: TaskLimits = .standard,
-        newFoldersAskBeforeMerging: Bool = false, lock: CourtLock? = nil, git: Git = Git(),
+        newFoldersAskBeforeMerging: Bool = false, lock: CourtLock? = nil, roomGauge: RoomGauge? = nil, git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         gitShutdownTimeout: TimeInterval = 120,
         turnRetryDelays: [TimeInterval] = CourtCore.standardTurnRetryDelays,
@@ -502,7 +527,7 @@ public actor CourtCore: CourtClient {
             court: court, store: store, registry: BackendRegistry([backend]), notifier: notifier, gitHubCLI: gitHubCLI,
             desktop: desktop, stallAfter: stallAfter,
             toolStallAfter: toolStallAfter, worktreesFolder: worktreesFolder, takesUpWork: takesUpWork, taskLimits: taskLimits,
-            newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, lock: lock, git: git,
+            newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, lock: lock, roomGauge: roomGauge, git: git,
             shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays,
             now: now, awake: awake)
     }
@@ -512,7 +537,7 @@ public actor CourtCore: CourtClient {
         notifier: (any NotificationPosting)?, gitHubCLI: GitHubCLI = GitHubCLI(), desktop: (any DesktopOpening)? = nil,
         stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
         worktreesFolder: URL, takesUpWork: Bool = true, taskLimits: TaskLimits = .standard,
-        newFoldersAskBeforeMerging: Bool = false, lock: CourtLock? = nil, git: Git = Git(),
+        newFoldersAskBeforeMerging: Bool = false, lock: CourtLock? = nil, roomGauge: RoomGauge? = nil, git: Git = Git(),
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         gitShutdownTimeout: TimeInterval = 120,
         turnRetryDelays: [TimeInterval] = CourtCore.standardTurnRetryDelays,
@@ -526,6 +551,7 @@ public actor CourtCore: CourtClient {
         self.takesUpWork = takesUpWork
         self.taskLimits = taskLimits
         self.lock = lock
+        self.roomGauge = roomGauge
         self.court = court
         self.store = store
         self.registry = registry
@@ -665,6 +691,8 @@ public actor CourtCore: CourtClient {
             keepWaiting(orderID: orderID, delegationID: delegationID)
         case .moveTask(let delegationID, let backend):
             moveTask(delegationID: delegationID, to: backend)
+        case .startWithoutRoom(let delegationID):
+            startWithoutRoom(delegationID: delegationID)
         case .closeTaskAsDone(let delegationID):
             closeTaskAsDone(delegationID: delegationID)
         case .retryTask(let delegationID):
@@ -828,7 +856,7 @@ public actor CourtCore: CourtClient {
             signIns: signIns.values.sorted { $0.id < $1.id },
             standing: standing(),
             signInWaits: signInWaitList(),
-            heldWords: heldWordList(), retryingTaskIDs: tasksBetweenTries().map(\.id))
+            heldWords: heldWordList(), retryingTaskIDs: tasksBetweenTries().map(\.id), roomWaits: roomWaitList())
     }
 
     // MARK: - Commands
@@ -1042,6 +1070,7 @@ public actor CourtCore: CourtClient {
             if signInHolds.removeValue(forKey: id) != nil { waitsChanged = true }
             if heldWords.removeValue(forKey: id) != nil { emit(.heldWordsChanged(heldWordList())) }
             movedForLimit.remove(id)
+            freshStarts[id] = nil
             switchedTools.remove(Self.switchKey(task: id))
             delegations[id] = nil
             worktreeRoots[id] = nil
@@ -1251,7 +1280,9 @@ public actor CourtCore: CourtClient {
         for persona in court.agents.map(\.info.id) {
             let mine = atWork.filter { $0.persona == persona }
             guard let newest = mine.last else {
-                if betweenTries.contains(where: { $0.persona == persona }) {
+                if let waiting = betweenTries.first(where: { $0.persona == persona }), roomHolds[waiting.id] != nil {
+                    set(persona, .waiting, "Waiting for room on this Mac")
+                } else if betweenTries.contains(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Retrying: the last session ended with an error")
                 } else if interrupted.contains(where: { $0.persona == persona }) {
                     set(persona, .waiting, "Interrupted: waits for your word")
@@ -1284,7 +1315,9 @@ public actor CourtCore: CourtClient {
                         ? "your answer to \(name(delegation.persona))"
                         : isInterrupted(delegation.id)
                             ? "your word to \(name(delegation.persona))"
-                            : signInHolds[delegation.id] != nil ? "a sign-in for \(name(delegation.persona))" : name(delegation.persona)
+                            : signInHolds[delegation.id] != nil
+                                ? "a sign-in for \(name(delegation.persona))"
+                                : roomHolds[delegation.id] != nil ? "room on this Mac for \(name(delegation.persona))" : name(delegation.persona)
                     if !waitingOn.contains(who) { waitingOn.append(who) }
                 }
                 if !beingBroughtIn.isEmpty { waitingOn.append("work being brought in") }
@@ -1334,6 +1367,7 @@ public actor CourtCore: CourtClient {
             announcedRetrying = retrying
             emit(.retryingTasksChanged(retrying))
         }
+        announceRoomWaits()
     }
 
     /// The running orders MANTRI has not taken up yet: the order itself is

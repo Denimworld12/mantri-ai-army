@@ -320,4 +320,37 @@ private let waitingForCodex = PersonaState(persona: .acharya, status: .waiting, 
         try await page.say(.heldWordsChanged([held]))
         #expect(try await page.text("#thread-wait") == "Saved waits on ACHARYA, starting again after an error · ACHARYA reads it first when it carries on")
     }
+
+    @Test func aTaskWaitingForRoomOnThisMacHasACardThatSaysWhatTheMacIsShortOfAndStartsItAtTheKingsWord() async throws {
+        let page = try await WaitPage()
+        let record = OrderRecord(order: order("a"), delegations: [task("t1", of: "a", by: .senapati)])
+        try await page.say(snapshot(orders: [record]), .orderLoaded(record))
+        try await page.run("ACTIONS.openCard('a'); ui.cardTask = 't1'; draw()")
+        #expect(try await page.text("#card-ask .room") == "missing")
+
+        let wait = RoomWait(
+            orderID: "a", delegationID: "t1", persona: .senapati,
+            short: "only 1.2 GB of memory is free, under the 2 GB it waits for", since: now)
+        try await page.say(.retryingTasksChanged(["t1"]), .roomWaitsChanged([wait]))
+        #expect(try await page.text("#card-ask .room .kind") == "Room")
+        #expect(try await page.text("#card-ask .room h3") == "This Mac is short of room, so SENAPATI waits before it starts.")
+        #expect(try await page.text("#card-ask .room .wait-facts dd") == "only 1.2 GB of memory is free, under the 2 GB it waits for")
+        #expect(try await page.text("#card-ask .room").contains("It starts by itself once there is room, or start it now."))
+        #expect(
+            try await page.string("[...document.querySelectorAll('#card-ask .room .decision-foot button')].map((b) => b.textContent.trim()).join(' | ')")
+                == "Stop the task ⌘2 | Start now ⌘1")
+
+        // What the King writes meanwhile is saved for when it starts.
+        try await page.say(.heldWordsChanged([HeldWords(id: "h1", orderID: "a", delegationID: "t1", text: "Build it small.", at: now)]))
+        #expect(try await page.text("#thread-wait") == "Saved waits on room on this Mac for SENAPATI to start · SENAPATI reads it first when it carries on")
+
+        try await page.command(1)
+        try await page.waitForCommand(.startWithoutRoom(delegationID: "t1"))
+        try await page.command(2)
+        try await page.waitForCommand(.stopTask(delegationID: "t1", intent: nil))
+
+        // Once it has started, the card goes.
+        try await page.say(.retryingTasksChanged([]), .roomWaitsChanged([]))
+        #expect(try await page.text("#card-ask .room") == "missing")
+    }
 }
