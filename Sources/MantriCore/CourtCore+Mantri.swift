@@ -440,7 +440,7 @@ extension CourtCore {
         case .courtStatus:
             answer(courtStatus(), false)
         case .steer:
-            let (text, isError) = steer(taskID: argument("task"), instruction: argument("instruction"))
+            let (text, isError) = steer(taskID: argument("task"), instruction: argument("instruction"), orderID: orderID)
             answer(text, isError)
         case .report, .ask, .propose:
             answer("That tool is for the members of the court, not for \(name(.mantri)).", true)
@@ -779,9 +779,16 @@ extension CourtCore {
         return lines.joined(separator: "\n")
     }
 
-    private func steer(taskID: String, instruction: String) -> (String, isError: Bool) {
+    /// Sends `instruction` to a running task, for MANTRI's turn on `orderID`.
+    private func steer(taskID: String, instruction: String, orderID: String) -> (String, isError: Bool) {
         guard !instruction.isEmpty else {
             return ("The instruction is empty.", true)
+        }
+        // An order the King gave to one member alone cannot reach another member through a task already at work.
+        if let order = orders[orderID], let part = delegations[taskID],
+            let refusal = addressedRefusal(for: order, to: part.persona)
+        {
+            return (refusal, true)
         }
         guard !landing.contains(taskID) else {
             return ("Task \(taskID) has already finished its work. Its result is on its way to you.", true)

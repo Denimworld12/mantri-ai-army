@@ -40,6 +40,47 @@ import Testing
         #expect(order.delegations.map(\.persona) == [.acharya])
     }
 
+    @Test func anOrderGivenToOneMemberCannotReachAnotherThroughATaskAlreadyAtWork() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "senapati", "Build it"), saying: "My King, building."))
+        backend.script(.senapati, [fixture.starts(.senapati, session: "s-1")])
+        // The King's second order, to ACHARYA alone, is heard in a turn played by hand below.
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "Build it"))
+        let task = try await log.delegation(.running, persona: .senapati)
+        try await TestSupport.eventually { backend.sessions(of: .mantri).first?.hasEnded == true }
+
+        await core.send(.issueOrder(text: "@acharya make the page read better"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 2 }
+        let turn = backend.sessions(of: .mantri)[1]
+        turn.push([.toolCalled(callID: "steer", tool: .steer, arguments: ["task": task.id, "instruction": "Reword the page."])])
+        try await TestSupport.eventually { turn.answer(to: "steer") != nil }
+
+        // SENAPATI's task, already at work for another order, is not given this order's work.
+        #expect(turn.answer(to: "steer")?.isError == true)
+        #expect(turn.answer(to: "steer")?.text.contains("gave this order to ACHARYA alone") == true)
+        let senapati = try #require(backend.sessions(of: .senapati).first)
+        #expect(senapati.sent.isEmpty)
+        #expect(await log.activity.filter { $0.kind == .steered }.isEmpty)
+
+        // An order to the whole court may still steer the same task.
+        turn.push([.turnResult(text: "My King, I will give it to ACHARYA.", isError: false), fixture.ends])
+        _ = try await log.order(.reported)
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "Tell SENAPATI to use Python 3"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 3 }
+        let free = backend.sessions(of: .mantri)[2]
+        free.push([.toolCalled(callID: "steer", tool: .steer, arguments: ["task": task.id, "instruction": "Use Python 3."])])
+        try await TestSupport.eventually { free.answer(to: "steer") != nil }
+        #expect(free.answer(to: "steer")?.isError == false)
+        #expect(senapati.sent == ["A new instruction from MANTRI, while you work:\n\nUse Python 3."])
+
+        backend.script(.mantri, fixture.turn(saying: "My King, it is built."))
+        free.push([.turnResult(text: "My King, SENAPATI has been told.", isError: false), fixture.ends])
+        senapati.push(fixture.reports("Built in Python 3."))
+        try await TestSupport.eventually { try await log.snapshot(from: core).runningOrderIDs.isEmpty }
+    }
+
     @Test func theMemberIsNamedByIdOrNameWholeAndOnlyAtTheStart() async throws {
         let (core, _) = try await fixture.core()
         #expect(await core.addressee(of: "@SENAPATI: build it") == .senapati)
