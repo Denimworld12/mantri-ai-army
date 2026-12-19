@@ -50,6 +50,7 @@ const FIXED_KEYS = [
   ["Up and down a list of orders", ["↑", "↓"]],
   ["Along a row's own buttons, and back", ["→", "←"]],
   ["Scroll the card while you write", ["Page Up", "Page Down"]],
+  ["Find in the open card; the next and previous match", ["⌘F", "⌘G", "⇧⌘G"]],
   ["Page size: larger, smaller, actual", ["⌘+", "⌘−", "⌘0"]],
   ["From one control to the next", ["⇥", "⇧⇥"]],
 ];
@@ -82,7 +83,9 @@ const WINDOW_KEYS = {
   "⌘=": "the page size",
   "⇧⌘=": "the page size",
   "⌘-": "the page size",
-  "⌘F": "Find a setting",
+  "⌘F": "finding in the open card, or in Settings",
+  "⌘G": "the next match in the open card",
+  "⇧⌘G": "the previous match in the open card",
   "⌃⌘1": "showing the list",
   "⌃⌘2": "showing the card",
   "⌃⌘3": "reading the chronicle",
