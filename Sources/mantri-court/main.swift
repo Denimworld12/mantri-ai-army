@@ -18,6 +18,7 @@ import MantriCore
 //   mantri-court order --workspace <folder> [--attach <file>]... "<order>"
 //   mantri-court merge <task id>
 //   mantri-court discard <task id>
+//   mantri-court serve --stdio
 //
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set. A
 // debug build refuses the app's own records unless MANTRI_USE_APP_RECORDS=1.
@@ -50,6 +51,10 @@ import MantriCore
 // order does: the court is shut down first, which stops every session it
 // started. Only a kill that cannot be caught (`kill -9`) leaves them running;
 // the next `order` or the app ends them then.
+//
+// `serve --stdio` is the court for a window that holds this process: JSON
+// lines in and out, any number of orders, no network port. Serve.swift says
+// how it is spoken. It takes up work and holds the records as `order` does.
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
@@ -87,6 +92,7 @@ let usage = """
       mantri-court order --workspace <folder> [--attach <file>]... "<order>"
       mantri-court merge <task id>
       mantri-court discard <task id>
+      mantri-court serve --stdio
     """
 
 var arguments = Array(CommandLine.arguments.dropFirst())
@@ -122,6 +128,9 @@ case "order":
     guard !arguments[arguments.count - 1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         fail("The order is empty. Say what MANTRI is to do.")
     }
+case "serve":
+    guard arguments == ["--stdio"] else { fail(usage) }
+    await Serve.run()
 default:
     fail(usage)
 }
@@ -587,7 +596,7 @@ case "order":
             }
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
             .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .taskChangesRead, .reviewBeforeMergingChanged,
-            .attachmentsKept, .attachmentLoaded, .heldWordsChanged, .retryingTasksChanged, .taskProcessesRead:
+            .attachmentsKept, .attachmentLoaded, .heldWordsChanged, .retryingTasksChanged, .taskProcessesRead, .roomWaitsChanged:
             break
         case .stuckTasksChanged(let stuck):
             // Nobody here can choose from a card: the held task is stopped, and MANTRI hears why.

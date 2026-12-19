@@ -21,8 +21,11 @@ struct GitHubCLI: Sendable {
         self.locator = locator
     }
 
-    /// The most of what `gh` says that is kept and handed back to a task.
+    /// The most of what `gh` says that is kept on the action, as the window shows it.
     static let outputLimit = 20_000
+    /// The most of what `gh` says that is handed back to a task. Past
+    /// `LongAnswer.limit` the task is given it as a file (see `LongAnswer`).
+    static let wholeOutputLimit = 1_000_000
 
     /// The environment `gh` runs in: the King's own, with every prompt,
     /// colour and update notice switched off, so it never waits on a question.
@@ -123,6 +126,9 @@ struct GitHubCLI: Sendable {
         var succeeded: Bool
         /// What `gh` printed, cut to `outputLimit`, or why it did not run.
         var said: String
+        /// What `gh` printed, cut only at `wholeOutputLimit`, when that is
+        /// more than `said` holds. `nil` when `said` is all of it.
+        var whole: String? = nil
     }
 
     /// Runs `request`, which `GitHubRequest.make` checked. Call only after
@@ -160,15 +166,16 @@ struct GitHubCLI: Sendable {
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
         let said = Self.cut(printed)
+        let whole = said == printed ? nil : Self.cut(printed, at: Self.wholeOutputLimit)
         guard result.exitCode == 0 else {
-            return Outcome(succeeded: false, said: said.isEmpty ? "gh ended with exit code \(result.exitCode)." : said)
+            return Outcome(succeeded: false, said: said.isEmpty ? "gh ended with exit code \(result.exitCode)." : said, whole: whole)
         }
-        return Outcome(succeeded: true, said: said)
+        return Outcome(succeeded: true, said: said, whole: whole)
     }
 
-    static func cut(_ text: String) -> String {
-        guard text.count > outputLimit else { return text }
-        return String(text.prefix(outputLimit)) + "\n[The rest of what gh printed was cut here, at \(outputLimit) characters.]"
+    static func cut(_ text: String, at limit: Int = outputLimit) -> String {
+        guard text.count > limit else { return text }
+        return String(text.prefix(limit)) + "\n[The rest of what gh printed was cut here, at \(limit) characters.]"
     }
 }
 

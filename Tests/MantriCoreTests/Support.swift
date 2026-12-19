@@ -330,16 +330,17 @@ enum TestSupport {
         shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
         newFoldersAskBeforeMerging: Bool = false, crashLoop: CourtCore.CrashLoop = .standard,
-        stuckWait: TimeInterval = CourtCore.standardStuckWait,
+        stuckWait: TimeInterval = CourtCore.standardStuckWait, roomGauge: RoomGauge? = nil,
+        now: @escaping @Sendable () -> Date = { Date() },
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
             backend: backend, notifier: notifier, stallAfter: stallAfter,
             worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, taskLimits: taskLimits,
-            newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, git: git,
+            newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, roomGauge: roomGauge, git: git,
             shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays,
-            crashLoop: crashLoop, stuckWait: stuckWait, awake: awake)
+            crashLoop: crashLoop, stuckWait: stuckWait, now: now, awake: awake)
     }
 
     /// A core over several backends, with its records and its tasks' folders in `folder`.
