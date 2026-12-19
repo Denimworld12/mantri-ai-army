@@ -204,7 +204,7 @@ function drawBar() {
     stillBadge() +
       (showsCourt() ? viewSwitch() : "") +
       iconButton("findCommand", "", withKeys("Find a command", "commandSearch"), "search") +
-      iconButton("findPastWork", "", withKeys("Find past work", "findPastWork"), "findPast") +
+      (hasFeature("findPastWork") ? iconButton("findPastWork", "", withKeys("Find past work", "findPastWork"), "findPast") : "") +
       iconButton("hold", "", withKeys(ui.isHeld ? "Let the court move" : "Hold the court still", "hold"), ui.isHeld ? "play" : "pause") +
       iconButton("toggleTerminal", "", withKeys(`${pane.isOpen ? "Hide" : "Open"} Your Terminal`, "terminal"), "terminal") +
       iconButton("openPage", "general", "Settings", "settings"),
@@ -218,7 +218,7 @@ function drawBar() {
 function viewSwitch() {
   const now = currentView();
   const hasOrder = !!viewOrder();
-  const parts = VIEWS.map((v) => {
+  const parts = shownViews().map((v) => {
     const isOff = v.id !== "list" && !hasOrder;
     return button("showView", v.id, v.word, {
       look: "view-part",

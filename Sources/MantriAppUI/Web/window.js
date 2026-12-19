@@ -21,7 +21,7 @@ const ui = {
   general: null, // the Mac's own settings, as the app last said: see MacSettings.swift
   refusals: {}, // what the court said of a setting just changed, by the key of its control
   saving: null, // {key, until}: the setting whose answer from the court is awaited
-  dialog: null, // {kind: "deleteOrder", "removeKept", "discardWork", "closeTask", "resetKeys" or "unsentChoices", id}
+  dialog: null, // {kind: "deleteOrder", "removeKept", "discardWork", "closeTask", "resetKeys", "unsentChoices", "deleteAllContent" or "resetEverything", id}
   dialogOpener: null,
   search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
@@ -71,6 +71,8 @@ const ui = {
   cardFind: null, // {orderID, query, at, count, reveal}: Find in this card, while it is open
   change: -1, // the part that changed last brought into view by Show what changed
   toPastCards: false, // the past cards are to be brought into view at the next drawing
+  showsWhatChanged: false, // Help > What Changed asked for the note of this version's changes again (welcome.js)
+  focusNote: null, // the note to give the focus to at the next drawing, by its id (welcome.js)
 };
 
 /** What `ui.card` holds, before a task's id, while that task's held work is on show. */
@@ -116,7 +118,9 @@ function usableCommands() {
   // The search stands in front of everything; its own key closes it.
   if (ui.search) return ["commandSearch"];
   if (!showsCourt()) return ["tools", "commandSearch", "terminal"];
-  const commands = ["tools", "commandSearch", "newOrder", "orderBox", "findPastWork", "terminal"];
+  const commands = ["tools", "commandSearch", "newOrder", "orderBox", "terminal", "tour", "whatChanged"];
+  // A later feature is not there until the court has finished a few tasks (welcome.js).
+  if (hasFeature("findPastWork")) commands.push("findPastWork");
   if (!runningRecords().length) commands.push("chooseFolder");
   if (court.keptWorktrees.length) commands.push("keptFolders");
   if (orderToStop()) commands.push("stopOrder");
@@ -130,7 +134,13 @@ function orderToStop() {
 }
 
 let told = null;
+let toldHidden = "";
 function tellMenu() {
+  const hidden = hiddenCommands();
+  if (toldHidden !== String(hidden)) {
+    toldHidden = String(hidden);
+    post("hideCommands", { _0: hidden });
+  }
   const commands = usableCommands();
   if (told === String(commands)) return;
   told = String(commands);
@@ -148,6 +158,8 @@ function runCommand(name) {
   if (name === "stopOrder") ACTIONS.stopOrder(orderToStop().order.id);
   if (name === "terminal") ACTIONS.toggleTerminal();
   if (name === "commandSearch") toggleSearch();
+  if (name === "tour") takeTour();
+  if (name === "whatChanged") showWhatChanged();
   const toBox = name === "newOrder" || name === "orderBox";
   if (toBox) Object.assign(ui, { page: null, card: null, cardOpener: null, member: null });
   draw();
@@ -400,6 +412,7 @@ function draw() {
   keepReplies();
   loadActivity();
   drawnBlocker = orderBlocker();
+  startTourIfDue();
   drawSetup();
   drawBar();
   drawNotices();
@@ -414,6 +427,7 @@ function draw() {
   drawTerminal();
   drawFinder();
   drawWindowState();
+  drawWelcome();
   drawSearch();
   // A figure and its task's row stay lit together across the drawing (watch.js).
   relink();
@@ -692,6 +706,9 @@ const ACTIONS = {
   askToDiscard(delegationID) {
     ui.dialog = { kind: "discardWork", id: delegationID };
   },
+  askToClear(kind) {
+    ui.dialog = { kind };
+  },
   cancel() {
     ui.dialog = null;
   },
@@ -700,6 +717,8 @@ const ACTIONS = {
     ui.dialog = null;
     if (kind === "unsentChoices") return sendBeforeClosing(id);
     if (kind === "resetKeys") return resetKeys();
+    if (kind === "deleteAllContent") return send({ deleteAllContent: {} });
+    if (kind === "resetEverything") return send({ resetEverything: {} });
     if (kind === "discardWork") return ACTIONS.discardWork(id);
     if (kind === "mergeWithoutReview") {
       ui.answered.set(id, "merge");
@@ -832,6 +851,18 @@ document.addEventListener("change", (event) => {
   }
   if (event.target.dataset.decisions !== undefined) {
     send({ setDecisionMode: { mode: event.target.value } });
+    return;
+  }
+  if (event.target.dataset.keepFor !== undefined) {
+    const days = event.target.value;
+    send({ setKeepFor: days ? { days: Number(days) } : {} });
+    return;
+  }
+  if (event.target.dataset.accountFor !== undefined) {
+    const { accountFor: use, tool: backend } = event.target.dataset;
+    const command = { backend, use };
+    if (event.target.value) command.accountID = event.target.value;
+    send({ chooseAccount: command });
     return;
   }
   if (event.target.dataset.switching !== undefined) {
@@ -988,6 +1019,7 @@ function escapeKey() {
   const panel = document.activeElement.closest("#activity.open, #orders.open");
   const toggle = { activity: "toggleActivity", orders: "toggleOrders" }[panel?.id];
   if (ui.search) closeSearch();
+  else if (ui.dialog?.kind === "tour") endTour();
   else if (ui.dialog) ui.dialog = null;
   // The first Escape clears what is typed in Find a setting; the next leaves the settings.
   else if (ui.page && document.activeElement?.id === "find-setting" && ui.findQuery) ui.findQuery = "";
@@ -1062,7 +1094,7 @@ document.addEventListener("keydown", (event) => {
     const first = findSettings(ui.findQuery)[0];
     if (first) ACTIONS.goToSetting(`${first.page}/${first.id}`);
   } else if (ui.page && !ui.dialog && metaKey && code === "KeyF") $("#find-setting").focus();
-  else if (metaKey && ctrlKey && !altKey && !shiftKey && /^Digit[1-3]$/.test(code)) ACTIONS.showView(VIEWS[Number(code.slice(5)) - 1].id);
+  else if (metaKey && ctrlKey && !altKey && !shiftKey && /^Digit[1-3]$/.test(code)) ACTIONS.showView(shownViews()[Number(code.slice(5)) - 1]?.id);
   else if (isPlain && LIST_KEYS.has(key)) isHandled = moveInList(key);
   else if (isPlain && (key === "PageUp" || key === "PageDown")) isHandled = pageTheCard(key);
   else isHandled = cardKey(event) || readingKey(event);

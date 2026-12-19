@@ -626,7 +626,7 @@ extension CourtCore {
         // start the task again, once, on another account that can take it.
         if session.reported == nil, session.reachedLimit, !movedForLimit.contains(id),
             AccountPicker.isCooling(accountUsage[session.accountID], now: now()),
-            let next = pickAccount(on: backend(for: delegation.persona).id), next.id != session.accountID, isUsable(next)
+            let next = pickAccount(on: backend(for: delegation.persona).id, for: delegation.persona), next.id != session.accountID, isUsable(next)
         {
             movedForLimit.insert(id)
             let from = account(id: session.accountID)?.label ?? session.accountID
