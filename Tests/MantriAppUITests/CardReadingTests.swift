@@ -226,9 +226,9 @@ extension OpenPage {
         #expect(try await !page.bool("$('#card-head .model-chip')"))
         try await page.run("ACTIONS.openCard('a'); draw()")
 
-        // Find, set aside for later, grow and close, in that order.
+        // Find, put to sleep, set aside for later, grow and close, in that order.
         let buttons = "[...document.querySelectorAll('#card-head .card-top button')].map((b) => b.dataset.action).join()"
-        #expect(try await page.string(buttons) == "openFind,putAside,resizeCard,closeCard")
+        #expect(try await page.string(buttons) == "openFind,askToSleep,putAside,resizeCard,closeCard")
         try await page.press("#card-head [data-action=resizeCard]")
         #expect(try await page.bool("$('#card-room').classList.contains('full')"))
         // Setting it aside takes the card out of the stack until it changes.

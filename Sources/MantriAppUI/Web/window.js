@@ -21,7 +21,7 @@ const ui = {
   general: null, // the Mac's own settings, as the app last said: see MacSettings.swift
   refusals: {}, // what the court said of a setting just changed, by the key of its control
   saving: null, // {key, until}: the setting whose answer from the court is awaited
-  dialog: null, // {kind: "deleteOrder", "removeKept", "discardWork", "closeTask", "resetKeys", "unsentChoices", "deleteAllContent" or "resetEverything", id}
+  dialog: null, // {kind: "deleteOrder", "removeKept", "discardWork", "closeTask", "resetKeys", "unsentChoices", "deleteAllContent", "resetEverything" or "sleepCard", id}
   dialogOpener: null,
   search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
@@ -62,6 +62,10 @@ const ui = {
   aside: {}, // what was kept for later, by its key in the stack: the stamp it had then (see waitingItems)
   seen: {}, // what the King has seen on a card, the same way
   showsAside: false, // the fold of what was kept for later is open
+  sleeping: { ...(window.launchSleeping || {}) }, // cards put to sleep, by key in the stack: {stamp, until, title, pill, kind, orderID, persona}; the app keeps them (sleep.js)
+  back: {}, // cards that came back from sleep, by key: the stamp each came back with
+  showsAsleep: false, // the fold of what sleeps is open
+  sleepError: null, // why the time picked in the sleep dialog was not taken
   front: null, // the key, in the stack, of the card in front
   slide: null, // "next" or "previous": the card in front came by paging, and slides in from that side
   freshCard: null, // the card in front came there with something new on it, and says New (notify.js)
@@ -1043,7 +1047,7 @@ function escapeKey() {
 
 /** Keeps Tab inside the dialog. */
 function turnInDialog(isBackwards) {
-  const buttons = [...$("#scrim").querySelectorAll("button")];
+  const buttons = [...$("#scrim").querySelectorAll("button, input")];
   const next = buttons.indexOf(document.activeElement) + (isBackwards ? -1 : 1);
   buttons.at(next % buttons.length).focus();
 }
