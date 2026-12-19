@@ -174,7 +174,7 @@ private let buttons = "[...document.querySelectorAll('#card-ask .held .decision-
         // Waiting: the card says when it tries again, and there is no second wait to ask for.
         try await page.say(.stuckTasksChanged([held(.refused, waitUntil: now.addingTimeInterval(300))]))
         #expect(try await page.text("#card-ask .held").contains("Waiting. It tries again on Claude Code at"))
-        #expect(try await page.bool("$('#card-ask .held [data-action=waitOnStuckTask]').disabled"))
+        #expect(try await page.bool("$('#card-ask .held [data-action=waitOnStuckTask]').hasAttribute('data-off')"))
         #expect(try await page.string("taskWait(recordOf('a'), taskOf('t1')).words") == "Held, tries Claude Code again")
 
         // Let go: the card goes.

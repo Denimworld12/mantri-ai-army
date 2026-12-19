@@ -488,6 +488,7 @@ function dialogWords({ kind, id }) {
     };
   }
   if (kind === "deleteAllContent" || kind === "resetEverything") return clearingWords(kind);
+  if (kind === "unsentChoices") return unsentWords();
   if (kind === "resetKeys") {
     return { title: "Reset every key?", text: "Every command goes back to the key it came with, and the keys you changed are forgotten.", yes: "Reset all" };
   }
@@ -515,10 +516,13 @@ function drawDialog() {
     if (!wasHidden) focusAfterDialog();
     return;
   }
-  const { title, text, yes } = dialogWords(ui.dialog);
+  const { title, text, yes, drop, stay } = dialogWords(ui.dialog);
+  // Sending is the way on for unsent choices; dropping them is the one that loses something.
+  const isMain = ui.dialog.kind === "closeTask" || ui.dialog.kind === "unsentChoices";
+  const dropping = drop ? button("dropChoices", "", drop, { look: "button bad" }) : "";
   put(
     el,
-    `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-text"><h2 id="dialog-title">${title}</h2><p class="note" id="dialog-text">${escape(text)}</p><footer>${button("cancel", "", "Cancel")}${button("confirm", "", yes, { look: ui.dialog.kind === "closeTask" ? "button main" : "button bad" })}</footer></div>`,
+    `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-text"><h2 id="dialog-title">${title}</h2><p class="note" id="dialog-text">${escape(text)}</p><footer>${button("cancel", "", stay || "Cancel")}${dropping}${button("confirm", "", yes, { look: isMain ? "button main" : "button bad" })}</footer></div>`,
   );
   if (wasHidden) el.querySelector("button").focus();
 }
