@@ -599,6 +599,15 @@ extension CourtCore {
             }
             return
         }
+        // It filled up again after as many new sessions as it may have. Trying
+        // the same full conversation again cannot help, nor can holding it for
+        // a wait: the task fails, and MANTRI hears why.
+        if session.reported == nil, session.contextFull {
+            let said = session.lastResult.flatMap { $0.text.isEmpty ? nil : $0.text }
+            closeDelegation(
+                delegation, as: .failed, result: said ?? "Its conversation \(Self.contextFullReason).", tellMantri: true)
+            return
+        }
 
         // Nobody is signed in to its account any more: the task goes on on
         // one that is signed in, if there is one, and is not tried again there.
