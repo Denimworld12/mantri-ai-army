@@ -62,7 +62,7 @@ import WinSDK
 
     @Test func stoppingEndsTheProgramWithEverythingItStarted() async throws {
         let process = try LineProcess(
-            executable: cmd, arguments: ["/d", "/c", #"echo started& ping -n 60 127.0.0.1 >NUL"#], environment: [:],
+            executable: cmd, arguments: ["/d", "/c", "echo started& \(system)\\PING.EXE -n 60 127.0.0.1 >NUL"], environment: [:],
             workingDirectory: nil, input: nil, keepInputOpen: true)
         var started: [ProcessTree.Entry] = []
         var lines = process.output.makeAsyncIterator()

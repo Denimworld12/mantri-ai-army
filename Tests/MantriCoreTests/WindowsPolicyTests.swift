@@ -73,7 +73,7 @@ import Testing
         let said = await log.activity.map(\.text)
         #expect(said.contains { $0.hasPrefix("Claude Code cannot be relied on to confine commands on this PC; SENAPATI works on Codex.") })
         let record = try #require(try await log.snapshot(from: core).orders.last)
-        #expect(record.delegations.map(\.status) == [.completed])
+        #expect(record.delegations.map(\.status) == [.completed], "\(record.delegations.map { $0.outcome ?? $0.result ?? "" })")
         #expect(record.report?.text.hasSuffix("Court note: Claude Code cannot be relied on to confine commands on this PC, so SENAPATI worked on Codex.") == true)
         // The order's record keeps why SENAPATI moved, in the same words.
         let moved = try #require(record.toolUses.first { $0.persona == .senapati })
