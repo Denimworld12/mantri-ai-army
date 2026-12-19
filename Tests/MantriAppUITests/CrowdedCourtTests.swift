@@ -278,4 +278,36 @@ extension WebCourtTests {
         // Every way in is listed with its key.
         #expect(try await page.string("['zoomIn', 'zoomOut', 'zoomReset'].map(keyOf).join(' ')") == "⌃⌘= ⌃⌘- ⌃⌘0")
     }
+
+    /// Find a Command draws the court larger or smaller only while the court itself is on show, as its keys do:
+    /// with a card open over it, the command is greyed with the reason, and choosing it changes nothing.
+    @Test func findACommandZoomsOnlyWhileTheCourtIsOnShow() async throws {
+        let page = try await openCourt(tasks: 2, width: 1180, height: 760)
+        let why = "$('[data-found=\"command:zoomIn\"] .why')?.textContent ?? ''"
+        func search(_ text: String) async throws {
+            page.web.perform(.commandSearch)
+            try await waitUntil("the search") { try await page.bool("$('#search').open") }
+            try await page.run("const box = $('#search-text'); box.value = \(String(reflecting: text)); box.dispatchEvent(new Event('input'))")
+        }
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        #expect(try await page.string("ui.card") == "a")
+        try await search("court larger")
+        #expect(try await page.string(why) == "A card is open over the court. Close it first.")
+        try await page.run("runFound('command:zoomIn')")
+        #expect(try await page.number("Scene.view.zoom") == 1)
+        try await page.run("closeSearch(); ACTIONS.closeCard(); draw()")
+
+        try await search("court larger")
+        #expect(try await page.string(why) == "")
+        try await page.run("runFound('command:zoomIn')")
+        #expect(try await page.number("Scene.view.zoom") == 1.25)
+    }
+
+    /// However many there are, every figure has a seat in the rows.
+    @Test func everyFigureOfAVeryLargeCourtHasASeat() async throws {
+        let page = try await openCourt(tasks: 1, width: 760, height: 520)
+        try await page.run("Scene.set('idle', Array.from({ length: 900 }, (_, i) => ({ id: 'many' + i, persona: 'senapati', state: 'work' })))")
+        #expect(try await page.string("Scene.view.seating") == "rows")
+        #expect(try await page.number("Scene.look.bodies.filter((b) => b.id.startsWith('many')).length") == 900)
+    }
 }

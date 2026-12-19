@@ -9,6 +9,9 @@
 
 /** Why a command cannot be used while the court is not on show. */
 const NOT_READY = "MANTRI's tool is not ready yet. The setup screen says what it needs.";
+/** Why the court cannot be drawn larger or smaller now: as its keys, only while the court itself is on show. */
+const courtViewWhy = () =>
+  !showsCourt() ? NOT_READY : ui.page ? "Settings is open. Go back to the court first." : ui.card ? "A card is open over the court. Close it first." : null;
 
 /** Every command the search knows, in the order they are listed. `keys` is
     what the King presses, as macOS writes it, for a key that stays as it is; a
@@ -141,21 +144,21 @@ const COMMANDS = [
     id: "zoomIn",
     name: () => "Draw the court larger",
     words: "zoom in bigger closer magnify",
-    why: () => (showsCourt() ? null : NOT_READY),
+    why: courtViewWhy,
     run: () => ACTIONS.zoomIn(),
   },
   {
     id: "zoomOut",
     name: () => "Draw the court smaller",
     words: "zoom out further shrink",
-    why: () => (showsCourt() ? null : NOT_READY),
+    why: courtViewWhy,
     run: () => ACTIONS.zoomOut(),
   },
   {
     id: "zoomReset",
     name: () => "The whole court in view again",
     words: "zoom reset fit centre center actual size",
-    why: () => (showsCourt() ? null : NOT_READY),
+    why: courtViewWhy,
     run: () => ACTIONS.zoomReset(),
   },
   {

@@ -224,8 +224,11 @@ const Scene = (() => {
     const h = seat.up + seat.down + 4;
     const middle = centreBox(g);
     const spots = [];
-    for (let row = -12; row <= 12; row++) {
-      for (let col = -16; col <= 16; col++) {
+    // Enough rows and columns round the centre for any number of seats.
+    const reach = Math.ceil(Math.sqrt(count)) + 2;
+    const [rows, cols] = [Math.max(12, reach), Math.max(16, reach)];
+    for (let row = -rows; row <= rows; row++) {
+      for (let col = -cols; col <= cols; col++) {
         const x = (col + (row % 2 ? 0.5 : 0)) * w;
         const y = row * h;
         if (meet(boxOf(x, y, seat), middle)) continue;
