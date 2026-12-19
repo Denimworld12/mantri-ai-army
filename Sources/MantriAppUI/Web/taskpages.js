@@ -242,7 +242,7 @@ function sessionTab(record, task) {
   const ended = toDate(task.endedAt);
   const how = { completed: "Handed back", failed: "Did not finish", stopped: "Stopped" }[task.status] || "Ended";
   const head = `<div class="session-now"><span class="label">${how}</span> <span class="mono">${ended ? escape(exactTime(ended)) : ""}${taskTook(task) ? ` · took ${escape(taskTook(task))}` : ""}</span></div>`;
-  const report = task.result ? proseOrPlain(task.result) : '<p class="note">Nothing was handed back.</p>';
+  const report = task.result ? proseOrPlain(task.result, { folder: record.order.workspacePath }) : '<p class="note">Nothing was handed back.</p>';
   const outcome = task.outcome ? `<div class="fact">${ICONS.tray}<span>${escape(task.outcome)}</span></div>` : "";
   return `${head}<section class="session-report" aria-labelledby="session-report-title"><p class="label" id="session-report-title">Its report</p>${report}</section>${outcome}`;
 }

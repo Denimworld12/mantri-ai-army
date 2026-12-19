@@ -261,7 +261,7 @@ function taskHistory(record, task) {
     if (line.kind === "asked") html = `Asked you: ${inline(line.text)}`;
     else if (line.kind === "interrupted") html = "Interrupted the work";
     else if (line.kind === "told" || line.kind === "steered") html = `Told ${escape(who)}: ${inline(line.text)}`;
-    else if (line.kind === "finished") html = `Handed the work back${task.result ? `<details><summary class="label">The report</summary>${proseOrPlain(task.result)}</details>` : ""}`;
+    else if (line.kind === "finished") html = `Handed the work back${task.result ? `<details><summary class="label">The report</summary>${proseOrPlain(task.result, { folder: record.order.workspacePath })}</details>` : ""}`;
     let doer = doerOfLine(line, task);
     // An answer given by the folder's standing rule, not by the King's hand.
     if (line.kind === "answered" && answers.some((q) => q.answer.byItself && Math.abs(+toDate(q.answer.answeredAt) - at) < 2000)) doer = "By your rule";
