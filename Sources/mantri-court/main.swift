@@ -531,7 +531,7 @@ case "order":
                 await core.send(.stopTask(delegationID: wait.delegationID, intent: .signInNeeded))
             }
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
-            .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .reviewBeforeMergingChanged,
+            .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .taskChangesRead, .reviewBeforeMergingChanged,
             .attachmentsKept, .attachmentLoaded, .heldWordsChanged, .retryingTasksChanged, .taskProcessesRead, .keepForChanged,
             .courtReset:
             break

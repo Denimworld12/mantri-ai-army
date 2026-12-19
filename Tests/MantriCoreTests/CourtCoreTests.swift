@@ -931,6 +931,63 @@ struct CourtFixture {
         backend.script(.mantri, fixture.turn(saying: "My King, yes."))
         await core.send(.issueOrder(text: "Next"))
         try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
+        // MANTRI hears with it that the King stopped the earlier order, so it does not report its work as still at work.
+        let told = try #require(backend.sessions(of: .mantri).last?.request.message)
+        #expect(told.hasPrefix("Next\n\n[Court news] "))
+        #expect(told.contains("- The King stopped the order \"Plan and build\" before it finished. It is over"))
+        #expect(told.contains("Its tasks still at work were stopped, and nothing they wrote was merged"))
+        for task in tasks { #expect(told.contains("task \(task.id) (\"\(task.summary)\")")) }
+    }
+
+    @Test func mantriHearsOfAnOrderStoppedWhileItsTurnWaitsToBeTriedAgain() async throws {
+        // The wait is far longer than the test may take.
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [600])
+        backend.script(
+            .mantri, [fixture.mantriStarts, .turnResult(text: "API Error: overloaded", isError: true), .ended(exitCode: 1, errorOutput: "")])
+        await core.send(.issueOrder(text: "Think it over"))
+        let order = try await log.order(.running)
+        try await TestSupport.eventually { await log.activity.contains { $0.text.hasPrefix("This turn ended with an error") } }
+
+        await core.send(.stopOrder(orderID: order.id))
+        _ = try await log.order(.stopped)
+        backend.script(.mantri, fixture.turn(saying: "My King, yes."))
+        await core.send(.issueOrder(text: "Next"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 2 }
+        #expect(
+            backend.sessions(of: .mantri)[1].request.message.contains(
+                "- The King stopped the order \"Think it over\" before it finished. It is over"))
+    }
+
+    @Test func mantriHearsOfAStoppedOrderOnlyIfItHadTakenItUp() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "Think for a long time"))
+        try await TestSupport.eventually { backend.sessions.count == 1 }
+        // The second order waits for MANTRI, and the King stops it before MANTRI hears it.
+        await core.send(.issueOrder(text: "Never heard"))
+        let waiting = try await log.first { event -> Order? in
+            if case .orderChanged(let order) = event, order.text == "Never heard" { return order }
+            return nil
+        }
+        await core.send(.stopOrder(orderID: waiting.id))
+        _ = try await log.first { event -> Bool? in
+            if case .orderChanged(let order) = event, order.id == waiting.id, order.status == .stopped { return true }
+            return nil
+        }
+        let thinking = try #require(try await log.snapshot(from: core).orders.first { $0.order.text == "Think for a long time" }?.order)
+        await core.send(.stopOrder(orderID: thinking.id))
+        _ = try await log.first { event -> Bool? in
+            if case .orderChanged(let order) = event, order.id == thinking.id, order.status == .stopped { return true }
+            return nil
+        }
+
+        backend.script(.mantri, fixture.turn(saying: "My King, yes."))
+        await core.send(.issueOrder(text: "Next"))
+        try await TestSupport.eventually { backend.sessions.count == 2 }
+        let told = backend.sessions[1].request.message
+        #expect(told.contains("The King stopped the order \"Think for a long time\" before it finished."))
+        #expect(!told.contains("Never heard"))
+        #expect(!told.contains("Its tasks still at work"))
     }
 
     @Test func stoppingAnOrderInTheMiddleOfMantrisTurnStopsThatTurn() async throws {
@@ -943,11 +1000,18 @@ struct CourtFixture {
         await core.send(.stopOrder(orderID: order.id))
         _ = try await log.order(.stopped)
         #expect(backend.sessions[0].stopCount == 1)
-        // What it was about to be told is not told to a later turn.
+        // What it was about to be told is not told to a later turn: only that the King stopped it.
         backend.script(.mantri, fixture.turn(saying: "My King, yes."))
         await core.send(.issueOrder(text: "Next"))
         try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
-        #expect(backend.sessions.last?.request.message == "Next")
+        #expect(
+            backend.sessions.last?.request.message
+                == "Next\n\n" + CourtCore.newsWords([
+                    CourtStore.FolderNews(
+                        id: "", workspacePath: "",
+                        text: "The King stopped the order \"Think for a long time\" before it finished. "
+                            + "It is over, and nothing more will come of it.", createdAt: Date())
+                ]))
     }
 
     @Test func aStoppedOrderIsOnlyRecordedOnceItsSessionsAreGone() async throws {

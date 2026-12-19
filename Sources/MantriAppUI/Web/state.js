@@ -26,6 +26,8 @@ const court = {
   waitingMerges: [],
   /** What held work changes, line by line, as the court read it when asked: HeldChanges, by task id. */
   heldChanges: {},
+  /** What a task's work changes, line by line, as the court last read it for its record's Files tab: TaskChanges, by task id. */
+  taskChanges: {},
   /** Whether the working folder has ACHARYA review each piece of held work as soon as it is held. */
   reviewsBeforeMerging: false,
   /** Who is signed in to GitHub's own program, gh: {state, version, path, logins, problem}. */
@@ -287,6 +289,7 @@ const TAKE = {
       asksBeforeMerging: !!s.asksBeforeMerging,
       waitingMerges: s.waitingMerges ?? [],
       heldChanges: {},
+      taskChanges: {},
       reviewsBeforeMerging: !!s.reviewsBeforeMerging,
       github: s.github ?? { state: "unknown", logins: [] },
       githubActions: s.githubActions ?? [],
@@ -449,6 +452,11 @@ const TAKE = {
     // Only of work still held at that commit: what was merged or told again since is read again if it is on show.
     if (mergeOf(changes.delegationID)?.commit === changes.commit) court.heldChanges[changes.delegationID] = changes;
     changesRead(changes.delegationID);
+  },
+  taskChangesRead({ _0: changes }) {
+    // Kept with what the window took the task to be when it asked, so a reading that says why it could not be made answers that ask.
+    court.taskChanges[changes.delegationID] = { ...changes, askedAs: ui.askedTaskChanges.get(changes.delegationID) };
+    ui.askedTaskChanges.delete(changes.delegationID);
   },
   reviewBeforeMergingChanged({ reviews }) {
     court.reviewsBeforeMerging = reviews;

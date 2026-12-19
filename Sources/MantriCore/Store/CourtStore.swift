@@ -34,6 +34,23 @@ final class CourtStore {
         try addMergeReviews()
         try addPlanParts()
         try addTimeLanes()
+        try addFolderNews()
+    }
+
+    /// What the King did in a working folder that MANTRI is still to hear,
+    /// with its next turn there. Made when missing, as `account_windows` is,
+    /// so it takes no schema version; a build without it leaves it alone.
+    private func addFolderNews() throws {
+        try database.execute(
+            """
+            CREATE TABLE IF NOT EXISTS folder_news (
+                id TEXT PRIMARY KEY,
+                workspace_path TEXT NOT NULL,
+                text TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                delivered_at REAL
+            )
+            """)
     }
 
     /// Which plan a task is a part of and what it waits for
@@ -759,6 +776,47 @@ final class CourtStore {
                 try database.execute(
                     "UPDATE inbox SET delivered_at = ? WHERE id = ?",
                     [.real(date.timeIntervalSinceReferenceDate), .text(item.id)])
+            }
+        }
+    }
+
+    // MARK: News of a folder
+
+    /// Something the King did in a working folder after MANTRI last heard
+    /// of it, such as merging held work. It starts no turn of its own: it
+    /// is told with MANTRI's next turn in that folder.
+    struct FolderNews: Equatable {
+        var id: String
+        var workspacePath: String
+        /// The news as MANTRI will read it.
+        var text: String
+        var createdAt: Date
+    }
+
+    func addNews(_ news: FolderNews) throws {
+        try database.execute(
+            "INSERT INTO folder_news (id, workspace_path, text, created_at) VALUES (?, ?, ?, ?)",
+            [.text(news.id), .text(news.workspacePath), .text(news.text), .real(news.createdAt.timeIntervalSinceReferenceDate)])
+    }
+
+    /// The news of the folder at `path` that MANTRI has not yet heard, oldest first.
+    func waitingNews(inWorkspace path: String) throws -> [FolderNews] {
+        try database.query(
+            """
+            SELECT id, text, created_at FROM folder_news
+            WHERE workspace_path = ? AND delivered_at IS NULL ORDER BY created_at, rowid
+            """, [.text(path)]
+        ).compactMap { row in
+            guard let id = row[0].string, let text = row[1].string, let createdAt = row[2].double else { return nil }
+            return FolderNews(id: id, workspacePath: path, text: text, createdAt: Date(timeIntervalSinceReferenceDate: createdAt))
+        }
+    }
+
+    func markDelivered(_ news: [FolderNews], at date: Date) throws {
+        try database.transaction {
+            for item in news {
+                try database.execute(
+                    "UPDATE folder_news SET delivered_at = ? WHERE id = ?", [.real(date.timeIntervalSinceReferenceDate), .text(item.id)])
             }
         }
     }
