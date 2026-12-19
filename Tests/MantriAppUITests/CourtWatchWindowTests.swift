@@ -186,21 +186,34 @@ extension WebCourtTests {
         #expect(try await page.string("\(times).map((t) => t.dataset.tip).join('|')") == exacts)
         #expect(try await page.string("\(times).map((t) => t.getAttribute('aria-label')).join('|')") == exacts)
         // The log is one Tab stop, however long; the arrow keys go from one line's time to the next, and show it.
+        // From the log itself they start at the newest line in sight, where the log sits, not at its oldest.
         #expect(try await page.bool("\(times).every((t) => t.tabIndex === -1) && $('#log').tabIndex === 0"))
         try await page.run("$('#log').focus()")
         let focusedTime = "\(times).indexOf(document.activeElement)"
         try await page.press(key: "ArrowDown")
-        #expect(try await page.number(focusedTime) == 0)
-        try await waitUntil("the exact time") { try await page.bool("$('#tip') && !$('#tip').hidden") }
-        #expect(try await page.text("#tip") == (try await page.exact(61)))
-        try await page.press(key: "ArrowDown")
-        #expect(try await page.number(focusedTime) == 1)
-        try await page.press(key: "End")
         #expect(try await page.number(focusedTime) == 2)
+        try await waitUntil("the exact time") { try await page.bool("$('#tip') && !$('#tip').hidden") }
+        #expect(try await page.text("#tip") == (try await page.exact(125)))
+        try await page.press(key: "ArrowUp")
+        #expect(try await page.number(focusedTime) == 1)
         try await page.press(key: "Home")
         #expect(try await page.number(focusedTime) == 0)
         try await page.press(key: "ArrowUp")
         #expect(try await page.number(focusedTime) == 0)
+        try await page.press(key: "ArrowDown")
+        #expect(try await page.number(focusedTime) == 1)
+        try await page.press(key: "End")
+        #expect(try await page.number(focusedTime) == 2)
+        // Scrolled back to its oldest lines, the log starts there: the newest line then in sight.
+        try await page.run("$('#log').style.height = '40px'; $('#log').style.flex = 'none'; $('#log').scrollTop = 0; $('#log').focus()")
+        try await page.press(key: "ArrowUp")
+        #expect(try await page.number(focusedTime) == 0)
+        try await page.run("$('#log').style.height = ''; $('#log').style.flex = ''")
+        // A line's own button keeps its keys: the arrow keys there do not take the focus away to another line.
+        try await page.run("$('#log .line.is-merge [data-action=toggleLine]').focus()")
+        try await page.press(key: "ArrowDown")
+        try await page.press(key: "Home")
+        #expect(try await page.bool("document.activeElement === $('#log .line.is-merge [data-action=toggleLine]')"))
         try await page.run("document.activeElement.blur()")
         #expect(try await page.string("getComputedStyle(\(times)[0], '::before').content")
             == (try await page.string("JSON.stringify(clockWithSeconds(new Date(\((given.timeIntervalSince1970 + 61) * 1000))))")))
