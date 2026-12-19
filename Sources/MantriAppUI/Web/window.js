@@ -389,6 +389,7 @@ function draw() {
   keepReplies();
   loadActivity();
   drawnBlocker = orderBlocker();
+  const takeBackGone = takeBackGoneUnderFocus();
   drawSetup();
   drawBar();
   drawNotices();
@@ -410,6 +411,11 @@ function draw() {
   flights = [];
   ringIfDue();
   keepFocus();
+  // The way to take an order back went from under the focus: it goes to the box, and the reason is said.
+  if (takeBackGone) {
+    $("#order-text").focus({ preventScroll: true });
+    tell(takeBackGone);
+  }
   tellMenu();
 }
 

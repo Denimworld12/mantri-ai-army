@@ -8,8 +8,10 @@ import Foundation
 /// been given: MANTRI's turn on it is stopped, and it leaves the records
 /// with everything that was kept for it. Nothing in the King's folder has
 /// changed by then, since only a court member works there. If MANTRI had
-/// begun to hear it, its next turn in that folder is told to let it go,
-/// since MANTRI's conversation there goes on from one order to the next.
+/// begun to hear it, the folder's news tells MANTRI to let it go, since its
+/// conversation there goes on from one order to the next. The news is kept
+/// in the records until a turn that carries it ends well, so a turn that is
+/// tried again, or a quit, does not lose it.
 extension CourtCore {
     func takeBackOrder(orderID: String) {
         guard takesUpWork else {
@@ -22,7 +24,7 @@ extension CourtCore {
         }
         guard let order = orders[orderID] else { return }
         let wasHeard = turn?.orderID == orderID || turnRetries[orderID] != nil || retryWaits[orderID] != nil
-        if wasHeard { takenBackHeard[order.workspacePath, default: []].append(order.text) }
+        if wasHeard { tellMantriLater(Self.takenBackNews(order.text), in: order.workspacePath) }
         endings[orderID] = Ending(status: .stopped, reason: "Taken back.", takesBack: true)
         if turn?.orderID == orderID { turn?.run.stop() }
         settleEnding(of: orderID)
@@ -57,13 +59,9 @@ extension CourtCore {
         pump()
     }
 
-    /// What MANTRI's next turn in `folder` is told first about orders taken back after it began to
-    /// hear them, or nil when there are none. Said once: the next turn has it.
-    func takenBackNote(for folder: String) -> String? {
-        guard let texts = takenBackHeard.removeValue(forKey: folder), !texts.isEmpty else { return nil }
-        let quoted = texts.map { "\"\($0)\"" }.joined(separator: ", ")
-        let them = texts.count == 1 ? "that order" : "those orders"
-        return "[Court note] The King took back \(texts.count == 1 ? "the order" : "the orders") \(quoted) before any work "
-            + "was given out. Do nothing more about \(them), and do not bring \(texts.count == 1 ? "it" : "them") up unless the King does."
+    /// What MANTRI is told of an order it began to hear before the King took it back.
+    static func takenBackNews(_ text: String) -> String {
+        "Took back the order \"\(ClaudeStreamParser.shorten(text, to: 200))\" before any work was given out for it. "
+            + "Do nothing more about it, and do not bring it up unless the King does."
     }
 }

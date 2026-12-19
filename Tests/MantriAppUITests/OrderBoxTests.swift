@@ -99,6 +99,30 @@ private func court(_ orders: [OrderRecord] = []) -> CourtEvent {
         #expect(try await page.string("document.activeElement.id") == "order-text")
     }
 
+    @Test func theTimeLeftCountsDownWithoutDrawingTheButtonsAgainAndTheFocusIsNotLostWhenItEnds() async throws {
+        let page = try await OpenPage()
+        #expect(try await page.number("TAKE_BACK_SECONDS") == CourtContract.takeBackSeconds)
+        try await page.say(court([OrderRecord(order: running("o1", "Paint the gate red"))]))
+        // The name says how long, once, and does not change with each second.
+        #expect(
+            try await page.string("$(\"[data-key='takeBack:o1']\").ariaLabel")
+                == "Take back your order: Paint the gate red (for 10 seconds after giving it)")
+        try await page.run("$(\"[data-key='takeBack:o1']\").focus(); window.heldButton = document.activeElement")
+        let before = try await page.text("[data-round='o1'] [data-until]")
+        try await Task.sleep(for: .milliseconds(1200))
+        try await page.run("tick(); draw()")
+        #expect(try await page.bool("document.activeElement === window.heldButton && heldButton.isConnected"))
+        #expect(try await page.text("[data-round='o1'] [data-until]") != before)
+
+        // The time ends under the focus: the focus goes to the order box, and the reason is said.
+        try await page.run("window.realNow = Date.now; Date.now = () => realNow() + 11000; draw()")
+        #expect(try await page.string("document.activeElement.id") == "order-text")
+        try await waitUntil("the reason to be said") {
+            try await page.text("#live") == "Too late to take back: it was given more than 10 seconds ago."
+        }
+        try await page.run("Date.now = realNow")
+    }
+
     @Test func afterItsTimeOrOnceWorkIsGivenOutTheLineSaysWhyItCannotBeTakenBack() async throws {
         let page = try await OpenPage()
         let task = Delegation(
@@ -153,11 +177,14 @@ private func court(_ orders: [OrderRecord] = []) -> CourtEvent {
         defer { try? FileManager.default.removeItem(at: base) }
         let folder = base.appendingPathComponent("acme")
         let file = base.appendingPathComponent("notes.txt")
+        // An app is a folder on disk, but a file as Finder shows it, and as the order box takes it.
+        let app = base.appendingPathComponent("Tool.app")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
         try Data("notes".utf8).write(to: file)
-        let dropped = DroppedItems([file, folder])
+        let dropped = DroppedItems([file, folder, app])
         #expect(dropped.folders.map(\.lastPathComponent) == ["acme"])
-        #expect(dropped.files.map(\.lastPathComponent) == ["notes.txt"])
+        #expect(dropped.files.map(\.lastPathComponent) == ["notes.txt", "Tool.app"])
         #expect(DroppedItems([file]).folders.isEmpty)
     }
 

@@ -178,13 +178,27 @@ function takeBackPart(record) {
   const { id, text } = record.order;
   if (state.why) return `<p class="take-back gone mute">Too late to take back: ${escape(state.why)}. Stop it instead.</p>`;
   if (takingBack.has(id)) return '<p class="take-back mute" role="status">Taking it back…</p>';
-  const left = `${state.left} ${state.left === 1 ? "second" : "seconds"} left`;
-  return `<p class="take-back">${button("takeBack", id, "Take back", { look: "text-button", name: `Take back your order: ${text}. ${left}` })}${button(
+  // The names stay the same while the seconds go by, so the line is not drawn again under the focus;
+  // the seconds are filled in place (tick in words.js), for the eye only.
+  const until = toDate(record.order.createdAt).getTime() + TAKE_BACK_SECONDS * 1000;
+  const within = `for ${TAKE_BACK_SECONDS} seconds after giving it`;
+  return `<p class="take-back">${button("takeBack", id, "Take back", { look: "text-button", name: `Take back your order: ${text} (${within})` })}${button(
     "changeOrder",
     id,
     "Change",
-    { look: "text-button", name: `Take back your order to change it in the box: ${text}. ${left}` },
-  )}<span class="mono mute" aria-hidden="true">${state.left}s</span></p>`;
+    { look: "text-button", name: `Take back your order to change it in the box: ${text} (${within})` },
+  )}<span class="mono mute" aria-hidden="true" data-until="${until}"></span></p>`;
+}
+
+/** When the way to take an order back goes while one of its buttons has the focus, what to say of it; else null.
+    Asked before the window draws again: the focus then goes to the order box, not to nothing (draw in window.js). */
+function takeBackGoneUnderFocus() {
+  const el = document.activeElement;
+  if (!el?.matches?.("[data-action=takeBack], [data-action=changeOrder]")) return null;
+  const record = recordOf(el.dataset.value);
+  const state = record && takeBackState(record);
+  if (state?.left) return null;
+  return state?.why ? `Too late to take back: ${state.why}.` : "The order can no longer be taken back.";
 }
 
 /** Whether the line under an order moves with the clock now, or has just stopped: the window draws again each second while it does. */
@@ -200,6 +214,8 @@ function takeBack(orderID, isChange) {
   if (!recordOf(orderID) || !takeBackState(recordOf(orderID))?.left) return;
   takingBack.set(orderID, isChange);
   send({ takeBackOrder: { orderID } });
+  // Its buttons give way to a line saying it is being taken back: the focus waits in the box.
+  $("#order-text").focus();
   tell("Taking your order back.");
 }
 

@@ -48,12 +48,33 @@ extension CourtCore {
         await core.send(.issueOrder(text: "Paint the gate blue"))
         try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
         let next = try #require(backend.sessions.last?.request.message)
-        #expect(next.hasPrefix("[Court note] The King took back the order \"Paint the gate red\""))
-        #expect(next.hasSuffix("Paint the gate blue"))
+        #expect(next.hasPrefix("Paint the gate blue\n\n[Court news] "))
+        #expect(next.hasSuffix("\n- " + CourtCore.takenBackNews("Paint the gate red")))
         backend.script(.mantri, fixture.turn(saying: "My King, done."))
         await core.send(.issueOrder(text: "Oil the hinges"))
         try await TestSupport.eventually { backend.sessions.count == 3 && backend.sessions[2].hasEnded }
         #expect(backend.sessions[2].request.message == "Oil the hinges")
+    }
+
+    @Test func mantriIsStillToldOfAnOrderTakenBackWhenTheTurnThatTellsItIsTriedAgain() async throws {
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [0.05])
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "Paint the gate red"))
+        let order = try await log.order(.running)
+        try await TestSupport.eventually { backend.sessions.count == 1 }
+        await core.send(.takeBackOrder(orderID: order.id))
+        try await deleted(order.id, in: log)
+
+        // The turn that first tells it ends with an error, and is tried again: the news goes with it again.
+        backend.script(
+            .mantri,
+            [fixture.mantriStarts, .turnResult(text: "API Error: Connection error.", isError: true), .ended(exitCode: 1, errorOutput: "")])
+        backend.script(.mantri, fixture.turn(saying: "My King, blue it is."))
+        await core.send(.issueOrder(text: "Paint the gate blue"))
+        try await TestSupport.eventually { backend.sessions.count == 3 && backend.sessions[2].hasEnded }
+        let news = "\n- " + CourtCore.takenBackNews("Paint the gate red")
+        #expect(backend.sessions[1].request.message.hasSuffix(news))
+        #expect(backend.sessions[2].request.message.hasSuffix(news))
     }
 
     @Test func anOrderTakenBackWhileItWaitsIsNeverHeard() async throws {
@@ -79,7 +100,10 @@ extension CourtCore {
         backend.script(.mantri, fixture.turn(saying: "My King, yes."))
         await core.send(.issueOrder(text: "Next"))
         try await TestSupport.eventually { backend.sessions.count == 2 && backend.sessions[1].hasEnded }
-        #expect(backend.sessions[1].request.message == "Next")
+        // The stopped order is news (it was heard); the order taken back while it waited never was.
+        let told = backend.sessions[1].request.message
+        #expect(told.hasPrefix("Next"))
+        #expect(!told.contains("Then sweep the hall"))
     }
 
     @Test func anOrderCannotBeTakenBackOnceWorkIsGivenOutOrItsTimeHasPassed() async throws {

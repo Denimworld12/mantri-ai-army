@@ -38,8 +38,9 @@ public enum CourtContract {
     /// `Delegation.waitsFor`, `startWaitingTask`, and `stopTask` dropping a step before it starts);
     /// 28 a task's timeline lanes (`TimeLane`, `Activity.lane`); 29 held tasks and a task's processes
     /// (`StuckTask`, `stuckTasksChanged`, `waitOnStuckTask`, `SwitchReason.keptFailing`, `TaskProcesses`,
-    /// `readTaskProcesses`, `endTaskProcesses`, `taskProcessesRead`).
-    public static let version = 29
+    /// `readTaskProcesses`, `endTaskProcesses`, `taskProcessesRead`); 32 taking back an order just given
+    /// (`CourtCommand.takeBackOrder`, `CourtContract.takeBackSeconds`).
+    public static let version = 32
 
     /// How many seconds after it is given an order may be taken back (`CourtCommand.takeBackOrder`).
     public static let takeBackSeconds: TimeInterval = 10

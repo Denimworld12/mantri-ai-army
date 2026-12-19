@@ -233,9 +233,6 @@ public actor CourtCore: CourtClient {
     var endings: [String: Ending] = [:]
     /// How long after it is given an order may be taken back. See `CourtCore+TakeBack`.
     var takeBackWindow = CourtContract.takeBackSeconds
-    /// Orders MANTRI had begun to hear when the King took them back, by working folder, oldest
-    /// first: MANTRI's next turn there is told to let them go. Kept for as long as the app runs.
-    var takenBackHeard: [String: [String]] = [:]
     /// What each running task is doing right now, by task id.
     var latestLine: [String: String] = [:]
     /// The message each session is part-way through writing, as last told

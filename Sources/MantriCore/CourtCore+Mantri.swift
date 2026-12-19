@@ -99,8 +99,6 @@ extension CourtCore {
                 + "given out for it still stands, and its results will be brought to you. Do not give it out again.\n\n"
                 + message
         }
-        // Orders the King took back after MANTRI began to hear them are let go before anything else is said.
-        if let note = takenBackNote(for: order.workspacePath) { message = note + "\n\n" + message }
         // The King's directions come with each order the King gives, not with what the court hands back.
         if items.contains(where: { $0.delegationID == nil }), let directions = directionsForMantri(in: order.workspacePath) {
             message = directions + "\n\n" + message
