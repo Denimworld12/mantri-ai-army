@@ -11,7 +11,13 @@
    something moves with purpose and 30 at rest, and none at all while the window
    is hidden, while something covers the court, or while the court is held
    still. Held still, by the King or by reduced motion, nothing moves at all: a
-   change is drawn once, in its final place. */
+   change is drawn once, in its final place.
+
+   Where each one sits follows one rule, so a crowded court stays readable (see
+   `seating`): a few sit on the path, the rest on a second, wider path round
+   it, and a court too large for both sits close in still rows, each figure
+   with only its name under it. The court is drawn as large as the room lets
+   it be, and the King can drag it about and draw it larger or smaller. */
 const Scene = (() => {
   const TAU = Math.PI * 2;
   const WHITE = [255, 255, 255];
@@ -35,6 +41,17 @@ const Scene = (() => {
     depth: 0.18, // near figures are this much larger, far ones this much smaller
     asks: 1.96, // a figure that waits on the King breathes: one breath in about 3.2 s, as its row's dot does
   };
+  /* How much room a seat takes round its figure, in the court's own size: as wide as the words under it may
+     be, and from the top of the name over it to the foot of the last line under it. A figure's name and
+     words are cut to its seat's width (window.css), so two seats that do not meet have words that do not meet. */
+  const SEATS = {
+    path: { w: 132, up: 51, down: 50, more: 17 }, // more: the second line under it, when the window is tall enough to show it
+    rings: { w: 124, up: 51, down: 50, more: 0 },
+    rows: { w: 88, up: 44, down: 28, more: 0 },
+  };
+  const ZOOM = { least: 0.5, most: 3, step: 1.25 };
+  /** The least a court on its path, or on two, is drawn at before it sits in rows instead: smaller, its words are hard to read. */
+  const READABLE = 0.72;
   /** Pictures a second, by mood. Every other mood draws none. */
   const PICTURES = { busy: 60, calm: 30 };
   /* turn: how fast the figure spins. ring: what is drawn round it. halo: how far it glows. */
@@ -80,12 +97,15 @@ const Scene = (() => {
   let path = 0.5; // how far round the court has moved
   let speed = MOTION.orbit.rest; // how fast it moves round, now
   let pace = 1; // how freely the figures turn: none while held
-  let crowd = 1; // how much wider the path is for a large court
   let roll = 0;
   let lean = [0, 0];
   let flash = 0;
   let pulse = { kind: null, colour: COLOUR.red, k: 0 };
-  let seat = null; // where the centre is; it glides when the room changes
+  let anchor = null; // where the centre is drawn, and how large the court: it glides when the room changes
+  let view = { zoom: 1, x: 0, y: 0 }; // what the King has done: drawn larger or smaller, and dragged
+  let order = []; // the ids round the court, in their order
+  let plan = null; // where each seat is: see `seating`
+  let isTall = true; // the window is tall enough for a second line under a figure
   const bodies = new Map();
   let lines = []; // [{from, to, isDropped}]: a waiting step to a task it waits for
   let pointed = null; // the body the King points at: its lines are drawn brighter
@@ -110,16 +130,164 @@ const Scene = (() => {
 
   /* ---------- Where things are ---------- */
 
+  /** The path, in the court's own size, round MANTRI at the centre (0, 0). */
   function shape() {
     const r = Math.min(area.h * 0.185, area.w * 0.15, 110);
+    return { r, x: 0, y: 0, rx: Math.min(area.w * 0.42, r * 3.3), ry: Math.min(area.h * 0.35, r * 1.88), tilt: -0.17 };
+  }
+
+  /* ---------- Who sits where ---------- */
+
+  /** A seat's box round its figure at (x, y). */
+  const boxOf = (x, y, seat) => ({ left: x - seat.w / 2, right: x + seat.w / 2, top: y - seat.up, bottom: y + seat.down });
+  const meet = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  /** MANTRI's own box: its button. */
+  const centreBox = (g) => boxOf(0, 0, { w: g.r * 1.9, up: g.r * 0.95, down: g.r * 0.95 });
+  /** The seat's full height, with a second line under the figure when the window shows one. */
+  const seatOf = (kind) => {
+    const seat = SEATS[kind];
+    return { ...seat, down: seat.down + (isTall ? seat.more : 0) };
+  };
+
+  /** Whether `counts[i]` seats, evenly round each path `rings[i]`, keep clear of each other and of MANTRI
+      however far round the court has turned. Every path turns together, so it is enough to try it at many turns. */
+  function isClear(rings, counts, seat, g) {
+    const middle = centreBox(g);
+    for (let turn = 0; turn < 96; turn++) {
+      const at = (turn / 96) * TAU;
+      const boxes = rings.flatMap((ring, i) =>
+        Array.from({ length: counts[i] }, (_, j) => {
+          const p = onPath(at + ring.offset + (j / counts[i]) * TAU, ring);
+          return boxOf(p.x, p.y, seat);
+        }),
+      );
+      for (let a = 0; a < boxes.length; a++) {
+        if (meet(boxes[a], middle)) return false;
+        for (let b = a + 1; b < boxes.length; b++) if (meet(boxes[a], boxes[b])) return false;
+      }
+    }
+    return true;
+  }
+  /** The most seats one path holds on its own. */
+  function holds(ring, seat, g) {
+    let most = 0;
+    while (most < 64 && isClear([ring], [most + 1], seat, g)) most++;
+    return most;
+  }
+
+  /** Where `count` seats go, round MANTRI at (0, 0):
+      - "path": all on the one path, turning round the centre, each with its words under it;
+      - "rings": the path full, the rest on a second, wider path round it, turning with it;
+      - "rows": both paths full, every seat close in rows round the centre, held still, with only a name.
+      Each seat is {ring, angle} on a path, or {x, y} in the rows. `box` holds every seat however the court turns. */
+  function seating(count) {
+    const g = shape();
+    // The path widens a little for a few more, while the court can still be drawn large enough to read.
+    const roomy = seatOf("path");
+    for (const wider of [1, 1.15, 1.3, 1.45]) {
+      const path = { ...g, rx: g.rx * wider, ry: g.ry * wider, offset: 0 };
+      if (!isClear([path], [count], roomy, g)) continue;
+      const plan = ringPlan("path", [path], [count], roomy, g);
+      if (scaleOf(plan) >= READABLE) return plan;
+      break;
+    }
+    const seat = seatOf("rings");
+    const first = { ...g, offset: 0 };
+    const inner = holds(first, seat, g);
+    for (const apart of [1.45, 1.6, 1.75]) {
+      const outer = { ...g, offset: Math.PI / Math.max(1, count - inner), rx: g.rx + seat.w * apart, ry: g.ry + (seat.up + seat.down) * apart };
+      if (!isClear([first, outer], [inner, count - inner], seat, g)) continue;
+      const plan = ringPlan("rings", [first, outer], [inner, count - inner], seat, g);
+      if (scaleOf(plan) >= READABLE) return plan;
+      break;
+    }
+    return rowPlan(count, seatOf("rows"), g);
+  }
+  /** How large a plan is drawn when every seat is in the room, up to its own size. */
+  const scaleOf = ({ box }) => Math.min(1, area.w / (box.right - box.left), area.h / (box.bottom - box.top));
+  function ringPlan(kind, rings, counts, seat, g) {
+    const seats = rings.flatMap((ring, i) => Array.from({ length: counts[i] }, (_, j) => ({ ring: i, angle: ring.offset + (j / counts[i]) * TAU })));
+    // A tilted path's own box, and a seat's box round each end of it.
+    const box = centreBox(g);
+    for (const ring of rings) {
+      const [c, s] = [Math.cos(ring.tilt), Math.sin(ring.tilt)];
+      const across = Math.hypot(ring.rx * c, ring.ry * s);
+      const down = Math.hypot(ring.rx * s, ring.ry * c);
+      grow(box, boxOf(0, 0, { w: across * 2 + seat.w, up: down + seat.up, down: down + seat.down }));
+    }
+    return { kind, rings, seats, seat, box };
+  }
+  /** Rows round the centre, each half a seat along from the one above, filled from the middle out in the
+      shape of the room; MANTRI's own place is left empty. They are taken round the centre in order, as on the path. */
+  function rowPlan(count, seat, g) {
+    const w = seat.w + 4;
+    const h = seat.up + seat.down + 4;
+    const middle = centreBox(g);
+    const spots = [];
+    // Enough rows and columns round the centre for any number of seats.
+    const reach = Math.ceil(Math.sqrt(count)) + 2;
+    const [rows, cols] = [Math.max(12, reach), Math.max(16, reach)];
+    for (let row = -rows; row <= rows; row++) {
+      for (let col = -cols; col <= cols; col++) {
+        const x = (col + (row % 2 ? 0.5 : 0)) * w;
+        const y = row * h;
+        if (meet(boxOf(x, y, seat), middle)) continue;
+        spots.push({ x, y, far: (x / area.w) ** 2 + (y / area.h) ** 2 });
+      }
+    }
+    const taken = spots.sort((a, b) => a.far - b.far).slice(0, count);
+    // Round the centre as the path goes: its near side from left to right.
+    const round = (p) => (Math.atan2(p.y, -p.x) + TAU) % TAU;
+    const seats = taken.sort((a, b) => round(a) - round(b)).map(({ x, y }) => ({ x, y }));
+    const box = centreBox(g);
+    for (const { x, y } of seats) grow(box, boxOf(x, y, seat));
+    return { kind: "rows", rings: [], seats, seat, box };
+  }
+  const grow = (box, more) => {
+    box.left = Math.min(box.left, more.left);
+    box.right = Math.max(box.right, more.right);
+    box.top = Math.min(box.top, more.top);
+    box.bottom = Math.max(box.bottom, more.bottom);
+  };
+
+  /** Seats everyone again: when someone comes or goes, or the room changes. */
+  function reseat() {
+    plan = seating(order.length);
+    labels?.classList.toggle("close", plan.kind === "rows");
+    labels?.classList.toggle("crowded", plan.kind !== "path");
+    labels?.style.setProperty("--seat", `${plan.seat.w}px`);
+    order.forEach((id, i) => {
+      const b = bodies.get(id);
+      if (b) b.place = plan.seats[i];
+    });
+  }
+
+  /* ---------- How large the court is drawn, and where ---------- */
+
+  /** As large as fits every seat in the room, up to its own size, then as the King has made it. */
+  const fitted = () => (plan ? scaleOf(plan) : 1);
+  /** Where the centre is drawn and how large, with everything in its place: in the middle of the room, as dragged. */
+  function wantedAnchor() {
+    const k = fitted() * view.zoom;
+    const box = plan?.box || { left: 0, right: 0, top: 0, bottom: 0 };
     return {
-      r,
-      x: seat ? seat.x : area.x + area.w / 2,
-      y: seat ? seat.y : area.y + area.h * 0.485,
-      rx: Math.min(area.w * 0.42, r * 3.3 * crowd),
-      ry: Math.min(area.h * 0.35, r * 1.88 * crowd),
-      tilt: -0.17,
+      x: area.x + area.w / 2 - ((box.left + box.right) / 2) * k + view.x,
+      y: area.y + area.h / 2 - ((box.top + box.bottom) / 2) * k + view.y,
+      k,
     };
+  }
+  /** A point of the court on the screen, and back. */
+  const onScreen = (p) => ({ x: anchor.x + p.x * anchor.k, y: anchor.y + p.y * anchor.k });
+  const inCourt = (p) => ({ x: (p.x - anchor.x) / anchor.k, y: (p.y - anchor.y) / anchor.k });
+
+  /** Keeps some of the court in the room however far it is dragged. */
+  function keepInRoom() {
+    const k = fitted() * view.zoom;
+    const box = plan?.box || { left: 0, right: 0, top: 0, bottom: 0 };
+    const slackX = ((box.right - box.left) * k + area.w) / 2 - 60;
+    const slackY = ((box.bottom - box.top) * k + area.h) / 2 - 60;
+    view.x = Math.max(-slackX, Math.min(slackX, view.x));
+    view.y = Math.max(-slackY, Math.min(slackY, view.y));
   }
 
   /** A point on the path. Its angle grows towards the near side's left, so the near side moves left to right. */
@@ -131,10 +299,11 @@ const Scene = (() => {
     return { x: g.x + x * c - y * s, y: g.y + x * s + y * c, depth: Math.sin(angle) };
   }
 
-  /** Where a spark starts or ends: "mid", "box" (the order box) or a body's id. */
+  /** Where a spark starts or ends, in the court's own size: "mid", "box" (the order box) or a body's id. */
   function whereIs(end) {
-    if (end === "box") return { x: area.x + area.w / 2, y: area.y + area.h + 30 };
-    return bodies.get(end) || shape();
+    if (end === "box") return inCourt({ x: area.x + area.w / 2, y: area.y + area.h + 30 });
+    const b = bodies.get(end);
+    return b ? { x: b.cx, y: b.cy } : { x: 0, y: 0 };
   }
 
   function alongSpark(spark, k) {
@@ -159,14 +328,10 @@ const Scene = (() => {
     speed += (wantedSpeed() - speed) * ease(held ? 6 : MOTION.orbitEase);
     path -= dt * speed;
     roll += dt * pace * (0.07 + centre.want.heat * 0.3);
-    const people = [...bodies.values()].filter((b) => !b.gone).length;
-    crowd += (Math.min(1.25, 1 + Math.max(0, people - 6) * 0.03) - crowd) * ease(2);
 
-    const x = area.x + area.w / 2;
-    const y = area.y + area.h * 0.485;
-    if (!seat || still) seat = { x, y };
-    seat.x += (x - seat.x) * ease(6);
-    seat.y += (y - seat.y) * ease(6);
+    const wanted = wantedAnchor();
+    if (!anchor || still) anchor = { ...wanted };
+    for (const part of ["x", "y", "k"]) anchor[part] += (wanted[part] - anchor[part]) * ease(6);
     centre.colour = mix(centre.colour, centre.want.colour, ease(MOTION.colourEase));
     centre.heat += (centre.want.heat - centre.heat) * ease(MOTION.colourEase);
     flash *= still ? 0 : Math.exp(-dt * 1.4);
@@ -175,17 +340,25 @@ const Scene = (() => {
     const g = shape();
     for (const b of bodies.values()) {
       const look = LOOK[b.state];
-      const gap = ((b.slot - b.angle + TAU * 1.5) % TAU) - TAU / 2;
-      b.angle += gap * ease(2.4);
+      const place = b.place || { ring: 0, angle: b.angle };
+      if (place.ring !== undefined) {
+        const gap = ((place.angle - b.angle + TAU * 1.5) % TAU) - TAU / 2;
+        b.angle += gap * ease(2.4);
+      }
       b.shown += ((b.gone ? 0 : 1) - b.shown) * ease(3.4);
       b.spin += dt * pace * look.turn;
       b.colour = mix(b.colour, look.colour, ease(4));
       b.hit *= still ? 0 : Math.exp(-dt * 3.7);
-      const p = onPath(path + b.angle, g);
+      // On a path, a seat goes round with it; in the rows it stays where it is.
+      const p = place.ring !== undefined ? onPath(path + b.angle, plan?.rings[place.ring] || g) : { ...place, depth: 0 };
       const out = 0.35 + 0.65 * b.shown;
-      b.x = g.x + (p.x - g.x) * out;
-      b.y = g.y + (p.y - g.y) * out;
+      const [x, y] = [p.x * out, p.y * out];
+      // Moving from a path to the rows, or back, it glides there; going round, it keeps its seat exactly.
+      b.cx = b.cx === undefined || still ? x : b.cx + (x - b.cx) * ease(place.ring !== undefined && b.onPath ? 60 : 4);
+      b.cy = b.cy === undefined || still ? y : b.cy + (y - b.cy) * ease(place.ring !== undefined && b.onPath ? 60 : 4);
+      b.onPath = place.ring !== undefined && Math.hypot(x - b.cx, y - b.cy) < 2;
       b.depth = p.depth;
+      ({ x: b.x, y: b.y } = onScreen({ x: b.cx, y: b.cy }));
       if (b.gone && b.shown < 0.03) bodies.delete(b.id);
     }
 
@@ -309,17 +482,18 @@ const Scene = (() => {
 
   function drawBody(b, g) {
     const look = LOOK[b.state];
-    const size = Math.max(13, Math.min(19, g.r * 0.2)) * (1 + b.depth * MOTION.depth);
+    const base = plan?.kind === "rows" ? 12 : Math.max(13, Math.min(19, g.r * 0.2));
+    const size = base * (1 + b.depth * MOTION.depth);
     const alpha = look.alpha * b.shown * (0.82 + 0.18 * b.depth);
-    const beat = look.beats && !still ? 0.78 + 0.22 * Math.sin(time * MOTION.beat + b.slot * 3) : 1;
+    const beat = look.beats && !still ? 0.78 + 0.22 * Math.sin(time * MOTION.beat + b.seed * 3) : 1;
     // The figure the King points at, or whose row in the Orders panel is pointed at, glows brighter.
     const lit = (pointed === b.id ? 0.45 : 0) + b.hit * 0.4;
-    if (look.halo) glow(b.x, b.y, size * 2.9, b.colour, (look.halo * beat + lit) * b.shown);
-    else if (lit > 0.02) glow(b.x, b.y, size * 2.9, b.colour, lit * b.shown);
+    if (look.halo) glow(b.cx, b.cy, size * 2.9, b.colour, (look.halo * beat + lit) * b.shown);
+    else if (lit > 0.02) glow(b.cx, b.cy, size * 2.9, b.colour, lit * b.shown);
     const spin = still ? 0.5 : b.spin;
     const turn = [0.35, Math.sin(spin * 0.9) * 0.75, b.persona === "sarathi" ? spin * 0.8 : 0];
-    drawFigure(FIGURES[b.persona], b.x, b.y, size, turn, b.colour, alpha, 1.15);
-    if (look.ring) drawRing(look.ring, b.x, b.y, size * 1.62, b.colour, alpha);
+    drawFigure(FIGURES[b.persona], b.cx, b.cy, size, turn, b.colour, alpha, 1.15);
+    if (look.ring) drawRing(look.ring, b.cx, b.cy, size * 1.62, b.colour, alpha);
   }
 
   function drawCentre(g) {
@@ -372,14 +546,14 @@ const Scene = (() => {
     const a = bodies.get(line.from);
     const b = bodies.get(line.to);
     if (!a || !b) return;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
+    const dx = b.cx - a.cx;
+    const dy = b.cy - a.cy;
     const length = Math.hypot(dx, dy);
     const gap = 26;
     if (length < gap * 2.4) return;
     const [ux, uy] = [dx / length, dy / length];
-    const [x1, y1] = [a.x + ux * gap, a.y + uy * gap];
-    const [x2, y2] = [b.x - ux * gap, b.y - uy * gap];
+    const [x1, y1] = [a.cx + ux * gap, a.cy + uy * gap];
+    const [x2, y2] = [b.cx - ux * gap, b.cy - uy * gap];
     const isLit = pointed === line.from || pointed === line.to;
     const colour = line.isDropped ? COLOUR.red : COLOUR.cyan;
     const alpha = Math.min(a.shown, b.shown) * (isLit ? 0.95 : 0.5);
@@ -418,6 +592,9 @@ const Scene = (() => {
     const g = shape();
     pen.setTransform(scale, 0, 0, scale, 0, 0);
     pen.clearRect(0, 0, width, height);
+    // Everything below is drawn in the court's own size, round the centre: the court is placed and sized here.
+    const k = scale * anchor.k;
+    pen.setTransform(k, 0, 0, k, scale * anchor.x, scale * anchor.y);
     ripples.forEach((ripple) => drawRipple(ripple, g));
     lines.forEach(drawLine);
     const farFirst = [...bodies.values()].sort((a, b) => a.depth - b.depth);
@@ -431,10 +608,11 @@ const Scene = (() => {
 
   /** Keeps each name over its body. */
   function placeLabels() {
+    if (!anchor) return;
     for (const b of bodies.values()) {
       if (!b.label?.isConnected) b.label = labels.querySelector(`[data-body="${CSS.escape(b.id)}"]`);
       if (!b.label) continue;
-      b.label.style.transform = `translate(${b.x.toFixed(1)}px,${b.y.toFixed(1)}px)`;
+      b.label.style.transform = `translate(${b.x.toFixed(1)}px,${b.y.toFixed(1)}px) scale(${anchor.k.toFixed(3)})`;
       b.label.style.opacity = b.shown.toFixed(2);
     }
   }
@@ -459,6 +637,7 @@ const Scene = (() => {
   /** Starts the clock if it is not running. Held still, draws the change once and runs nothing. */
   function wake() {
     if (!canvas || !isSeen()) return;
+    if (!plan) reseat();
     if (still) {
       step(1);
       step(1);
@@ -493,7 +672,14 @@ const Scene = (() => {
     },
     size(w, h, room) {
       const density = Math.min(2, devicePixelRatio || 1);
+      const tall = h > 660;
+      const isMoved = ["x", "y", "w", "h"].some((part) => room[part] !== area[part]) || tall !== isTall;
       area = room;
+      isTall = tall;
+      if (isMoved) {
+        keepInRoom();
+        reseat();
+      }
       if (w !== width || h !== height || density !== scale) {
         [width, height, scale] = [w, h, density];
         canvas.width = w * density;
@@ -510,13 +696,17 @@ const Scene = (() => {
       centre.name = centreState;
       centre.want = CENTRE[centreState];
       centre.busy = centreState === "work" || who.some((w) => w.state === "work");
+      const isNewCast = who.length !== order.length || who.some((w, i) => w.id !== order[i]);
+      order = who.map((w) => w.id);
+      if (isNewCast || !plan) reseat();
       who.forEach(({ id, persona, state }, i) => {
-        const slot = (i / who.length) * TAU;
+        const place = plan.seats[i];
         const known = bodies.get(id);
-        if (known) Object.assign(known, { persona, state, slot, gone: false });
+        if (known) Object.assign(known, { persona, state, place, gone: false });
         else {
           const colour = [...LOOK[state].colour];
-          bodies.set(id, { id, persona, state, slot, angle: slot, spin: i * 1.3, colour, shown: 0, hit: 0, x: 0, y: 0, depth: 0 });
+          const angle = place.angle ?? (Math.atan2(place.y, place.x) + TAU) % TAU;
+          bodies.set(id, { id, persona, state, place, angle, seed: (i / who.length) * TAU, spin: i * 1.3, colour, shown: 0, hit: 0, x: 0, y: 0, depth: 0 });
         }
       });
       for (const b of bodies.values()) {
@@ -580,14 +770,52 @@ const Scene = (() => {
       if (covered) endMoments();
       wake();
     },
+    /** Draws the court larger (more than 1) or smaller (less than 1), keeping `at` (a point on the screen) where it is. */
+    zoomBy(factor, at = null) {
+      const before = fitted() * view.zoom;
+      view.zoom = Math.max(ZOOM.least, Math.min(ZOOM.most, view.zoom * factor));
+      const k = fitted() * view.zoom;
+      if (at && anchor) {
+        // The point under the pointer stays under it.
+        view.x += (at.x - anchor.x) * (1 - k / before);
+        view.y += (at.y - anchor.y) * (1 - k / before);
+      }
+      keepInRoom();
+      wake();
+    },
+    zoomIn() {
+      this.zoomBy(ZOOM.step);
+    },
+    zoomOut() {
+      this.zoomBy(1 / ZOOM.step);
+    },
+    /** Moves the court by (dx, dy) on the screen. */
+    panBy(dx, dy) {
+      view.x += dx;
+      view.y += dy;
+      keepInRoom();
+      wake();
+    },
+    /** Back to the court as it came: every seat in the room, in the middle. */
+    resetView() {
+      view = { zoom: 1, x: 0, y: 0 };
+      wake();
+    },
     find: (id) => bodies.get(id) || null,
     placeLabels,
     redraw: wake,
     get area() {
       return area;
     },
+    /** The path on the screen: its centre, and its sizes as drawn. */
     get shape() {
-      return shape();
+      const g = shape();
+      const at = anchor || wantedAnchor();
+      return { ...g, x: at.x, y: at.y, r: g.r * at.k, rx: g.rx * at.k, ry: g.ry * at.k };
+    },
+    /** How the court is drawn: the rule its seats follow, how large it is drawn, and what the King has done. */
+    get view() {
+      return { seating: plan?.kind || "path", scale: +(anchor?.k ?? 1).toFixed(3), fits: +fitted().toFixed(3), ...view };
     },
     get isStill() {
       return still;
