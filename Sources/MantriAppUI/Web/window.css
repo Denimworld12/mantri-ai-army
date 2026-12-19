@@ -346,6 +346,10 @@ time,
   left: 50%;
   transform: translateX(-50%);
   white-space: nowrap;
+  /* No wider than the figure's seat (scene.js), so the words of two seats never meet. */
+  max-width: var(--seat, 176px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: center;
   font-size: 12.5px;
   line-height: 17px;
@@ -367,7 +371,7 @@ time,
 }
 .body .about {
   top: 84px;
-  max-width: 176px;
+  max-width: min(176px, var(--seat, 176px));
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12px;
@@ -389,6 +393,30 @@ time,
 }
 .body.centre {
   border-radius: 50%;
+}
+/* A crowded court: one line under each figure. Close in rows, a smaller figure with only its name;
+   what it is doing is in its colour, its ring and its name for the screen reader. */
+#bodies.crowded .body .about {
+  display: none;
+}
+#bodies.close .body:not(.centre) {
+  left: -24px;
+  top: -24px;
+  width: 48px;
+  height: 48px;
+}
+#bodies.close .body .who {
+  bottom: 46px;
+}
+#bodies.close .body .state {
+  display: none;
+}
+/* The court can be dragged about: the hand says so. */
+#sky {
+  cursor: grab;
+}
+#sky.dragging {
+  cursor: grabbing;
 }
 #details {
   position: absolute;
@@ -464,6 +492,7 @@ time,
   margin: 0 auto;
   display: grid;
   gap: 9px;
+  container: talk / inline-size;
   transition:
     left var(--move) var(--ease),
     right var(--move) var(--ease),
@@ -579,6 +608,18 @@ time,
 }
 #order-box.has-text .hint {
   display: none;
+}
+/* A narrow order box says less: "Your order", and only the key that gives it. */
+#order-box .narrow {
+  display: none;
+}
+@container talk (max-width: 459px) {
+  #order-box .roomy {
+    display: none;
+  }
+  #order-box .narrow {
+    display: inline;
+  }
 }
 #order-box.long {
   border-radius: 26px;
@@ -699,6 +740,24 @@ button.panel-head:hover {
 .panel-head .icon-button {
   width: 26px;
   height: 28px;
+}
+/* The Kept folders, folded into the Orders heading when the window has no room for their own row. */
+.kept-in-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--mute);
+}
+.kept-in-head:hover {
+  background: var(--card);
+  color: var(--soft);
+}
+.kept-in-head svg {
+  width: 14px;
+  height: 14px;
 }
 #orders .panel > .panel-head {
   gap: 6px;
@@ -1840,11 +1899,6 @@ select {
 }
 
 /* ---------- A narrow window, a short one, and one that holds still ---------- */
-@container app (max-width:1179px) {
-  #orders:not(.open) .kept {
-    display: none;
-  }
-}
 @container app (max-height:660px) {
   .body .about {
     display: none;
