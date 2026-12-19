@@ -153,40 +153,44 @@ function pastView(record, card) {
 function pastDecision(q) {
   const answer = q.status === "answered" ? q.answer || {} : null;
   let body;
+  let context;
   if (q.kind === "plan") {
     const steps = q.steps.map((s) => `<li><b>${escape(s.title)}</b>${s.detail ? `<p class="note">${escape(s.detail)}</p>` : ""}</li>`).join("");
     body = `<ol class="plan-steps">${steps}</ol>`;
   } else {
-    body = `<ol class="ask-items">${q.items
-      .map((item, i) => {
-        const choice = (answer?.choices || [])[i] || {};
-        const tiles = item.options.map((option, o) => {
-          const isChosen = choice.option === o;
-          const tags = [
-            isChosen ? '<span class="tag chosen">Your choice</span>' : "",
-            option.isRecommended ? '<span class="tag recommended">Recommended</span>' : "",
-            option.isDefault ? '<span class="tag">Default</span>' : "",
-          ]
-            .filter(Boolean)
-            .join(" ");
-          return `<div class="tile${isChosen ? " picked" : ""}" role="listitem"><span class="tile-top"><b>${escape(option.label)}</b></span>${tags ? ` <span class="tags">${tags}</span>` : ""}${option.detail ? ` <span class="tile-detail">${escape(option.detail)}</span>` : ""}</div>`;
-        });
-        if (choice.other) {
-          tiles.push(
-            `<div class="tile other picked" role="listitem"><span class="tile-top"><b>In your own words</b></span> <span class="tags"><span class="tag chosen">Your choice</span></span> <span class="tile-detail">“${escape(choice.other)}”</span></div>`,
-          );
-        }
-        const number = q.items.length > 1 ? `<span class="mono mute">${i + 1}/${q.items.length}</span> ` : "";
-        return `<li class="ask-item"><p class="prompt">${number}${escape(item.prompt)}</p><div class="tiles" role="list">${tiles.join("")}</div></li>`;
-      })
-      .join("")}</ol>`;
+    const items = q.items.map((item, i) => {
+      const choice = (answer?.choices || [])[i] || {};
+      const tiles = item.options.map((option, o) => {
+        const isChosen = choice.option === o;
+        const tags = [
+          isChosen ? '<span class="tag chosen">Your choice</span>' : "",
+          option.isRecommended ? '<span class="tag recommended">Recommended</span>' : "",
+          option.isDefault ? '<span class="tag">Default</span>' : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        return `<div class="tile${isChosen ? " picked" : ""}" role="listitem"><span class="tile-top"><b>${escape(option.label)}</b></span>${tags ? ` <span class="tags">${tags}</span>` : ""}${option.detail ? ` <span class="tile-detail">${escape(option.detail)}</span>` : ""}</div>`;
+      });
+      if (choice.other) {
+        tiles.push(
+          `<div class="tile other picked" role="listitem"><span class="tile-top"><b>In your own words</b></span> <span class="tags"><span class="tag chosen">Your choice</span></span> <span class="tile-detail">“${escape(choice.other)}”</span></div>`,
+        );
+      }
+      const number = q.items.length > 1 ? `<span class="mono mute">${i + 1}/${q.items.length}</span> ` : "";
+      const reworded = item.rewording ? rewordingView(item.rewording) : "";
+      return `<li class="ask-item"><p class="prompt">${number}${escape(item.prompt)}</p>${reworded}<div class="tiles" role="list">${tiles.join("")}</div></li>`;
+    });
+    const placed = contextWithQuestions(q, items);
+    const rest = items.filter((_, i) => !placed.placed.has(i)).join("");
+    context = placed.html;
+    body = rest ? `<ol class="ask-items">${rest}</ol>` : "";
   }
   const verdict = answer
     ? `<p class="your-answer"><span class="tag chosen">Your answer</span> ${escape(answerLine(q))} <span class="mono mute">${clock(toDate(answer.answeredAt))}</span></p>`
     : q.status === "open"
       ? '<p class="your-answer note">Not answered yet: it awaits your word.</p>'
       : `<p class="your-answer note">Not answered: ${escape(q.withdrawnBecause || "withdrawn.")}</p>`;
-  return `<section class="decision past" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}${body}${verdict}</section>`;
+  return `<section class="decision past" aria-labelledby="ask-${escape(q.id)}">${askTop(q, context)}${body}${verdict}</section>`;
 }
 
 /* ---------- The card's head: its key, its model and its buttons ---------- */

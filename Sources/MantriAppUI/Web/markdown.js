@@ -15,6 +15,53 @@ const escapeCommand = (text) =>
   escape(text).replace(/(^|[^\p{L}\p{N}_;-])(-+[\p{L}\p{N}][\p{L}\p{N}_-]*)/gu, '$1<span class="no-wrap">$2</span>');
 
 const isSafeLink = (address) => /^(https?:\/\/|mailto:)\S+$/i.test(address);
+/** An address longer than this, shown as itself, stays plain words: it is there to be read and selected,
+    and a click on so long a link would open it, not select it. */
+const LONG_ADDRESS = 80;
+const longAddress = (address) => `<span class="address">${escape(address)}</span>`;
+
+/* ---------- Task keys and pull requests named in a report ---------- */
+
+/** A task key (ALM-12, as TaskKey makes it), or a pull request named in full (acme/finder#12). */
+const REFERENCE = /(?<![\p{L}\p{N}_./-])(?:([A-Z]{1,12}-\d{1,7})|([A-Za-z\d](?:[A-Za-z\d-]{0,38})\/[\w.-]{1,100})#(\d{1,7}))(?![\p{L}\p{N}_-])/gu;
+/** Set while `markdown` draws a report, whose keys and pull requests are links. Elsewhere words are only words. */
+let referenceTasks = null;
+
+/** The tasks the window knows by key, made once for each report drawn. */
+function tasksByKey() {
+  if (referenceTasks instanceof Map) return referenceTasks;
+  referenceTasks = new Map();
+  for (const record of typeof court === "object" ? court.records : []) {
+    for (const task of record.delegations) if (task.key) referenceTasks.set(task.key, { record, task });
+  }
+  return referenceTasks;
+}
+
+/** Words of a report with the keys of tasks the window knows, and pull requests named in full, made links:
+    a task's opens its work, a pull request's opens on GitHub. What each is, a pointer or the focus shows. */
+function withReferences(text) {
+  if (!referenceTasks) return escape(text);
+  let html = "";
+  let at = 0;
+  for (const match of text.matchAll(REFERENCE)) {
+    let link = "";
+    if (match[1]) {
+      const found = tasksByKey().get(match[1]);
+      if (!found) continue;
+      const { record, task } = found;
+      const fact = `${nameOf(task.persona)}'s task: ${task.summary}\n${taskStanding(record, task).word}`;
+      const name = `${match[1]}, ${fact.replace("\n", ". ")}. Open its work`;
+      link = `<button class="ref mono" data-action="openTask" data-value="${escape(`${record.order.id}|${task.id}`)}" data-key="ref:${escape(match[1])}" aria-label="${escape(name)}" data-tip="${escape(fact)}">${escape(match[1])}</button>`;
+    } else {
+      const [, , repository, number] = match;
+      const fact = `Pull request ${number} of ${repository}, on GitHub`;
+      link = `<a class="ref" href="https://github.com/${escape(repository)}/pull/${number}" data-tip="${escape(fact)}">${escape(match[0])}<span class="spoken"> (${escape(fact)})</span></a>`;
+    }
+    html += escape(text.slice(at, match.index)) + link;
+    at = match.index + match[0].length;
+  }
+  return html + escape(text.slice(at));
+}
 /** Deeper nesting than this is drawn as plain text. No report needs it, and no report may hang the window. */
 const NESTING_LIMIT = 12;
 
@@ -34,15 +81,17 @@ function closingRun(text, from, mark, length) {
 
 const EMPHASIS = { 1: ["<em>", "</em>"], 2: ["<b>", "</b>"], 3: ["<b><em>", "</em></b>"] };
 
-/** One block's text as HTML: bold, italics, struck-through text, inline code and links. */
-function inline(text, depth = 0) {
+/** One block's text as HTML: bold, italics, struck-through text, inline code and links.
+    Inside a link's own words (`isLink`), nothing more is made a link. */
+function inline(text, depth = 0, isLink = false) {
   if (depth > NESTING_LIMIT) return escape(text);
+  const words = isLink ? escape : withReferences;
   let html = "";
   let at = 0; // text before this is drawn
   let i = 0;
   const unclosed = new Set(); // marks with no closing mark further on, so each is looked for once
   const draw = (until, piece, next) => {
-    html += escape(text.slice(at, until)) + piece;
+    html += words(text.slice(at, until)) + piece;
     at = i = next;
   };
   while (i < text.length) {
@@ -55,8 +104,12 @@ function inline(text, depth = 0) {
       const rest = text.slice(i, i + 2000);
       const link = mark === "<" ? /^<([^\s<>]+)>/.exec(rest) : /^\[((?:[^\[\]\\]|\\.)+)\]\(\s*<?([^\s()<>]+(?:\([^\s()]*\)[^\s()<>]*)*)>?(?:\s+"[^"]*")?\s*\)/.exec(rest);
       const address = link && (link[2] || link[1]);
+      if (link && isSafeLink(address) && address.length > LONG_ADDRESS && (!link[2] || link[1].trim() === address)) {
+        draw(i, longAddress(address), i + link[0].length);
+        continue;
+      }
       if (link && isSafeLink(address)) {
-        const label = link[2] ? inline(link[1], depth + 1) : escape(address);
+        const label = link[2] ? inline(link[1], depth + 1, true) : escape(address);
         // Where it goes is a fact shown on hover and on focus, and read out after the words.
         const where = link[2] ? `<span class="spoken"> (${escape(address)})</span>` : "";
         draw(i, `<a href="${escape(address)}" data-tip="${escape(address)}">${label}${where}</a>`, i + link[0].length);
@@ -86,7 +139,7 @@ function inline(text, depth = 0) {
       if (opens && tags && !unclosed.has(key)) {
         const end = closingRun(text, start, mark, length);
         if (end >= 0) {
-          draw(i, tags[0] + inline(text.slice(start, end), depth + 1) + tags[1], end + length);
+          draw(i, tags[0] + inline(text.slice(start, end), depth + 1, isLink) + tags[1], end + length);
           continue;
         }
         unclosed.add(key);
@@ -94,7 +147,7 @@ function inline(text, depth = 0) {
     }
     i = start;
   }
-  return html + escape(text.slice(at));
+  return html + words(text.slice(at));
 }
 
 function codeEnd(text, from, length) {
@@ -154,7 +207,12 @@ function cellsOf(line) {
 /** Text as HTML, block by block. Anything that is no other block is a paragraph, kept as written. */
 function markdown(text) {
   const lines = text.replaceAll("\r\n", "\n").split("\n");
-  return blocks(lines.map((line) => line.replace(/^[ \t]+/, (space) => space.replaceAll("\t", "    "))), 0);
+  referenceTasks = true;
+  try {
+    return blocks(lines.map((line) => line.replace(/^[ \t]+/, (space) => space.replaceAll("\t", "    "))), 0);
+  } finally {
+    referenceTasks = null;
+  }
 }
 
 function blocks(lines, depth) {

@@ -52,6 +52,8 @@ const Tip = (() => {
   let anchor = null; // what it is shown for
   let dismissed = null; // the key or element whose tip Escape put away, until the focus moves on
   let waiting = 0;
+  let pointer = { x: 0, y: 0 }; // where the pointer last was, in the window
+  let byPointer = false; // the tip was brought out by a pointer at rest, not by the keyboard's focus
 
   const keyOf = (target) => target?.dataset.key || target;
   const canShow = (target) => target?.isConnected && target.dataset.tip && target.checkVisibility() && !target.closest("[inert]");
@@ -68,10 +70,12 @@ const Tip = (() => {
     return el;
   }
 
-  function show(target) {
+  /** Shows `target`'s fact: beside the pointer when a pointer brought it out, which it then follows, or else below `target`. */
+  function show(target, isPointers = false) {
     clearTimeout(waiting);
     if (!canShow(target)) return hide();
     anchor = target;
+    byPointer = isPointers;
     const box = tip();
     if (box.textContent !== target.dataset.tip) box.textContent = target.dataset.tip;
     box.hidden = false;
@@ -87,10 +91,11 @@ const Tip = (() => {
     return true;
   }
 
-  /** Below what it is about, or above it when there is no room below; always inside the window. */
+  /** Below what it is about, or above it when there is no room below; always inside the window. A tip a
+      pointer brought out is placed the same way about the pointer, clear of its arrow. */
   function place() {
     const app = $("#app").getBoundingClientRect();
-    const at = anchor.getBoundingClientRect();
+    const at = byPointer ? { left: pointer.x - 4, width: 8, top: pointer.y - 4, bottom: pointer.y + 14 } : anchor.getBoundingClientRect();
     const box = tip();
     const GAP = 8;
     const width = box.offsetWidth;
@@ -109,15 +114,26 @@ const Tip = (() => {
     return hide();
   }
 
-  document.addEventListener("pointerover", ({ target }) => {
+  document.addEventListener("pointerover", ({ target, clientX, clientY }) => {
+    pointer = { x: clientX, y: clientY };
     if (target.closest?.("#tip")) return clearTimeout(waiting);
     const over = target.closest?.("[data-tip]");
     if (over === anchor && anchor) return clearTimeout(waiting);
     clearTimeout(waiting);
-    if (over) waiting = setTimeout(() => show(over), anchor ? 0 : SHOW_AFTER);
+    // A tip comes only once the pointer rests: one passing over a row of buttons brings out none of them.
+    if (over) waiting = setTimeout(() => show(over, true), anchor ? 0 : SHOW_AFTER);
     // A pointer that leaves gets a moment to reach the tip itself.
     else if (anchor && anchor !== document.activeElement) waiting = setTimeout(hide, 150);
   });
+  // The tip goes where the pointer goes, while it is over what the tip is about.
+  document.addEventListener(
+    "pointermove",
+    ({ target, clientX, clientY }) => {
+      pointer = { x: clientX, y: clientY };
+      if (anchor && byPointer && anchor.contains(target)) place();
+    },
+    { passive: true },
+  );
   document.documentElement.addEventListener("pointerleave", () => anchor !== document.activeElement && hide());
   document.addEventListener("pointerdown", ({ target }) => !target.closest?.("#tip") && hide());
 

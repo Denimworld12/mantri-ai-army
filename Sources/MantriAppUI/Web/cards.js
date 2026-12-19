@@ -364,10 +364,113 @@ function askCards(record, task) {
   return asks.map((q) => (q.kind === "plan" ? planCard(q, asks.length > 1) : choiceCard(q, asks.length > 1))).join("");
 }
 
-function askTop(q) {
+/** The card's top: who asks, when, and what about. `context` is the member's words, drawn already when questions sit among them. */
+function askTop(q, context = q.context ? `<div class="prose context">${markdown(q.context)}</div>` : "") {
   const verb = q.kind === "plan" ? "proposes a plan" : "asks you";
   return `<div class="decision-top"><span class="kind for-decision">${kindWord(q)}</span> <span class="emblem cyan">${emblem(q.persona, 0.1)}</span><b>${escape(nameOf(q.persona))}</b> <span class="mute">${verb}</span><span class="spacer"></span> <span class="mono mute">${clock(toDate(q.askedAt))}</span></div>
-  <h3 id="ask-${escape(q.id)}">${escape(q.title)}</h3>${q.context ? `<div class="prose context">${markdown(q.context)}</div>` : ""}`;
+  <h3 id="ask-${escape(q.id)}">${escape(q.title)}</h3>${context}`;
+}
+
+/* ---------- Questions among the parts of a long card ---------- */
+
+/** A heading as the member may name it: its marks, case and spacing aside (KingsQuestion.sectionKey). */
+const sectionKey = (heading) => heading.replace(/^#+\s*/, "").replace(/[*_`]/g, "").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+
+/** The member's words with each question about one part of them drawn at the end of that part, before the
+    next heading as high; `items` holds each question's HTML. Returns that, and which questions it placed:
+    the rest follow the words, as every question did before questions named a part. */
+function contextWithQuestions(q, items) {
+  const placed = new Set();
+  const plain = { html: q.context ? `<div class="prose context">${markdown(q.context)}</div>` : "", placed };
+  if (!q.context || !q.items.some((item) => item.section)) return plain;
+  const words = document.createElement("template");
+  words.innerHTML = markdown(q.context);
+  const parts = [...words.content.children];
+  const levelOf = (el) => (/^H[3-6]$/.test(el.tagName) ? Number(/\bh(\d)\b/.exec(el.className)?.[1] || 6) : 0);
+  const after = new Map(); // the element a part ends at, and the questions drawn there
+  q.items.forEach((item, i) => {
+    if (!item.section) return;
+    const at = parts.findIndex((el) => levelOf(el) && sectionKey(el.textContent) === sectionKey(item.section));
+    if (at < 0) return;
+    let end = at + 1;
+    while (end < parts.length && !(levelOf(parts[end]) && levelOf(parts[end]) <= levelOf(parts[at]))) end++;
+    after.set(end - 1, [...(after.get(end - 1) || []), i]);
+    placed.add(i);
+  });
+  if (!placed.size) return plain;
+  let html = "";
+  let run = "";
+  parts.forEach((el, n) => {
+    run += el.outerHTML;
+    if (!after.has(n)) return;
+    html += `<div class="prose context">${run}</div><ol class="ask-items in-part">${after.get(n).map((i) => items[i]).join("")}</ol>`;
+    run = "";
+  });
+  return { html: html + (run ? `<div class="prose context">${run}</div>` : ""), placed };
+}
+
+/* ---------- New wording: what goes struck through, what comes marked ---------- */
+
+/** The words and the spaces between them, each a piece the change is reckoned in. */
+const wordPieces = (text) => text.match(/\s+|[^\s]+/g) || [];
+/** Pieces beyond this many on each side are not compared one by one: the old words are struck as a whole. */
+const REWORDING_LIMIT = 600;
+
+/** The pieces of `before` and `after` in reading order, each kept, taken out or put in: [kind, text]. */
+function rewordingPieces(before, after) {
+  const a = wordPieces(before);
+  const b = wordPieces(after);
+  if (a.length > REWORDING_LIMIT || b.length > REWORDING_LIMIT) return [["out", before], ["in", after]];
+  // The longest run of pieces both share, counted from the end of each.
+  const shared = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) shared[i][j] = a[i] === b[j] ? shared[i + 1][j + 1] + 1 : Math.max(shared[i + 1][j], shared[i][j + 1]);
+  }
+  const steps = []; // [kind, piece], in reading order
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      steps.push(["kept", a[i++]]);
+      j++;
+    } else if (j >= b.length || (i < a.length && shared[i + 1][j] >= shared[i][j + 1])) steps.push(["out", a[i++]]);
+    else steps.push(["in", b[j++]]);
+  }
+  // Each change is read as all that goes, then all that comes; a lone space between two changes is part of them.
+  const pieces = [];
+  let out = "";
+  let put = "";
+  const endChange = () => {
+    if (out) pieces.push(["out", out]);
+    if (put) pieces.push(["in", put]);
+    out = put = "";
+  };
+  steps.forEach(([kind, piece], n) => {
+    const isBetween = kind === "kept" && !piece.trim() && (out || put) && steps[n + 1] && steps[n + 1][0] !== "kept";
+    if (kind === "out" || isBetween) out += piece;
+    if (kind === "in" || isBetween) put += piece;
+    if (kind !== "kept" || isBetween) return;
+    endChange();
+    if (pieces.at(-1)?.[0] === "kept") pieces.at(-1)[1] += piece;
+    else pieces.push(["kept", piece]);
+  });
+  endChange();
+  return pieces;
+}
+
+/** The new wording a question is about: the words taken out struck through, those put in marked, and both
+    said to a screen reader, which reads neither mark. */
+function rewordingView({ current, proposed }) {
+  const words = rewordingPieces(current, proposed)
+    .map(([kind, text]) =>
+      kind === "out"
+        ? `<del><span class="spoken">[taken out: </span>${escape(text)}<span class="spoken">]</span></del>`
+        : kind === "in"
+          ? `<ins><span class="spoken">[put in: </span>${escape(text)}<span class="spoken">]</span></ins>`
+          : escape(text),
+    )
+    .join("");
+  return `<figure class="rewording"><figcaption class="label">The words, changed as proposed</figcaption><p>${words}</p></figure>`;
 }
 
 function askError(q) {
@@ -378,49 +481,50 @@ function choiceCard(q, isOneOfMany) {
   const d = draftOf(q);
   const isActive = activeQuestionID() === q.id;
   const isSent = ui.sentAnswers[q.id] !== undefined;
-  const items = q.items
-    .map((item, i) => {
-      const isItemActive = isActive && d.active === i;
-      const tiles = shownOrder(item).map((o, position) => {
-        const option = item.options[o];
-        const isPicked = d.picks[i] === o;
-        const tags =
-          [option.isRecommended ? '<span class="tag recommended">Recommended</span>' : "", option.isDefault ? '<span class="tag">Default</span>' : ""].filter(Boolean).join(" ");
-        const key = isItemActive && position < 4 ? `<kbd>⌘${position + 1}</kbd>` : "";
-        return button(
-          "pickOption",
-          `${q.id}|${i}|${o}`,
-          `<span class="tile-top"><b>${escape(option.label)}</b> ${key}</span>${tags ? ` <span class="tags">${tags}</span>` : ""}${option.detail ? ` <span class="tile-detail">${escape(option.detail)}</span>` : ""}`,
-          {
-            look: `tile${isPicked ? " picked" : ""}${option.isRecommended ? " recommended" : ""}`,
-            name: `${option.label}${option.isRecommended ? ", recommended" : ""}${option.isDefault ? ", default" : ""}${option.detail ? `: ${option.detail}` : ""}`,
-            more: `role="radio" aria-checked="${isPicked}"${isSent ? " disabled" : ""}`,
-          },
-        );
-      });
-      const isOther = d.picks[i] === "other";
-      tiles.push(
-        button("pickOther", `${q.id}|${i}`, `<span class="tile-top"><b>Your own answer…</b></span> <span class="tile-detail">Say it in your own words</span>`, {
-          look: `tile other${isOther ? " picked" : ""}`,
-          name: "Your own answer: say it in your own words",
-          more: `role="radio" aria-checked="${isOther}"${isSent ? " disabled" : ""}`,
-        }),
+  const items = q.items.map((item, i) => {
+    const isItemActive = isActive && d.active === i;
+    const tiles = shownOrder(item).map((o, position) => {
+      const option = item.options[o];
+      const isPicked = d.picks[i] === o;
+      const tags =
+        [option.isRecommended ? '<span class="tag recommended">Recommended</span>' : "", option.isDefault ? '<span class="tag">Default</span>' : ""].filter(Boolean).join(" ");
+      const key = isItemActive && position < 4 ? `<kbd>⌘${position + 1}</kbd>` : "";
+      return button(
+        "pickOption",
+        `${q.id}|${i}|${o}`,
+        `<span class="tile-top"><b>${escape(option.label)}</b> ${key}</span>${tags ? ` <span class="tags">${tags}</span>` : ""}${option.detail ? ` <span class="tile-detail">${escape(option.detail)}</span>` : ""}`,
+        {
+          look: `tile${isPicked ? " picked" : ""}${option.isRecommended ? " recommended" : ""}`,
+          name: `${option.label}${option.isRecommended ? ", recommended" : ""}${option.isDefault ? ", default" : ""}${option.detail ? `: ${option.detail}` : ""}`,
+          more: `role="radio" aria-checked="${isPicked}"${isSent ? " disabled" : ""}`,
+        },
       );
-      const other = isOther
-        ? `<input class="other-text" type="text" data-key="other:${escape(q.id)}:${i}" data-other="${escape(q.id)}|${i}" aria-label="Your own answer to: ${escape(item.prompt)}" placeholder="Your own answer"${isSent ? " disabled" : ""}>`
-        : "";
-      const table = item.tradeoff ? tradeoffTable(q, i, item.tradeoff) : "";
-      const number = q.items.length > 1 ? `<span class="mono mute">${i + 1}/${q.items.length}</span> ` : "";
-      return `<li class="ask-item${isItemActive ? " active" : ""}"><p class="prompt" id="prompt-${escape(q.id)}-${i}">${number}${escape(item.prompt)}</p><div class="tiles" role="radiogroup" aria-labelledby="prompt-${escape(q.id)}-${i}">${tiles.join("")}</div>${other}${table}</li>`;
-    })
-    .join("");
+    });
+    const isOther = d.picks[i] === "other";
+    tiles.push(
+      button("pickOther", `${q.id}|${i}`, `<span class="tile-top"><b>Your own answer…</b></span> <span class="tile-detail">Say it in your own words</span>`, {
+        look: `tile other${isOther ? " picked" : ""}`,
+        name: "Your own answer: say it in your own words",
+        more: `role="radio" aria-checked="${isOther}"${isSent ? " disabled" : ""}`,
+      }),
+    );
+    const other = isOther
+      ? `<input class="other-text" type="text" data-key="other:${escape(q.id)}:${i}" data-other="${escape(q.id)}|${i}" aria-label="Your own answer to: ${escape(item.prompt)}" placeholder="Your own answer"${isSent ? " disabled" : ""}>`
+      : "";
+    const table = item.tradeoff ? tradeoffTable(q, i, item.tradeoff) : "";
+    const number = q.items.length > 1 ? `<span class="mono mute">${i + 1}/${q.items.length}</span> ` : "";
+    const reworded = item.rewording ? rewordingView(item.rewording) : "";
+    return `<li class="ask-item${isItemActive ? " active" : ""}"><p class="prompt" id="prompt-${escape(q.id)}-${i}">${number}${escape(item.prompt)}</p>${reworded}<div class="tiles" role="radiogroup" aria-labelledby="prompt-${escape(q.id)}-${i}">${tiles.join("")}</div>${other}${table}</li>`;
+  });
+  const context = contextWithQuestions(q, items);
+  const rest = items.filter((_, i) => !context.placed.has(i)).join("");
   const send = button("sendAnswer", q.id, isSent ? "Sending…" : `Send answer${isActive ? " <kbd>⌘⏎</kbd>" : ""}`, {
     look: "button main",
     name: `Send your answer to ${nameOf(q.persona)}`,
     more: isSent ? "disabled" : "",
   });
   const aside = button("putAside", `task:${q.delegationID}`, `Set aside for later${isActive ? keyCap("putAside") : ""}`, { look: "button ghost", name: "Set aside for later: it returns when it changes" });
-  return `<section class="decision${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="ask-items">${items}</ol>${askError(q)}
+  return `<section class="decision${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q, context.html)}${rest ? `<ol class="ask-items">${rest}</ol>` : ""}${askError(q)}
   <footer class="decision-foot"><span class="mono mute count">${pickedWords(q)}</span><span class="spacer"></span>${aside}${send}</footer></section>`;
 }
 

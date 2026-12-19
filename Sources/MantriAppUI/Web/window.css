@@ -939,6 +939,28 @@ button.panel-head:hover {
   color: var(--cyan);
   text-underline-offset: 3px;
 }
+/* A task key in a report: it opens the task's work, so it reads as a link. */
+.prose button.ref {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 0.92em;
+  color: var(--cyan);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+/* A very long address stays words: it wraps anywhere, and a drag selects it. */
+.prose .address {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
 .prose pre {
   margin-bottom: 0;
   padding: 10px 13px;
