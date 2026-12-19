@@ -11,7 +11,15 @@ import WinSDK
 /// still works whatever the system's own setting for long paths is.
 enum Windows {
     /// The handle Windows returns when it could not open something.
-    static let invalidHandle = HANDLE(bitPattern: -1)
+    nonisolated(unsafe) static let invalidHandle = HANDLE(bitPattern: -1)
+
+    /// Seconds Windows has been awake since it started (its unbiased
+    /// interrupt time, which leaves out the time asleep).
+    static func awakeTime() -> TimeInterval {
+        var ticks: ULONGLONG = 0
+        QueryUnbiasedInterruptTime(&ticks)
+        return TimeInterval(ticks) / 10_000_000
+    }
 
     /// `GetFileAttributesW`'s answer when there is nothing at the path.
     static let invalidAttributes = DWORD.max

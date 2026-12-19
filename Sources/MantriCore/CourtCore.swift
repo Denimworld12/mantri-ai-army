@@ -1,10 +1,6 @@
 import CourtContract
 import Foundation
 
-#if os(Windows)
-import WinSDK
-#endif
-
 /// The court with no window: the one object a client talks to.
 ///
 /// Commands come in through `send`, everything that happens goes out through
@@ -1255,9 +1251,7 @@ public actor CourtCore: CourtClient {
         #elseif os(Windows)
         // Windows' unbiased interrupt time leaves out the time asleep, in
         // tenths of a millionth of a second.
-        var ticks: ULONGLONG = 0
-        QueryUnbiasedInterruptTime(&ticks)
-        return TimeInterval(ticks) / 10_000_000
+        return Windows.awakeTime()
         #else
         #error("Read a clock that stands still while this platform sleeps.")
         #endif
