@@ -32,6 +32,8 @@ const MARK_SHAPES = {
 };
 /** The shape for each way the scene shows a member (Scene's looks). */
 const LOOK_MARKS = { work: "dot", wait: "ring", ask: "ring", done: "check", fail: "cross", flag: "triangle", stop: "square", idle: "dash", off: "dash" };
+/** The colour each of those looks is drawn in, by its class. Settings > Appearance writes both out as a key. */
+const LOOK_COLOURS = { work: "warm", wait: "cyan", ask: "cyan", done: "cyan", fail: "red", flag: "red", stop: "mute", idle: "mute", off: "mute" };
 /** The shape for each of ORDER_STATES. */
 const ORDER_MARKS = { waiting: "ring", running: "dot", reported: "check", stopped: "square", failed: "cross", setAside: "dash" };
 
