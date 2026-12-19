@@ -60,8 +60,15 @@ extension CourtCore {
     }
 
     /// What MANTRI is told of an order it began to hear before the King took it back.
+    ///
+    /// The news comes after the order it is heard with, under words saying it
+    /// outweighs what came before. Changing an order often gives it again in the
+    /// same words, so the line is bound to the one giving taken back: an order
+    /// given after it, word for word the same or not, is not touched by it.
     static func takenBackNews(_ text: String) -> String {
-        "Took back the order \"\(ClaudeStreamParser.shorten(text, to: 200))\" before any work was given out for it. "
-            + "Do nothing more about it, and do not bring it up unless the King does."
+        "Took back an earlier giving of the order \"\(ClaudeStreamParser.shorten(text, to: 200))\", "
+            + "before any work was given out for it: let that giving go, and do not bring it up unless the King does. "
+            + "This touches only that giving. An order the King gave after it, even in the very same words, "
+            + "is a new order and stands: carry it out."
     }
 }

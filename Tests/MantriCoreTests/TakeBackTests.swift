@@ -56,6 +56,27 @@ extension CourtCore {
         #expect(backend.sessions[2].request.message == "Oil the hinges")
     }
 
+    @Test func anOrderTakenBackToChangeAndGivenAgainInTheSameWordsIsNotToldAsTakenBack() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "Paint the gate red"))
+        let order = try await log.order(.running)
+        try await TestSupport.eventually { backend.sessions.count == 1 }
+        await core.send(.takeBackOrder(orderID: order.id))
+        try await deleted(order.id, in: log)
+
+        // Changed in the box, and given again word for word: the news after it must not read as taking it back.
+        backend.script(.mantri, fixture.turn(saying: "My King, red it is."))
+        await core.send(.issueOrder(text: "Paint the gate red"))
+        try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
+        let told = try #require(backend.sessions.last?.request.message)
+        #expect(told.hasPrefix("Paint the gate red\n\n[Court news] "))
+        let news = try #require(told.components(separatedBy: "\n- ").last)
+        #expect(news.contains("an earlier giving of the order \"Paint the gate red\""))
+        #expect(news.contains("An order the King gave after it, even in the very same words, is a new order and stands"))
+        #expect(!news.contains("Do nothing more about it"))
+    }
+
     @Test func mantriIsStillToldOfAnOrderTakenBackWhenTheTurnThatTellsItIsTriedAgain() async throws {
         let (core, log) = try await fixture.readyCore(turnRetryDelays: [0.05])
         backend.script(.mantri, [fixture.mantriStarts])
