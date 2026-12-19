@@ -104,6 +104,37 @@ import Testing
         #expect(try !reopened.delegationExists("t2"))
     }
 
+    @Test func recordsFromBeforeTimelineLanesOpenWithNoLanesAndKeepTheLanesSavedAfter() throws {
+        let order = Order(id: "o1", text: "Build it", workspacePath: "/work/almanac", status: .running, createdAt: date(100))
+        let before = Activity(id: "a1", orderID: "o1", persona: .senapati, delegationID: "d1", kind: .tool, text: "Bash: ls", at: date(110))
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(order)
+            try store.save(before)
+        }
+        // As a build from before timeline lanes left them: no lane column.
+        try SQLiteDatabase(url: databaseURL).execute("ALTER TABLE activity DROP COLUMN lane")
+
+        let opened = try #require(try CourtStore(url: databaseURL).loadRecords().first)
+        #expect(opened.activity == [before])
+
+        let paused = Activity(
+            id: "a2", orderID: "o1", persona: .senapati, delegationID: "d1", kind: .note, text: "Trying again in 5 seconds.",
+            at: date(120), lane: .queued)
+        let unknown = Activity(id: "a3", orderID: "o1", persona: .senapati, delegationID: "d1", kind: .note, text: "Resting.", at: date(130))
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(paused)
+            try store.save(unknown)
+        }
+        // A lane a newer build wrote, which this one does not know, reads as none.
+        try SQLiteDatabase(url: databaseURL).execute("UPDATE activity SET lane = 'resting' WHERE id = 'a3'")
+
+        let reopened = try #require(try CourtStore(url: databaseURL).loadRecords().first)
+        #expect(reopened.activity == [before, paused, unknown])
+        #expect(reopened.activity.map(\.lane) == [nil, .queued, nil])
+    }
+
     @Test func recordsWithTaskKeysButNoInterruptionsKeepBothOnceOpenedAndAnInterruptionIsSaved() throws {
         let order = Order(id: "o1", text: "Build it", workspacePath: "/work/almanac", status: .running, createdAt: date(100))
         var task = Delegation(
