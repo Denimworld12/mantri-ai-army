@@ -116,6 +116,16 @@ extension WebCourtTests {
             // The order box's hint keeps clear of its button for files.
             let hint = "[...$('#order-box .hint').children].find((s) => s.checkVisibility())"
             #expect(try await page.bool("!overlap(boxOf(\(hint)), boxOf($('#clip')))"), "with \(panels.isEmpty ? "no panel" : panels) open")
+            // So does every hint the empty box turns to, whole and on one line, and none meets the button that gives.
+            let everyHintClear = """
+                BOX_HINTS.every(() => {
+                  turnBoxHint();
+                  const shown = \(hint);
+                  return !overlap(boxOf(shown), boxOf($('#clip'))) && !overlap(boxOf(shown), boxOf($('#give')))
+                    && shown.scrollWidth <= shown.clientWidth;
+                })
+                """
+            #expect(try await page.bool(everyHintClear), "with \(panels.isEmpty ? "no panel" : panels) open")
         }
     }
 

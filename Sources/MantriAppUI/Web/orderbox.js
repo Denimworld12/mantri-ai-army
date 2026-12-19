@@ -310,11 +310,11 @@ $("#box-list").addEventListener("click", (event) => {
 const BOX_HINTS = [
   "Your order for MANTRI",
   "Type / for commands",
-  "Start with @ and a name to give the order to one member alone",
+  "Start with @name for one member",
   "↑ brings back your last order",
   "⌘Z takes back a word at a time",
-  "⌃A and ⌃E go to the start and the end of a line",
-  "Type ? to see the keys of this box",
+  "⌃A ⌃E: start and end of a line",
+  "Type ? for this box's keys",
 ];
 const BOX_HINT_EVERY = 7000;
 let boxHint = 0;

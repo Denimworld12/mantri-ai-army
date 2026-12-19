@@ -59,3 +59,16 @@
   line-height: 18px;
   pointer-events: none;
 }
+
+/* The hint the empty box turns through keeps clear of the buttons on its right, and stays centred under
+   them as "Your order for MANTRI" always was; one too long for the box is cut short, never run under them. */
+#order-box .hint {
+  padding-inline: 98px;
+}
+#order-box .hint > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
