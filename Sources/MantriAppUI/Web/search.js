@@ -105,20 +105,6 @@ const COMMANDS = [
     run: () => ACTIONS.showView(v.id),
   })),
   {
-    id: "tour",
-    name: () => "Take the court tour",
-    words: "help welcome guide start introduction learn",
-    why: () => (showsCourt() ? null : NOT_READY),
-    run: () => runCommand("tour"),
-  },
-  {
-    id: "whatChanged",
-    name: () => "What changed in this version",
-    words: "help new update release notes",
-    why: () => null,
-    run: () => runCommand("whatChanged"),
-  },
-  {
     id: "chooseFolder",
     name: () => "Choose folder…",
     words: "working folder open project change",
@@ -195,6 +181,20 @@ const COMMANDS = [
     words: "preferences tools accounts",
     why: () => null,
     run: () => runCommand("tools"),
+  },
+  {
+    id: "tour",
+    name: () => "Take the court tour",
+    words: "help welcome guide start introduction learn",
+    why: () => (showsCourt() ? null : NOT_READY),
+    run: () => runCommand("tour"),
+  },
+  {
+    id: "whatChanged",
+    name: () => "What changed in this version",
+    words: "help new update release latest changes",
+    why: () => null,
+    run: () => runCommand("whatChanged"),
   },
 ];
 
