@@ -523,7 +523,10 @@ final class ProcessBackend: SessionBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var _pid: Int32?
     private var _abandoned = false
+    private var _hasSpoken = false
     var pid: Int32? { lock.withLock { _pid } }
+    /// The script has written its first line, so whatever it does before that, such as setting a trap, is done.
+    var hasSpoken: Bool { lock.withLock { _hasSpoken } }
     private var abandoned: Bool { lock.withLock { _abandoned } }
 
     /// Stands in for the app being killed: the process runs on, and nothing
@@ -560,6 +563,7 @@ final class ProcessBackend: SessionBackend, @unchecked Sendable {
         continuation.yield(.launched(processID: process.processIdentifier, startTime: process.startTime))
         Task {
             for await item in process.output {
+                if case .line = item { lock.withLock { _hasSpoken = true } }
                 guard !abandoned else { continue }
                 switch item {
                 case .line: continuation.yield(.started(sessionID: "process", tools: [], sandboxed: true))

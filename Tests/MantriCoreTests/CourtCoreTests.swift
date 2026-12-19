@@ -1867,8 +1867,9 @@ struct CourtFixture {
         await core.send(.chooseWorkspace(path: fixture.workspace.path))
         await core.send(.issueOrder(text: "Runs a process that will not stop when asked"))
         _ = try await log.order(.running)
-        // Wait for the script's first line, which means the TERM trap is in place.
-        try await Task.sleep(for: .milliseconds(500))
+        // Wait for the script's first line, which means the TERM trap is in place. A fixed wait was
+        // sometimes too short on a loaded machine: the polite stop then came before the trap and ended it at once.
+        try await TestSupport.eventually { stubborn.hasSpoken }
         let pid = try #require(stubborn.pid)
         #expect(kill(pid, 0) == 0, "the process should be running before shutdown")
 
