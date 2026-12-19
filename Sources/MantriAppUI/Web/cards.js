@@ -205,6 +205,20 @@ function waitingItems() {
       pill: "Sign-in",
       at: toDate(w.since),
     }));
+  // So does a task the court stopped trying (waits.js).
+  const held = court.stuckTasks
+    .filter((s) => recordOf(s.orderID))
+    .map((s) => ({
+      key: `held:${s.delegationID}`,
+      stamp: `${s.since}|${s.triesAgainAt ?? ""}`,
+      kind: "attention",
+      orderID: s.orderID,
+      taskID: s.delegationID,
+      persona: s.persona,
+      title: isCrashLoop(s) ? `keeps crashing on ${toolName(s.backend)}` : `is held: ${toolName(s.backend)} keeps failing`,
+      pill: "Held",
+      at: toDate(s.since),
+    }));
   const attention = court.stalls
     .filter((s) => recordOf(s.orderID))
     .map((s) => ({
@@ -236,7 +250,7 @@ function waitingItems() {
         at: toDate(r.order.endedAt) || toDate(r.order.createdAt),
       };
     });
-  return [...decisions, ...signIns, ...attention.concat(reports.filter((i) => i.kind === "attention")), ...reports.filter((i) => i.kind === "note")];
+  return [...decisions, ...signIns, ...held, ...attention.concat(reports.filter((i) => i.kind === "attention")), ...reports.filter((i) => i.kind === "note")];
 }
 
 const isAside = (item) => ui.aside[item.key] === item.stamp;
@@ -288,7 +302,7 @@ function waitingRow(item, index) {
     Reports not yet read keep their own rows (unreadRow); a stall is told of by MANTRI's line, except over a card. */
 function waitingList({ isCovered }) {
   const items = stack();
-  const shown = items.filter((i) => i.kind === "decision" || i.key.startsWith("signin:") || (isCovered && i.kind === "attention" && i.key.startsWith("stall:")));
+  const shown = items.filter((i) => i.kind === "decision" || i.key.startsWith("signin:") || i.key.startsWith("held:") || (isCovered && i.kind === "attention" && i.key.startsWith("stall:")));
   const front = frontIndex(items);
   const rows = shown.filter((i) => items.indexOf(i) !== front);
   const aside = waitingItems().filter(isAside);
@@ -313,7 +327,7 @@ function cardStackParts(record) {
   const asks = threadQuestions(record).length;
   const kind = asks
     ? `<span class="kind for-decision">${kindWord(threadQuestions(record)[0])}</span>`
-    : court.stalls.some((s) => s.orderID === record.order.id) || court.signInWaits.some((w) => w.orderID === record.order.id) || record.order.status === "failed"
+    : court.stalls.some((s) => s.orderID === record.order.id) || court.signInWaits.some((w) => w.orderID === record.order.id) || court.stuckTasks.some((s) => s.orderID === record.order.id) || record.order.status === "failed"
       ? '<span class="kind for-attention">Attention</span>'
       : closingAsk(record)
         ? '<span class="kind for-decision">MANTRI asks</span>'
@@ -590,7 +604,7 @@ function openWaiting(key) {
     ui.activeQuestion = q?.id || null;
     ui.cardTask = null;
   } else if (item.taskID && item.key.startsWith("stall:")) Object.assign(ui, { cardTask: item.taskID, cardTaskIsInner: false });
-  else if (item.key.startsWith("signin:")) ui.cardTask = null;
+  else if (item.key.startsWith("signin:") || item.key.startsWith("held:")) ui.cardTask = null;
 }
 
 const CARD_ACTIONS = {

@@ -467,6 +467,8 @@ function sessionView(record, task) {
           ? "Nothing was handed back."
           : signInWaitOf(task.id)
             ? `Waiting for a sign-in to ${escape(toolName(signInWaitOf(task.id).backend))}. ${escape(who)} carries on by itself once signed in, with what it did kept.`
+            : stuckOf(task.id)
+            ? `Held, with what it did kept: ${escape(toolName(stuckOf(task.id).backend))} kept failing. Wait and try again, move it to another tool, or stop it, from the Held card.`
             : task.interruptedAt
             ? `Interrupted. ${escape(who)} waits for your word, with what it did kept. Tell it what to do instead, or let it carry on.`
             : `Working. ${escape(who)} hands its report to MANTRI when it is done.`

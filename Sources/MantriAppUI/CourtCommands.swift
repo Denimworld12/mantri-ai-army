@@ -28,6 +28,11 @@ enum MenuCommand: String, Codable, CaseIterable {
         case .tour, .whatChanged: ""
         }
     }
+
+    /// Goes on in the window, and while the window is not up it brings it up.
+    var bringsUpTheWindow: Bool {
+        [.newOrder, .orderBox, .chooseFolder].contains(self)
+    }
 }
 
 /// Keys written as a menu on the Mac writes them, and as the page does: ⌃⌥⇧⌘
@@ -65,6 +70,8 @@ extension WebCourt {
 /// The window the menu bar's commands go to.
 @MainActor
 protocol CourtMenuTarget {
+    /// The window is up, on the screen or in the Dock.
+    var isOnShow: Bool { get }
     func canDo(_ command: MenuCommand) -> Bool
     func perform(_ command: MenuCommand)
     /// Whether the command is in the menu bar at all: one for a feature still to come is left out.
@@ -144,6 +151,14 @@ public struct CourtCommands: Commands {
         target(model: model, webCourt: webCourt, usesFallbackWindow: usesFallbackWindow)?.showOrder(orderID)
     }
 
+    /// Whether a menu command can be used: whenever its button in the window
+    /// can, and New Order, Go to Order Box and Choose Folder also while the
+    /// window is not up, to bring it up.
+    static func isEnabled(_ command: MenuCommand, target: (any CourtMenuTarget)?) -> Bool {
+        guard let target else { return false }
+        return target.canDo(command) || (command.bringsUpTheWindow && !target.isOnShow)
+    }
+
     /// Whether the View menu has the way to the fallback window: only while it is on.
     static func showsFallbackToggle(usesFallbackWindow: Bool) -> Bool {
         usesFallbackWindow
@@ -183,6 +198,20 @@ public struct CourtCommands: Commands {
             CourtCommandButton("Court Tour", .tour, target: target, keys: keys)
             CourtCommandButton("What Changed", .whatChanged, target: target, keys: keys)
         }
+        CommandGroup(before: .windowList) {
+            WindowButton()
+            Divider()
+        }
+    }
+}
+
+/// Window > MANTRI AI Army: brings the window up, whatever is on show, even
+/// when the court could not open.
+private struct WindowButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("MANTRI AI Army") { openWindow(id: CourtCommands.windowID) }
     }
 }
 
@@ -206,7 +235,7 @@ private struct CourtCommandButton: View {
         self.showsWindow = showsWindow
     }
 
-    private var isEnabled: Bool { target?.canDo(command) == true }
+    private var isEnabled: Bool { CourtCommands.isEnabled(command, target: target) }
     /// A command the King left with no key has none in the menu either.
     private var shortcut: KeyboardShortcut? {
         guard let keys else { return WrittenKeys.shortcut(command.defaultKeys) }
@@ -221,6 +250,8 @@ private struct CourtCommandButton: View {
         Button(title) {
             guard isEnabled else { return }
             // Brings forward the one window there is; it never makes another.
+            // A window that was not up has its page still to load: the command
+            // waits for the King to ask again, in the window.
             if showsWindow { openWindow(id: CourtCommands.windowID) }
             target?.perform(command)
         }
