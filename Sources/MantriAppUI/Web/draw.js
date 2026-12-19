@@ -202,7 +202,7 @@ function drawBar() {
     stillBadge() +
       (showsCourt() ? viewSwitch() : "") +
       iconButton("findCommand", "", withKeys("Find a command", "commandSearch"), "search") +
-      iconButton("findPastWork", "", withKeys("Find past work", "findPastWork"), "findPast") +
+      (hasFeature("findPastWork") ? iconButton("findPastWork", "", withKeys("Find past work", "findPastWork"), "findPast") : "") +
       iconButton("hold", "", withKeys(ui.isHeld ? "Let the court move" : "Hold the court still", "hold"), ui.isHeld ? "play" : "pause") +
       iconButton("toggleTerminal", "", withKeys(`${pane.isOpen ? "Hide" : "Open"} Your Terminal`, "terminal"), "terminal") +
       iconButton("openPage", "general", "Settings", "settings"),
@@ -216,7 +216,7 @@ function drawBar() {
 function viewSwitch() {
   const now = currentView();
   const hasOrder = !!viewOrder();
-  const parts = VIEWS.map((v) => {
+  const parts = shownViews().map((v) => {
     const isOff = v.id !== "list" && !hasOrder;
     return button("showView", v.id, v.word, {
       look: "view-part",
@@ -1101,12 +1101,32 @@ function mergeBody(merge) {
     : "";
   const problem = merge.problem ? `<div class="fact bad">${ICONS.warning}<span>It could not be merged, and your folder was left as it was: ${escape(merge.problem)}</span></div>` : "";
   return `${problem}${builtOver}
-  <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${reviewPart(merge)}${builtOn}
+  <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${risksPart(merge, who)}${reviewPart(merge)}${builtOn}
   <section class="merge-part"><h3 class="label">Why</h3>${merge.why ? proseOrPlain(merge.why) : `<div class="prose"><p class="note">${escape(who)} handed nothing back in words.</p></div>`}</section>
   ${kingsStepsPart(taskOf(merge.delegationID) || { id: merge.delegationID, orderID: merge.orderID, persona: merge.persona }, "Yours to do once it is merged")}
   ${changedFiles(merge.files, `What changed${under.length ? ", with the work it was built on" : ""}`, "No file is changed against what the task started from.", heldChangesPart(merge))}
   ${checks(merge, who)}
   <p class="path">Commit ${escape(merge.commit)} on branch ${escape(merge.branch)}. Nothing is merged into your folder before you choose.</p>`;
+}
+
+/** How much each risk weighs, in words: the words carry it, the colour only repeats them. */
+const RISK_WEIGHTS = { high: "High", medium: "Medium", low: "Low" };
+
+/** What could go wrong once the work is merged, weightiest first, each with why in one line; or one line saying nothing stands out. */
+function risksPart(merge, who) {
+  const risks = merge.risks || [];
+  const head = `<h3 class="label">Risks</h3>`;
+  if (!risks.length) {
+    return `<section class="merge-part risks">${head}<p class="note">Nothing stands out as a risk, by the files it changes and what ${escape(who)} said.</p></section>`;
+  }
+  const rows = risks
+    .map((r) => {
+      const weight = RISK_WEIGHTS[r.level] || "Medium";
+      const named = r.byMember ? `<span class="mute"> · named by ${escape(who)}</span>` : "";
+      return `<li class="risk ${r.level}"><span class="weight">${weight}</span><span><b>${escape(r.name)}</b>${named}<br><span class="why">${r.byMember ? inline(r.reason) : escape(r.reason)}</span></span></li>`;
+    })
+    .join("");
+  return `<section class="merge-part risks">${head}<ul class="risk-list">${rows}</ul></section>`;
 }
 
 /* ---------- ACHARYA's review: a second, careful reading that only advises ---------- */

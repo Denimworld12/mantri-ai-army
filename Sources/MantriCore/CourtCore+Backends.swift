@@ -278,6 +278,12 @@ extension CourtCore {
             return
         }
         guard persist({ try store.removeAccount(id: id) }) else { return }
+        for use in AccountUse.allCases {
+            for (backend, chosen) in accountChoices[use] ?? [:] where chosen == id {
+                persist { try store.setSetting(Self.accountChoiceKey(use, backend), nil) }
+                accountChoices[use]?[backend] = nil
+            }
+        }
         addedAccounts.removeAll { $0.id == id }
         accountReadiness[id] = nil
         accountUsage[id] = nil
@@ -446,7 +452,9 @@ extension CourtCore {
                 id: backend.id, displayName: backend.displayName, readiness: readiness(of: backend.id),
                 abilities: backend.abilities, models: backendModels[backend.id] ?? [], accounts: accounts,
                 signInHint: backend.signInHint(folder: folder), defaultModel: backend.defaultModel,
-                chosenModel: backend.defaultModel == nil ? nil : chosenModel(on: backend.id))
+                chosenModel: backend.defaultModel == nil ? nil : chosenModel(on: backend.id),
+                accountForMantri: chosenAccount(for: .mantri, on: backend.id),
+                accountForMembers: chosenAccount(for: .members, on: backend.id))
         }
     }
 
@@ -488,6 +496,23 @@ extension CourtCore {
         AccountPicker.isHealthy(
             AccountPicker.Candidate(account: account, readiness: accountReadiness[account.id] ?? .unknown, usage: accountUsage[account.id]),
             now: now())
+    }
+
+    /// The account a fresh session of `persona` on `backend` runs on, or
+    /// `nil` if none is signed in: the one the King chose for MANTRI or for
+    /// the members while it can be used, otherwise the one with most room.
+    func pickAccount(on backend: BackendID, for persona: PersonaID) -> BackendAccount? {
+        if let id = chosenAccount(for: Self.accountUse(of: persona), on: backend), let chosen = account(id: id),
+            chosen.backend == backend, isUsable(chosen)
+        {
+            return chosen
+        }
+        return pickAccount(on: backend)
+    }
+
+    /// Whose account choice applies to `persona`'s sessions.
+    static func accountUse(of persona: PersonaID) -> AccountUse {
+        persona == .mantri ? .mantri : .members
     }
 
     /// The account a fresh session on `backend` runs on, or `nil` if none is signed in.
@@ -571,7 +596,7 @@ extension CourtCore {
             if let sessionID = previous.sessionID { return .resume(place, sessionID: sessionID, away: away) }
             return .fresh(place, handoff: nil, away: away)
         }
-        guard let account = pickAccount(on: backend.id) else { return nil }
+        guard let account = pickAccount(on: backend.id, for: persona.info.id) else { return nil }
         // When every account of the tool is at its limit, another one is no
         // better, and moving would lose the conversation: stay on the last
         // account while it is signed in.

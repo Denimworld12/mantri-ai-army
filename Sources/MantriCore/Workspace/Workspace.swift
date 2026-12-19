@@ -568,11 +568,14 @@ extension Workspace {
     /// From `base` to `tip`, or with no `tip` to the files in `folder` as they
     /// are now: those git knows of, not the new ones it has not been told of.
     private func changes(from base: String, to tip: String?, in folder: URL? = nil, git: Git) throws -> [ChangedFile] {
+        let range = [base] + (tip.map { [$0] } ?? []) + ["--"]
+        let deleted = Set(try git.list(["diff", "--name-only", "--diff-filter=D", "-z"] + Self.diffOptions + range, in: folder ?? url))
         // "<added>\t<removed>\t<path>" for each, with "-" for both for a file not counted in lines.
-        try git.list(["diff", "--numstat", "-z"] + Self.diffOptions + [base] + (tip.map { [$0] } ?? []) + ["--"], in: folder ?? url).compactMap { entry in
+        return try git.list(["diff", "--numstat", "-z"] + Self.diffOptions + range, in: folder ?? url).compactMap { entry in
             let parts = entry.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
             guard parts.count == 3 else { return nil }
-            return ChangedFile(path: String(parts[2]), added: Int(parts[0]), removed: Int(parts[1]))
+            let path = String(parts[2])
+            return ChangedFile(path: path, added: Int(parts[0]), removed: Int(parts[1]), deleted: deleted.contains(path))
         }
     }
 

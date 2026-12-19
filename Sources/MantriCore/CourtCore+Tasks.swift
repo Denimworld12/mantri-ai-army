@@ -378,7 +378,9 @@ extension CourtCore {
     static let checksAsked =
         "End your answer with a line that starts \"Checked:\" and names what you ran or looked at to be sure the work is "
         + "right, such as tests or a build, and a line that starts \"Not checked:\" and names what you did not or could not "
-        + "check. Separate several with semicolons."
+        + "check. Separate several with semicolons. If the work could go wrong in a way the King should weigh before merging, "
+        + "add a line that starts \"Risks:\" and names each, with low, medium or high before it and why after a dash, such as "
+        + "\"Risks: high: changes how saved dates are read - older entries may show the wrong day\"."
 
     /// What is said of the commits the King's folder gained since the held
     /// work a copy was made from began.
@@ -624,7 +626,7 @@ extension CourtCore {
         // start the task again, once, on another account that can take it.
         if session.reported == nil, session.reachedLimit, !movedForLimit.contains(id),
             AccountPicker.isCooling(accountUsage[session.accountID], now: now()),
-            let next = pickAccount(on: backend(for: delegation.persona).id), next.id != session.accountID, isUsable(next)
+            let next = pickAccount(on: backend(for: delegation.persona).id, for: delegation.persona), next.id != session.accountID, isUsable(next)
         {
             movedForLimit.insert(id)
             let from = account(id: session.accountID)?.label ?? session.accountID

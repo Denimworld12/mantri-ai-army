@@ -197,6 +197,8 @@ public actor CourtCore: CourtClient {
     var addedAccounts: [CourtStore.AccountRecord] = []
     /// What is known of each account's allowance, by account id.
     var accountUsage: [String: CourtStore.AccountUsage] = [:]
+    /// The account the King chose on each tool for MANTRI and for the members, by account id.
+    var accountChoices: [AccountUse: [BackendID: String]] = [:]
     var workspace: Workspace?
     private var workspaceChoices = 0
     private var ticker: Task<Void, Never>?
@@ -644,8 +646,12 @@ public actor CourtCore: CourtClient {
         for backend in registry.backends {
             if let model = try store.setting(Self.modelSettingKey(backend.id)) { chosenModels[backend.id] = model }
         }
+        // Ended orders older than the King keeps them go before the accounts are read and
+        // the court opens. Only ended orders go, and nothing read so far holds one.
+        if takesUpWork { Self.removeOrdersPastKeeping(store: store, worktreesFolder: worktreesFolder, now: now()) }
         addedAccounts = try store.addedAccounts()
         accountUsage = try store.accountUsage()
+        accountChoices = try Self.readAccountChoices(store: store, backends: registry.ids)
         // Read before any session of this launch is recorded beside them.
         leftoverProcesses = try store.sessionProcesses()
         // A folder that holds the court's own records, chosen before that was
@@ -802,6 +808,14 @@ public actor CourtCore: CourtClient {
             saveTemplate(name: name, text: text)
         case .changeTemplate(let id, let name, let text):
             changeTemplate(id: id, name: name, text: text)
+        case .setKeepFor(let days):
+            setKeepFor(days: days)
+        case .deleteAllContent:
+            await deleteAllContent()
+        case .resetEverything:
+            await resetEverything()
+        case .chooseAccount(let backend, let use, let accountID):
+            chooseAccount(accountID, for: use, on: backend)
         case .removeTemplate(let id):
             removeTemplate(id: id)
         }
@@ -896,7 +910,7 @@ public actor CourtCore: CourtClient {
             standing: standing(),
             signInWaits: signInWaitList(),
             heldWords: heldWordList(), retryingTaskIDs: tasksBetweenTries().map(\.id), stuckTasks: stuckTaskList(),
-            roomWaits: roomWaitList())
+            roomWaits: roomWaitList(), keepForDays: keepForDays())
     }
 
     // MARK: - Commands

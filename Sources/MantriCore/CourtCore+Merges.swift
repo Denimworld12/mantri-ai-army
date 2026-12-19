@@ -70,6 +70,7 @@ extension CourtCore {
                 .map(\.delegationID).flatMap { held.contains($0) ? $0 : nil }
             records[index].merge.review = standing(reviews[id], of: id)
             records[index].merge.awaitsReview = awaitsReview(records[index].merge)
+            records[index].merge.risks = risks(of: records[index].merge)
         }
         // Held work below comes in with a piece, so the piece waits while any of it does.
         let own = records
@@ -77,6 +78,14 @@ extension CourtCore {
             records[index].merge.awaitsReview = Self.held(under: own[index], in: own).contains { $0.merge.awaitsReview }
         }
         return records
+    }
+
+    /// What could go wrong once `merge` is merged, read from what it changes
+    /// and from its member's report, for its Merge card.
+    func risks(of merge: WaitingMerge) -> [MergeRisk] {
+        let said = MergeNotes(reading: merge.why)
+        let notes = MergeNotes(checked: merge.checked, notChecked: merge.notChecked, risks: said.risks)
+        return MergeRisks.read(files: merge.files, notes: notes, member: name(merge.persona))
     }
 
     /// The held work a new task of `order` is to start from, while its folder

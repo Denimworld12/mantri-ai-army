@@ -64,14 +64,20 @@ final class OpenPage {
     /// The sounds the app played, oldest first.
     private(set) var rung: [Chime] = []
 
-    /// `machine` measures the Mac's disks and memory in place of the Mac itself; `notifier` takes the window's own notifications.
-    init(memoryFile: URL? = nil, machine: MachineWatch? = nil, notifier: (any NotificationPosting)? = nil) async throws {
+    /// `machine` measures the Mac's disks and memory in place of the Mac itself; `notifier` takes the window's own
+    /// notifications. `welcome` is where a window with no welcome on record starts: unless a test asks, as a King
+    /// who has seen it all.
+    init(
+        memoryFile: URL? = nil, machine: MachineWatch? = nil, notifier: (any NotificationPosting)? = nil,
+        welcome: WelcomeStart = .settled, version: String? = nil
+    ) async throws {
         var copy: (String) -> Void = { _ in }
         var open: (URL) -> Void = { _ in }
         var ring: (Chime) -> Void = { _ in }
+        if let version { mac.version = version }
         web = WebCourt(
             client: court, memoryFile: memoryFile, notifier: notifier, copyText: { copy($0) }, openURL: { open($0) }, settings: mac, machine: machine,
-            ring: { ring($0) })
+            ring: { ring($0) }, welcome: welcome)
         copy = { [unowned self] in copied.append($0) }
         open = { [unowned self] in opened.append($0) }
         ring = { [unowned self] in rung.append($0) }
@@ -679,9 +685,10 @@ private let kept = KeptWorktree(
         #expect(usable().isEmpty)
         try await page.say(snapshot(readiness: .notInstalled))
         // The King's own terminal can be opened even before the court can work, to sign in from it.
+        // What changed is told over the court, so it waits for the court too.
         try await expectUsable([.tools, .commandSearch, .terminal])
         try await page.say(snapshot(kept: [kept]))
-        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .chooseFolder, .keptFolders, .terminal])
+        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .chooseFolder, .keptFolders, .terminal, .tour, .whatChanged])
         page.web.perform(.chooseFolder)
         try await waitUntil("the folder dialog") { page.web.isChoosingFolder }
         #expect(usable().isEmpty)
@@ -693,11 +700,11 @@ private let kept = KeptWorktree(
 
         // Stop Order acts on the one order at work, or the one whose card is open, and never guesses.
         try await page.say(snapshot(orders: [OrderRecord(order: order("a", "First"))]))
-        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .stopOrder, .terminal])
+        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .stopOrder, .terminal, .tour, .whatChanged])
         try await page.say(.orderChanged(order("b", "Second")))
-        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .terminal])
+        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .terminal, .tour, .whatChanged])
         try await page.run("ACTIONS.openCard('a'); draw()")
-        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .stopOrder, .terminal])
+        try await expectUsable([.tools, .commandSearch, .newOrder, .orderBox, .findPastWork, .stopOrder, .terminal, .tour, .whatChanged])
         page.web.perform(.stopOrder)
         try await page.waitForCommand(.stopOrder(orderID: "a"))
         #expect(await !page.court.commands.contains(.stopOrder(orderID: "b")))
@@ -1290,6 +1297,31 @@ private let kept = KeptWorktree(
         try await page.say(.askBeforeMergingChanged(asks: false))
         #expect(try await page.string("$('#page select[data-merging]').value") == "off")
         #expect(try await page.text("#page").contains("Finished work is merged into this folder at once"))
+    }
+
+    @Test func aMergeCardNamesTheWorksRisksInWordsOrSaysInOneLineThatNoneStandsOut() async throws {
+        let page = try await OpenPage()
+        let done = OrderRecord(
+            order: order("a", "Greet the King", .reported), delegations: [task("t1", of: "a", "Write the greeting", .completed, result: "Done.")])
+        var merge = WaitingMerge(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Write the greeting", orderText: "Greet the King",
+            why: "Done.", workspacePath: "/work/almanac", branch: "mantri/task-t1", commit: "abc1234",
+            files: [ChangedFile(path: "hello.txt", added: 3, removed: 1)], createdAt: start)
+        try await page.say(snapshot(orders: [done], asksBeforeMerging: true, merges: [merge]))
+        try await page.press("#lines [data-action=openMerge]")
+        #expect(try await page.text("#card-body .risks") == "RisksNothing stands out as a risk, by the files it changes and what SENAPATI said.")
+
+        merge.risks = [
+            MergeRisk(name: "Changes stored data", reason: "It changes db/0002_dates.sql, which shapes data already kept.", level: .high),
+            MergeRisk(name: "The menu moves", reason: "People may look for it in the old place", level: .low, byMember: true),
+        ]
+        try await page.say(.waitingMergesChanged([merge]))
+        #expect(try await page.text("#card-body .risks h3") == "Risks")
+        #expect(try await page.string("[...$('#card-body .risk-list').children].map(li => li.textContent).join('|')")
+            == "HighChanges stored dataIt changes db/0002_dates.sql, which shapes data already kept.|"
+            + "LowThe menu moves · named by SENAPATIPeople may look for it in the old place")
+        // Each weight is in its words; the colour only repeats them.
+        #expect(try await page.string("[...$('#card-body .risk-list').children].map(li => li.className).join('|')") == "risk high|risk low")
     }
 
     @Test func workBuiltOnHeldWorkIsOneStackAndDiscardingTheEarlierAsksFirst() async throws {
@@ -3242,11 +3274,11 @@ extension WebCourtTests {
         try await page.say(snapshot())
         try await page.run("ui.isHeld = true; setStillness()")
         try await page.press("#bar-right [data-action=openPage]")
-        #expect(try await page.string(Self.pageList) == "General|Appearance|Working folder|Directions|Tools|Accounts|Integrations|Keyboard|Kept folders|Saved orders|Orders|At work")
+        #expect(try await page.string(Self.pageList) == "General|Appearance|Working folder|Directions|Tools|Accounts|Integrations|Keyboard|Kept folders|Saved orders|Orders|Records|At work")
         #expect(try await page.string("ui.page") == "general")
         #expect(try await page.string("document.activeElement.dataset.key") == "openPage:general")
         // Each entry has its own picture, and the list sits to the left of the page it opens.
-        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 12)
+        #expect(try await page.number("document.querySelectorAll('#page-list button svg').length") == 13)
         #expect(try await page.bool("$('#page-list').getBoundingClientRect().right <= $('#page-body').getBoundingClientRect().left"))
         #expect(try await page.string("$('#page-list [aria-current=true]').textContent") == "General")
         try await page.press("#page-list [data-value=accounts]")
@@ -3286,7 +3318,7 @@ extension WebCourtTests {
         #expect(try await page.string("ui.page") == "tools")
         #expect(try await page.string("document.activeElement.dataset.key") == "switching")
         #expect(try await page.bool("document.activeElement.closest('[data-setting=switching]').classList.contains('sought')"))
-        #expect(try await page.string(Self.pageList) == "General|Appearance|Working folder|Directions|Tools|Accounts|Integrations|Keyboard|Kept folders|Saved orders|Orders|At work")
+        #expect(try await page.string(Self.pageList) == "General|Appearance|Working folder|Directions|Tools|Accounts|Integrations|Keyboard|Kept folders|Saved orders|Orders|Records|At work")
         #expect(try await page.string("$('#find-setting').value") == "")
 
         // A click on one found does the same; one with no control of its own takes the focus itself.

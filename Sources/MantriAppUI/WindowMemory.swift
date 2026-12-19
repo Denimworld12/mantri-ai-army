@@ -5,7 +5,8 @@ import os
 /// typed and not yet given, for each box they were typed in, the size the
 /// page is shown at, whether it chimes, what shows under each figure, the
 /// keys the King gave its commands, the letters it is drawn in, the size
-/// its cards open at, and the cards put to sleep until a chosen time.
+/// its cards open at, the cards put to sleep until a chosen time, and how
+/// far the welcome has come.
 ///
 /// It is a small file beside the court's records, so a trial run with a
 /// `MANTRI_DATA_DIR` of its own keeps its own. With no file it is kept for as
@@ -31,11 +32,14 @@ struct WindowMemory: Codable, Equatable {
     var keepsCardsLarge = false
     /// The cards put to sleep, by their key in the stack (sleep.js), so one asleep across a restart still comes back.
     var sleeping: [String: SleepingCard] = [:]
+    /// The tour, the notes and the later features (Welcome.swift). Nil in a
+    /// memory kept before there was a welcome, and in a new one until the window decides.
+    var welcome: WelcomeMemory?
 
     init(
         drafts: [String: String] = [:], pageSize: Double = 1, sounds: Bool = true, figureLabel: FigureLabel = .doing,
         keys: [String: String] = [:], fonts: Fonts = Fonts(), cardSize: CardSize = .standard, keepsCardsLarge: Bool = false,
-        sleeping: [String: SleepingCard] = [:]
+        sleeping: [String: SleepingCard] = [:], welcome: WelcomeMemory? = nil
     ) {
         self.drafts = drafts
         self.pageSize = pageSize
@@ -46,6 +50,7 @@ struct WindowMemory: Codable, Equatable {
         self.cardSize = cardSize
         self.keepsCardsLarge = keepsCardsLarge
         self.sleeping = sleeping
+        self.welcome = welcome
     }
 
     /// A file from a later or earlier app may lack a part, or hold one it
@@ -61,6 +66,7 @@ struct WindowMemory: Codable, Equatable {
         cardSize = (try? values.decodeIfPresent(CardSize.self, forKey: .cardSize)) ?? .standard
         keepsCardsLarge = (try? values.decodeIfPresent(Bool.self, forKey: .keepsCardsLarge)) ?? false
         sleeping = (try? values.decodeIfPresent([String: SleepingCard].self, forKey: .sleeping)) ?? [:]
+        welcome = (try? values.decodeIfPresent(WelcomeMemory.self, forKey: .welcome)) ?? nil
     }
 
     private static let log = Logger(subsystem: "MantriAppUI", category: "WindowMemory")

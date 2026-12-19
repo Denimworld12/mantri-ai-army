@@ -50,6 +50,8 @@ const court = {
   stuckTasks: [],
   /** Each task's processes as last read, by task id (record.js). */
   taskProcesses: {},
+  /** How long ended orders are kept, in days; null until the King deletes them (records.js). */
+  keepForDays: null,
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -303,6 +305,7 @@ const TAKE = {
       roomWaits: s.roomWaits ?? [],
       stuckTasks: s.stuckTasks ?? [],
       taskProcesses: {},
+      keepForDays: s.keepForDays ?? null,
       loadedOrderID: null,
       writing: {},
     });
@@ -532,6 +535,10 @@ const TAKE = {
   },
   standingChanged({ _0: standing }) {
     court.standing = standingOf(standing);
+    settingsAnswered();
+  },
+  keepForChanged({ days }) {
+    court.keepForDays = days ?? null;
     settingsAnswered();
   },
   orderRefused({ text, reason }) {
