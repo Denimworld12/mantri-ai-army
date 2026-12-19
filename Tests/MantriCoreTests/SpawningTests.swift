@@ -31,8 +31,7 @@ import Testing
         starter.start()
         defer {
             starter.cancel()
-            starterDone.wait()
-            staying.end()
+            staying.end(once: starterDone)
         }
 
         var held = 0
@@ -70,7 +69,9 @@ import Testing
             lock.withLock { programs.append(program) }
         }
 
-        func end() {
+        /// Ends them all once the thread starting them has signalled `finished`.
+        func end(once finished: DispatchSemaphore) {
+            finished.wait()
             for program in lock.withLock({ programs }) where program.isRunning {
                 kill(program.processIdentifier, SIGKILL)
                 program.waitUntilExit()
