@@ -158,19 +158,33 @@ const isTroubleNote = (text) => text.startsWith("The session ended with an error
 
 /* ---------- The Held card ---------- */
 
+/** Whether a task is held because its member's sessions on the tool keep crashing, counted across its tasks. */
+const isCrashLoop = (stuck) => stuck.why === "crashing" && stuck.crashes != null;
+
 /** What the Held card's heading says has gone wrong, in the King's words. */
 function heldHeading(stuck) {
   const who = nameOf(stuck.persona);
   const tool = toolName(stuck.backend);
-  if (stuck.why === "crashing") return `${who} keeps crashing on ${tool}, so its task is held.`;
+  if (isCrashLoop(stuck)) return `${who} keeps crashing on ${tool}, so its task is held.`;
+  if (stuck.why === "crashing") return `${who}'s session on ${tool} ended abruptly on its last try, so the task is held.`;
   if (stuck.why === "lengthLimit") return `${tool} keeps cutting ${who}'s reply off at its length limit, so the task is held.`;
   return `${tool} keeps refusing ${who}'s task, so the task is held.`;
 }
 
-/** What the tries came to, in a line. */
+/** A span of seconds in words: "3 minutes", "45 seconds". */
+function spanWords(seconds) {
+  const whole = Math.round(seconds);
+  return whole >= 60 && whole % 60 === 0 ? plural(whole / 60, "minute") : plural(whole, "second");
+}
+
+/** What the tries came to, in a line. Crashes are counted across the member's tasks on the tool, and said so. */
 function heldTries(stuck) {
   const tries = plural(stuck.tries, "try", "tries");
-  if (stuck.why === "crashing") return `Its session ended abruptly, without an answer from the tool, on each of its last ${tries}.`;
+  if (isCrashLoop(stuck)) {
+    const who = nameOf(stuck.persona);
+    return `${who}'s sessions on ${toolName(stuck.backend)} ended abruptly, without an answer from the tool, ${plural(stuck.crashes, "time")} within ${spanWords(stuck.crashSpan ?? 0)}, counting all its tasks there. This task had ${tries}.`;
+  }
+  if (stuck.why === "crashing") return `${tries}; the last ended abruptly, without an answer from the tool.`;
   if (stuck.why === "lengthLimit") return `${tries}; the reply was cut off at the tool's length limit, not refused for another reason.`;
   return `${tries}, each answered with an error.`;
 }
@@ -202,7 +216,7 @@ function heldCard(stuck, isKeyed) {
   });
   const id = `held-${escape(stuck.delegationID)}`;
   return `<section class="decision wait-card held" data-wait="held:${escape(stuck.delegationID)}" aria-labelledby="${id}">
-  <div class="decision-top"><span class="kind for-attention">Held</span> <span class="emblem red">${emblem(stuck.persona, 0.1)}</span><b>${escape(who)}</b> <span class="mute">${stuck.why === "crashing" ? "keeps crashing" : `stuck on ${escape(tool)}`}</span><span class="spacer"></span> <span class="mono mute">${clock(toDate(stuck.since))}</span></div>
+  <div class="decision-top"><span class="kind for-attention">Held</span> <span class="emblem red">${emblem(stuck.persona, 0.1)}</span><b>${escape(who)}</b> <span class="mute">${isCrashLoop(stuck) ? "keeps crashing" : `stuck on ${escape(tool)}`}</span><span class="spacer"></span> <span class="mono mute">${clock(toDate(stuck.since))}</span></div>
   <h3 id="${id}">${escape(heldHeading(stuck))}</h3>
   <dl class="wait-facts"><dt>Tool</dt><dd>${escape(tool)}</dd><dt>${stuck.why === "crashing" ? "Last end" : "Last error"}</dt><dd class="held-error">${escape(error)}</dd><dt>Tries</dt><dd>${escape(heldTries(stuck))}</dd></dl>
   ${waiting}<p class="note">${move}</p>

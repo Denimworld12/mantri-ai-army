@@ -58,7 +58,7 @@ function taskWait(record, task) {
   if (stuck) {
     const tool = toolName(stuck.backend);
     if (stuck.triesAgainAt) return { words: `Held, tries ${tool} again`, until: toDate(stuck.triesAgainAt) };
-    const why = stuck.why === "crashing" ? "keeps crashing on" : stuck.why === "lengthLimit" ? "cut off at the length limit of" : "keeps being refused by";
+    const why = isCrashLoop(stuck) ? "keeps crashing on" : stuck.why === "crashing" ? "ended abruptly on" : stuck.why === "lengthLimit" ? "cut off at the length limit of" : "keeps being refused by";
     return { words: `Held: ${who} ${why} ${tool}`, since: toDate(stuck.since) };
   }
   if (isInterruptedTask(task)) return { words: "Interrupted, waits for your word", since: toDate(task.interruptedAt) };

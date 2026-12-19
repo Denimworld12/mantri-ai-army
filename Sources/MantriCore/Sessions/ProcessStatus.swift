@@ -4,12 +4,14 @@ import Foundation
 
 /// The processes that belong to one task, and how much each uses.
 ///
-/// A task's processes are its session, every command the session started,
-/// and anything those left running: what was seen under the session before
-/// and is still the same process, and whatever works in the task's own copy
-/// of the folder. A command that put itself out of reach of its parent (a
-/// server started in the background, say) is found that way after the
-/// session has ended.
+/// Only what the court itself started for the task counts: its session,
+/// every command the session started, what was seen under the session
+/// before and is still the same process, and what is still in a process
+/// group one of those led. A command that slipped out from under the
+/// session (a server started in the background, say) is found that way
+/// after the session has ended. Nothing is taken for the task's because of
+/// where it works: the King's own shell or editor in the task's folder is
+/// not the task's, and is never offered to be ended.
 enum ProcessStatus {
     /// What was found: the processes as the system knows them, and as the King reads them.
     struct Found: Sendable {
@@ -17,16 +19,14 @@ enum ProcessStatus {
         var processes: [TaskProcess]
         /// Said when the figures could not be read.
         var problem: String?
+        /// What to remember for the next look: what was found, and the group
+        /// leaders that have ended while something of their group runs on.
+        var remembered: [ProcessTree.Entry] = []
     }
 
     /// Finds a task's processes. `session` is its session's process while
-    /// it runs; `seen` what was found under it before; `folder` the task's
-    /// own copy of the folder, if it has one. `app` is this app's own
-    /// process: what else it started (the King's terminal, say) is not the
-    /// task's, even when it works in the task's folder.
-    static func find(
-        session: ProcessTree.Entry?, seen: [ProcessTree.Entry], folder: String?, app: pid_t = getpid()
-    ) -> Found {
+    /// it runs; `seen` what the court found under it before.
+    static func find(session: ProcessTree.Entry?, seen: [ProcessTree.Entry]) -> Found {
         let all = ProcessTree.all()
         let alive = Dictionary(all.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
         func isSame(_ entry: ProcessTree.Entry) -> Bool {
@@ -38,23 +38,33 @@ enum ProcessStatus {
         if let session, isSame(session), let entry = alive[session.pid] {
             sessionPID = session.pid
             found[session.pid] = entry
-            for child in ProcessTree.descendants(of: session.pid, in: all) { found[child.pid] = child }
         }
-        for entry in seen where isSame(entry) && found[entry.pid] == nil {
-            found[entry.pid] = alive[entry.pid]
+        for entry in seen where isSame(entry) { found[entry.pid] = alive[entry.pid] }
+        // What those started, and what is in a group they lead.
+        for root in Array(found.values) {
+            for child in ProcessTree.descendants(of: root.pid, in: all) { found[child.pid] = child }
         }
-        if let folder = folder.map({ realPath($0) ?? $0 }) {
-            let appsOwn = Set(ProcessTree.descendants(of: app, in: all).map(\.pid))
-            for entry in all where found[entry.pid] == nil && entry.pid != app && !appsOwn.contains(entry.pid) {
-                guard let cwd = workingFolder(of: entry.pid), cwd == folder || cwd.hasPrefix(folder + "/") else { continue }
-                found[entry.pid] = entry
+        // A group whose leader the court started and which has ended: its id cannot be given to another
+        // process while anything is in the group, so what is in it now is what the leader's commands left.
+        // If a process has that id again, the group is gone and the id is someone else's.
+        var leaders = seen.filter { $0.group == $0.pid }
+        if let session, session.group == session.pid { leaders.append(session) }
+        var endedLeaders: [ProcessTree.Entry] = []
+        for leader in leaders where alive[leader.pid] == nil {
+            let members = all.filter { $0.group == leader.pid && $0.startTime >= leader.startTime - 0.001 }
+            guard !members.isEmpty else { continue }
+            endedLeaders.append(leader)
+            for member in members {
+                found[member.pid] = member
+                for child in ProcessTree.descendants(of: member.pid, in: all) { found[child.pid] = child }
             }
         }
         let entries = found.values.sorted { $0.pid < $1.pid }
         guard !entries.isEmpty else { return Found(entries: [], processes: []) }
         guard let figures = figures(of: entries.map(\.pid)) else {
             let processes = entries.map { TaskProcess(pid: $0.pid, command: "", cpuPercent: 0, memoryBytes: 0, isSession: $0.pid == sessionPID) }
-            return Found(entries: entries, processes: processes, problem: "How much each one uses could not be read.")
+            return Found(
+                entries: entries, processes: processes, problem: "How much each one uses could not be read.", remembered: entries + endedLeaders)
         }
         // A process that ended between the two looks is left out.
         let processes = entries.compactMap { entry -> TaskProcess? in
@@ -64,7 +74,8 @@ enum ProcessStatus {
         }
         .sorted { ($0.isSession ? 0 : 1, $0.pid) < ($1.isSession ? 0 : 1, $1.pid) }
         let shown = Set(processes.map(\.pid))
-        return Found(entries: entries.filter { shown.contains($0.pid) }, processes: processes)
+        let kept = entries.filter { shown.contains($0.pid) }
+        return Found(entries: kept, processes: processes, remembered: kept + endedLeaders)
     }
 
     /// Ends each of `entries` that is still the process it was, with what it
@@ -96,28 +107,80 @@ enum ProcessStatus {
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
             guard parts.count >= 3, let pid = pid_t(parts[0]), let cpu = Double(parts[1]), let kilobytes = Int64(parts[2]) else { continue }
-            let command = parts.count > 3 ? String(parts[3]) : ""
+            let command = parts.count > 3 ? redacted(String(parts[3])) : ""
             result[pid] = TaskProcess(pid: pid, command: command, cpuPercent: cpu, memoryBytes: kilobytes * 1024)
         }
         return result
     }
 
-    /// The folder `pid` works in, or `nil` if it cannot be read.
-    static func workingFolder(of pid: pid_t) -> String? {
-        var info = proc_vnodepathinfo()
-        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
-        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
-        let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) { bytes in
-            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+    // MARK: - What the King is shown of a command
+
+    /// What is shown in place of a secret.
+    static let hidden = "•••"
+
+    /// A command as the King is shown it: the program by its name, a home
+    /// folder as `~`, and what looks like a secret hidden. Hidden are a value
+    /// given to a flag or a setting named for a token, key, password, secret
+    /// or sign-in; what follows a header such as `Authorization:` or the
+    /// word `Bearer`; a password in a link; and a word shaped like a token.
+    /// `ps` gives the arguments joined by spaces, so words are taken one at
+    /// a time.
+    static func redacted(_ command: String) -> String {
+        var words = command.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        guard let program = words.first, !program.isEmpty else { return command }
+        if program.contains("/"), let name = program.split(separator: "/").last { words[0] = String(name) }
+        var hideNext = false
+        for index in words.indices.dropFirst() {
+            var word = words[index]
+            guard !word.isEmpty else { continue }
+            let lower = word.lowercased()
+            let isScheme = ["bearer", "basic", "token"].contains(lower)
+            if hideNext {
+                // `Authorization: Bearer <token>`: the scheme may show, what follows it may not.
+                if !isScheme {
+                    words[index] = hidden
+                    hideNext = false
+                }
+                continue
+            }
+            word = homeHidden(word)
+            if let equals = word.firstIndex(of: "="), equals != word.startIndex, isSecretName(String(word[..<equals])) {
+                word = String(word[...equals]) + hidden
+            } else if isScheme || ((word.hasPrefix("-") || word.hasSuffix(":")) && isSecretName(word)) {
+                hideNext = true
+            } else if looksLikeAToken(word) {
+                word = hidden
+            }
+            if let login = word.range(of: #"://[^/@\s]+@"#, options: .regularExpression) {
+                word.replaceSubrange(login, with: "://\(hidden)@")
+            }
+            words[index] = word
         }
-        return path.isEmpty ? nil : path
+        return words.joined(separator: " ")
     }
 
-    /// `path` with every link followed, as the system gives a process's
-    /// folder: /var/folders is /private/var/folders.
-    static func realPath(_ path: String) -> String? {
-        guard let resolved = realpath(path, nil) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
+    /// Whether a flag, setting or header is named for a secret: `--token`,
+    /// `API_KEY`, `X-Api-Key:`, `--password`, `Authorization:`.
+    static func isSecretName(_ name: String) -> Bool {
+        let parts = name.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "-:\"'"))
+            .split(whereSeparator: { "-_.".contains($0) }).map(String.init)
+        let secret: Set = ["token", "secret", "password", "passwd", "apikey", "auth", "authorization", "credential", "credentials", "cookie"]
+        return parts.contains { secret.contains($0) || $0.hasSuffix("token") || $0.hasSuffix("secret") } || parts.last == "key"
+    }
+
+    /// Whether a word is shaped like a token: a known token's start, or a
+    /// long run of letters and digits with no path in it.
+    static func looksLikeAToken(_ word: String) -> Bool {
+        let bare = word.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        let starts = ["sk-", "ghp_", "gho_", "ghs_", "ghu_", "github_pat_", "xoxb-", "xoxp-", "glpat-", "AKIA"]
+        if bare.count >= 16, starts.contains(where: { bare.hasPrefix($0) }) { return true }
+        guard bare.count >= 32, !bare.contains("/") else { return false }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.+="))
+        return bare.unicodeScalars.allSatisfy { allowed.contains($0) } && bare.contains(where: \.isNumber) && bare.contains(where: \.isLetter)
+    }
+
+    /// `/Users/<name>` and `/home/<name>` as `~`.
+    static func homeHidden(_ word: String) -> String {
+        word.replacingOccurrences(of: #"/(Users|home)/[^/\s"']+"#, with: "~", options: .regularExpression)
     }
 }

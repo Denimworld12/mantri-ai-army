@@ -15,8 +15,9 @@ public struct StuckTask: Codable, Sendable, Hashable {
         case refused
         /// The tool cut its reply off at its length limit, on the last try.
         case lengthLimit
-        /// The member's session ended abruptly, without the tool's answer,
-        /// several times in a short span.
+        /// The member's session ended abruptly, without the tool's answer:
+        /// on several of its sessions on the tool in a short span (see
+        /// `crashes`), or on this task's last try.
         case crashing
     }
 
@@ -30,6 +31,12 @@ public struct StuckTask: Codable, Sendable, Hashable {
     public var lastError: String
     /// How many sessions the task had on this tool before it was held.
     public var tries: Int
+    /// For a task held because its member keeps crashing: how many of the
+    /// member's sessions on this tool, on any of its tasks, ended abruptly
+    /// within `crashSpan` seconds. `nil` when it was held for another reason,
+    /// or once its own tries were used up.
+    public var crashes: Int?
+    public var crashSpan: TimeInterval?
     /// Other tools that are signed in, have room, and may run the member, in
     /// the order the court would try them. Empty when there is none.
     public var movableTo: [BackendID]
@@ -40,7 +47,8 @@ public struct StuckTask: Codable, Sendable, Hashable {
 
     public init(
         orderID: String, delegationID: String, persona: PersonaID, backend: BackendID, why: Why, lastError: String,
-        tries: Int, movableTo: [BackendID] = [], since: Date, triesAgainAt: Date? = nil
+        tries: Int, crashes: Int? = nil, crashSpan: TimeInterval? = nil, movableTo: [BackendID] = [], since: Date,
+        triesAgainAt: Date? = nil
     ) {
         self.orderID = orderID
         self.delegationID = delegationID
@@ -49,6 +57,8 @@ public struct StuckTask: Codable, Sendable, Hashable {
         self.why = why
         self.lastError = lastError
         self.tries = tries
+        self.crashes = crashes
+        self.crashSpan = crashSpan
         self.movableTo = movableTo
         self.since = since
         self.triesAgainAt = triesAgainAt

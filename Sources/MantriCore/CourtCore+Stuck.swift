@@ -45,6 +45,8 @@ extension CourtCore {
         var why: StuckTask.Why
         var lastError: String
         var tries: Int
+        /// How many of the member's sessions on the tool ended abruptly within the span, when that is why.
+        var crashes: Int?
         var since: Date
         /// When it tries again, once the King chose to wait, and the wait itself.
         var triesAgainAt: Date?
@@ -106,36 +108,54 @@ extension CourtCore {
     /// Stops trying `delegation` by itself, and holds it for the King with
     /// its work so far kept. The King is told on its card, and by a
     /// notification.
-    func holdStuck(_ delegation: Delegation, on backend: BackendID, why: StuckTask.Why, lastError: String, tries: Int) {
+    func holdStuck(
+        _ delegation: Delegation, on backend: BackendID, why: StuckTask.Why, lastError: String, tries: Int, crashes: Int? = nil
+    ) {
         let id = delegation.id
         stuckHolds[id]?.wait?.cancel()
         stuckHolds[id] = StuckHold(
             orderID: delegation.orderID, persona: delegation.persona, backend: backend, why: why, lastError: lastError,
-            tries: tries, since: now())
+            tries: tries, crashes: crashes, since: now())
         let who = name(delegation.persona)
         let tool = toolDisplayName(backend)
         let error = Self.errorSentence(lastError)
         let what: String
         switch why {
         case .refused:
-            what = "\(tool) answered \(who)'s last \(tries) tries with an error, so the court has stopped trying. It said: \(error)"
+            what = "\(tool) answered \(who)'s last \(Self.triesWords(tries)) with an error, so the court has stopped trying. It said: \(error)"
         case .lengthLimit:
-            what = "\(tool) cut \(who)'s reply off at its length limit on the last of \(tries) tries, so the court has stopped trying. It said: \(error)"
+            what = "\(tool) cut \(who)'s reply off at its length limit on the last of \(Self.triesWords(tries)), so the court has stopped trying. It said: \(error)"
         case .crashing:
-            what = "\(who)'s session on \(tool) ended abruptly on each of its last \(tries) tries, so the court holds the task rather than start it again. The last end said: \(error)"
+            if let crashes {
+                what =
+                    "\(who)'s sessions on \(tool) ended abruptly \(crashes) times within \(Self.spanWords(crashLoop.within)), counting all its tasks there, so the court holds this task rather than start it again. This task had \(Self.triesWords(tries)). The last end said: \(error)"
+            } else {
+                what = "\(who)'s session on \(tool) ended abruptly on the last of this task's \(Self.triesWords(tries)), so the court has stopped trying. It said: \(error)"
+            }
         }
         note(
             .sarathi, what + " The task waits, with its work so far kept. Move it to another tool, wait and try again, or stop it, from its card.",
             orderID: delegation.orderID, delegationID: id)
         announceStuckTasks()
         refreshCourt()
-        let (orderID, title) = (delegation.orderID, Self.stuckTitle(why, who: who, tool: tool))
+        let (orderID, title) = (delegation.orderID, Self.stuckTitle(why, who: who, tool: tool, isCrashLoop: crashes != nil))
         Task { await deliverStuck(title: title, orderID: orderID, delegationID: id) }
     }
 
+    /// "1 try", "3 tries".
+    static func triesWords(_ tries: Int) -> String { tries == 1 ? "1 try" : "\(tries) tries" }
+
+    /// A span of time in words: "3 minutes", "45 seconds".
+    static func spanWords(_ seconds: TimeInterval) -> String {
+        let whole = Int(seconds.rounded())
+        guard whole >= 60, whole % 60 == 0 else { return whole == 1 ? "1 second" : "\(whole) seconds" }
+        return whole == 60 ? "1 minute" : "\(whole / 60) minutes"
+    }
+
     /// The notification's title for a held task.
-    static func stuckTitle(_ why: StuckTask.Why, who: String, tool: String) -> String {
+    static func stuckTitle(_ why: StuckTask.Why, who: String, tool: String, isCrashLoop: Bool) -> String {
         switch why {
+        case .crashing where !isCrashLoop: "\(who)'s session on \(tool) ended abruptly on its last try"
         case .refused: "\(tool) keeps refusing \(who)'s task"
         case .lengthLimit: "\(tool) keeps cutting \(who)'s reply off at its length limit"
         case .crashing: "\(who) keeps crashing on \(tool)"
@@ -155,7 +175,8 @@ extension CourtCore {
         stuckHolds.sorted { ($0.value.since, $0.key) < ($1.value.since, $1.key) }.map { id, hold in
             StuckTask(
                 orderID: hold.orderID, delegationID: id, persona: hold.persona, backend: hold.backend, why: hold.why,
-                lastError: hold.lastError, tries: hold.tries, movableTo: toolsToMoveTo(hold.persona, leaving: hold.backend),
+                lastError: hold.lastError, tries: hold.tries, crashes: hold.crashes,
+                crashSpan: hold.crashes == nil ? nil : crashLoop.within, movableTo: toolsToMoveTo(hold.persona, leaving: hold.backend),
                 since: hold.since, triesAgainAt: hold.triesAgainAt)
         }
     }
@@ -186,7 +207,9 @@ extension CourtCore {
         switch hold.why {
         case .refused: return "It had been held because \(tool) answered every try with an error: \(error)"
         case .lengthLimit: return "It had been held because \(tool) cut its reply off at its length limit: \(error)"
-        case .crashing: return "It had been held because its session on \(tool) kept ending abruptly: \(error)"
+        case .crashing where hold.crashes != nil:
+            return "It had been held because \(name(hold.persona))'s sessions on \(tool) kept ending abruptly: \(error)"
+        case .crashing: return "It had been held because its session on \(tool) ended abruptly on its last try: \(error)"
         }
     }
 

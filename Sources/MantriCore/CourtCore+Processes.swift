@@ -7,8 +7,9 @@ import Foundation
 ///
 /// What runs under a task's session is looked at every few seconds while
 /// it runs, so that a command which slipped out from under it can still be
-/// found once the task has stopped; so is anything working in the task's own
-/// copy of the folder. See `ProcessStatus`.
+/// found once the task has stopped. Only what the court started for the task
+/// is listed or ended, never a process merely working in the task's folder.
+/// See `ProcessStatus`.
 extension CourtCore {
     /// How often what runs under each session is looked at.
     static let processLookInterval: TimeInterval = 5
@@ -49,9 +50,8 @@ extension CourtCore {
     private func taskProcesses(_ id: String, problem: String? = nil) async -> TaskProcesses {
         let session = tasks[id]?.process
         let seen = seenProcesses[id] ?? []
-        let folder = await ownFolder(of: id)
-        let found = await Task.detached { ProcessStatus.find(session: session, seen: seen, folder: folder) }.value
-        seenProcesses[id] = found.entries.isEmpty ? nil : found.entries
+        let found = await Task.detached { ProcessStatus.find(session: session, seen: seen) }.value
+        seenProcesses[id] = found.remembered.isEmpty ? nil : found.remembered
         return TaskProcesses(
             delegationID: id, isAtWork: tasks[id] != nil, processes: found.processes, readAt: now(),
             problem: problem ?? found.problem)
@@ -65,15 +65,6 @@ extension CourtCore {
         return stored
     }
 
-    /// The task's own copy of the folder: `nil` for a task that works in
-    /// the King's folder itself, where the King's own commands run too.
-    private func ownFolder(of id: String) async -> String? {
-        guard let delegation = await knownDelegation(id), let folder = delegation.folder else { return nil }
-        var kings = orders[delegation.orderID]?.workspacePath
-        if kings == nil { persist { kings = try store.order(id: delegation.orderID)?.workspacePath } }
-        return folder == kings ? nil : folder
-    }
-
     /// Looks at what runs under each session now, every `processLookInterval`, so that what slips out from
     /// under a session is known. Called from the ticker.
     func lookAtSessionProcesses() {
@@ -83,9 +74,9 @@ extension CourtCore {
         for (id, session) in tasks {
             guard let root = session.process else { continue }
             let under = ProcessTree.descendants(of: root.pid, in: all)
-            guard !under.isEmpty else { continue }
             var seen = seenProcesses[id] ?? []
-            for entry in under where !seen.contains(where: { $0.pid == entry.pid && abs($0.startTime - entry.startTime) < 0.001 }) {
+            // The session itself too: what is left in its group once it has ended is the task's.
+            for entry in [root] + under where !seen.contains(where: { $0.pid == entry.pid && abs($0.startTime - entry.startTime) < 0.001 }) {
                 seen.append(entry)
             }
             // The newest few hundred are plenty to find what was left.

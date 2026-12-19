@@ -447,7 +447,11 @@ extension CourtCore {
             return
 
         case .launched(let processID, let startTime):
-            session.process = ProcessTree.Entry(pid: processID, parent: 0, group: processID, startTime: startTime)
+            // Sessions are started leading a group of their own; the group is asked, not assumed, since
+            // what is left in it is taken for the task's (`ProcessStatus`).
+            let launched = ProcessTree.Entry(pid: processID, parent: 0, group: getpgid(processID), startTime: startTime)
+            session.process = launched
+            seenProcesses[id, default: []].append(launched)
 
         case .said(.delegate, _), .saying(.delegate, _), .delegateStarted, .delegateRejected, .delegateFinished, .heartbeat,
             .inputAcknowledged, .toolStarted, .toolReturned:
@@ -585,7 +589,9 @@ extension CourtCore {
                 if let gone = folderGone(for: delegation) {
                     closeDelegation(delegation, as: .failed, result: gone, tellMantri: true)
                 } else {
-                    holdStuck(delegation, on: session.backend, why: .crashing, lastError: reason, tries: crashes)
+                    holdStuck(
+                        delegation, on: session.backend, why: .crashing, lastError: reason, tries: taskRetries[id, default: 0] + 1,
+                        crashes: crashes)
                 }
                 return
             }

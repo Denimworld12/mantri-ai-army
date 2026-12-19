@@ -12,8 +12,9 @@ import Testing
 /// with nobody signed in, whatever was planned; the plan is kept for later.
 /// A step with `limited` reports the account's limit reached until that
 /// time, as the CLI's `rate_limit_event` does, and fails as the refusal does.
-/// A step with `linger` starts `sleep 61` under the session and `sleep 62`
-/// out from under it, in a group of its own, then waits until it is stopped.
+/// A step with `linger` starts `sleep 61` under the session, and a shell in
+/// a group of its own that leaves `sleep 62` running in the background once
+/// a file named `released` is in its folder; then waits until it is stopped.
 ///
 /// A persona named in the `no-sandbox` folder runs where the sandbox cannot
 /// be applied: asked to fail without it, it refuses to start, as the real
@@ -88,18 +89,14 @@ struct FakeClaude {
                   "message": {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}}})
             while read("control_response")["response"]["request_id"] != rid: pass
         if "linger" in step:
-            # A command left at work, and one that slips out from under the session into a group of its own.
+            # A command left at work, and a shell in a group of its own that starts `sleep 62` in the
+            # background and ends once a file named `released` is in its folder, leaving it running.
             import subprocess
             null = open(os.devnull, "r+")
             subprocess.Popen(["/bin/sleep", "61"], stdin=null, stdout=null, stderr=null)
-            child = os.fork()
-            if child == 0:
-                os.setsid()
-                if os.fork() == 0:
-                    for fd in (0, 1, 2): os.dup2(null.fileno(), fd)
-                    os.execv("/bin/sleep", ["/bin/sleep", "62"])
-                os._exit(0)
-            os.waitpid(child, 0)
+            subprocess.Popen(
+                ["/bin/sh", "-c", "/bin/sleep 62 & while [ ! -e released ]; do /bin/sleep 0.1; done"],
+                stdin=null, stdout=null, stderr=null, start_new_session=True)
             for raw in sys.stdin: pass
             sys.exit(0)
         for member in step.get("delegate", []):

@@ -128,10 +128,12 @@ private func snapshot(orders: [OrderRecord], stuck: [StuckTask] = []) -> CourtEv
             stalls: [], keptWorktrees: [], stuckTasks: stuck))
 }
 
-private func held(_ why: StuckTask.Why, error: String = "API Error: 529 Overloaded.", tries: Int = 4, waitUntil: Date? = nil) -> StuckTask {
+private func held(
+    _ why: StuckTask.Why, error: String = "API Error: 529 Overloaded.", tries: Int = 4, crashes: Int? = nil, waitUntil: Date? = nil
+) -> StuckTask {
     StuckTask(
         orderID: "a", delegationID: "t1", persona: .acharya, backend: .claude, why: why, lastError: error, tries: tries,
-        movableTo: [.codex], since: now, triesAgainAt: waitUntil)
+        crashes: crashes, crashSpan: crashes == nil ? nil : 180, movableTo: [.codex], since: now, triesAgainAt: waitUntil)
 }
 
 private let facts = "[...document.querySelectorAll('#card-ask .held .wait-facts > *')].map((e) => e.textContent.trim()).join(' | ')"
@@ -183,13 +185,23 @@ private let buttons = "[...document.querySelectorAll('#card-ask .held .decision-
     @Test func aMemberThatKeepsCrashingAndAReplyCutOffAreEachNamedAsWhatTheyAre() async throws {
         let page = try await HeldPage()
         let record = OrderRecord(order: order("a"), delegations: [task("t1", of: "a")])
-        try await page.say(snapshot(orders: [record], stuck: [held(.crashing, error: "Abort trap: 6", tries: 3)]))
+        try await page.say(snapshot(orders: [record], stuck: [held(.crashing, error: "Abort trap: 6", tries: 1, crashes: 3)]))
         try await page.run("ACTIONS.openCard('a'); draw()")
         #expect(try await page.text("#card-ask .held h3") == "ACHARYA keeps crashing on Claude Code, so its task is held.")
         let crashing = try await page.text("#card-ask .held")
-        #expect(try await page.string(facts).hasPrefix("Tool | Claude Code | Last end | Abort trap: 6 | Tries | Its session ended abruptly"))
-        #expect(crashing.contains("ended abruptly, without an answer from the tool, on each of its last 3 tries."))
+        // Crashes are counted across the member's tasks on the tool, and the card says so.
+        #expect(
+            try await page.string(facts)
+                == "Tool | Claude Code | Last end | Abort trap: 6 | Tries | ACHARYA's sessions on Claude Code ended abruptly, without an answer from the tool, 3 times within 3 minutes, counting all its tasks there. This task had 1 try.")
+        #expect(crashing.contains("Abort trap: 6"))
         #expect(try await page.bool("waitingItems().some((i) => i.key === 'held:t1' && i.title === 'keeps crashing on Claude Code')"))
+
+        // A task whose own last try crashed is not said to keep crashing.
+        try await page.say(.stuckTasksChanged([held(.crashing, error: "Abort trap: 6", tries: 2)]))
+        #expect(try await page.text("#card-ask .held h3") == "ACHARYA's session on Claude Code ended abruptly on its last try, so the task is held.")
+        #expect(try await page.string(facts).hasSuffix("Tries | 2 tries; the last ended abruptly, without an answer from the tool."))
+        #expect(try await page.string("taskWait(recordOf('a'), taskOf('t1')).words") == "Held: ACHARYA ended abruptly on Claude Code")
+        #expect(try await page.bool("waitingItems().some((i) => i.key === 'held:t1' && i.title === 'is held: Claude Code keeps failing')"))
 
         try await page.say(.stuckTasksChanged([held(.lengthLimit, error: "Claude's response exceeded the 32000 output token maximum.", tries: 2)]))
         #expect(try await page.text("#card-ask .held h3") == "Claude Code keeps cutting ACHARYA's reply off at its length limit, so the task is held.")

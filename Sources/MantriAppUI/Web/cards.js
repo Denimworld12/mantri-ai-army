@@ -215,7 +215,7 @@ function waitingItems() {
       orderID: s.orderID,
       taskID: s.delegationID,
       persona: s.persona,
-      title: s.why === "crashing" ? `keeps crashing on ${toolName(s.backend)}` : `is held: ${toolName(s.backend)} keeps failing`,
+      title: isCrashLoop(s) ? `keeps crashing on ${toolName(s.backend)}` : `is held: ${toolName(s.backend)} keeps failing`,
       pill: "Held",
       at: toDate(s.since),
     }));

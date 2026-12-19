@@ -182,14 +182,63 @@ import Testing
         let stuck = try await held(log)
         #expect(stuck.why == .crashing)
         #expect(stuck.tries == 3)
+        #expect(stuck.crashes == 3)
+        #expect(stuck.crashSpan == 60)
         #expect(stuck.lastError == "Abort trap: 6")
         try await Task.sleep(for: .milliseconds(300))
         #expect(backend.sessions(of: .acharya).count == 3)
         #expect(
             await log.activity.contains {
-                $0.persona == .sarathi && $0.text.hasPrefix("ACHARYA's session on Claude Code ended abruptly on each of its last 3 tries")
+                $0.persona == .sarathi
+                    && $0.text.hasPrefix(
+                        "ACHARYA's sessions on Claude Code ended abruptly 3 times within 1 minute, counting all its tasks there, so the court holds this task rather than start it again. This task had 3 tries.")
             })
         try await TestSupport.eventually { fixture.notifier.posted.contains { $0.title == "ACHARYA keeps crashing on Claude Code" } }
+        withExtendedLifetime(core) {}
+    }
+
+    @Test func crashesAreCountedAcrossTheMembersTasksAndSaidToBe() async throws {
+        let codex = FakeBackend(id: .codex, displayName: "Codex")
+        let core = try TestSupport.core(
+            in: fixture.records, registry: BackendRegistry([backend, codex]), turnRetryDelays: [0.05, 0.05, 0.05],
+            crashLoop: CourtCore.CrashLoop(count: 2, within: 60), notifier: fixture.notifier)
+        let log = await EventLog(core)
+        await core.send(.checkBackends)
+        await core.send(.chooseWorkspace(path: fixture.workspace.path))
+        backend.script(
+            .mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan one") + fixture.delegates("c2", to: "acharya", "Plan two"), saying: "At work."))
+        // Each task's first session crashes once; a task tried again waits.
+        backend.script(.acharya, crashed("a-1"))
+        backend.script(.acharya, crashed("a-2"))
+        backend.script(.acharya, [fixture.starts(.acharya, session: "a-3")])
+        await core.send(.issueOrder(text: "Plan"))
+
+        // Two crashes of ACHARYA on Claude Code hold the second task on its own first try, and it is said so.
+        let stuck = try await held(log)
+        #expect(stuck.why == .crashing)
+        #expect(stuck.tries == 1)
+        #expect(stuck.crashes == 2)
+        #expect(
+            await log.activity.contains {
+                $0.text.hasPrefix("ACHARYA's sessions on Claude Code ended abruptly 2 times within 1 minute, counting all its tasks there")
+                    && $0.text.contains("This task had 1 try.")
+            })
+        withExtendedLifetime(core) {}
+    }
+
+    @Test func aTaskWhoseLastTryCrashesIsHeldSayingSoAndNotThatItKeepsCrashing() async throws {
+        let (core, log, _) = try await order([crashed("a-1"), crashed("a-2")], retries: [0.05])
+        let stuck = try await held(log)
+        #expect(stuck.why == .crashing)
+        #expect(stuck.tries == 2)
+        #expect(stuck.crashes == nil)
+        #expect(
+            await log.activity.contains {
+                $0.text.hasPrefix("ACHARYA's session on Claude Code ended abruptly on the last of this task's 2 tries, so the court has stopped trying.")
+            })
+        try await TestSupport.eventually {
+            fixture.notifier.posted.contains { $0.title == "ACHARYA's session on Claude Code ended abruptly on its last try" }
+        }
         withExtendedLifetime(core) {}
     }
 
@@ -240,7 +289,7 @@ import Testing
         let log = await EventLog(core)
         await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: fixture.workspace.path))
-        // SENAPATI works in a copy of its own, where what slipped out can be found by the folder it works in.
+        // SENAPATI works in a copy of its own, where the King may have a terminal open too.
         try claude.plan(.mantri, [["delegate": ["senapati"], "say": "At work."], ["say": "Heard."]])
         try claude.plan(.senapati, [["linger": true]])
         await core.send(.issueOrder(text: "Plan"))
@@ -250,22 +299,34 @@ import Testing
         }
         var left: pid_t = 0
         defer { if left > 0 { kill(left, SIGKILL) } }
+        // The King's own shell, working in the task's folder: never the task's.
+        let kings = try kingsCommand(in: try #require(task.folder))
+        defer { kill(kings, SIGKILL) }
 
-        // At work: the session, the command under it, and the one that slipped out, with what each takes.
+        // At work: the session, the commands under it, with what each takes; the King's command is not there.
         let atWork = try await read(task.id, core, log) { read in
             read.processes.contains { $0.command.hasSuffix("sleep 61") } && read.processes.contains { $0.command.hasSuffix("sleep 62") }
+                && read.processes.contains { $0.command.contains("released") }
         }
         left = try #require(atWork.processes.first { $0.command.hasSuffix("sleep 62") }).pid
         #expect(atWork.isAtWork)
         #expect(atWork.processes.first?.isSession == true)
         #expect(atWork.processes.filter(\.isSession).count == 1)
         #expect(atWork.processes.allSatisfy { $0.memoryBytes > 0 && $0.cpuPercent >= 0 })
+        #expect(!atWork.processes.contains { $0.pid == kings })
         // Ending is for a task that has stopped.
         await core.send(.endTaskProcesses(delegationID: task.id))
         try await TestSupport.eventually { await log.notices.contains("That task is still at work. Stop the task to end what it runs.") }
         #expect(kill(left, 0) == 0)
 
-        // Stopped: only what slipped out is still running.
+        // The shell that started `sleep 62` ends, leaving it out from under the session; it is still the task's.
+        try fixture.write("", to: "released", in: URL(fileURLWithPath: try #require(task.folder)))
+        let escaped = left
+        _ = try await read(task.id, core, log) { read in
+            !read.processes.contains { $0.command.contains("released") } && read.processes.contains { $0.pid == escaped }
+        }
+
+        // Stopped: only what slipped out is still running, and the King's command is still not the task's.
         await core.send(.stopTask(delegationID: task.id))
         _ = try await log.first { event -> Bool? in
             if case .delegationChanged(let delegation) = event, delegation.id == task.id, delegation.status == .stopped { return true }
@@ -275,7 +336,7 @@ import Testing
         #expect(stopped.processes.map(\.pid) == [left])
         #expect(stopped.processes.first?.isSession == false)
 
-        // The King ends it.
+        // The King ends it, and only it.
         let seen = await log.events.count
         await core.send(.endTaskProcesses(delegationID: task.id))
         let ended = try await log.first(after: seen) { event -> TaskProcesses? in
@@ -286,12 +347,73 @@ import Testing
         #expect(ended.problem == nil)
         #expect(kill(left, 0) != 0)
         left = 0
+        #expect(kill(kings, 0) == 0)
         #expect(await log.activity.contains { $0.persona == .sarathi && $0.text == "The King ended a process the task had left running." })
+    }
+
+    /// Starts `sleep 63` in `folder` as the King would from a terminal: not under this test, nor under the court.
+    private func kingsCommand(in folder: String) throws -> pid_t {
+        let shell = Process()
+        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+        shell.arguments = ["-c", "cd \"$1\" || exit 1; /bin/sleep 63 </dev/null >/dev/null 2>&1 & echo $!", "sh", folder]
+        let out = Pipe()
+        shell.standardOutput = out
+        try shell.run()
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        shell.waitUntilExit()
+        return try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+
+    @Test func aCommandOnlyWorkingInTheTasksFolderIsNotTheTasks() throws {
+        let kings = try kingsCommand(in: fixture.workspace.path)
+        defer { kill(kings, SIGKILL) }
+        let entry = try #require(ProcessTree.all().first { $0.pid == kings })
+        // Seen under nothing the court started, it is not found, however it works in the folder.
+        #expect(ProcessStatus.find(session: nil, seen: []).processes.isEmpty)
+        // Once the court has seen it under the task, it is.
+        #expect(ProcessStatus.find(session: nil, seen: [entry]).processes.map(\.pid) == [kings])
+    }
+
+    @Test func whatIsLeftInAGroupTheCourtStartedIsTheTasksThoughNeverSeen() throws {
+        // A shell leading a group of its own leaves `sleep 64` in the background, and ends.
+        let python = Process()
+        python.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        python.arguments = [
+            "python3", "-c",
+            "import subprocess; p = subprocess.Popen(['/bin/sh', '-c', '/bin/sleep 64 </dev/null >/dev/null 2>&1 & echo $!'], "
+                + "stdout=subprocess.PIPE, start_new_session=True); print(p.pid); print(p.stdout.readline().decode().strip()); p.wait()",
+        ]
+        let out = Pipe()
+        python.standardOutput = out
+        try python.run()
+        let lines = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n")
+        python.waitUntilExit()
+        let pids = lines.compactMap { pid_t($0) }
+        try #require(pids.count == 2)
+        let (shell, left) = (pids[0], pids[1])
+        defer { kill(left, SIGKILL) }
+        let leader = ProcessTree.Entry(pid: shell, parent: 0, group: shell, startTime: 0)
+        #expect(ProcessStatus.find(session: nil, seen: [leader]).processes.map(\.pid) == [left])
+        // A process the court never started is not taken for one of the group's.
+        let stranger = ProcessTree.Entry(pid: shell, parent: 0, group: 0, startTime: 0)
+        #expect(ProcessStatus.find(session: nil, seen: [stranger]).processes.isEmpty)
+    }
+
+    @Test func aCommandIsShownByItsProgramWithSecretsAndHomeFoldersHidden() {
+        let shown = ProcessStatus.redacted
+        #expect(shown("/usr/local/bin/node /Users/me/acme/server.js --port 8080") == "node ~/acme/server.js --port 8080")
+        #expect(shown("/usr/bin/curl -H Authorization: Bearer abc123 https://api.acme.dev/x") == "curl -H Authorization: Bearer ••• https://api.acme.dev/x")
+        #expect(shown("tool --token=ghp_0123456789abcdefABCDEF --password hunter2 -v") == "tool --token=••• --password ••• -v")
+        #expect(shown("deploy API_KEY=s3cr3t --x-api-key: zzz") == "deploy API_KEY=••• --x-api-key: •••")
+        #expect(shown("git clone https://me:pa55@git.acme.dev/acme/app.git") == "git clone https://•••@git.acme.dev/acme/app.git")
+        #expect(shown("run sk-ant-0123456789abcdef aZ3kQ9pL2mX7vB4nC8dF1gH6jK5sT0wYe") == "run ••• •••")
+        #expect(shown("/home/me/bin/sync --author me --keychain login") == "sync --author me --keychain login")
+        #expect(shown("swift test --filter StuckTaskTests") == "swift test --filter StuckTaskTests")
     }
 
     @Test func psLinesAreReadIntoFigures() {
         let read = ProcessStatus.parse("  412  12.5  20480 /bin/sleep 62\n 9 0.0 8 python3 -u fake claude --agent x\nnonsense\n")
-        #expect(read[412] == TaskProcess(pid: 412, command: "/bin/sleep 62", cpuPercent: 12.5, memoryBytes: 20480 * 1024))
+        #expect(read[412] == TaskProcess(pid: 412, command: "sleep 62", cpuPercent: 12.5, memoryBytes: 20480 * 1024))
         #expect(read[9]?.command == "python3 -u fake claude --agent x")
         #expect(read.count == 2)
     }
