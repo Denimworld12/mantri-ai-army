@@ -1797,10 +1797,15 @@ private let kept = KeptWorktree(
         var first = part("t1", key: "ALM-2", "Build the API", .completed)
         first.delivery = merged
         let second = part("t2", key: "ALM-3", "Write the client", .running, waitsFor: ["t1"])
-        let record = OrderRecord(order: order("a", "Ship it"), delegations: [task("t0", of: "a", "Ship the app", .completed), first, second], questions: [shipping])
+        // The task that proposed it may have merged work of its own: the King's step is still not asked for then.
+        var proposer = task("t0", of: "a", "Ship the app", .completed)
+        proposer.delivery = merged
+        let record = OrderRecord(order: order("a", "Ship it"), delegations: [proposer, first, second], questions: [shipping])
         try await page.say(snapshot(orders: [record]))
         try await page.run("ACTIONS.closeCard(); draw()")
         #expect(try await page.number("kingsStepsOf(taskOf('t1')).length") == 0)
+        #expect(try await page.number("kingsStepsOf(taskOf('t0')).length") == 0)
+        #expect(try await page.number("document.querySelectorAll('#lines .says.yours').length") == 0)
         var done = second
         done.status = .completed
         done.delivery = merged

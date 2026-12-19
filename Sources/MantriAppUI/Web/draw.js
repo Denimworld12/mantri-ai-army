@@ -492,6 +492,8 @@ function droppedWaitRow(task) {
 /** The steps of a task's approved plan that only the King can do, each with its number in the plan. Its last approved plan counts.
     A plan given out a task to a step leaves them to the King once the last of its steps is merged. */
 function kingsStepsOf(task) {
+  // A plan given out leaves its King's steps to its last step, not to the task that proposed it.
+  if ((recordOf(task.orderID)?.delegations || []).some((t) => t.partOf === task.id)) return [];
   if (task.partOf) {
     const steps = (recordOf(task.orderID)?.delegations || []).filter((t) => t.partOf === task.partOf && t.id !== task.id);
     if (!steps.every((t) => t.status === "completed" && t.delivery?.way !== "kept" && !mergeOf(t.id))) return [];
