@@ -74,23 +74,62 @@ function putEach(target, parts) {
   return true;
 }
 
-/** A button that does `action` (an entry of ACTIONS) to `value`. `label` is HTML; `name` is read aloud in its place; `tip` is a fact the name or the label already says. */
-function button(action, value, label, { look = "button", name, tip, more = "" } = {}) {
+/** A button that does `action` (an entry of ACTIONS) to `value`. `label` is HTML; `name` is read aloud in its place; `tip` is a fact the name or the label already says.
+    `off` is why it cannot be used now: it stays where the pointer and the focus reach it, does nothing when pressed but say why,
+    and shows why just above itself (access.js), in place of its tip. A button is never plainly disabled with no reason given. */
+function button(action, value, label, { look = "button", name, tip, more = "", off = "" } = {}) {
   const v = escape(value ?? "");
-  const spoken = name ? ` aria-label="${escape(name)}"` : "";
+  // Off, it is named with why, after its own name or the words it shows.
+  const said = off ? `${name || labelWords(label)}. ${off}` : name;
+  const spoken = said ? ` aria-label="${escape(said)}"` : "";
   // Shown on hover and on the keyboard's focus (access.js); the name or the label says it too.
-  const shown = tip ? ` data-tip="${escape(tip)}"` : "";
-  return `<button class="${look}" data-action="${action}" data-value="${v}" data-key="${action}:${v}"${spoken}${shown} ${more}>${label}</button>`;
+  const fact = off || tip;
+  const shown = fact ? ` data-tip="${escape(fact)}"` : "";
+  const isOff = off ? ' aria-disabled="true" data-off' : "";
+  return `<button class="${look}" data-action="${action}" data-value="${v}" data-key="${action}:${v}"${spoken}${shown}${isOff} ${more}>${label}</button>`;
+}
+const labelShaper = document.createElement("template");
+/** The words an HTML label shows, as plain text. */
+function labelWords(html) {
+  labelShaper.innerHTML = html;
+  return labelShaper.content.textContent.replace(/\s+/g, " ").trim();
 }
 /* ---------- What asks something of the King always has a way to answer ---------- */
 
 /** Whether a control in `el` can be used now. */
-const hasEnabledControl = (el) => !!el.querySelector("button:not([disabled]), input:not([disabled]), textarea:not([disabled])");
+const hasEnabledControl = (el) => !!el.querySelector("button:not([disabled]):not([data-off]), input:not([disabled]), textarea:not([disabled])");
 
 /** What is said in place of an ask that has nothing to press, with a way on. */
 function brokenAsk(why) {
   const way = ui.card ? button("closeCard", "", "Close this card", { look: "button small" }) : button("toggleOrders", "", "Open the orders", { look: "button small" });
   return `<section class="ask broken" role="alert" data-key="broken-ask"><p class="red">${ICONS.warning} This could not show its buttons: ${escape(why)}</p><p class="note">Answer in your own words${ui.card ? " in the box below" : " in the order box"}, or put it down.</p><div class="actions"><span class="spacer"></span>${way}</div></section>`;
+}
+
+/* ---------- A card too long to lay out, or one that fails to be ---------- */
+
+/** Past this many characters, a card's words are shown as they came, not laid out: laying out words that long holds the window still. */
+const LAYOUT_LIMIT = 200_000;
+
+/** The HTML `make` lays out of a card's `words`; or those words as plain text, with a short note, when they are past
+    LAYOUT_LIMIT or laying them out fails. The King can always read what a card says. */
+function laidOutOrPlain(make, words, attrs = "") {
+  if (words.length > LAYOUT_LIMIT) return shownPlain(words, "This is too long to lay out, so it is shown as plain text.", attrs);
+  try {
+    return make();
+  } catch (error) {
+    console.error(error);
+    return shownPlain(words, "This could not be laid out, so it is shown as plain text.", attrs);
+  }
+}
+
+/** `text` laid out as prose by `lay` (richMarkdown unless told), in a `.prose` box carrying `attrs`; or, past
+    LAYOUT_LIMIT or when laying it out fails, the same words as plain text with a short note (laidOutOrPlain). */
+function proseOrPlain(text, { lay = richMarkdown, attrs = "" } = {}) {
+  return laidOutOrPlain(() => `<div class="prose"${attrs}>${lay(text)}</div>`, text, attrs);
+}
+
+function shownPlain(words, note, attrs = "") {
+  return `<div class="plain-card"${attrs}><p class="note plain-why" role="note">${ICONS.warning} ${note}</p>${words ? `<pre class="plain-words">${escape(words)}</pre>` : ""}</div>`;
 }
 
 /** Draws a part that asks something of the King. If it cannot be drawn, it says so and offers
@@ -919,7 +958,9 @@ function drawCard() {
   put("#card-asks", past ? "" : askingPart(() => cardAsks(record)));
   for (const part of ["#card-ask", "#card-asks"]) markUnanswerable($(part));
   $(".card").classList.toggle("stacked", cardStackParts(record).isStacked);
-  put("#card-body", task ? sessionView(record, task) : past ? pastView(record, past) : cardBody(record));
+  // A report too long to lay out, or one that fails to be, is shown as plain text instead (laidOutOrPlain).
+  const words = past && !past.id.startsWith("report:") ? "" : shownReport(record)?.text || "";
+  put("#card-body", task ? sessionView(record, task) : laidOutOrPlain(() => (past ? pastView(record, past) : cardBody(record)), words));
   put("#card-tools", task || past ? "" : cardTools(record));
   const tasks = task || past ? "" : record.delegations.map((task) => taskRow(record, task)).join("");
   put("#card-tasks", tasks && `<fieldset class="tasks"><legend>The court's work</legend>${tasks}</fieldset>`);
@@ -962,7 +1003,7 @@ function cardBody(record) {
     const stalls = court.stalls.filter((s) => s.orderID === order.id);
     const said = record.activity.findLast((a) => a.persona === "mantri" && a.kind === "said");
     const flag = stalls.length ? `<div class="fact bad">${ICONS.warning}<span>${escape(stallWords(stalls))}</span></div>` : "";
-    return `${flag}<div class="prose">${said ? markdown(said.text) : "<p>MANTRI has the order.</p>"}</div><p class="note">MANTRI's report will be here when the order ends.</p>`;
+    return `${flag}${said ? proseOrPlain(said.text, { lay: markdown }) : '<div class="prose"><p>MANTRI has the order.</p></div>'}<p class="note">MANTRI's report will be here when the order ends.</p>`;
   }
   const hasFailed = order.status === "failed";
   const why = order.failure ? `<div class="fact ${hasFailed ? "bad" : ""}">${hasFailed ? ICONS.warning : ICONS.info}<span>${escape(order.failure)}</span></div>` : "";
@@ -1061,7 +1102,7 @@ function mergeBody(merge) {
   const problem = merge.problem ? `<div class="fact bad">${ICONS.warning}<span>It could not be merged, and your folder was left as it was: ${escape(merge.problem)}</span></div>` : "";
   return `${problem}${builtOver}
   <div class="you-asked"><p class="label">Your order</p><p>${escape(merge.orderText)}</p></div>${reviewPart(merge)}${builtOn}
-  <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${richMarkdown(merge.why) || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
+  <section class="merge-part"><h3 class="label">Why</h3>${merge.why ? proseOrPlain(merge.why) : `<div class="prose"><p class="note">${escape(who)} handed nothing back in words.</p></div>`}</section>
   ${kingsStepsPart(taskOf(merge.delegationID) || { id: merge.delegationID, orderID: merge.orderID, persona: merge.persona }, "Yours to do once it is merged")}
   ${changedFiles(merge.files, `What changed${under.length ? ", with the work it was built on" : ""}`, "No file is changed against what the task started from.", heldChangesPart(merge))}
   ${checks(merge, who)}
@@ -1082,7 +1123,8 @@ function reviewPart(merge) {
   const id = merge.delegationID;
   const review = merge.review;
   const who = escape(nameOf(review?.reviewer ?? "acharya"));
-  const again = (label) => button("reviewWork", id, label, { look: "button small", more: ui.askedReview.has(id) || ui.answered.has(id) ? "disabled" : "" });
+  const off = ui.answered.has(id) ? answeredWhy(id) : ui.askedReview.has(id) ? `${nameOf(review?.reviewer ?? "acharya")} has been asked already.` : "";
+  const again = (label) => button("reviewWork", id, label, { look: "button small", off });
   const head = `<h3 class="label">${who}'s review</h3>`;
   if (ui.askedReview.has(id) && review?.state !== "underway") {
     return `<section class="merge-part review" aria-live="polite">${head}<p class="note">Asking ${who} to review the work…</p></section>`;
@@ -1101,7 +1143,7 @@ function reviewPart(merge) {
   const findings = review.findings.length
     ? `<ol class="merge-list findings">${review.findings.map((f) => `<li>${inline(f)}</li>`).join("")}</ol>`
     : `<p class="note">${who} found nothing to put right.</p>`;
-  const note = review.note ? `<div class="prose">${markdown(review.note)}</div>` : "";
+  const note = review.note ? proseOrPlain(review.note, { lay: markdown }) : "";
   const stale = review.commit !== merge.commit ? ` The work has moved on since, to ${escape(merge.commit)}.` : "";
   return `<section class="merge-part review">${head}<p class="verdict ${verdict.look}" role="status">${verdict.words}</p>${findings}${note}
   <p class="path">Read at commit ${escape(review.commit)}${review.byFolder ? ", as this folder asks" : ""}.${stale} ${merge.awaitsReview ? "" : "It only advises: the choice is yours."} ${again("Review again")}</p></section>`;
@@ -1176,10 +1218,13 @@ function diffLines(text) {
     .join("");
 }
 
+/** Why a Merge card's buttons are off once the King has said to merge or to discard it. */
+const answeredWhy = (id) => (ui.answered.get(id) === "merge" ? "It is being merged." : "It is being discarded.");
+
 function mergeFoot(merge) {
   const id = merge.delegationID;
   const isAnswered = ui.answered.has(id);
-  const busy = isAnswered ? "disabled" : "";
+  const busy = isAnswered ? answeredWhy(id) : "";
   const mergeWords = ui.answered.get(id) === "merge" ? "Merging…" : merge.problem ? "Try merging again" : "Seal and merge";
   const under = mergesUnder(merge).length;
   const what = under ? `it and the ${plural(under, "earlier task")} it was built on` : "it";
@@ -1192,11 +1237,11 @@ function mergeFoot(merge) {
     look: "button ghost",
     name: "Discard: do not merge; keep the work under Kept folders",
     tip: over ? "Do not merge this, nor the later work built on it. It all stays on its branches, under Kept folders." : "Do not merge. The work stays on its branch, under Kept folders.",
-    more: busy,
+    off: busy,
   })}${
     merge.awaitsReview && !isAnswered
-      ? button("askToMergeWithoutReview", id, `Merge without ${escape(nameOf(merge.review?.reviewer || "acharya"))}'s word`, { look: "button", more: busy })
-      : button("mergeWork", id, mergeWords, { look: "button main", more: busy })
+      ? button("askToMergeWithoutReview", id, `Merge without ${escape(nameOf(merge.review?.reviewer || "acharya"))}'s word`, { look: "button", off: busy })
+      : button("mergeWork", id, mergeWords, { look: "button main", off: busy })
   }`;
 }
 
@@ -1275,7 +1320,7 @@ function drawDeliveryCard(room, task) {
   put(
     "#card-body",
     `${order ? `<div class="you-asked"><p class="label">Your order</p><p>${escape(order)}</p></div>` : ""}
-  <section class="merge-part"><h3 class="label">Why</h3><div class="prose">${richMarkdown(task.result || "") || `<p class="note">${escape(who)} handed nothing back in words.</p>`}</div></section>
+  <section class="merge-part"><h3 class="label">Why</h3>${task.result ? proseOrPlain(task.result) : `<div class="prose"><p class="note">${escape(who)} handed nothing back in words.</p></div>`}</section>
   ${isMerged ? kingsStepsPart(task, "Yours to do now") : ""}
   ${changedFiles(d.files, "What changed", "No file change was counted.")}
   ${checks(d, who)}
@@ -1313,7 +1358,7 @@ function taskRow(record, task) {
   const who = nameOf(task.persona);
   const isRunning = task.status === "running" && record.order.status === "running";
   const result = task.result
-    ? `<div class="prose">${richMarkdown(task.result)}</div>`
+    ? proseOrPlain(task.result)
     : isRunning
       ? `<p class="note">Not handed back yet. Now: <span class="mono">${escapeCommand(personaState(task.persona).detail)}</span></p>`
       : task.status === "waiting"

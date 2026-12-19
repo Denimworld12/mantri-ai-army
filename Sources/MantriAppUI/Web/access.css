@@ -20,6 +20,10 @@
   overflow-wrap: anywhere;
   animation: fade var(--quick) both;
 }
+/* Why a button cannot be used, shown above it (draw.js button). */
+#tip.why {
+  border-color: var(--warm);
+}
 
 /* ---------- State marks ---------- */
 .mark {
