@@ -1,7 +1,7 @@
 /* What a task waits on (waits.js): the Stuck and Sign-in cards at the top
    of an order's card, and the saved line at the foot of its thread. */
 
-/* ---------- The Stuck and Sign-in cards ---------- */
+/* ---------- The Stuck, Held and Sign-in cards ---------- */
 .decision.wait-card {
   border-color: color-mix(in srgb, var(--red) 45%, var(--line));
   background: color-mix(in srgb, var(--red) 4%, var(--card));
@@ -12,6 +12,10 @@
 }
 .decision.wait-card p {
   margin: 0;
+}
+.wait-facts .held-error {
+  font: 12.5px/1.5 var(--mono);
+  color: var(--soft);
 }
 .wait-facts {
   display: grid;
