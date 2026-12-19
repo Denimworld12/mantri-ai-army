@@ -21,6 +21,7 @@ const ICONS = {
   warning: icon('<path d="M10 3l7.5 13.5h-15zM10 8.5v3.5M10 14.3v.1"/>'),
   info: icon('<circle cx="10" cy="10" r="7"/><path d="M10 9.3v4M10 6.7v.1"/>'),
   remove: icon('<path d="M5 5l10 10M15 5L5 15"/>', 1.8),
+  chest: icon('<path d="M3.5 9h13v7.5h-13zM3.5 9c0-2.8 2.9-4.5 6.5-4.5s6.5 1.7 6.5 4.5M9 11.5h2v2H9z"/>'),
   tray: icon('<path d="M10 3v8M7 8.5l3 3 3-3M3.5 12v4.5h13V12"/>'),
   search: icon('<circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2l4.3 4.3"/>'),
   clock: icon('<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/>'),

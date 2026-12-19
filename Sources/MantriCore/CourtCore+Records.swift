@@ -77,7 +77,7 @@ extension CourtCore {
     }
 
     /// Takes a kept folder and its branch away. Returns why it could not, if it could not.
-    private func discard(_ task: KeptTask) async -> String? {
+    func discard(_ task: KeptTask) async -> String? {
         let id = task.kept.delegationID
         // Only a folder the court made is ever removed.
         let inside = worktreesFolder.standardizedFileURL.path + "/"

@@ -15,6 +15,8 @@ const PAGES = {
   kept: { title: "Kept folders", icon: "tray", draw: keptPage },
   saved: { title: "Saved orders", icon: "bookmark", draw: savedOrdersPage },
   orders: { title: "Orders", icon: "list", draw: ordersPage },
+  // records.js loads after this file, so its page is reached when it is drawn.
+  records: { title: "Records", icon: "chest", draw: () => recordsPage() },
   // watch.js loads after this file, so its page is reached when it is drawn.
   watch: { title: "At work", icon: "watch", draw: () => watchPage() },
 };
@@ -45,10 +47,15 @@ const SETTINGS = [
   { page: "integrations", id: "github", name: "GitHub sign-in", words: "gh github cli repository clone login integrations" },
   { page: "integrations", id: "signIns", name: "Sign in to the tools", words: "sign in login claude code codex copilot integrations" },
   { page: "accounts", id: "addAccount", name: "Add another account", words: "new account configuration config folder sign in" },
+  { page: "accounts", id: "accountChoice", name: "Which account MANTRI and the members use", words: "account choose prefer preferred first mantri members work own" },
   { page: "keyboard", id: "keys", name: "Keyboard shortcuts", words: "keys shortcut hotkey command record change remove restore conflict f6" },
   { page: "keyboard", id: "resetKeys", name: "Reset all keys", words: "keyboard shortcuts restore defaults back as they came" },
   { page: "kept", id: "kept", name: "Kept folders", words: "worktrees branches task folders remove show in finder" },
   { page: "orders", id: "orders", name: "Orders", words: "history past orders by day delete" },
+  { page: "records", id: "keepFor", name: "Keep ended orders", words: "data retention how long keep days remove old prune history logs reports" },
+  { page: "records", id: "deleteAll", name: "Delete every order", words: "data delete all content clear erase records history files" },
+  { page: "records", id: "resetAll", name: "Reset MANTRI", words: "data reset start over factory everything settings clear" },
+  { page: "records", id: "goesOut", name: "What goes out from this Mac", words: "privacy data network leaves sent internet service github anthropic openai" },
   { page: "watch", id: "watch", name: "The court at work", words: "watch observe live every all members tasks steps talk usage used tools now" },
 ];
 
@@ -363,7 +370,7 @@ function accountsPage() {
     const how = b.accounts[0]?.signsInFromApp ? "its sign-in page opens in your browser" : "the Terminal opens with its sign-in command";
     const hint = `<p class="note">Once it is added, choose Sign in beside it: ${how}.</p>`;
     return item(
-      `<div class="item-row"><span class="caps cyan">${name}</span><span class="note">${plural(b.accounts.length, "account")}</span></div>${b.accounts.map((a) => accountRow(a, b)).join("")}
+      `<div class="item-row"><span class="caps cyan">${name}</span><span class="note">${plural(b.accounts.length, "account")}</span></div>${b.accounts.map((a) => accountRow(a, b)).join("")}${accountChoiceMenus(b)}
       <details data-opens="add-${id}" ${ui.opened[`add-${b.id}`] ? "open" : ""} ${b === court.backends[0] ? 'data-setting="addAccount"' : ""}><summary data-key="add-${id}">Add another ${name} account</summary><form class="add" data-backend="${id}">
       <label class="field">Name<input name="label" data-key="label-${id}" placeholder="Such as Work"></label>
       <label class="field">Its own configuration folder<input name="folder" data-key="folder-${id}" required placeholder="Such as ~/.${id}-work"></label>${hint}<div><button class="button small">Add account</button></div></form></details>${refusalOf(`accounts:${b.id}`)}`,
@@ -472,6 +479,7 @@ function dialogWords({ kind, id }) {
       yes: "Merge anyway",
     };
   }
+  if (kind === "deleteAllContent" || kind === "resetEverything") return clearingWords(kind);
   if (kind === "resetKeys") {
     return { title: "Reset every key?", text: "Every command goes back to the key it came with, and the keys you changed are forgotten.", yes: "Reset all" };
   }

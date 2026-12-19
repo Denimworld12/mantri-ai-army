@@ -42,6 +42,8 @@ const court = {
   heldWords: [],
   /** Tasks whose failed session waits to be tried again, oldest first. */
   retryingTaskIDs: [],
+  /** How long ended orders are kept, in days; null until the King deletes them (records.js). */
+  keepForDays: null,
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -287,6 +289,7 @@ const TAKE = {
       signInWaits: s.signInWaits ?? [],
       heldWords: s.heldWords ?? [],
       retryingTaskIDs: s.retryingTaskIDs ?? [],
+      keepForDays: s.keepForDays ?? null,
       loadedOrderID: null,
       writing: {},
     });
@@ -495,6 +498,10 @@ const TAKE = {
   },
   standingChanged({ _0: standing }) {
     court.standing = standingOf(standing);
+    settingsAnswered();
+  },
+  keepForChanged({ days }) {
+    court.keepForDays = days ?? null;
     settingsAnswered();
   },
   orderRefused({ text, reason }) {

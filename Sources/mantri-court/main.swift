@@ -532,7 +532,7 @@ case "order":
             }
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
             .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .reviewBeforeMergingChanged,
-            .attachmentsKept, .attachmentLoaded, .heldWordsChanged, .retryingTasksChanged:
+            .attachmentsKept, .attachmentLoaded, .heldWordsChanged, .retryingTasksChanged, .keepForChanged, .courtReset:
             break
         case .replyWriting:
             // A line is printed once its words are finished, as an `activity`.

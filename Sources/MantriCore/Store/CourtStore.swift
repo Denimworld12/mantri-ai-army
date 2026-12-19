@@ -1058,6 +1058,22 @@ final class CourtStore {
         }
     }
 
+    /// Every order that has ended (reported, stopped or failed), oldest
+    /// first. Running and set-aside orders are not among them.
+    func endedOrders() throws -> [Order] {
+        try loadOrders(where: "WHERE status IN (?, ?, ?)", [OrderStatus.reported, .stopped, .failed].map { .text($0.rawValue) })
+    }
+
+    /// Empties every table of the records, settings and accounts included:
+    /// the court as it was when first opened. The tables themselves stay.
+    func eraseEverything() throws {
+        let tables = try database.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+            .compactMap { $0[0].string }
+        try database.transaction {
+            for table in tables { try database.execute("DELETE FROM \"\(table)\"") }
+        }
+    }
+
     /// The orders given in one working folder, oldest first.
     func orders(inWorkspace path: String) throws -> [Order] {
         try loadOrders(where: "WHERE workspace_path = ?", [.text(path)])
