@@ -38,8 +38,9 @@ public enum CourtContract {
     /// `Delegation.waitsFor`, `startWaitingTask`, and `stopTask` dropping a step before it starts);
     /// 28 a task's timeline lanes (`TimeLane`, `Activity.lane`); 29 held tasks and a task's processes
     /// (`StuckTask`, `stuckTasksChanged`, `waitOnStuckTask`, `SwitchReason.keptFailing`, `TaskProcesses`,
-    /// `readTaskProcesses`, `endTaskProcesses`, `taskProcessesRead`).
-    public static let version = 29
+    /// `readTaskProcesses`, `endTaskProcesses`, `taskProcessesRead`);
+    /// 30 kept work put back on a Merge card (`KeptWorktree.mergeable`, `putBackOnMergeCard`).
+    public static let version = 30
 }
 
 // MARK: - The court
@@ -1629,12 +1630,16 @@ public struct KeptWorktree: Codable, Sendable, Hashable, Identifiable {
     public var path: String
     public var branch: String
     public var endedAt: Date?
+    /// Its task finished and its work is committed on the branch, but was
+    /// not merged: it could not be merged on its own, or the King chose not
+    /// to. It can go back on a Merge card (`putBackOnMergeCard`).
+    public var mergeable: Bool
 
     public var id: String { delegationID }
 
     public init(
         delegationID: String, orderID: String, persona: PersonaID, summary: String, status: DelegationStatus,
-        path: String, branch: String, endedAt: Date?
+        path: String, branch: String, endedAt: Date?, mergeable: Bool = false
     ) {
         self.delegationID = delegationID
         self.orderID = orderID
@@ -1644,6 +1649,20 @@ public struct KeptWorktree: Codable, Sendable, Hashable, Identifiable {
         self.path = path
         self.branch = branch
         self.endedAt = endedAt
+        self.mergeable = mergeable
+    }
+
+    private enum CodingKeys: String, CodingKey { case delegationID, orderID, persona, summary, status, path, branch, endedAt, mergeable }
+
+    /// From a sender that does not say, the folder's work is not offered for merging.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            delegationID: try values.decode(String.self, forKey: .delegationID), orderID: try values.decode(String.self, forKey: .orderID),
+            persona: try values.decode(PersonaID.self, forKey: .persona), summary: try values.decode(String.self, forKey: .summary),
+            status: try values.decode(DelegationStatus.self, forKey: .status), path: try values.decode(String.self, forKey: .path),
+            branch: try values.decode(String.self, forKey: .branch), endedAt: try values.decodeIfPresent(Date.self, forKey: .endedAt),
+            mergeable: try values.decodeIfPresent(Bool.self, forKey: .mergeable) ?? false)
     }
 }
 
@@ -1852,6 +1871,11 @@ public enum CourtCommand: Codable, Sendable, Hashable {
     /// Remove the folder and the branch a task's work was kept aside in.
     /// The work on them is gone afterwards.
     case removeKeptWorktree(delegationID: String)
+    /// Put the work of a kept task folder that `KeptWorktree.mergeable` back
+    /// on its Merge card, as held work, so that the King can merge it there
+    /// with the same checks as any other, or discard it again. Nothing is
+    /// merged by it.
+    case putBackOnMergeCard(delegationID: String)
     /// Whether the working folder asks before a task's work is merged into
     /// it. When it asks, finished work is committed on its branch and held
     /// there as a `WaitingMerge`. Work already held stays held.
