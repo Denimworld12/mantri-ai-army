@@ -522,9 +522,17 @@ case "order":
             await core.send(.declineGitHubAction(actionID: action.id))
         case .githubActionChanged(let action) where action.ranByItself && action.status == .running:
             line("GITHUB", "Runs by itself, without a click (\(action.ranBecause ?? "Auto for safe steps")): \(action.command)")
+        case .signInWaitsChanged(let waits):
+            // Nobody here can sign in from a card: the task is stopped, and MANTRI hears which tool needs one.
+            for wait in waits where wait.orderID == orderID {
+                line(
+                    "SIGN-IN", "\(names[wait.persona] ?? "?") needs a sign-in to \(wait.backend.rawValue). The terminal court cannot "
+                        + "wait for one, so the task is stopped. Sign in from the Terminal, or in the app, and give the order again.")
+                await core.send(.stopTask(delegationID: wait.delegationID, intent: .signInNeeded))
+            }
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
             .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .reviewBeforeMergingChanged,
-            .attachmentsKept, .attachmentLoaded:
+            .attachmentsKept, .attachmentLoaded, .heldWordsChanged, .retryingTasksChanged:
             break
         case .replyWriting:
             // A line is printed once its words are finished, as an `activity`.

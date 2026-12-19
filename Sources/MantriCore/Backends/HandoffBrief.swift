@@ -70,8 +70,11 @@ enum HandoffBrief {
                 status.append("\(task): did not finish: \(shorten(delegation.result ?? "no reason was given", to: resultLimit))")
             case .stopped:
                 status.append("\(task): stopped before it finished.")
+            case .waiting:
+                atWork += 1
+                status.append("\(task): one step of an approved plan, not started: it waits for earlier steps to be merged.")
             }
-            if let outcome = delegation.outcome, delegation.status != .running {
+            if let outcome = delegation.outcome, delegation.status != .running, delegation.status != .waiting {
                 status.append("  What became of its files: \(shorten(outcome, to: 300))")
             }
         }

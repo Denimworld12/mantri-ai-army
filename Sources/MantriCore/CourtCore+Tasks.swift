@@ -16,25 +16,56 @@ extension CourtCore {
 
     /// Why a task the King stopped on its own did not finish, as MANTRI and the King read it.
     static let stoppedByKingReason = "The King stopped this task before it finished."
+    /// The same, when the King hands the task back to MANTRI from its card.
+    static let handedBackReason =
+        "The King stopped this task before it finished and hands it back to you. Give it out again, as it was or "
+        + "changed, if the work is still needed."
+    /// The same, when the King discards the task from its card.
+    static let discardedReason =
+        "The King stopped this task before it finished and does not want it done. Do not give it out again."
+
+    /// The same, when the task was waiting for a sign-in that nobody could give.
+    static func signInNeededReason(tool: String) -> String {
+        "This task was stopped before it finished because nobody is signed in to \(tool), the tool it runs on, and nobody "
+            + "can sign in now. Do not give it out again until the King has signed in to \(tool)."
+    }
+
+    static func stopReason(_ intent: TaskStopIntent?, tool: String = "its tool") -> String {
+        switch intent {
+        case nil: stoppedByKingReason
+        case .giveBack: handedBackReason
+        case .discard: discardedReason
+        case .signInNeeded: signInNeededReason(tool: tool)
+        }
+    }
 
     /// Stops one task at the King's word and leaves the rest of its order at
-    /// work. Once its session is gone MANTRI is told it did not finish.
-    func stopTask(delegationID id: String) {
+    /// work. Once its session is gone MANTRI is told it did not finish, and
+    /// what the King wants done about it when `intent` says.
+    func stopTask(delegationID id: String, intent: TaskStopIntent? = nil) {
         // A court that only looks is not the one running the task. A task
         // whose work is being brought in has already finished.
+        if takesUpWork, let part = delegations[id], part.status == .waiting, orders[part.orderID] != nil,
+            endings[part.orderID] == nil
+        {
+            return dropWaitingPart(part)
+        }
         guard takesUpWork, let delegation = delegations[id], delegation.status == .running,
             orders[delegation.orderID] != nil, endings[delegation.orderID] == nil, !landing.contains(id)
         else { return }
         guard var session = tasks[id] else {
             // Recorded as at work but with no session yet (left by the last
             // launch and not yet taken up): there is nothing to wait for.
+            // Or waiting for a sign-in, or between tries.
             note(.sarathi, "Stopping the task.", orderID: delegation.orderID, delegationID: id)
-            closeDelegation(delegation, as: .stopped, result: Self.stoppedByKingReason, tellMantri: true)
+            let tool = signInHolds[id].flatMap { registry.backend($0.backend)?.displayName } ?? backend(for: delegation.persona).displayName
+            closeDelegation(delegation, as: .stopped, result: Self.stopReason(intent, tool: tool), tellMantri: true)
             return
         }
         guard !session.stoppedByKing else { return }
         note(.sarathi, "Stopping the task.", orderID: delegation.orderID, delegationID: id)
         session.stoppedByKing = true
+        session.stopIntent = intent
         tasks[id] = session
         session.run.stop()
     }
@@ -69,6 +100,8 @@ extension CourtCore {
             // At once, so that a try that was due cannot start it again while its work is brought in.
             landing.insert(id)
             taskRetryWaits.removeValue(forKey: id)?.cancel()
+            // Nor can a sign-in, or a move to another tool.
+            if signInHolds.removeValue(forKey: id) != nil { announceSignInWaits() }
             let result = Self.closedAsDoneResult(lastWords: nil)
             persist { try store.saveHandedBack(result, forDelegation: id) }
             Task { await bringInAndClose(delegation, of: order, result: result) }
@@ -133,16 +166,19 @@ extension CourtCore {
     /// that starts fresh in place of one it cannot continue is opened with
     /// a handoff brief. One that continues is told `resuming`. A task whose
     /// member's tool has nothing left may go on on another tool, once: see
-    /// `resolvePlace`.
+    /// `resolvePlace`. `chosen` is where the King moved it, for a task that
+    /// waited for a sign-in.
     func startTask(
         _ delegation: Delegation, after previous: ResumePoint?, lost: ResumePoint? = nil,
-        resuming: String = CourtCore.resumeMessage
+        resuming: String = CourtCore.resumeMessage, chosen: Resolution? = nil
     ) -> String? {
         guard let persona = court.persona(delegation.persona), let folder = delegation.folder else {
             return "The task has no court member or no folder."
         }
         let resolution: Resolution
-        if let lost, let backendID = lost.backend, let backend = registry.backend(backendID),
+        if let chosen {
+            resolution = chosen
+        } else if let lost, let backendID = lost.backend, let backend = registry.backend(backendID),
             let account = account(id: lost.accountID ?? BackendAccount.ordinary(backendID).id)
         {
             resolution = .fresh(
@@ -191,6 +227,8 @@ extension CourtCore {
         }
         // The King's answer to a question its last session could not be told.
         if let answer = takePendingAnswer(for: delegation.id) { message += "\n\n" + answer }
+        // What the King wrote on its card while it had no session.
+        if let held = heldWordsMessage(for: delegation) { message += "\n\n" + held }
         var request = SessionRequest(
             persona: persona, message: message, folder: URL(fileURLWithPath: folder), resumeSessionID: sessionID,
             account: place.account, model: chosenModel(on: place.backend.id))
@@ -205,6 +243,7 @@ extension CourtCore {
         } catch {
             return "\(error)"
         }
+        commitHeldWords(for: delegation)
         noteUse(of: place.account)
         recordToolUse(
             on: place, request: request, away: resolution.away, orderID: delegation.orderID, delegationID: delegation.id)
@@ -243,7 +282,7 @@ extension CourtCore {
     }
 
     /// Whether a task may still go on on another tool: it moves to one once.
-    private func mayChangeTool(_ delegation: Delegation) -> Bool {
+    func mayChangeTool(_ delegation: Delegation) -> Bool {
         !switchedTools.contains(Self.switchKey(task: delegation.id))
     }
 
@@ -444,7 +483,7 @@ extension CourtCore {
         // The King stopped this task alone. MANTRI hears that it did not
         // finish, as of a task that failed, and the order goes on.
         if session.stoppedByKing, session.reported == nil {
-            closeDelegation(delegation, as: .stopped, result: Self.stoppedByKingReason, tellMantri: true)
+            closeDelegation(delegation, as: .stopped, result: Self.stopReason(session.stopIntent), tellMantri: true)
             return
         }
         // The King closed it as done: what it wrote is brought in as if it had handed the work back.
@@ -621,10 +660,11 @@ extension CourtCore {
     /// Starts a task's next session, wherever it can run now, or ends the
     /// task if it cannot.
     ///
-    /// With nobody signed in to its tool the task fails. MANTRI hears of
-    /// that in a later turn, unless MANTRI's own tool is the one signed out:
-    /// then there is nobody to tell, and the order fails with the task.
-    private func carryOn(_ delegation: Delegation, after previous: ResumePoint?, resuming: String = CourtCore.resumeMessage) {
+    /// With nobody signed in to its tool the task waits for the King, its
+    /// work kept, until the King signs in or moves it to another tool (see
+    /// `holdForSignIn`). Unless MANTRI's own tool is the one signed out:
+    /// then nobody can hear of the task, and the order fails with it.
+    func carryOn(_ delegation: Delegation, after previous: ResumePoint?, resuming: String = CourtCore.resumeMessage) {
         guard let persona = court.persona(delegation.persona),
             resolvePlace(for: persona, after: previous, mayChangeTool: mayChangeTool(delegation)) == nil
         else {
@@ -633,11 +673,13 @@ extension CourtCore {
             }
             return
         }
-        let reason = nobodySignedIn(on: backend(for: delegation.persona), accountID: previous?.accountID)
-        var mantriSignedOut = false
-        if case .notSignedIn = readiness { mantriSignedOut = true }
-        closeDelegation(delegation, as: .failed, result: reason, tellMantri: !mantriSignedOut)
-        if mantriSignedOut { end(delegation.orderID, as: .failed, reason: reason) }
+        if case .notSignedIn = readiness {
+            let reason = nobodySignedIn(on: backend(for: delegation.persona), accountID: previous?.accountID)
+            closeDelegation(delegation, as: .failed, result: reason, tellMantri: false)
+            end(delegation.orderID, as: .failed, reason: reason)
+            return
+        }
+        holdForSignIn(delegation, after: previous, resuming: resuming)
     }
 
     /// Why a task cannot be tried again where it was working, if it cannot:
@@ -821,6 +863,7 @@ extension CourtCore {
         handedBack[delegation.id] = nil
         taskRetries[delegation.id] = nil
         taskRetryWaits.removeValue(forKey: delegation.id)?.cancel()
+        forgetWaits(of: delegation.id)
         persist { try store.save(delegation) }
         emit(.delegationChanged(delegation))
         if worktreeRoots[delegation.id] != nil { announceKeptWorktrees() }
@@ -830,7 +873,7 @@ extension CourtCore {
         case .completed: record(persona, .finished, "Handed the work back to \(name(.mantri)).", orderID: orderID, delegationID: id)
         case .failed: record(persona, .refused, result ?? "The work did not finish.", orderID: orderID, delegationID: id)
         case .stopped: note(persona, "Stopped before finishing: \(delegation.summary)", orderID: orderID, delegationID: id)
-        case .running: break
+        case .running, .waiting: break
         }
         if let outcome = delegation.outcome {
             note(persona, outcome, orderID: orderID, delegationID: id)
@@ -845,6 +888,8 @@ extension CourtCore {
             }
         }
         refreshCourt()
+        // A part of a plan that waited for this one may start now, or ask the King.
+        startReadyParts()
         if tellMantri { pump() }
     }
 
@@ -870,6 +915,7 @@ extension CourtCore {
         if retriedByKing.remove(delegation.id) != nil {
             parts.append("The King had \(who) try this task again after it had ended without finishing, so this is how the new try ended.")
         }
+        if let plan = planWords(for: delegation) { parts.append(plan) }
         if let told = toldWords(for: delegation) { parts.append(told) }
         if let asked = askedWords(for: delegation) { parts.append(asked) }
         // The copy is gone once its work is in the King's folder, and the member's words may still name it.
@@ -907,6 +953,8 @@ extension CourtCore {
         for order in stranded {
             end(order.id, as: .failed, reason: "The app closed while this order was running.")
         }
+        // Parts of plans whose tasks were merged while the app was closed start now.
+        startReadyParts()
         // A task waiting on the King's answer shows so.
         refreshCourt()
     }
@@ -991,9 +1039,7 @@ extension CourtCore {
                 previous?.sessionID == nil
                     ? "Starting the task again \(pause.after)." : "Taking the task up again \(pause.after).",
                 orderID: delegation.orderID, delegationID: delegation.id, lane: .working)
-            if let failure = startTask(delegation, after: previous, resuming: pause.resuming) {
-                closeDelegation(delegation, as: .failed, result: failure, tellMantri: true)
-            }
+            carryOn(delegation, after: previous, resuming: pause.resuming)
         }
     }
 }

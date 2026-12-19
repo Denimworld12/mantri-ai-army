@@ -1694,6 +1694,126 @@ private let kept = KeptWorktree(
         #expect(try await page.number("document.querySelectorAll('#lines .says.yours').length") == 0)
     }
 
+    @Test func stepsOfAPlanThatWaitAreOnTheCourtWithALineToEachTaskTheyWaitFor() async throws {
+        let page = try await OpenPage()
+        let record = OrderRecord(
+            order: order("a", "Ship it"),
+            delegations: [
+                task("t0", of: "a", "Ship the app", .completed),
+                part("t1", key: "ALM-2", "Build the API", .running),
+                part("t2", key: "ALM-3", "Write the client", waitsFor: ["t1"]),
+                part("t3", key: "ALM-4", "Ship it", waitsFor: ["t1", "t2"]),
+            ])
+        try await page.say(snapshot(orders: [record]))
+
+        // Each waiting step is on the court, waiting, with a line to each task it waits for.
+        #expect(try await page.lookOf(body: "t2") == "wait")
+        #expect(try await page.lookOf(body: "t3") == "wait")
+        #expect(try await page.string("Scene.look.lines.join(' | ')") == "t2>t1 | t3>t1 | t3>t2")
+        // Pointing at either end names both.
+        #expect(
+            try await page.string("$('[data-body=t2]').dataset.tip")
+                == "ALM-3 (Write the client) waits for ALM-2 (Build the API). ALM-4 (Ship it) waits for ALM-3 (Write the client)")
+        #expect(
+            try await page.string("$('[data-body=t1]').dataset.tip") == "ALM-3 (Write the client) and ALM-4 (Ship it) wait for ALM-2 (Build the API)")
+        #expect(try await page.string("$('[data-body=t1]').getAttribute('aria-label')").contains("wait for ALM-2 (Build the API)."))
+        try await page.run("$('[data-body=t1]').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))")
+        #expect(try await page.look("pointed") == "t1")
+        try await page.run("$('[data-body=t1]').dispatchEvent(new PointerEvent('pointerout', { bubbles: true }))")
+        #expect(try await page.string("String(Scene.look.pointed)") == "null")
+
+        // Its row says what it waits for, and it can be started now or dropped.
+        try await page.run("ACTIONS.openCard('a'); ui.opened.t2 = true; draw()")
+        #expect(try await page.text("#card-tasks [data-opens=t2] summary .mono:not(.key)") == "waiting to start")
+        #expect(try await page.text("#card-tasks [data-opens=t2] .task-body > .note").hasPrefix("Not started yet. Waits for ALM-2 to be merged."))
+        #expect(try await page.text("#card-tasks [data-opens=t2] .part-of") == "A step of t0's approved plan. It waits for ALM-2 (Build the API).")
+        try await page.press("#card-tasks [data-opens=t2] [data-action=startWaitingTask]")
+        try await page.waitForCommand(.startWaitingTask(delegationID: "t2"))
+        try await page.press("#card-tasks [data-opens=t2] [data-action=stopTask]")
+        try await page.waitForCommand(.stopTask(delegationID: "t2"))
+
+        // Started, its line goes: it no longer waits.
+        try await page.say(.delegationChanged(part("t2", key: "ALM-3", "Write the client", .running, waitsFor: ["t1"])))
+        try await page.run("ACTIONS.closeCard(); draw()")
+        #expect(try await page.string("Scene.look.lines.join(' | ')") == "t3>t1 | t3>t2")
+    }
+
+    @Test func aStepWhoseTaskWasNotMergedPutsTheChoiceToTheKing() async throws {
+        let page = try await OpenPage()
+        var record = OrderRecord(
+            order: order("a", "Ship it"),
+            delegations: [
+                task("t0", of: "a", "Ship the app", .completed), part("t1", key: "ALM-2", "Build the API", .completed),
+                part("t2", key: "ALM-3", "Write the client", waitsFor: ["t1"]),
+            ])
+        // Held for the King's merge, the step waits for the King to merge it.
+        let held = WaitingMerge(
+            delegationID: "t1", orderID: "a", persona: .senapati, summary: "Build the API", orderText: "Ship it", why: "Done.",
+            workspacePath: "/work/almanac", branch: "mantri/task-t1", commit: "abc1234", files: [], createdAt: start)
+        try await page.say(snapshot(orders: [record], asksBeforeMerging: true, merges: [held]))
+        #expect(try await page.string("orderWait(recordOf('a')).words") == "ALM-3 waits for you to merge ALM-2")
+        #expect(try await page.string("Scene.look.lines.join(' | ')") == "t2>t1")
+        #expect(try await page.number("document.querySelectorAll('#lines .says.choice').length") == 0)
+
+        // Stopped instead, it will never be merged: the step does not start, and asks the King.
+        record.delegations[1].status = .stopped
+        try await page.say(snapshot(orders: [record]))
+        #expect(try await page.lookOf(body: "t2") == "ask")
+        #expect(try await page.string("Scene.look.lines.join(' | ')") == "t2>t1 dropped")
+        #expect(try await page.string("orderWait(recordOf('a')).words") == "ALM-3 waits for ALM-2, which was not merged")
+        #expect(try await page.bool("orderWait(recordOf('a')).needsYou"))
+        #expect(try await page.text("#lines .says.choice p") == "ALM-3 waits for ALM-2, which was not merged: Write the client")
+        try await page.press("#lines .says.choice [data-action=startWaitingTask]")
+        try await page.waitForCommand(.startWaitingTask(delegationID: "t2"))
+        try await page.press("#lines .says.choice [data-action=stopTask]")
+        try await page.waitForCommand(.stopTask(delegationID: "t2"))
+        try await page.run("ACTIONS.openCard('a'); ui.opened.t2 = true; draw()")
+        #expect(try await page.text("#card-tasks [data-opens=t2] summary .mono:not(.key)") == "needs your choice")
+        #expect(try await page.text("#card-tasks [data-opens=t2] [data-action=startWaitingTask]") == "Start anyway")
+    }
+
+    @Test func approvedAPlanWhoseStepsWaitSaysEachGoesToATaskAndTheKingsStepsComeAfterTheLast() async throws {
+        let page = try await OpenPage()
+        var shipping = plan("p1", of: "a", task: "t0")
+        shipping.steps = [
+            PlanStep(title: "Build the API"), PlanStep(title: "Write the client", after: [1]),
+            PlanStep(title: "Sign in to the store", byKing: true, after: [2]),
+        ]
+        try await page.say(snapshot(orders: [OrderRecord(order: order("a", "Ship it"), delegations: [task("t0", of: "a")], questions: [shipping])]))
+        try await page.run("ACTIONS.openCard('a'); draw()")
+        #expect(
+            try await page.text("#card-ask .splits")
+                == "Approved, its 2 steps that are not yours each go to a task of their own, and each starts by itself once the steps it waits for are merged.")
+        // Steps one after another stay the member's to carry out.
+        let plain = OrderRecord(order: order("b", "Rename it"), delegations: [task("t5", of: "b")], questions: [plan("p2", of: "b", task: "t5")])
+        try await page.say(snapshot(orders: [plain]))
+        try await page.run("ACTIONS.openCard('b'); draw()")
+        #expect(try await page.number("document.querySelectorAll('#card-ask .splits').length") == 0)
+
+        // Given out, the King's step is asked for once the last step is merged, not before.
+        shipping.status = .answered
+        shipping.answer = QuestionAnswer(verdict: .approve, answeredAt: start.addingTimeInterval(40))
+        let merged = Delivery(way: .merged, byKing: false, workspacePath: "/work/almanac", branch: "mantri/task-t1", commit: "abc1234", files: [], at: start)
+        var first = part("t1", key: "ALM-2", "Build the API", .completed)
+        first.delivery = merged
+        let second = part("t2", key: "ALM-3", "Write the client", .running, waitsFor: ["t1"])
+        // The task that proposed it may have merged work of its own: the King's step is still not asked for then.
+        var proposer = task("t0", of: "a", "Ship the app", .completed)
+        proposer.delivery = merged
+        let record = OrderRecord(order: order("a", "Ship it"), delegations: [proposer, first, second], questions: [shipping])
+        try await page.say(snapshot(orders: [record]))
+        try await page.run("ACTIONS.closeCard(); draw()")
+        #expect(try await page.number("kingsStepsOf(taskOf('t1')).length") == 0)
+        #expect(try await page.number("kingsStepsOf(taskOf('t0')).length") == 0)
+        #expect(try await page.number("document.querySelectorAll('#lines .says.yours').length") == 0)
+        var done = second
+        done.status = .completed
+        done.delivery = merged
+        try await page.say(.delegationChanged(done))
+        try await page.run("draw()")
+        #expect(try await page.text("#lines .says.yours p") == "Merged, one step is yours to do: Write the client")
+    }
+
     @Test func theWindowComesBackAfterItsPageIsLost() async throws {
         let page = try await OpenPage()
         try await page.say(snapshot())
@@ -2150,6 +2270,17 @@ private func choice(
     return CourtQuestion(
         id: id, orderID: orderID, delegationID: taskID, persona: persona, kind: .choice, title: title, context: "The brief does not say.",
         items: items ?? standard, status: status, answer: answer, askedAt: start.addingTimeInterval(30))
+}
+
+/// A step of task t0's approved plan, given out as a task of its own.
+private func part(
+    _ id: String, key: String, _ summary: String, _ status: DelegationStatus = .waiting, waitsFor: [String] = []
+) -> Delegation {
+    var step = task(id, of: "a", summary, status)
+    step.key = key
+    step.partOf = "t0"
+    step.waitsFor = waitsFor
+    return step
 }
 
 private func plan(_ id: String, of orderID: String, task taskID: String) -> CourtQuestion {

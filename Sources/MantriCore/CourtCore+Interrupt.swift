@@ -41,9 +41,15 @@ extension CourtCore {
         guard let delegation = delegations[id], delegation.status == .running, orders[delegation.orderID] != nil,
             endings[delegation.orderID] == nil
         else { return refuse("This task is no longer at work, so there is nothing to interrupt.") }
+        let who = name(delegation.persona)
+        if let hold = signInHolds[id] {
+            let tool = registry.backend(hold.backend)?.displayName ?? hold.backend.rawValue
+            return refuse(
+                "\(who) is waiting for a sign-in to \(tool), so there is no work going on to interrupt. Sign in or move "
+                    + "it to another tool on its card, or stop the task.")
+        }
         // Asked twice, as by a second press while the first is under way: once is enough.
         guard delegation.interruptedAt == nil else { return }
-        let who = name(delegation.persona)
         guard !landing.contains(id) else {
             return refuse("\(who) has already handed this work back. Its result is on its way to \(name(.mantri)).")
         }
@@ -76,7 +82,7 @@ extension CourtCore {
     /// Lets an interrupted task carry on where it stopped, with no new words.
     func carryOnTask(delegationID id: String) {
         guard takesUpWork, !shuttingDown, let delegation = delegations[id], delegation.status == .running,
-            delegation.interruptedAt != nil, endings[delegation.orderID] == nil, !landing.contains(id)
+            delegation.interruptedAt != nil, endings[delegation.orderID] == nil, !landing.contains(id), signInHolds[id] == nil
         else { return }
         note(delegation.persona, "The King let the work carry on.", orderID: delegation.orderID, delegationID: id)
         takeUp(delegation, resuming: Self.carryOnMessage)
@@ -101,7 +107,7 @@ extension CourtCore {
             switch delegation.status {
             case .completed: "\(who) had already handed its work back"
             case .stopped: "\(who)'s task was stopped"
-            case .failed, .running: "\(who)'s task ended before it could be told"
+            case .failed, .running, .waiting: "\(who)'s task ended before it could be told"
             }
         note(
             delegation.persona, "The King's words after the interruption were not given: \(why).", orderID: delegation.orderID,
@@ -116,7 +122,8 @@ extension CourtCore {
 
     /// A task the King interrupted whose session is gone, waiting for the King's word.
     func isInterrupted(_ id: String) -> Bool {
-        tasks[id] == nil && !landing.contains(id) && delegations[id]?.status == .running && delegations[id]?.interruptedAt != nil
+        tasks[id] == nil && !landing.contains(id) && signInHolds[id] == nil && delegations[id]?.status == .running
+            && delegations[id]?.interruptedAt != nil
     }
 
     /// Records that the King interrupted `delegation`, before its session is stopped.
@@ -139,6 +146,18 @@ extension CourtCore {
             tasks[id] = session
             return
         }
+        // Its tool was signed out meanwhile: it waits for a sign-in, as any
+        // task taken up again does (`carryOn`), and the King's words are
+        // held for it, not lost with a failed task.
+        if let persona = court.persona(delegation.persona),
+            resolvePlace(for: persona, after: resumable[id], mayChangeTool: mayChangeTool(delegation)) == nil,
+            !mantriSignedOut
+        {
+            for text in wordsForInterrupted[id] ?? [] { holdWords(text, for: delegation) }
+            wordsForInterrupted[id] = nil
+            holdForSignIn(delegation, after: resumable[id], resuming: resuming)
+            return
+        }
         // The King's words are told with the opening message of its next
         // session, whether that session continues the conversation or
         // starts afresh. Starting it clears the interruption (`startTask`).
@@ -157,6 +176,12 @@ extension CourtCore {
         for text in told {
             record(delegation.persona, .told, text, orderID: delegation.orderID, delegationID: id)
         }
+    }
+
+    /// Whether MANTRI's own tool has nobody signed in: then nobody can hear of a task, and it is not held for a sign-in.
+    private var mantriSignedOut: Bool {
+        if case .notSignedIn = readiness { return true }
+        return false
     }
 
     /// A session the King interrupted has ended without handing its work

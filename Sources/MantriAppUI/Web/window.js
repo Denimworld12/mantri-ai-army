@@ -1031,6 +1031,13 @@ function setStillness() {
 prefersStillness.addEventListener("change", setStillness);
 
 Scene.start($("#sky"), $("#bodies"), placeOverlay);
+// Pointing at a task on the court, or reaching it by keyboard, lights the lines that meet it; its tip names both ends (draw.js).
+for (const [kind, isOn] of [["pointerover", true], ["pointerout", false], ["focusin", true], ["focusout", false]]) {
+  $("#bodies").addEventListener(kind, (event) => {
+    const body = event.target.closest?.("[data-body]");
+    if (body) Scene.point(isOn ? body.dataset.body : null);
+  });
+}
 setStillness();
 new ResizeObserver(() => {
   if (!court.isLoaded) return;

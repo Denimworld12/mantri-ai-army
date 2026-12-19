@@ -53,11 +53,18 @@ const isTellable = (record, task) => task.status === "running" && record.order.s
     {kind: "none", words} when nothing can be told from here now. */
 function replyTarget(record) {
   const task = ui.cardTask && record.delegations.find((t) => t.id === ui.cardTask);
+  // A task gone quiet is prompted from here; one with no session keeps the words until it carries on (waits.js).
   const tellTask = (t) => ({
     kind: "task",
     task: t,
     key: `task:${t.id}`,
-    hint: t.interruptedAt ? `Tell ${nameOf(t.persona)} what to do instead` : `Your command to ${nameOf(t.persona)}`,
+    hint: isHeldTask(t)
+      ? `Write to ${nameOf(t.persona)}; it reads it when it carries on`
+      : t.interruptedAt
+        ? `Tell ${nameOf(t.persona)} what to do instead`
+        : stallOf(t.id)
+          ? `Prompt ${nameOf(t.persona)} in your own words`
+          : `Your command to ${nameOf(t.persona)}`,
   });
   // A question waiting on the King is answered here, in the King's own words.
   const asking = (!task || questionOf(task.id)) && activeQuestion(record);
@@ -115,7 +122,8 @@ function sendReply() {
   if (target.kind === "task") send({ tellTask: { delegationID: target.task.id, text } });
   else send({ followUp: { orderID: target.orderID, text } });
   echo(text, record, target);
-  tell(target.kind === "task" ? `Sent to ${nameOf(target.task.persona)}.` : "Sent to MANTRI as a follow-up.");
+  const who = target.kind === "task" && nameOf(target.task.persona);
+  tell(target.kind === "task" ? (isHeldTask(target.task) ? `Saved for ${who}.` : `Sent to ${who}.`) : "Sent to MANTRI as a follow-up.");
   draw();
   $("#reply-text")?.focus({ preventScroll: true });
 }
@@ -153,7 +161,8 @@ function threadRow(row) {
       (isLong ? button("toggleRow", row.id, isOpen ? "Show less" : "Show all", { look: "text-button", name: lineToggleName(isOpen, row.who, row.text) }) : "");
   }
   if (row.after) message += row.after;
-  return `<div class="trow is-${row.kind}${row.isBad ? " bad" : ""}${row.isWriting ? " is-writing" : ""}" data-row="${escape(row.id)}"><span class="who mono">${escape(row.who)}</span><div class="msg">${message}</div><time class="mono">${time}</time></div>`;
+  const tag = row.tag ? `<span class="tag mono">${escape(row.tag)}</span>` : "";
+  return `<div class="trow is-${row.kind}${row.isBad ? " bad" : ""}${row.isWriting ? " is-writing" : ""}${row.tag ? ` is-${row.tag}` : ""}" data-row="${escape(row.id)}"><span class="who mono">${escape(row.who)}</span><div class="msg">${tag}${message}</div><time class="mono">${time}</time></div>`;
 }
 
 /** Sorts rows by time, the live rows last, each kept in the order it was added when two share a time. */
@@ -210,6 +219,18 @@ const carryOnButton = (task) =>
     `isInTaskThread` is for the task's own thread, which shows its words already and sits beside its work. */
 function workingRow(record, task, isInTaskThread = false) {
   const who = escape(nameOf(task.persona));
+  // Waiting for a sign-in, even after an interruption: it carries on by itself once signed in (waits.js).
+  const signIn = signInWaitOf(task.id);
+  if (signIn) {
+    return {
+      id: `working:${task.id}`,
+      kind: "held",
+      who: "sign-in",
+      at: Infinity,
+      since: toDate(signIn.since),
+      html: `<p class="sign-in-wait"><b>${who}</b> · waits for a sign-in to ${escape(toolName(signIn.backend))}. It carries on by itself once you sign in, or move it to another tool, on its Sign-in card.</p>`,
+    };
+  }
   if (task.interruptedAt) {
     return {
       id: `working:${task.id}`,
@@ -300,6 +321,8 @@ function orderThread(record) {
         html: `<p>MANTRI gave ${escape(nameOf(task.persona))} a task: ${escape(task.summary)}</p>${button("openTask", `${order.id}|${task.id}`, "Open its work", { look: "text-button", name: `Open its work: ${nameOf(task.persona)}, ${task.summary}` })}`,
       });
       rows.push(...taskEndRows(task));
+      // What the King wrote for it that it has not been told yet (waits.js).
+      rows.push(...heldRows(task, true));
     }
     rows.push(...questionRows(r));
     if (holdsActivity(r)) {
@@ -374,6 +397,7 @@ function taskThread(record, task) {
       else if (line.kind === "said") rows.push({ id: line.id, kind: "member", who, at, text: line.text });
     }
   }
+  rows.push(...heldRows(task, false));
   rows.push(...taskEndRows(task));
   const writing = task.status === "running" && writingOf(record.order.id, task.id);
   if (writing) rows.push(writingRow(task.id, who, writing));
@@ -421,7 +445,9 @@ function sessionView(record, task) {
     : `<p class="note">${
         !isLive
           ? "Nothing was handed back."
-          : task.interruptedAt
+          : signInWaitOf(task.id)
+            ? `Waiting for a sign-in to ${escape(toolName(signInWaitOf(task.id).backend))}. ${escape(who)} carries on by itself once signed in, with what it did kept.`
+            : task.interruptedAt
             ? `Interrupted. ${escape(who)} waits for your word, with what it did kept. Tell it what to do instead, or let it carry on.`
             : `Working. ${escape(who)} hands its report to MANTRI when it is done.`
       }</p>`;
@@ -479,6 +505,7 @@ function drawThread(record) {
   $(".card-main").classList.toggle("is-folded", ui.foldsThread);
   log.hidden = ui.foldsThread;
   $("#card-reply").hidden = ui.foldsThread;
+  $("#thread-wait").hidden = ui.foldsThread;
   if (ui.foldsThread) {
     // The focus is not lost under the fold: it goes to the head that opens it again.
     if (hadFocus) refocus(withKey("toggleThread:"));
@@ -502,6 +529,7 @@ function drawThread(record) {
   }
   log.view = view;
   drawNewMark(log, log.unseen);
+  drawSavedLine(record, task);
   drawReply(record);
 }
 
@@ -592,9 +620,11 @@ function drawReply(record) {
     text.placeholder = target.hint;
     $("#reply-label").textContent =
       target.kind === "task"
-        ? target.task.interruptedAt
-          ? `${target.hint}. ${nameOf(target.task.persona)} takes up its work again with your words.`
-          : `${target.hint}. It goes straight to ${nameOf(target.task.persona)}, without waiting for MANTRI.`
+        ? isHeldTask(target.task)
+          ? `${target.hint}. ${nameOf(target.task.persona)} has no session now, so it is saved and told to it first.`
+          : target.task.interruptedAt
+            ? `${target.hint}. ${nameOf(target.task.persona)} takes up its work again with your words.`
+            : `${target.hint}. It goes straight to ${nameOf(target.task.persona)}, without waiting for MANTRI.`
         : target.kind === "answer"
           ? `${target.hint}. It goes straight to ${nameOf(target.question.persona)} as your answer.`
           : `${target.hint}. MANTRI takes it up as a follow-up.`;
@@ -608,6 +638,7 @@ function drawReply(record) {
 const THREAD_PARTS = `<aside id="card-thread" aria-labelledby="thread-title"><header id="thread-head"></header>
   <div class="scroll" id="thread-rows" data-key="thread-rows" tabindex="0" role="log" aria-labelledby="thread-title"></div>
   <button class="thread-new" id="thread-new" data-action="jumpToNew" data-value="" data-key="jumpToNew:" hidden></button>
+  <p id="thread-wait" class="is-empty" role="status"></p>
   <div id="card-reply"><p id="reply-note" class="note"></p><div id="reply-field"><label class="spoken" id="reply-label" for="reply-text">Add to this order</label><textarea id="reply-text" rows="1" data-key="reply-text"></textarea><button class="button small main" id="reply-send" data-key="reply-send" aria-label="Give (Return)">Give <kbd>⏎</kbd></button></div><p id="reply-error" class="red" role="alert" hidden></p></div></aside>`;
 
 /** The chips above the order box: the King's last words on cards, each opening the card it was said on.

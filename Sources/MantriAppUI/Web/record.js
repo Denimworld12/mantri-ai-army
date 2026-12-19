@@ -33,10 +33,11 @@ const taskWithID = (id) => {
 
 /** How a task stands, as its record, its row and its summary say it: {word, colour, look}. */
 function taskStanding(record, task) {
+  if (task.status === "waiting" && record.order.status === "running" && droppedWaits(task).length) return { word: "Needs your choice", colour: "red", look: "ask" };
   const isLive = task.status === "running" && record.order.status === "running";
   if (isLive && stallOf(task.id)) return { word: "Gone quiet", colour: "red", look: "flag" };
   if (isLive && questionOf(task.id)) return { word: "Awaits your word", colour: "cyan", look: "wait" };
-  if (isLive && task.interruptedAt) return taskState(task);
+  if (isLive && isInterruptedTask(task)) return taskState(task);
   if (isLive && taskWait(record, task)) return { word: "Waiting", colour: "cyan", look: "wait" };
   return taskState(task);
 }
@@ -44,13 +45,19 @@ function taskStanding(record, task) {
 /** Why a task at work is not simply at work, if it is not: {words, since?, until?}. Worked out as the
     Orders panel works out an order's (tasks.js), for the one task. */
 function taskWait(record, task) {
+  if (task.status === "waiting" && record.order.status === "running") {
+    const words = partWaitWords(task);
+    return { words: droppedWaits(task).length ? `${words}: start it anyway, or drop it` : words };
+  }
   if (task.status !== "running" || record.order.status !== "running") return null;
   const who = nameOf(task.persona);
   const stall = stallOf(task.id);
   if (stall) return { words: `${who} has gone quiet`, since: new Date(toDate(stall.flaggedAt) - stall.quietSeconds * 1000) };
   const asked = questionOf(task.id);
   if (asked) return { words: `Waits on your answer to its ${asked.kind === "plan" ? "plan" : "question"}`, since: toDate(asked.askedAt) };
-  if (task.interruptedAt) return { words: "Interrupted, waits for your word", since: toDate(task.interruptedAt) };
+  const signIn = signInWaitOf(task.id);
+  if (signIn) return { words: `Needs a sign-in to ${toolName(signIn.backend)}`, since: toDate(signIn.since) };
+  if (isInterruptedTask(task)) return { words: "Interrupted, waits for your word", since: toDate(task.interruptedAt) };
   const hold = toolHold(task.persona);
   if (hold?.kind === "signIn") return { words: `Needs a sign-in to ${hold.tool}` };
   if (hold?.kind === "allowance") return { words: `Waiting for ${hold.tool} allowance`, until: hold.until };
@@ -111,6 +118,16 @@ function taskActionButtons(record, task, { small = true } = {}) {
       }),
       button("stopTask", task.id, "Stop task", { look: `button${size} bad`, name: `Stop task: ${named}` }),
     );
+  } else if (task.status === "waiting" && record.order.status === "running") {
+    const isStuck = droppedWaits(task).length > 0;
+    buttons.push(
+      button("startWaitingTask", task.id, isStuck ? "Start anyway" : "Start now", {
+        look: `button${size}`,
+        name: `${isStuck ? "Start anyway" : "Start now"}: ${named}`,
+        tip: "Start it from the folder as it is, without waiting for what it waits for to be merged",
+      }),
+      button("stopTask", task.id, "Drop it", { look: `button${size} bad`, name: `Drop it before it starts: ${named}`, tip: "The steps that wait for it ask you too" }),
+    );
   } else if (task.status === "failed" || task.status === "stopped") {
     const word = task.status === "failed" ? "Try again" : "Start again";
     const isOrderOn = record.order.status === "running";
@@ -157,8 +174,8 @@ function taskRecord(record, task, activity) {
   }).join("");
   const panel = { info: () => taskInfo(record, task), timeline: () => timelineTab(record, task), history: () => historyTab(record, task) }[shown]?.() ?? activity;
   const actions = taskActionButtons(record, task);
-  // Interrupt its turn, or let an interrupted one carry on (thread.js); not while it waits on the King's answer.
-  const control = !isLive ? "" : task.interruptedAt ? carryOnButton(task) : questionOf(task.id) ? "" : interruptButton(task);
+  // Interrupt its turn, or let an interrupted one carry on (thread.js); not while it waits on the King's answer or a sign-in.
+  const control = !isLive || signInWaitOf(task.id) ? "" : task.interruptedAt ? carryOnButton(task) : questionOf(task.id) ? "" : interruptButton(task);
   return `<section class="session task-record" aria-label="${escape(`${who}'s task ${taskKey(task)}`)}">
     <div class="session-top">${button("closeTask", "", `${ICONS.back}<span>The order</span>`, { look: "text-button back", name: "Back to the order" })}<span class="emblem ${standing.colour}">${emblem(task.persona, 0.1)}</span><b>${escape(who)}</b><span class="key mono">${escape(taskKey(task))}</span><span class="clip">${escape(task.summary)}</span><span class="spacer"></span>${control}<span class="mono ${standing.colour}">${standing.word.toLowerCase()} ${isLive ? running(toDate(task.interruptedAt || task.startedAt)) : ""}</span></div>
     <div class="task-tabs" role="tablist" aria-label="${escape(`The record of ${taskKey(task)}`)}">${tabs}</div>
@@ -362,6 +379,11 @@ Object.assign(ACTIONS, {
   },
   askToCloseTask(delegationID) {
     ui.dialog = { kind: "closeTask", id: delegationID };
+  },
+  startWaitingTask(delegationID) {
+    send({ startWaitingTask: { delegationID } });
+    const found = taskWithID(delegationID);
+    if (found) toast(`Starting ${taskKey(found.task)}`);
   },
   retryTask(delegationID) {
     send({ retryTask: { delegationID } });

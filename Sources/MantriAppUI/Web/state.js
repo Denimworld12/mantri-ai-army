@@ -36,6 +36,12 @@ const court = {
   signIns: {},
   /** The working folder's directions with their history and its own rules, and the King's saved orders (standing.js). */
   standing: { directions: [], history: [], folderRules: null, templates: [], stepMode: "askEveryTime", stepRules: {}, decisionMode: "bringToKing" },
+  /** Tasks waiting for a sign-in to their member's tool, oldest first (waits.js). */
+  signInWaits: [],
+  /** The King's words held for tasks that had no session to take them, oldest first. */
+  heldWords: [],
+  /** Tasks whose failed session waits to be tried again, oldest first. */
+  retryingTaskIDs: [],
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -76,6 +82,11 @@ const member = (id) => court.members.find((m) => m.id === id) || { id, name: id.
 const nameOf = (id) => member(id).name;
 const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === delegationID) || null;
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
+/** The sign-in a task waits for, if it waits for one. */
+const signInWaitOf = (delegationID) => court.signInWaits.find((w) => w.delegationID === delegationID) || null;
+/** Whether a task waits for the King's word after an interruption. One whose tool was signed out meanwhile waits for
+    a sign-in instead, and carries on by itself once it has one. */
+const isInterruptedTask = (task) => !!task.interruptedAt && !signInWaitOf(task.id);
 const mergeOf = (delegationID) => court.waitingMerges.find((m) => m.delegationID === delegationID) || null;
 /** A task of any order on record, by its id. */
 const taskOf = (id) => court.records.flatMap((r) => r.delegations).find((t) => t.id === id) || null;
@@ -92,6 +103,38 @@ function mergesUnder(merge) {
 }
 /** The held work built on this task's, directly or on work built on it: discarding it discards them too. */
 const mergesOver = (delegationID) => court.waitingMerges.filter((m) => mergesUnder(m).some((u) => u.delegationID === delegationID));
+
+/* A step of an approved plan, given out as a task that waits for the tasks of earlier steps to be merged. */
+
+/** What a waiting part waits for, each `{id, task, standing}`: "atWork" (at work or waiting itself), "held" (waiting
+    for the King's merge), "merged", or "dropped" (stopped, failed, kept aside, or gone from the records). */
+function partWaits(task) {
+  return (task.waitsFor || []).map((id) => {
+    const earlier = taskOf(id);
+    let standing = "dropped";
+    if (earlier?.status === "running" || earlier?.status === "waiting") standing = "atWork";
+    else if (earlier?.status === "completed" && earlier.delivery?.way !== "kept") standing = mergeOf(id) ? "held" : "merged";
+    return { id, task: earlier, standing };
+  });
+}
+/** What a part still waits for: none once it has started. */
+const openWaits = (task) => (task.status === "waiting" ? partWaits(task).filter((w) => w.standing !== "merged") : []);
+/** The tasks a waiting part waits for that will never be merged: the King chooses whether it starts. */
+const droppedWaits = (task) => openWaits(task).filter((w) => w.standing === "dropped");
+/** Tasks as the King knows them, such as "MAA-2 (Build it)" or "MAA-2 and MAA-3". */
+function waitNames(waits, { withSummary = false } = {}) {
+  const names = waits.map((w) => (w.task ? `${taskKey(w.task)}${withSummary ? ` (${w.task.summary})` : ""}` : "a task no longer on record"));
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] || "";
+}
+/** What a waiting part waits for, in a few words: "Waits for MAA-2 to be merged". */
+function partWaitWords(task) {
+  const open = openWaits(task);
+  const dropped = open.filter((w) => w.standing === "dropped");
+  if (dropped.length) return `Waits for ${waitNames(dropped)}, which ${dropped.length === 1 ? "was" : "were"} not merged`;
+  const held = open.filter((w) => w.standing === "held");
+  if (held.length) return `Waits for you to merge ${waitNames(held)}`;
+  return open.length ? `Waits for ${waitNames(open)} to be merged` : "Starts in a moment";
+}
 
 /** The court is on show, not the setup screen: once MANTRI's tool is found ready, and while it is
     first looked for, so the King can begin typing at once. A later check leaves it there unless it
@@ -241,6 +284,9 @@ const TAKE = {
       githubActions: s.githubActions ?? [],
       signIns: Object.fromEntries((s.signIns ?? []).map((p) => [p.id, p])),
       standing: standingOf(s.standing),
+      signInWaits: s.signInWaits ?? [],
+      heldWords: s.heldWords ?? [],
+      retryingTaskIDs: s.retryingTaskIDs ?? [],
       loadedOrderID: null,
       writing: {},
     });
@@ -358,6 +404,8 @@ const TAKE = {
     court.keptWorktrees = court.keptWorktrees.filter((k) => k.orderID !== orderID);
     court.waitingMerges = court.waitingMerges.filter((m) => m.orderID !== orderID);
     court.githubActions = court.githubActions.filter((a) => a.orderID !== orderID || a.status === "running");
+    court.signInWaits = court.signInWaits.filter((w) => w.orderID !== orderID);
+    court.heldWords = court.heldWords.filter((w) => w.orderID !== orderID);
     court.askedFor.delete(orderID);
     if (court.loadedOrderID === orderID) court.loadedOrderID = null;
     filesForgotten(orderID);
@@ -401,6 +449,17 @@ const TAKE = {
   },
   signInChanged({ _0: progress }) {
     court.signIns[progress.id] = progress;
+  },
+  signInWaitsChanged({ _0: waits }) {
+    const before = court.signInWaits;
+    court.signInWaits = waits;
+    signInWaitsChanged(before);
+  },
+  heldWordsChanged({ _0: words }) {
+    court.heldWords = words;
+  },
+  retryingTasksChanged({ _0: ids }) {
+    court.retryingTaskIDs = ids;
   },
   notice({ _0: text }) {
     addNotice(text);

@@ -67,9 +67,10 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
                 + "of the court works on meanwhile. Use it before work that is large, risky or hard to undo, not for a go-ahead "
                 + "on work the brief already asks for. Mark a step `king` when only the King can do it (a sign-in, a secret, a "
                 + "payment, a word with someone): you leave it for the King, who is asked to do it once your work is merged. "
-                + "Give a step `after` (the numbers of the earlier steps it waits for; empty when it can start at once) to "
-                + "show which steps start together, and mark `careful` a step whose work should be looked at closely before "
-                + "it is merged."
+                + "Give a step `after` (the numbers of the earlier steps it waits for; empty when it can start at once) only "
+                + "when the steps are separate pieces of work: once such a plan is approved, the court gives each step that is "
+                + "not the King's to a task of its own, which starts once the steps it waits for are merged, and you hand back "
+                + "without carrying any of it out. Mark `careful` a step whose work should be looked at closely before it is merged."
         case .github:
             "Ask the King to have the app run one GitHub action for you. Your own commands cannot reach GitHub. "
                 + "The King sees the exact command, and the app runs it with the King's own GitHub sign-in only after "
@@ -181,7 +182,7 @@ enum CourtTool: String, Sendable, CaseIterable, Codable {
                         "after": [
                             "type": "array", "items": ["type": "integer", "minimum": 1],
                             "description": "The numbers of the earlier steps it waits for, from 1. Empty: it starts at once. "
-                                + "Left out: it follows the step before it.",
+                                + "Left out: it follows the step before it. Given on any step, each step becomes a task of its own once approved.",
                         ] as [String: Any],
                         "careful": ["type": "boolean", "description": "Its work should be looked at closely before it is merged."],
                     ],
