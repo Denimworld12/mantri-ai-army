@@ -37,7 +37,7 @@ Terminal.strings.tooMuchOutput = "More came than can be read aloud; move through
 
 function makeTerminal() {
   const term = new Terminal({
-    fontFamily: '"MANTRI Mono", ui-monospace, Menlo, monospace',
+    fontFamily: fontStack("code"),
     fontSize: 12.5,
     lineHeight: 1.2,
     cursorBlink: true,

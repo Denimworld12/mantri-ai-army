@@ -11,7 +11,9 @@ extension WebCourt {
         func json(_ value: some Encodable) -> String {
             (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         }
-        let looks = Looks(sounds: memory.sounds, figureLabel: memory.figureLabel)
+        let looks = Looks(
+            sounds: memory.sounds, figureLabel: memory.figureLabel, fonts: memory.fonts, cardSize: memory.cardSize,
+            keepsCardsLarge: memory.keepsCardsLarge)
         let controller = view.configuration.userContentController
         controller.removeAllUserScripts()
         controller.addUserScript(
@@ -20,10 +22,13 @@ extension WebCourt {
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
-    /// The window's own choices, as the page is given them: see `looks` in motion.js.
+    /// The window's own choices, as the page is given them: see `looks` in motion.js and appearance.js.
     private struct Looks: Encodable {
         var sounds: Bool
         var figureLabel: FigureLabel
+        var fonts: Fonts
+        var cardSize: CardSize
+        var keepsCardsLarge: Bool
     }
 
     /// Keeps a change to the window's own choices. The page is given them again whenever it loads again.
@@ -36,7 +41,8 @@ extension WebCourt {
     }
 
     /// The court was reset: the window forgets what it kept as well (unsent
-    /// words, page size, sounds, what shows under each figure, keys), and
+    /// words, page size, sounds, letters, card sizes, what shows under each
+    /// figure, keys), and
     /// the page is loaded again with none of it.
     func forgetWindowMemory() {
         memory = WindowMemory()

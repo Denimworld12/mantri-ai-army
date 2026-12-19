@@ -432,6 +432,8 @@ const TAKE = {
   },
   keptWorktreesChanged({ _0: kept }) {
     court.keptWorktrees = kept;
+    // Kept work asked back onto a Merge card that is still kept was not put there: the court said why.
+    for (const id of ui.puttingBack) if (!mergeOf(id) && kept.some((k) => k.delegationID === id)) ui.puttingBack.delete(id);
   },
   askBeforeMergingChanged({ asks }) {
     court.asksBeforeMerging = asks;

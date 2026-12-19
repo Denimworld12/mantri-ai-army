@@ -34,6 +34,7 @@ const ICONS = {
   keyboard: icon('<rect x="2.5" y="5" width="15" height="10" rx="1.5"/><path d="M5.5 8h.1M8.5 8h.1M11.5 8h.1M14.5 8h.1M5.5 11h.1M14.5 11h.1M8 12h4"/>', 1.5),
   find: icon('<circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3l4.2 4.2"/>'),
   watch: icon('<path d="M2.5 10c1.8-3.4 4.3-5.2 7.5-5.2s5.7 1.8 7.5 5.2c-1.8 3.4-4.3 5.2-7.5 5.2S4.3 13.4 2.5 10z"/><circle cx="10" cy="10" r="2.4"/>'),
+  looks: icon('<path d="M3 16l4.5-12 4.5 12M4.8 11.5h5.4"/><circle cx="15" cy="13.5" r="2.5"/>'),
   aside: icon('<path d="M3.5 6h8M3.5 10h5M3.5 14h5M12 9.5l4 3-4 3"/>'),
 };
 

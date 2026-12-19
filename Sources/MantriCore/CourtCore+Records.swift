@@ -40,12 +40,20 @@ extension CourtCore {
                 kept: KeptWorktree(
                     delegationID: delegation.id, orderID: delegation.orderID, persona: delegation.persona,
                     summary: delegation.summary, status: delegation.status, path: record.worktreeRoot, branch: branch,
-                    endedAt: delegation.endedAt),
+                    endedAt: delegation.endedAt, mergeable: Self.isMergeable(delegation)),
                 worktree: TaskWorktree(
                     url: delegation.folder.map(URL.init(fileURLWithPath:)) ?? root, root: root, branch: branch,
                     leftUncommittedChangesBehind: false),
                 workspace: Workspace(url: URL(fileURLWithPath: record.workspacePath)))
         }
+    }
+
+    /// Whether a kept task's work can go back on a Merge card: the task
+    /// finished, and its work was committed on its branch and kept there,
+    /// not merged. The work of a task that was stopped or failed was never
+    /// committed, and work that was merged has nothing left to merge.
+    static func isMergeable(_ delegation: Delegation) -> Bool {
+        delegation.status == .completed && delegation.delivery?.way == .kept
     }
 
     func keptWorktrees() -> [KeptWorktree] {

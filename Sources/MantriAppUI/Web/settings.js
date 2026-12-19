@@ -6,6 +6,8 @@
 /** The settings pages, in the order the list down the left shows them. */
 const PAGES = {
   general: { title: "General", icon: "settings", draw: generalPage },
+  // appearance.js loads after this file, so its page is reached when it is drawn.
+  appearance: { title: "Appearance", icon: "looks", draw: () => appearancePage() },
   folder: { title: "Working folder", icon: "folder", draw: folderPage },
   directions: { title: "Directions", icon: "signpost", draw: directionsPage },
   tools: { title: "Tools", icon: "tools", draw: toolsPage },
@@ -30,6 +32,12 @@ const SETTINGS = [
   { page: "general", id: "sounds", name: "Sounds", words: "chime sound audio bell ding mute quiet merge waiting" },
   { page: "general", id: "figureLabel", name: "Under each figure", words: "figure label caption tool task key title name nothing court members" },
   { page: "general", id: "version", name: "Version", words: "about build release number" },
+  { page: "appearance", id: "appFont", name: "Letters for the window", words: "font typeface type letters text app window system rounded serif" },
+  { page: "appearance", id: "readingFont", name: "Letters for reading", words: "font typeface type letters reading report answers prose serif" },
+  { page: "appearance", id: "codeFont", name: "Letters for code", words: "font typeface type letters code monospace mono terminal menlo" },
+  { page: "appearance", id: "cardSize", name: "Cards open", words: "card size width wide narrow default fill window large big maximise maximize" },
+  { page: "appearance", id: "keepsCardsLarge", name: "Keep cards large", words: "card size fill window large big maximise maximize stay keep" },
+  { page: "appearance", id: "stateKey", name: "What the colours mean", words: "colour color state key legend shape mark dot ring tick cross square triangle dash meaning" },
   { page: "folder", id: "folder", name: "Working folder", words: "workspace project directory repository change choose" },
   { page: "folder", id: "merging", name: "Hold for my seal", words: "merge merging card branch hold seal before ask review discard approve" },
   { page: "folder", id: "reviewing", name: "A second reading by ACHARYA", words: "review reviewer acharya careful second read verdict findings rigour" },
@@ -389,13 +397,13 @@ function keptPage() {
     const state = TASK_STATES[kept.status];
     return item(
       `<div class="item-row">${emblem(kept.persona, 0.08)}<div class="words"><span>${escape(kept.summary)}</span><span class="note">${escape(nameOf(kept.persona))}</span></div><span class="chip ${state.colour}">${state.word}</span></div><p class="path">${escape(kept.path)}<br>Branch ${escape(kept.branch)}</p>
-      <div class="actions">${button("reveal", kept.path, "Show in Finder", { look: "button small", name: `Show in Finder: ${kept.summary}` })}${button("askToRemove", kept.delegationID, "Remove…", { look: "button small bad", name: `Remove… the kept folder of: ${kept.summary}` })}</div>`,
+      <div class="actions">${kept.mergeable ? button("putBackOnMergeCard", kept.delegationID, "Merge…", { look: "button small main", name: `Merge… the kept work of: ${kept.summary}`, tip: "Put this work back on a Merge card, where Seal and merge brings it in with the same checks as any other work, or Discard keeps it here again." }) : ""}${button("reveal", kept.path, "Show in Finder", { look: "button small", name: `Show in Finder: ${kept.summary}` })}${button("askToRemove", kept.delegationID, "Remove…", { look: "button small bad", name: `Remove… the kept folder of: ${kept.summary}` })}</div>`,
     );
   });
   return group(
     "Kept folders",
     `<span class="mono">${rows.length}</span>`,
-    `<p>The work of a task that was stopped, failed, could not be merged into your folder, was not merged at your word, or wrote inside another repository is kept in its own folder and on its own branch. Removing one deletes both.</p>${rows.join("") || '<p class="note">No task folders are kept.</p>'}`,
+    `<p>The work of a task that was stopped, failed, could not be merged into your folder, was not merged at your word, or wrote inside another repository is kept in its own folder and on its own branch. Removing one deletes both. The work of a task that finished can be merged from here: Merge… puts it back on a Merge card.</p>${rows.join("") || '<p class="note">No task folders are kept.</p>'}`,
     "kept",
   );
 }
