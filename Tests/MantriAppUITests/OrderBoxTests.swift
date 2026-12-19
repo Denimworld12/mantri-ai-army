@@ -347,13 +347,15 @@ private func jsString(_ text: String) -> String {
     @Test func theEmptyBoxShowsItsHintsInTurnAndAOneLetterShortcutAShortOne() async throws {
         let page = try await OpenPage()
         try await page.say(court())
-        let first = try await page.text("#order-box .hint")
+        let first = try await page.text("#order-box .hint .roomy")
         #expect(first == "Your order for MANTRI")
         var seen = [first]
         for _ in 0..<7 {
             try await page.run("turnBoxHint()")
-            seen.append(try await page.text("#order-box .hint"))
+            seen.append(try await page.text("#order-box .hint .roomy"))
         }
+        // A narrow box keeps its short hint.
+        #expect(try await page.text("#order-box .hint .narrow") == "Your order")
         #expect(seen.contains("Type / for commands"))
         #expect(seen.contains("⌘Z takes back a word at a time"))
         #expect(seen.last == first)
@@ -361,7 +363,7 @@ private func jsString(_ text: String) -> String {
         // With words in the box, the hint waits.
         try await page.write("a")
         try await page.run("turnBoxHint()")
-        #expect(try await page.text("#order-box .hint") == first)
+        #expect(try await page.text("#order-box .hint .roomy") == first)
         // A question mark alone shows the box's keys.
         #expect(try await page.bool("$('#box-tip').hidden"))
         try await page.write("?")

@@ -319,11 +319,12 @@ const BOX_HINTS = [
 const BOX_HINT_EVERY = 7000;
 let boxHint = 0;
 
-/** The empty box goes on to its next hint. One with words in it keeps its place in the hints. */
+/** The empty box goes on to its next hint. One with words in it keeps its place in the hints. A narrow box
+    has no room for them, and keeps saying only "Your order". */
 function turnBoxHint() {
   if (ui.draft) return;
   boxHint = (boxHint + 1) % BOX_HINTS.length;
-  $("#order-box .hint").textContent = BOX_HINTS[boxHint];
+  $("#order-box .hint .roomy").textContent = BOX_HINTS[boxHint];
 }
 
 /** The keys of the box, shown when the King types only a question mark. */
