@@ -2944,7 +2944,7 @@ extension WebCourtTests {
         #expect(try await page.string("document.activeElement.id") == "search-text")
         let rows = try await foundRows(page)
         #expect(
-            Array(rows.prefix(15)) == [
+            Array(rows.prefix(18)) == [
                 "New order | ⌘N | ",
                 "Go to the order box | ⌘L | ",
                 "Find past work… | ⇧⌘F | ",
@@ -2959,6 +2959,9 @@ extension WebCourtTests {
                 "Show the Activity panel | ⌥⌘1 | ",
                 "Show the Orders panel | ⌥⌘2 | ",
                 "Let the court move |  | ",
+                "Draw the court larger | ⌃⌘= | ",
+                "Draw the court smaller | ⌃⌘- | ",
+                "The whole court in view again | ⌃⌘0 | ",
                 "Check the tools again |  | ",
             ])
         #expect(rows.contains("Settings… | ⌘, | "))
