@@ -31,6 +31,8 @@ import Testing
             "MANTRI_CLAUDE_PATH": claude.folder.appendingPathComponent("claude").path,
             "MANTRI_CODEX_PATH": claude.folder.appendingPathComponent("no-codex").path,
             "MANTRI_CONTEXT_MODE": "off",
+            // The task is SENAPATI's: on a busy machine (a CI runner) it would wait for room before it started.
+            "MANTRI_WAIT_FOR_ROOM": "off",
         ]
         process.standardInput = FileHandle.nullDevice
         let printed = try FileHandle(forWritingTo: output)

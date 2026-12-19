@@ -144,9 +144,9 @@ import Testing
         process.environment = ["HOME": claude.folder.path, "MANTRI_DATA_DIR": fixture.records.path]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
-        let errors = Pipe()
+        let errors = Spawning.pipe()
         process.standardError = errors
-        try process.run()
+        try Spawning.run(process)
         let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         process.waitUntilExit()
 
@@ -335,13 +335,11 @@ private func realPath(_ url: URL) throws -> String {
 
 /// One `mantri-court serve --stdio`, its lines out collected as they come.
 private final class Served: @unchecked Sendable {
-    static var program: URL {
-        Bundle(for: FakeBackend.self).bundleURL.deletingLastPathComponent().appendingPathComponent("mantri-court")
-    }
+    static var program: URL { TestSupport.courtCommand }
 
     let process = Process()
-    private let input = Pipe()
-    private let output = Pipe()
+    private let input = Spawning.pipe()
+    private let output = Spawning.pipe()
     let errorsFile: URL
     private let lock = NSLock()
     private var pending = Data()
@@ -376,7 +374,7 @@ private final class Served: @unchecked Sendable {
             _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         #endif
         if reads { readOutput() }
-        try process.run()
+        try Spawning.run(process)
     }
 
     /// Reads its lines from now on: at once, or late for a court built not to read.
