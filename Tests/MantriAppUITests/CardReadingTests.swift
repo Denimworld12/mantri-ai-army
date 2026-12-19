@@ -314,9 +314,10 @@ extension OpenPage {
         #expect(try await page.number("document.querySelectorAll('#card-body .code-copy').length") == 1)
         #expect(try await page.string("$('#card-body .code-copy').getAttribute('aria-label')") == "Copy this code")
 
-        try await page.press("#card-body .code-copy")
+        // The button says so at once, and goes back to "Copy" 1.2 s later on the page's own clock. On a loaded
+        // machine the copy can take longer than that to come round to the app, so the label is read as it is pressed.
+        #expect(try await page.string("(() => { const button = $('#card-body .code-copy'); button.click(); return button.textContent })()") == "Copied")
         try await waitUntil("the code to be copied") { page.copied.last == "swift build\nswift run MantriApp" }
-        #expect(try await page.text("#card-body .code-copy") == "Copied")
         try await page.press("#card-tasks .code-copy")
         try await waitUntil("the task's code to be copied") { page.copied.last == "swift test --jobs 2" }
 

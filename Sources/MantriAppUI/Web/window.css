@@ -1391,7 +1391,9 @@ button.panel-head:hover {
   font-size: 13px;
   padding: 0 12px;
 }
-.button[disabled] {
+.button[disabled],
+.button[data-off],
+.button[data-off]:hover {
   color: var(--mute);
   background: var(--raise);
   border-color: var(--line);
