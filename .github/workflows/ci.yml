@@ -7,11 +7,12 @@
 #
 # GitHub bills a macOS minute at about ten times a Linux one. The full macOS
 # suite runs on every push to main, and on a pull request unless
-# Scripts/ci-needs-macos.sh finds every changed path on its short list of
-# documentation and templates, or always when the pull request carries the
-# `full-macos-tests` label. A macOS job that is not needed is
-# skipped, which GitHub counts as passing, so it never waits forever if it is
-# made a required check.
+# Scripts/ci-needs-macos.sh finds every changed path on its short lists of
+# documentation, and of engine code that `linux-engine` tests as fully as the
+# Mac would; always when the pull request carries the `full-macos-tests`
+# label. `linux-engine` runs on every pull request either way. A macOS job
+# that is not needed is skipped, which GitHub counts as passing, so it never
+# waits forever if it is made a required check.
 name: CI
 
 on:

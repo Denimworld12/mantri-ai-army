@@ -21,8 +21,14 @@ g() {
 
 # The first commit, which every case changes.
 g init -q
-mkdir -p "$repo/Sources/MantriCore" "$repo/.github/ISSUE_TEMPLATE"
+mkdir -p "$repo/Sources/MantriCore/Platform" "$repo/Sources/mantri-court" \
+    "$repo/Tests/MantriCoreTests" "$repo/.github/ISSUE_TEMPLATE"
 printf 'struct Engine {}\n' > "$repo/Sources/MantriCore/Engine.swift"
+printf 'public struct Court {\n    public init() {}\n}\n' > "$repo/Sources/MantriCore/Court.swift"
+printf '#if os(macOS)\nimport Darwin\n#endif\nstruct Clock {}\n' > "$repo/Sources/MantriCore/Clock.swift"
+printf 'struct Host {}\n' > "$repo/Sources/MantriCore/Platform/Host.swift"
+printf 'struct Serve {}\n' > "$repo/Sources/mantri-court/Serve.swift"
+printf 'import Testing\n@Test func engine() {}\n' > "$repo/Tests/MantriCoreTests/EngineTests.swift"
 printf 'Mantri\n' > "$repo/README.md"
 printf 'name: Bug\n' > "$repo/.github/ISSUE_TEMPLATE/bug.yml"
 g add -A
@@ -36,9 +42,9 @@ failures=0
 check() {
     got="$( (cd "$repo" && "$script" "$3" HEAD 2>/dev/null) | tail -n 1)"
     if [ "$got" = "macos=$2" ]; then
-        echo "ok: $1"
+        printf 'ok: %s\n' "$1"
     else
-        echo "FAIL: $1: expected macos=$2, got $got" >&2
+        printf 'FAIL: %s: expected macos=%s, got %s\n' "$1" "$2" "$got" >&2
         failures=$((failures + 1))
     fi
 }
@@ -62,6 +68,23 @@ change() {
     commit
 }
 
+# write <path> <text>: a change that writes one file with that text (a
+# printf format), creating its folder.
+write() {
+    start
+    mkdir -p "$repo/$(dirname -- "$1")"
+    # shellcheck disable=SC2059 # the text is a printf format on purpose
+    printf "$2" > "$repo/$1"
+    commit
+}
+
+# delete <path>: a change that deletes one file.
+delete() {
+    start
+    g rm -q -- "$1"
+    commit
+}
+
 # Changes on the documentation list.
 for path in \
     README.md \
@@ -79,15 +102,108 @@ do
     check "$path" false "$base"
 done
 
-# Code, tests, build and CI, and anything not on the list, including paths
-# nobody has seen before.
+# Engine changes that the Linux run tests as fully as the Mac would.
 for path in \
     Sources/MantriCore/Engine.swift \
+    "Sources/MantriCore/Sessions/A New Backend.swift" \
     Sources/MantriCore/Court/Resources/court.json \
     Sources/MantriCore/Court/Resources/mantri.md \
-    Sources/MantriAppUI/Web/window.js \
-    Tests/reference-phrases.txt \
+    Sources/mantri-court/Serve.swift \
+    Tests/MantriCoreTests/EngineTests.swift \
     Tests/MantriCoreTests/Fixtures/notes.md \
+    Sources/CLinuxSystem/shim.h
+do
+    change "$path"
+    check "$path" false "$base"
+done
+
+write Sources/MantriCore/Engine.swift 'struct Engine {\n    func start() {}\n}\n'
+check "an engine change inside MantriCore" false "$base"
+
+write Sources/MantriCore/Court.swift 'public struct Court {\n    /// Kept public so the window can open it.\n    /* Not public yet: */\n    public init() {}\n}\n'
+check "the word public only in a comment" false "$base"
+
+write Sources/MantriCore/Court.swift 'public struct Court {\n    public init() {}\n    func openWindow() {}\n    let package = 1\n}\n'
+check "open and package as names, not access levels" false "$base"
+
+write Sources/mantri-court/Serve.swift 'public struct Serve {}\n'
+check "a public declaration in mantri-court" false "$base"
+
+delete Sources/MantriCore/Engine.swift
+check "deleting an engine file with no platform code" false "$base"
+
+start
+printf 'Mantri, the court\n' > "$repo/README.md"
+printf 'struct Engine { let on = true }\n' > "$repo/Sources/MantriCore/Engine.swift"
+printf 'import Testing\n@Test func engineIsOn() {}\n' > "$repo/Tests/MantriCoreTests/EngineTests.swift"
+commit
+check "documentation, engine and engine tests together" false "$base"
+
+# Engine changes the Linux run cannot stand in for.
+for text in \
+    '#if os(macOS)\nstruct Engine {}\n#endif\n' \
+    '#if os(Linux)\nstruct Engine {}\n#endif\n' \
+    '#if canImport(Darwin)\nimport Darwin\n#endif\nstruct Engine {}\n' \
+    '#if arch(arm64)\nstruct Engine {}\n#endif\n' \
+    'struct Engine {\n    func f() { if #available(macOS 26, *) {} }\n}\n' \
+    'struct Engine {\n    func f() { if #unavailable(macOS 26) {} }\n}\n' \
+    '#if targetEnvironment(simulator)\nstruct Engine {}\n#endif\n'
+do
+    write Sources/MantriCore/Engine.swift "$text"
+    check "engine code for one platform: $text" true "$base"
+done
+
+write Sources/MantriCore/Clock.swift '#if os(macOS)\nimport Darwin\n#endif\nstruct Clock { let tick = 1 }\n'
+check "a plain change in a file with platform code" true "$base"
+
+write Sources/mantri-court/Serve.swift '#if os(Linux)\nimport Glibc\n#endif\nstruct Serve {}\n'
+check "platform code in mantri-court" true "$base"
+
+write Tests/MantriCoreTests/EngineTests.swift 'import Testing\n#if os(macOS)\n@Test func engine() {}\n#endif\n'
+check "platform code in an engine test" true "$base"
+
+write Tests/MantriCoreTests/EngineTests.swift 'import Testing\n@Test(.enabled(if: cloneWorks)) func engine() {}\n'
+check "an engine test turned on by a condition" true "$base"
+
+write Tests/MantriCoreTests/EngineTests.swift 'import Testing\n@Test(.disabled(if: cloneWorks)) func engine() {}\n'
+check "an engine test turned off by a condition" true "$base"
+
+delete Sources/MantriCore/Clock.swift
+check "deleting an engine file that had platform code" true "$base"
+
+for text in \
+    'struct Engine {}\npublic func startEngine() {}\n' \
+    'struct Engine {\n    public private(set) var on = false\n}\n' \
+    'struct Engine {}\nopen class Wheel {}\n' \
+    'struct Engine {}\npackage func startEngine() {}\n'
+do
+    write Sources/MantriCore/Engine.swift "$text"
+    check "MantriCore declares: $text" true "$base"
+done
+
+write Sources/MantriCore/Court.swift 'public struct Court {}\n'
+check "MantriCore stops declaring something public" true "$base"
+
+delete Sources/MantriCore/Court.swift
+check "deleting a MantriCore file with public declarations" true "$base"
+
+# Code, tests, build and CI, and anything not on either list, including
+# paths nobody has seen before.
+for path in \
+    Sources/MantriCore/Platform/Host.swift \
+    Sources/MantriCore/Platform/notes.txt \
+    Sources/CourtContract/Contract.swift \
+    Sources/MantriApp/MantriApp.swift \
+    Sources/MantriAppUI/CourtPanel.swift \
+    Sources/MantriAppUI/Web/window.js \
+    Sources/LocalTerminal/PseudoTerminal.swift \
+    Sources/NewModule/Thing.swift \
+    Tests/MantriAppUITests/WindowTests.swift \
+    Tests/LocalTerminalTests/ShellTests.swift \
+    Tests/AcceptanceTests/LiveTests.swift \
+    Tests/NewTests/ThingTests.swift \
+    Tests/reference-phrases.txt \
+    Sources/MantriAppUI/notes.md \
     Tools/helper.swift \
     Package.swift \
     Package.resolved \
@@ -107,20 +223,18 @@ do
     check "$path" true "$base"
 done
 
-start
-g rm -q Sources/MantriCore/Engine.swift
-commit
-check "deleting a Swift source" true "$base"
-
 change "notes/a\"b.md"
 check "a path git has to quote" true "$base"
 
+change "Sources/MantriCore/a\"b.swift"
+check "an engine path git has to quote" true "$base"
+
 start
-printf 'Mantri, the court\n' > "$repo/README.md"
+printf 'struct Engine { let on = true }\n' > "$repo/Sources/MantriCore/Engine.swift"
 mkdir -p "$repo/Sources/MantriApp"
 printf 'struct App {}\n' > "$repo/Sources/MantriApp/App.swift"
 commit
-check "documentation and code together" true "$base"
+check "engine and Mac app together" true "$base"
 
 change README.md
 check "a base commit that does not exist" true 0000000000000000000000000000000000000000
