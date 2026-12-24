@@ -152,7 +152,7 @@ jobs:
       - name: Build
         run: |
           swift --version
-          swift build --build-tests
+          swift build --build-tests --jobs 1
 
       - name: Test
         shell: pwsh
