@@ -160,10 +160,10 @@ jobs:
           $temporary = Join-Path $env:RUNNER_TEMP 'mantri-test-temp'
           New-Item -ItemType Directory -Force $temporary | Out-Null
           $env:MANTRI_TEST_TEMP = $temporary
-          swift test --skip-build --filter 'WindowsEngineTests|WindowsLaunchTests|WindowsPolicyTests|PlainTextTests|CourtDefinitionTests|ClaudeStreamParserTests|StoreTests'
+          swift test --no-parallel --skip-build --filter 'WindowsEngineTests|WindowsLaunchTests|WindowsPolicyTests|PlainTextTests|CourtDefinitionTests|ClaudeStreamParserTests|StoreTests'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $left = @(Get-ChildItem -Force $temporary)
           if ($left.Count -ne 0) {
-            Write-Error "The tests left $($left.Count) item(s) in $temporary"
+            Write-Error "The tests left $($left.Count) item(s) in ${temporary}: $($left.Name -join ', ')"
             exit 1
           }
