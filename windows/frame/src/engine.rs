@@ -107,20 +107,53 @@ pub fn check_wsl(distro: &str) -> Result<(), Missing> {
     command.args(["--list", "--quiet"]).env("WSL_UTF8", "1");
     hide_console(&mut command);
     let output = command.output().map_err(|error| Missing::Wsl(error.to_string()))?;
-    let listed = distributions(&output.stdout);
-    if listed.iter().any(|name| name.eq_ignore_ascii_case(distro)) {
+    missing(output.status.success(), &output.stdout, &output.stderr, distro)
+}
+
+/// WSL error codes (the end of its "Error code: Wsl/…" line, or a bare
+/// `0x8…`) that mean WSL itself is not installed or not working.
+const WSL_MISSING_CODES: [&str; 5] = [
+    "WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED",
+    "ERROR_LINUX_SUBSYSTEM_NOT_PRESENT",
+    "0X8007019E",
+    "WSL_E_VM_MODE_NOT_SUPPORTED",
+    "WSL_E_WSL2_NEEDS_KERNEL_UPDATE",
+];
+
+/// WSL error codes that mean WSL works but has no such distribution.
+const NO_DISTRO_CODES: [&str; 3] = ["WSL_E_DEFAULT_DISTRO_NOT_FOUND", "WSL_E_DISTRO_NOT_FOUND", "0X8007017E"];
+
+/// What `wsl.exe --list --quiet` says is missing, from whether it succeeded
+/// and what it printed. WSL's words are in the PC's language, so its error
+/// codes are read first and its English words only as a fallback:
+///
+/// - the distribution is listed: nothing is missing, whatever the exit;
+/// - it succeeded, or failed and printed nothing on standard output: WSL
+///   works and the distribution is missing (with none at all, wsl.exe fails);
+/// - it failed saying WSL is not installed: WSL is missing;
+/// - it failed saying there is no distribution: the distribution is missing;
+/// - it failed saying anything else: WSL is not working, and what it said is
+///   passed on.
+pub fn missing(success: bool, stdout: &[u8], stderr: &[u8], distro: &str) -> Result<(), Missing> {
+    if distributions(stdout).iter().any(|name| name.eq_ignore_ascii_case(distro)) {
         return Ok(());
     }
-    if !output.status.success() && listed.is_empty() {
-        // With no distribution at all wsl.exe fails, and says so: that is not
-        // a broken WSL. Anything else it says is passed on.
-        let said = decode(&output.stderr).trim().to_string();
-        let said = if said.is_empty() { decode(&output.stdout).trim().to_string() } else { said };
-        if !said.to_lowercase().contains("no installed distributions") {
-            return Err(Missing::Wsl(if said.is_empty() { format!("{}", output.status) } else { said }));
-        }
+    let out = decode(stdout).trim().trim_start_matches('\u{feff}').trim().to_string();
+    if success {
+        return Err(Missing::Distro(distro.to_string()));
     }
-    Err(Missing::Distro(distro.to_string()))
+    let err = decode(stderr).trim().trim_start_matches('\u{feff}').trim().to_string();
+    let said = [err.as_str(), out.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+    let upper = said.to_ascii_uppercase();
+    let lower = said.to_lowercase();
+    let has_code = |codes: &[&str]| codes.iter().any(|code| upper.contains(code));
+    if has_code(&WSL_MISSING_CODES) || (!has_code(&NO_DISTRO_CODES) && lower.contains("is not installed")) {
+        return Err(Missing::Wsl(said));
+    }
+    if out.is_empty() || has_code(&NO_DISTRO_CODES) || lower.contains("no installed distributions") {
+        return Err(Missing::Distro(distro.to_string()));
+    }
+    Err(Missing::Wsl(said))
 }
 
 /// The names `wsl.exe --list --quiet` prints, in UTF-8 or, from a WSL that
@@ -380,6 +413,58 @@ mod tests {
         let no_bom: Vec<u8> = "MANTRI\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert_eq!(distributions(&no_bom), ["MANTRI"]);
         assert!(distributions(b"").is_empty());
+    }
+
+    fn utf16(text: &str) -> Vec<u8> {
+        text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    /// `wsl --list --quiet` on a PC with WSL and no distribution at all (exit 1).
+    const NO_DISTROS: &str = "Windows Subsystem for Linux has no installed distributions.\r\nYou can resolve this by installing a distribution with the instructions below:\r\n\r\nUse 'wsl.exe --list --online' to list available distributions\r\nand 'wsl.exe --install <Distro>' to install.\r\n\r\nError code: Wsl/WSL_E_DEFAULT_DISTRO_NOT_FOUND\r\n";
+    /// The same in German, without the code line, as an older WSL prints it.
+    const NO_DISTROS_GERMAN: &str = "Das Windows-Subsystem für Linux verfügt über keine installierten Distributionen.\r\n";
+    /// The `wsl.exe` stub Windows ships before WSL is installed (exit 1).
+    const STUB: &str = "Windows Subsystem for Linux is not installed. You can install by running 'wsl.exe --install'.\r\nFor more information please visit https://aka.ms/wslinstall\r\n";
+    /// WSL with its Windows feature switched off, in German, with the code line.
+    const FEATURE_OFF_GERMAN: &str = "Die optionale Komponente des Windows-Subsystems für Linux ist nicht aktiviert.\r\nFehlercode: Wsl/WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED\r\n";
+
+    #[test]
+    fn wsl_without_any_distribution_is_a_missing_distro_in_any_language() {
+        let distro = || Err(Missing::Distro("MANTRI".into()));
+        assert_eq!(missing(false, &utf16(NO_DISTROS), b"", "MANTRI"), distro());
+        assert_eq!(missing(false, NO_DISTROS.as_bytes(), b"", "MANTRI"), distro());
+        assert_eq!(missing(false, b"", &utf16(NO_DISTROS), "MANTRI"), distro());
+        // Nothing on standard output: no names, whatever the language on standard error.
+        assert_eq!(missing(false, b"", &utf16(NO_DISTROS_GERMAN), "MANTRI"), distro());
+        assert_eq!(missing(false, b"", b"", "MANTRI"), distro());
+        assert_eq!(missing(true, b"", b"", "MANTRI"), distro());
+    }
+
+    #[test]
+    fn wsl_not_installed_is_missing_wsl_with_what_it_said() {
+        let Err(Missing::Wsl(said)) = missing(false, &utf16(STUB), b"", "MANTRI") else { panic!("not missing WSL") };
+        assert!(said.starts_with("Windows Subsystem for Linux is not installed."), "{said}");
+        let Err(Missing::Wsl(said)) = missing(false, b"", &utf16(FEATURE_OFF_GERMAN), "MANTRI") else {
+            panic!("not missing WSL")
+        };
+        assert!(said.contains("WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED"), "{said}");
+        let Err(Missing::Wsl(said)) = missing(false, b"Catastrophic failure\r\n", b"", "MANTRI") else {
+            panic!("not missing WSL")
+        };
+        assert_eq!(said, "Catastrophic failure");
+    }
+
+    #[test]
+    fn a_listed_distro_is_there_whatever_the_exit() {
+        assert_eq!(missing(true, &utf16("\u{feff}Ubuntu\r\nMANTRI\r\n"), b"", "MANTRI"), Ok(()));
+        assert_eq!(missing(false, &utf16("MANTRI\r\n"), b"", "MANTRI"), Ok(()));
+        assert_eq!(missing(true, b"mantri\n", b"", "MANTRI"), Ok(()));
+    }
+
+    #[test]
+    fn other_distros_without_mantri_are_a_missing_distro() {
+        assert_eq!(missing(true, &utf16("Ubuntu-24.04\r\nDebian\r\n"), b"", "MANTRI"), Err(Missing::Distro("MANTRI".into())));
+        assert_eq!(missing(true, b"MANTRI-old\n", b"", "MANTRI"), Err(Missing::Distro("MANTRI".into())));
     }
 
     #[test]

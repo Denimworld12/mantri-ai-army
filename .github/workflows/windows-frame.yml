@@ -105,14 +105,17 @@ jobs:
 
       - name: Smoke run, WSL route
         run: |
-          $work = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\work"
+          # The working folder is inside the Linux system, by its Windows name;
+          # Windows-drive folders are refused on this route.
+          wsl.exe -d Ubuntu-24.04 --exec mkdir -p /tmp/mantri-work
+          if ($LASTEXITCODE -ne 0) { throw "The working folder could not be made" }
           $env:MANTRI_FRAME_ENGINE = "wsl"
           $env:MANTRI_FRAME_DISTRO = "Ubuntu-24.04"
-          $env:MANTRI_FRAME_SMOKE = $work.FullName
+          $env:MANTRI_FRAME_SMOKE = "\\wsl.localhost\Ubuntu-24.04\tmp\mantri-work"
           $env:MANTRI_FRAME_SMOKE_RESULT = "$env:RUNNER_TEMP\smoke-wsl.json"
           $run = Start-Process target\debug\mantri-frame.exe -PassThru -Wait -NoNewWindow
           Get-Content $env:MANTRI_FRAME_SMOKE_RESULT
           if ($run.ExitCode -ne 0) { throw "The smoke run failed: exit $($run.ExitCode)" }
           # The folder chosen on Windows reached the engine by its Linux name.
           $outcome = Get-Content $env:MANTRI_FRAME_SMOKE_RESULT | ConvertFrom-Json
-          if (-not ($outcome.steps -match '/mnt/')) { throw "The working folder did not reach the engine under /mnt/" }
+          if (-not ($outcome.steps -match '/tmp/mantri-work')) { throw "The working folder did not reach the engine as /tmp/mantri-work" }
