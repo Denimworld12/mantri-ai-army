@@ -38,6 +38,7 @@
 //! outputs recorded from Windows ([`RecordedRunner`]); [`SystemRunner`]
 //! runs them for real.
 
+pub mod cli;
 pub mod detect;
 pub mod plan;
 pub mod protection;

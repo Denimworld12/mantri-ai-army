@@ -102,7 +102,7 @@ echo "installer exit: $code"
 [ "$code" -eq 0 ] || exit 1
 
 step "What it left in the Linux system"
-docker exec "$distro" sh -c 'cat /etc/wsl.conf; echo; grep MANTRI /etc/fstab; echo; id mantri; ls -l /opt/mantri/bin /usr/local/bin/mantri-court; sha256sum /opt/mantri/bin/mantri-court; su - mantri -c "~/.local/bin/claude --version; ~/.local/bin/codex --version"' | tee "$out/distro-state.txt"
+docker exec "$distro" sh -c 'cat /etc/wsl.conf; echo; grep -A1 MANTRI /etc/fstab; echo; id mantri; ls -l /opt/mantri/bin /usr/local/bin/mantri-court; sha256sum /opt/mantri/bin/mantri-court; su - mantri -c "~/.local/bin/claude --version; ~/.local/bin/codex --version"' | tee "$out/distro-state.txt"
 echo "bundled engine: $(shasum -a 256 "$out/mantri-court" | cut -d' ' -f1)" | tee -a "$out/distro-state.txt"
 
 step "The engine's probe, with Windows programs off"

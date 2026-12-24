@@ -52,6 +52,8 @@ struct Pc {
     python: bool,
     /// Windows programs can be started even with wsl.conf applied (a WSL fault).
     interop_leaks: bool,
+    /// The system drive's line in /etc/fstab does not mount it.
+    drive_mount_fails: bool,
     /// PowerShell cannot answer, so Windows says nothing about virtualisation.
     powershell_fails: bool,
     /// Before the restart, WSL gives the code it also gives for
@@ -85,6 +87,7 @@ impl Pc {
             node: false,
             python: false,
             interop_leaks: false,
+            drive_mount_fails: false,
             powershell_fails: false,
             hyperv_code_before_restart: false,
             run_once: None,
@@ -283,12 +286,13 @@ impl Pc {
     fn check(&self) -> String {
         let yes = |b: bool| if b { "yes" } else { "no" };
         format!(
-            "mantri-check=1\nmachine=x86_64\nuser={}\ndefault_user={}\npackages_missing={}\nwslconf={}\nwslconf_applied={}\nengine_sha256={}\nclaude={}\ncodex={}\nclaude_signed_in={}\ncodex_signed_in={}\ncopilot={}\ncopilot_signed_in={}\ncopilot_min=1.0.125\nnode={}\npython={}\n",
+            "mantri-check=1\nmachine=x86_64\nuser={}\ndefault_user={}\npackages_missing={}\nwslconf={}\nwslconf_applied={}\ndrive_mounted={}\nengine_sha256={}\nclaude={}\ncodex={}\nclaude_signed_in={}\ncodex_signed_in={}\ncopilot={}\ncopilot_signed_in={}\ncopilot_min=1.0.125\nnode={}\npython={}\n",
             yes(self.user),
             if self.conf_written { "mantri" } else { "none" },
             if self.packages { "" } else { "bubblewrap socat libsqlite3-0" },
             if self.conf_written { "ok" } else { "missing" },
             yes(self.conf_applied),
+            yes(!self.drive_mount_fails),
             self.engine_sha.clone().unwrap_or("none".into()),
             if self.claude { "2.1.351" } else { "none" },
             if self.codex { "0.166.0" } else { "none" },
@@ -354,6 +358,7 @@ impl Setup {
             engine: Some(self.engine.clone()),
             arch: "AMD64".into(),
             resume_exe: Some(r"C:\Users\Asha\AppData\Local\Programs\MANTRI\MANTRI.exe".into()),
+            resume_args: vec!["--resume-setup".into()],
             state_path: self.folder.join("state.json"),
             resumed,
             toolchains: Default::default(),
@@ -655,6 +660,32 @@ fn wsl_conf_written_but_not_yet_in_force_is_applied_by_restarting_only_mantris_l
     assert_eq!(report.ran, vec![StepId::WslConf, StepId::Protection]);
     assert!(report.protection.unwrap().senapati_allowed);
     assert!(pc.0.borrow().changes().contains(&"wsl.exe --terminate MANTRI".to_string()));
+}
+
+#[test]
+fn a_windows_drive_that_does_not_mount_shows_on_the_card_and_is_tried_once_more() {
+    let setup = Setup::new("no-drive");
+    let mut pc = Pc::set_up(&setup.engine.sha256);
+    pc.drive_mount_fails = true;
+    let pc = FakePc(RefCell::new(pc));
+    let mut installer = Installer::new(&pc, setup.config(false));
+    let facts = installer.detect();
+    let card = installer.assess(&facts).into_iter().find(|c| c.step == StepId::WslConf).unwrap();
+    assert_eq!(card.status, Status::Missing);
+    assert!(card.message.contains("C: is not mounted at /mnt/c"), "{}", card.message);
+
+    // One restart of MANTRI's Linux system to mount it; then setup stops and says why.
+    let report = installer.run_setup(false);
+    assert_eq!(report.outcome, Outcome::Failed, "{report:#?}");
+    assert_eq!(report.ran, vec![StepId::WslConf]);
+    assert!(report.problem.as_deref().unwrap_or_default().contains("is not mounted"), "{:?}", report.problem);
+    assert_eq!(pc.0.borrow().changes(), vec!["wsl.exe -d MANTRI -u root --exec /bin/sh -s -- wslconf mantri C:".to_string(), "wsl.exe --terminate MANTRI".to_string()]);
+
+    // Mounted: the card is ready and setup carries on.
+    pc.0.borrow_mut().drive_mount_fails = false;
+    let report = installer.run_setup(false);
+    assert_eq!(report.outcome, Outcome::Ready, "{report:#?}");
+    assert_eq!(status(&report.cards, StepId::WslConf), Status::Ready);
 }
 
 #[test]

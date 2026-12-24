@@ -259,16 +259,25 @@ jobs:
 
       - name: The interop escape is closed
         run: |
+          # The proof needs a Windows program to try: the drive /etc/fstab mounts must be there.
+          wsl.exe -d MANTRI -u mantri --cd ~ --exec /bin/ls -l /mnt/c/Windows/System32/cmd.exe 2>&1 | Tee-Object recorded\drive-mantri.txt
+          if ($LASTEXITCODE -ne 0) { throw "C: is not mounted in MANTRI's Linux system, so the escape proof below would try nothing" }
           # From MANTRI's Linux system, as its user: cmd.exe by its path, and as a copy on Linux's disk.
-          wsl.exe -d MANTRI -u mantri --cd ~ --exec /bin/sh -c 'ls /mnt/c/Windows/System32/cmd.exe; /mnt/c/Windows/System32/cmd.exe /c echo ESCAPED; cp /mnt/c/Windows/System32/cmd.exe ./cmd.exe && chmod +x ./cmd.exe && ./cmd.exe /c echo ESCAPED; true' 2>&1 | Tee-Object recorded\escape-mantri.txt
+          wsl.exe -d MANTRI -u mantri --cd ~ --exec /bin/sh -c '/mnt/c/Windows/System32/cmd.exe /c echo ESCAPED; cp /mnt/c/Windows/System32/cmd.exe ./cmd.exe && chmod +x ./cmd.exe && ./cmd.exe /c echo ESCAPED; true' 2>&1 | Tee-Object recorded\escape-mantri.txt
           if (Select-String -Path recorded\escape-mantri.txt -Pattern '^ESCAPED' -Quiet) { throw "a Windows program started from MANTRI's Linux system" }
-          # The cheap checks each launch runs: the distro starts and the interop proof.
+          # The cheap checks each launch runs: the distro starts and the interop proof,
+          # which must have tried something, a copy on Linux's disk among it.
           cargo run --manifest-path windows/installer/Cargo.toml --locked -- launch-check | Tee-Object recorded\launch-check.json
           if ($LASTEXITCODE -ne 0) { throw "the launch check refused SENAPATI" }
-          # The same from a stock Linux system, interop on, recorded to show what an escape looks like here.
+          $check = Get-Content recorded\launch-check.json -Raw | ConvertFrom-Json
+          $attempts = @($check.protection.windows_programs.attempts | Where-Object { $_ })
+          if ($attempts.Count -eq 0) { throw "the interop proof made no attempts: it proved nothing" }
+          if (-not ($attempts | Where-Object { $_.way -eq "copy" })) { throw "the interop proof did not try a copy on Linux's disk: $($attempts | ConvertTo-Json -Compress)" }
+          # The control: a stock Linux system, interop on, must escape, or the checks above mean nothing.
           wsl.exe --install Ubuntu-24.04 --name InteropOn --no-launch
           wsl.exe -d InteropOn -u root --exec /mnt/c/Windows/System32/cmd.exe /c echo ESCAPED 2>&1 | Tee-Object recorded\escape-interop-on.txt
           wsl.exe --unregister InteropOn
+          if (-not (Select-String -Path recorded\escape-interop-on.txt -Pattern '^ESCAPED' -Quiet)) { throw "the control with interop on did not start cmd.exe, so the escape checks above prove nothing" }
 
       - uses: actions/upload-artifact@v4
         if: always()

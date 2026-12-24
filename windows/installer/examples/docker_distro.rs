@@ -111,6 +111,7 @@ fn main() -> ExitCode {
         engine: Some(EngineBundle::from_file(PathBuf::from(engine)).expect("the engine can be read")),
         arch: "AMD64".into(),
         resume_exe: None,
+        resume_args: vec![],
         state_path: folder.join("state.json"),
         resumed: false,
         toolchains: Default::default(),

@@ -83,7 +83,25 @@ mountFsTab = true
 EOF
 }
 
-fstab_line() { say "$drive /mnt/$letter drvfs ro,noexec,nosuid,nodev 0 0 $MARK"; }
+# MANTRI's lines in /etc/fstab: its mark on a line of its own (fstab takes
+# comments only as whole lines), then the system drive, read-only and with
+# nothing started from it.
+fstab_lines() {
+    say "$MARK: the Windows system drive, read-only, nothing started from it"
+    say "$drive /mnt/$letter drvfs ro,noexec,nosuid,nodev 0 0"
+}
+
+# Whether /etc/fstab has MANTRI's two lines, one after the other.
+fstab_ok() {
+    [ -f "$FSTAB" ] || return 1
+    awk -v mark="$(fstab_lines | sed -n 1p)" -v entry="$(fstab_lines | sed -n 2p)" '
+        previous == mark && $0 == entry { found = 1 }
+        { previous = $0 }
+        END { exit !found }' "$FSTAB"
+}
+
+# Whether the system drive is mounted now, as wsl.conf leaves only fstab to do it.
+drive_mounted() { awk -v at="/mnt/$letter" '$2 == at { found = 1 } END { exit !found }' /proc/self/mounts; }
 
 package_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 
@@ -186,12 +204,13 @@ check)
     say "packages_missing=$(packages_missing)"
     if [ ! -f "$WSL_CONF" ]; then
         say "wslconf=missing"
-    elif [ "$(cat "$WSL_CONF")" = "$(wsl_conf)" ] && grep -qxF "$(fstab_line)" "$FSTAB" 2>/dev/null; then
+    elif [ "$(cat "$WSL_CONF")" = "$(wsl_conf)" ] && fstab_ok; then
         say "wslconf=ok"
     else
         say "wslconf=differs"
     fi
     if wsl_conf_applied; then say "wslconf_applied=yes"; else say "wslconf_applied=no"; fi
+    if drive_mounted; then say "drive_mounted=yes"; else say "drive_mounted=no"; fi
     if [ -f /opt/mantri/bin/mantri-court ]; then
         say "engine_sha256=$(sha256sum /opt/mantri/bin/mantri-court | cut -d' ' -f1)"
     else
@@ -243,10 +262,16 @@ wslconf)
         chmod 644 "$WSL_CONF.new"
         mv -f "$WSL_CONF.new" "$WSL_CONF"
     fi
-    if ! grep -qxF "$(fstab_line)" "$FSTAB" 2>/dev/null; then
+    if ! fstab_ok; then
         touch "$FSTAB"
-        grep -vF "$MARK" "$FSTAB" >"$FSTAB.new" || true
-        fstab_line >>"$FSTAB.new"
+        # Drops MANTRI's lines as written now (the mark, and the line after
+        # it) and as written before (the mark at the end of the line).
+        awk -v mark="$MARK" '
+            after_mark { after_mark = 0; next }
+            index($0, mark) == 1 { after_mark = 1; next }
+            index($0, mark) { next }
+            { print }' "$FSTAB" >"$FSTAB.new"
+        fstab_lines >>"$FSTAB.new"
         chmod 644 "$FSTAB.new"
         mv -f "$FSTAB.new" "$FSTAB"
         mkdir -p "/mnt/$letter"
