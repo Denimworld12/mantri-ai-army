@@ -15,7 +15,7 @@ import WinSDK
 /// The few calls on files and folders that differ between the Mac, Linux
 /// and Windows.
 enum FileSystem {
-    /// What is at a path: a folder, a file, a link, or something else (a
+    /// What is at a path: a folder, a file, a link, or another kind (a
     /// socket, a pipe). The numbers are `readdir`'s `d_type`s, which Linux
     /// gives as `Int` and the Mac as `Int32`, so they are made one; Windows
     /// has none of its own and uses the same numbers.
