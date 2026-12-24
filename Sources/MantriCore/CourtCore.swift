@@ -524,7 +524,7 @@ public actor CourtCore: CourtClient {
             // An app started from the Dock has a bare PATH; look where the locator looks.
             git: Git(searchPath: locator.searchPath(for: URL(fileURLWithPath: "/usr/bin/git"))),
             // Proven at each launch, in the folder SENAPATI's copies are made beside.
-            windowsPrograms: WindowsPrograms.probe(scratch: dataFolder))
+            windowsPrograms: WindowsPrograms.probe(scratch: configuration.databaseURL.deletingLastPathComponent()))
     }
 
     /// The tools the app's court runs on. Their order is the switching
