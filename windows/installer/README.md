@@ -1,0 +1,92 @@
+# MANTRI for Windows: the guided installer (WSL route)
+
+This sets MANTRI up on a Windows PC for the **Full protection** route: MANTRI's engine runs inside a small Linux system of its own, in WSL2, where Claude Code and Codex can both keep their commands in your project folder. It checks what the PC already has, shows a short plain list of steps, and installs only what is missing.
+
+This is a Rust crate of its own. It is not part of a Cargo workspace: the Windows window (`windows/frame`) is another crate and links this one as a library later.
+
+## What it does
+
+| Step | Needs | How |
+|---|---|---|
+| Windows version | - | `reg.exe query ...\CurrentVersion`: build 19041 (Windows 10 2004) or later |
+| Hardware virtualisation | - | PowerShell: `Win32_ComputerSystem.HypervisorPresent`, then the firmware flag (which reads false once a hypervisor runs) |
+| WSL's Windows features | **one administrator approval**, perhaps **one restart** | `wsl.exe --install --no-distribution`, which asks Windows itself |
+| WSL update | - | `wsl.exe --update`, then `--web-download` if the Store is blocked. 2.4.4 or later is needed for `--name` and `--location` |
+| MANTRI's Linux system | - | `wsl.exe --install Ubuntu-24.04 --name MANTRI --location %LOCALAPPDATA%\MANTRI\wsl --no-launch`. Pinned to 24.04, which the engine is built and tested on; plain `Ubuntu` now means 26.04 |
+| Linux user | - | `mantri`, an ordinary user with no administrator rights and a locked password |
+| Linux programs | - | `bubblewrap socat git ca-certificates curl tar gzip libsqlite3-0 libstdc++6 ...` |
+| Windows programs switched off | - | `/etc/wsl.conf`: `[interop] enabled = false`, `appendWindowsPath = false`, no drive mounted by itself; `/etc/fstab` mounts only the system drive, read-only and with nothing started from it. Applied with `wsl.exe --terminate MANTRI`, which never stops your other Linux systems |
+| MANTRI's engine | - | Sent on standard input (no Windows drive needed) and checked against its SHA-256 before it replaces the old one |
+| Claude Code, Codex | - | Each from its maker, for the `mantri` user: Claude's installer, Codex's release for Linux |
+| Protection check | - | See below; again each time MANTRI opens and after Claude or Codex is updated |
+| Sign-ins | you | A window with the tool's own sign-in; Codex with a code, since MANTRI's Linux system cannot open a browser |
+
+Each step is checked first and skipped when it is already done; after each step everything is checked again. A fresh PC sees one approval and one restart.
+
+**Restart and resume.** `wsl --install` says it worked even when the PC must restart first, and `wsl --status` says all is well without the Virtual Machine Platform, so neither is trusted. The installer tries the next step and decides by what WSL says then. When the features need a restart, it saves its state (`%LOCALAPPDATA%\MANTRI\installer\state.json`, written whole and then moved into place) and sets MANTRI to open again once, at the next sign-in, through `HKCU\...\RunOnce` with a value starting `!` (kept until it has run; no administrator needed). The state remembers which boot the features were switched on in, so after the restart it carries on instead of asking again. WSL gives the same code for "virtualisation off" and "features not working yet", so that one is "restart" until the features are on and the PC has restarted, and "can't be fixed here" only after.
+
+## The protection check, and Windows programs
+
+In WSL2 a Linux program can start a Windows program, such as `/mnt/c/Windows/System32/cmd.exe`, by its path. The Windows program runs as you, outside Linux and outside any sandbox. MANTRI's Linux system switches this off, and two checks prove it:
+
+- **The engine's own proof** (`mantri-court probe`, in `Sources/MantriCore/Platform/WindowsPrograms.swift`). It runs each time the engine opens, and at setup. As the same user the sessions run as, with nothing taken away, it tries every `cmd.exe` on a Windows drive three ways: by its path, through a link, and as a copy on Linux's own disk (which only interop being off stops). The drives come from the mount table, wherever `[automount] root` puts them and whatever links point into them, and from the single-letter folders in `/mnt` and the automount root. `wsl.conf` must also say `enabled = false` under `[interop]`. A sandboxed command can do no more than this probe can, so if the probe cannot start a Windows program, neither can a command in a session. **If the proof fails, the engine refuses SENAPATI** with a plain message; MANTRI and ACHARYA, who run no commands, still work.
+- **The sandboxes** (`provision.sh probe`): Linux user namespaces work (bubblewrap's need); Claude Code's first event, with a placeholder key and a throwaway settings folder (no account, no cost), says its sandbox is on; Codex's sandbox lets a write in the folder and stops one outside it, and cannot start `cmd.exe` either.
+
+The setup screen shows what was proven in plain words, such as "MANTRI's Linux system cannot start Windows programs. This is switched off on purpose, and checked each time MANTRI opens."
+
+## For the frame
+
+```rust
+use mantri_installer::{Config, EngineBundle, Installer, SystemRunner, launch_check};
+
+let mut config = Config::from_environment(resumed /* started with --resume-setup */);
+config.engine = Some(EngineBundle::from_file(engine_path)?);
+let runner = SystemRunner;
+let mut installer = Installer::new(&runner, config);
+
+let facts = installer.detect();
+let cards = installer.assess(&facts);      // the "Getting ready" screen
+let report = installer.run_setup(approved); // when the user presses Continue
+let window = installer.sign_in_command("codex"); // run it in a visible window
+let check = launch_check(&mut installer);   // each time MANTRI opens
+```
+
+Each `Card` has a step, a title, a state (`ready`, `missing`, `needs_approval`, `needs_restart`, `needs_you`, `cant_fix`, `waiting`), one sentence on why it is needed, what will happen or what to do, and its one button. A `Report` says how the run ended (`ready`, `needs_sign_in`, `needs_approval`, `needs_restart`, `cant_fix`, `failed`), what ran, and the protection found. Every program runs through a `Runner`; every command run is kept in `installer.details` for a "Details" view.
+
+## Command line
+
+```text
+mantri-installer detect             what the PC has, as JSON
+mantri-installer plan               the setup screen's cards, as JSON
+mantri-installer run [--approve] [--engine <file>] [--resume-setup]
+mantri-installer probe              the protection check, as JSON
+mantri-installer launch-check       what MANTRI checks each time it opens
+mantri-installer provision-script   the script run inside Linux
+```
+
+Exit codes: 0 ready, 1 needs something (approval, restart, sign-in), 2 cannot be fixed or failed.
+
+## How it is proven
+
+- **Unit tests, on any computer** (`cargo test`): the readers against outputs in Windows' own formats (UTF-16 with and without a byte-order mark, English and German, WSL's error codes; see `tests/fixtures/README.md` for where they come from), and the whole route against a made-up PC that changes as the installer works on it (`tests/wsl_route.rs`): one approval then the restart and resuming after it, a declined approval, virtualisation off (known at once, or found only by trying), old Windows, an inbox or old WSL, a PC that has everything (nothing changed), a new engine or tool version, `wsl.conf` written but not yet in force, a protection check that fails (SENAPATI refused, everything else goes on), and the launch check.
+- **In Docker, on a Mac** (`tests/docker/run.sh <output folder> [--engine-tests]`): the engine built for Linux as it will ship, then the real installer against a fresh Ubuntu 24.04 container standing in for MANTRI's distribution (`examples/docker_distro.rs` turns each `wsl.exe -d MANTRI ...` into `docker exec`): user, packages, `wsl.conf` and a restart, the engine, Claude Code and Codex from their makers, and the protection check; a second run changes nothing. Then a stand-in for WSL interop, made the way WSL makes it (a binfmt_misc rule for Windows programs, kept private to one user namespace), must be caught by the engine's probe, which refuses SENAPATI.
+- **On a Windows runner** (`.github/workflows/ci.yml`, `windows-installer`; admin, WSL2): unit tests on Windows; this runner's real outputs, kept to check against the recorded ones; the WSL route with the engine built by CI; a second run that changes nothing; and the interop escape: from MANTRI's Linux system `cmd.exe` cannot be started by its path or as a copy. Waits on GitHub Actions billing.
+
+## What only a real PC proves
+
+- The administrator prompt as a **standard user**, and choosing No at it.
+- The **restart** and MANTRI opening again by itself (RunOnce), and the saved state carrying on after it.
+- **Firmware** virtualisation switched off, and its message.
+- **SmartScreen** on an unsigned MANTRI for Windows (packaging and signing are a later stage).
+- **Real sign-ins** to Claude and Codex from inside MANTRI's Linux system, with no browser there.
+- That WSL honours `[interop] enabled = false` and the read-only, non-executable `drvfs` line in `/etc/fstab` on that PC's WSL version, and that the copy of `cmd.exe` cannot be started. The probe checks this by trying, every time, so a WSL that ignores the setting is caught and SENAPATI refused; but only a PC shows whether it happens.
+
+## Risks
+
+- **The recorded outputs were written, not captured.** Their formats follow WSL's own messages and error codes; the Windows CI job saves a runner's real ones to compare. The readers rely only on what does not change with the language.
+- **`HCS_E_HYPERV_NOT_INSTALLED`** means either virtualisation off or the features not working yet; the installer asks for the restart first and says "can't be fixed here" only after one.
+- **`drvfs` in `/etc/fstab` with interop off.** If WSL cannot mount the drive that way, nothing is mounted: the probe then has no `cmd.exe` to try and relies on `wsl.conf`, which it still requires. MANTRI needs no Windows drive.
+- **Windows' own sign-ins are not shared.** Git in MANTRI's Linux system cannot use the Windows Git credential helper; pushing needs its own sign-in.
+- **Claude's sign-in shows a link to open**, since MANTRI's Linux system cannot open a browser; the frame should offer to open it.
+- **WSL shuts an idle Linux system down after 15 seconds.** The frame keeps MANTRI's running by holding its `wsl.exe` child; known WSL 3.0.3 bug: it stops taking new commands (microsoft/WSL#42029).
+- **Codex's sandbox command** (`codex sandbox linux --full-auto`) is read as Codex 0.166 names it; a later Codex that renames it makes that check say "unknown", not "passed".

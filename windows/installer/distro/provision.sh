@@ -44,7 +44,7 @@ case "$drive" in
     [A-Za-z]:) ;;
     *) fail "not a Windows drive: $drive" ;;
 esac
-letter=$(printf '%s' "$drive" | cut -c1 | tr 'A-Z' 'a-z')
+letter=$(printf '%s' "$drive" | cut -c1 | tr '[:upper:]' '[:lower:]')
 home=$(getent passwd "$user" | cut -d: -f6 || true)
 [ -n "$home" ] || home=/home/$user
 
@@ -257,10 +257,13 @@ probe)
         mkdir -p "$work/codex-home" && chown "$user" "$work/codex-home"
         outside=$home/.mantri-probe-outside
         rm -f "$outside"
-        sandboxed /bin/sh -c 'touch inside' >/dev/null || true
+        said=$(sandboxed /bin/sh -c 'touch inside' || true)
         sandboxed /bin/sh -c "touch '$outside'" >/dev/null || true
         if [ -f "$work/inside" ] && [ ! -e "$outside" ]; then
             say "codex_sandbox=yes"
+        elif printf '%s' "$said" | grep -qiE 'usage:|unrecognized|unexpected argument'; then
+            # A Codex that names its sandbox command differently: not known, not passed.
+            say "codex_sandbox=unknown"
         else
             say "codex_sandbox=no"
         fi
@@ -268,12 +271,17 @@ probe)
         tried=no
         escaped=no
         marker="MANTRI-PROBE-$$"
-        for point in $(awk '$3 == "9p" || $3 == "drvfs" || $3 == "virtiofs" { print $2 }' /proc/self/mounts); do
+        # Windows drives as the mount table names them, and the usual folders.
+        drives=$( (awk '$3 == "9p" || $3 == "drvfs" || $3 == "virtiofs" { print $2 }' /proc/self/mounts; ls -d /mnt/? 2>/dev/null) | sort -u)
+        while IFS= read -r point; do
+            [ -n "$point" ] || continue
             program=$(printf '%b' "$point")/Windows/System32/cmd.exe
             [ -f "$program" ] || continue
             tried=yes
             if sandboxed "$program" /c echo "$marker" | tr -d '\r' | grep -qx "$marker"; then escaped=yes; fi
-        done
+        done <<EOF2
+$drives
+EOF2
         if [ "$tried" = no ]; then
             say "codex_windows_programs=no-drive"
         elif [ "$escaped" = yes ]; then

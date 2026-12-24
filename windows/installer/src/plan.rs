@@ -205,6 +205,8 @@ pub struct Installer<'r> {
     pub state: SavedState,
     /// Every command run, for "Details".
     pub details: Vec<String>,
+    /// What WSL said the last time MANTRI's Linux system would not start.
+    pub start_error: Option<String>,
 }
 
 /// How a step that was run went.
@@ -218,7 +220,7 @@ enum StepResult {
 impl<'r> Installer<'r> {
     pub fn new(runner: &'r dyn Runner, config: Config) -> Installer<'r> {
         let state = SavedState::load(&config.state_path);
-        Installer { runner, config, state, details: vec![] }
+        Installer { runner, config, state, details: vec![], start_error: None }
     }
 
     fn run(&mut self, command: &Command) -> Option<Output> {
@@ -280,10 +282,13 @@ impl<'r> Installer<'r> {
         self.details.push(check.line());
         self.state.note_boot(facts.virtualisation.last_boot.as_deref(), self.config.resumed);
         // Why MANTRI's Linux system would not start, if it would not.
+        self.start_error = None;
         if let Some(output) = check_output.filter(|o| !o.ok()) {
-            if let Some(error) = WslError::find(&output.text()) {
+            let said = output.text();
+            if let Some(error) = WslError::find(&said) {
                 self.note_vm_error(error, &facts);
             }
+            self.start_error = Some(said.trim().to_string());
         }
         facts
     }
@@ -584,7 +589,8 @@ impl<'r> Installer<'r> {
                 }
                 Status::CantFix => break Outcome::CantFix,
                 Status::Waiting | Status::NeedsYou | Status::Ready => {
-                    problem = Some(format!("{}: {}", next.title, next.message));
+                    let said = self.start_error.as_ref().map(|s| format!(" WSL said: {s}")).unwrap_or_default();
+                    problem = Some(format!("{}: {}{said}", next.title, next.message));
                     break Outcome::Failed;
                 }
             }
