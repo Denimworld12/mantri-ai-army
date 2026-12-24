@@ -55,7 +55,7 @@ fn it_greets_and_then_answers_commands_line_by_line() {
     first(&hearing, |heard| matches!(heard, FromEngine::Ready).then_some(()));
     assert!(engine.send(r#"{"refresh":{}}"#));
     let snapshot = first(&hearing, event_named("snapshot"));
-    assert_eq!(snapshot["snapshot"]["_0"]["contractVersion"], 7);
+    assert_eq!(snapshot["snapshot"]["_0"]["contractVersion"], 34);
 
     let status = engine.shut_down(WAIT).expect("it ends");
     assert!(status.success(), "{status}");
@@ -85,7 +85,7 @@ fn an_engine_that_speaks_another_contract_is_refused_by_the_frame() {
         FromEngine::Refused(reason) => Some(reason),
         _ => None,
     });
-    assert!(reason.contains("speaks contract 5, and this window speaks 7"), "{reason}");
+    assert!(reason.contains("speaks contract 5, and this window speaks 34"), "{reason}");
     // Its input is closed, so it ends by itself.
     assert!(engine.shut_down(WAIT).is_some());
 }
@@ -170,7 +170,7 @@ fn an_order_goes_in_and_its_events_come_back_for_the_page() {
     let given = std::fs::read_to_string(&log).unwrap();
     let _ = std::fs::remove_file(&log);
     let given: Vec<&str> = given.lines().collect();
-    assert_eq!(given[0], r#"{"hello":{"contractVersion":7}}"#);
+    assert_eq!(given[0], r#"{"hello":{"contractVersion":34}}"#);
     assert_eq!(given[1..3], [r#"{"refresh":{}}"#, r#"{"checkBackends":{}}"#]);
     assert_eq!(given[3], serde_json::json!({"chooseWorkspace": {"path": folder}}).to_string());
     assert_eq!(given[4], r#"{"issueOrder":{"text":"Say hello"}}"#);

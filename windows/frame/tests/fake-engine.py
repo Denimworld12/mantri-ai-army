@@ -8,7 +8,7 @@ a Mac, with nothing but Python 3.
     fake-engine.py serve --stdio
 
 Settings, for the tests:
-    FAKE_ENGINE_CONTRACT  the contract it says it speaks (7)
+    FAKE_ENGINE_CONTRACT  the contract it says it speaks (34)
     FAKE_ENGINE_REFUSE    refuse to open, with this reason
     FAKE_ENGINE_CRASH     end with status 3 after this many commands
     FAKE_ENGINE_LOG       a file to write each line it is given to
@@ -21,7 +21,7 @@ import sys
 import time
 import uuid
 
-CONTRACT = int(os.environ.get("FAKE_ENGINE_CONTRACT", "7"))
+CONTRACT = int(os.environ.get("FAKE_ENGINE_CONTRACT", "34"))
 EPOCH_2001 = 978307200  # Swift's dates count seconds from 2001
 
 
