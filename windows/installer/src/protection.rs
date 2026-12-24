@@ -1,7 +1,9 @@
 //! The protection probe: does MANTRI's promise hold on this PC?
 //!
-//! Run at setup, at each launch, and after Claude or Codex is updated. Two
-//! parts, both inside MANTRI's Linux system:
+//! Both parts run at setup, after Claude, Codex or Copilot is updated, and
+//! after a session was stopped for safety. Each launch runs only the first
+//! part, the Windows-programs proof, and keeps the second part's last
+//! findings. Two parts, both inside MANTRI's Linux system:
 //!
 //! - `mantri-court probe --json`: the engine's own proof that no command
 //!   can start a Windows program (`cmd.exe` by its path, through a link, or
@@ -156,8 +158,12 @@ pub const SENAPATI_REFUSED: &str = "Building work (SENAPATI) is switched off on 
 
 impl Protection {
     pub fn from_outputs(windows: Option<&Output>, sandboxes: Option<&Output>) -> Protection {
-        let windows_programs = windows.and_then(parse_windows_programs);
-        let sandboxes = sandboxes.and_then(parse_sandboxes);
+        Protection::from_parts(windows.and_then(parse_windows_programs), sandboxes.and_then(parse_sandboxes))
+    }
+
+    /// The same, from findings already read: a launch pairs a fresh engine
+    /// proof with the sandbox checks made when the tools last changed.
+    pub fn from_parts(windows_programs: Option<WindowsPrograms>, sandboxes: Option<Sandboxes>) -> Protection {
         let senapati_allowed = windows_programs.as_ref().is_some_and(|w| w.shut);
         let mut statements = vec![];
         match &windows_programs {

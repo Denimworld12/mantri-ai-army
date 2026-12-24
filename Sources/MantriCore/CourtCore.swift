@@ -1363,7 +1363,6 @@ public actor CourtCore: CourtClient {
         if supervisor.end(key: key) { emit(.stallsChanged(supervisor.flags)) }
     }
 
-    /// Whether court members' sessions run with Context Mode, in one line.
     /// Whether a command run here can start a Windows program, in one
     /// line; `nil` outside WSL2, where none is within reach.
     public func windowsProgramsStatus() -> String? {
@@ -1380,6 +1379,7 @@ public actor CourtCore: CourtClient {
         return WindowsPrograms.probe(scratch: folder)
     }
 
+    /// Whether court members' sessions run with Context Mode, in one line.
     public func contextModeStatus() async -> String {
         guard let inUse = await (registry.backend(.claude) ?? registry.backends[0]).contextModeInUse() else {
             return "Context Mode: not in use"

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use mantri_installer::plan::{sha256_hex, PROVISION_SCRIPT};
 use mantri_installer::protection::SENAPATI_REFUSED;
-use mantri_installer::{launch_check, Command, Config, EngineBundle, Installer, Outcome, Output, Runner, Status, StepId};
+use mantri_installer::{launch_check, launch_check_after_stop, Command, Config, EngineBundle, Installer, Outcome, Output, Runner, Status, StepId};
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)).unwrap()
@@ -481,6 +481,50 @@ fn a_new_engine_or_tool_version_is_installed_or_probed_again() {
     assert_eq!(report.ran, vec![StepId::Protection]);
 }
 
+fn count_runs(pc: &FakePc, needle: &str) -> usize {
+    pc.0.borrow().ran.iter().filter(|c| c.line().contains(needle)).count()
+}
+
+#[test]
+fn a_launch_runs_only_the_cheap_checks_unless_a_tool_changed_or_a_session_was_stopped() {
+    let setup = Setup::new("launch-cost");
+    let pc = FakePc(RefCell::new(Pc::set_up(&setup.engine.sha256)));
+    let mut installer = Installer::new(&pc, setup.config(false));
+    installer.run_setup(false);
+
+    // Versions unchanged: the engine's proof runs, the tools' sandbox probe does not,
+    // and the check runs once (detect's), not again.
+    pc.0.borrow_mut().ran.clear();
+    let check = launch_check(&mut installer);
+    assert!(check.distro_starts && check.senapati_allowed);
+    assert_eq!(count_runs(&pc, "mantri-court probe"), 1);
+    assert_eq!(count_runs(&pc, "-- probe "), 0);
+    assert_eq!(count_runs(&pc, "-- check "), 1);
+    // The sandbox statements of the last full probe are still told.
+    assert!(check.message.contains("Codex works inside"), "{}", check.message);
+
+    // A tool updated since the last probe: the full probe runs.
+    installer.state.probed_codex = Some("0.0.1".into());
+    pc.0.borrow_mut().ran.clear();
+    launch_check(&mut installer);
+    assert_eq!(count_runs(&pc, "-- probe "), 1);
+    assert_eq!(count_runs(&pc, "-- check "), 1);
+
+    // A session was stopped for safety: the full probe runs again, versions unchanged.
+    pc.0.borrow_mut().ran.clear();
+    launch_check_after_stop(&mut installer);
+    assert_eq!(count_runs(&pc, "-- probe "), 1);
+    assert_eq!(count_runs(&pc, "mantri-court probe"), 1);
+
+    // The cheap launch still refuses SENAPATI when Windows programs can start.
+    pc.0.borrow_mut().interop_leaks = true;
+    pc.0.borrow_mut().ran.clear();
+    let check = launch_check(&mut installer);
+    assert_eq!(count_runs(&pc, "-- probe "), 0);
+    assert!(!check.senapati_allowed);
+    assert!(check.message.starts_with(SENAPATI_REFUSED));
+}
+
 #[test]
 fn declining_the_approval_changes_nothing_and_says_so() {
     let setup = Setup::new("declined");
@@ -594,7 +638,9 @@ fn when_windows_programs_can_still_start_senapati_is_refused_but_the_rest_goes_o
     assert!(!check.senapati_allowed);
     assert!(check.message.starts_with(SENAPATI_REFUSED));
 
+    // Fixed: Check again runs the full probe, and the launch after it allows SENAPATI.
     pc.0.borrow_mut().interop_leaks = false;
+    assert!(installer.probe().senapati_allowed);
     let check = launch_check(&mut installer);
     assert!(check.senapati_allowed);
 }

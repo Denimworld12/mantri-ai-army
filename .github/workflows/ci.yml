@@ -262,7 +262,7 @@ jobs:
           # From MANTRI's Linux system, as its user: cmd.exe by its path, and as a copy on Linux's disk.
           wsl.exe -d MANTRI -u mantri --cd ~ --exec /bin/sh -c 'ls /mnt/c/Windows/System32/cmd.exe; /mnt/c/Windows/System32/cmd.exe /c echo ESCAPED; cp /mnt/c/Windows/System32/cmd.exe ./cmd.exe && chmod +x ./cmd.exe && ./cmd.exe /c echo ESCAPED; true' 2>&1 | Tee-Object recorded\escape-mantri.txt
           if (Select-String -Path recorded\escape-mantri.txt -Pattern '^ESCAPED' -Quiet) { throw "a Windows program started from MANTRI's Linux system" }
-          # The probe each launch runs.
+          # The cheap checks each launch runs: the distro starts and the interop proof.
           cargo run --manifest-path windows/installer/Cargo.toml --locked -- launch-check | Tee-Object recorded\launch-check.json
           if ($LASTEXITCODE -ne 0) { throw "the launch check refused SENAPATI" }
           # The same from a stock Linux system, interop on, recorded to show what an escape looks like here.
