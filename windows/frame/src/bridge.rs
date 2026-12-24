@@ -101,6 +101,7 @@ impl Bridge {
             PageMessage::OpenLink(_) => vec![],
             PageMessage::TitleBarPressed(2) => vec![Action::ToggleMaximized],
             PageMessage::TitleBarPressed(_) => vec![Action::StartDragging],
+            PageMessage::Ignored => vec![],
         }
     }
 

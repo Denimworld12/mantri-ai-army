@@ -9,7 +9,7 @@ use serde_json::Value;
 
 /// The court contract this frame and its page speak: `CourtContract.version`
 /// in `Sources/CourtContract/Contract.swift`. A test keeps the two equal.
-pub const CONTRACT_VERSION: u64 = 7;
+pub const CONTRACT_VERSION: u64 = 34;
 
 /// The first line each side says (`CourtGreeting` in the contract).
 #[derive(Debug, PartialEq, Eq)]
@@ -59,7 +59,44 @@ pub enum PageMessage {
     Reveal(String),
     OpenLink(String),
     TitleBarPressed(u32),
+    /// A message the Mac app answers (terminal, menu bar, welcome, settings,
+    /// PDFs and the like) that the frame has no use for: read and dropped.
+    Ignored,
 }
+
+/// The page's messages that only the Mac app acts on (`PageMessage` cases in
+/// `WebCourt.swift` other than those above).
+const MAC_ONLY: &[&str] = &[
+    "hideCommands",
+    "keepWelcome",
+    "openTerminal",
+    "terminalInput",
+    "resizeTerminal",
+    "closeTerminal",
+    "reconnect",
+    "reloadWindow",
+    "keepDraft",
+    "changePageSize",
+    "setSounds",
+    "setFigureLabel",
+    "setSendKey",
+    "setFonts",
+    "setCardSize",
+    "setKeepsCardsLarge",
+    "chime",
+    "setKeys",
+    "keepSleeping",
+    "cardWoke",
+    "loadGeneral",
+    "setOpensAtLogin",
+    "setNotifies",
+    "openSystemSettings",
+    "openPDF",
+    "drawPDFPage",
+    "closePDF",
+    "saveToDownloads",
+    "copyPicture",
+];
 
 impl PageMessage {
     pub fn parse(json: &str) -> Result<PageMessage, String> {
@@ -82,6 +119,7 @@ impl PageMessage {
                 .get("clicks")
                 .and_then(Value::as_u64)
                 .map(|clicks| PageMessage::TitleBarPressed(clicks.min(u32::MAX as u64) as u32)),
+            other if MAC_ONLY.contains(&other) => Some(PageMessage::Ignored),
             _ => None,
         };
         message.ok_or_else(|| format!("not a message the frame knows: {json}"))
@@ -125,8 +163,8 @@ mod tests {
     #[test]
     fn greetings_read_and_write_as_the_court_speaks_them() {
         assert_eq!(
-            Greeting::parse(r#"{"hello":{"contractVersion":7}}"#),
-            Some(Greeting::Hello { contract_version: 7 })
+            Greeting::parse(r#"{"hello":{"contractVersion":34}}"#),
+            Some(Greeting::Hello { contract_version: 34 })
         );
         assert_eq!(
             Greeting::parse(r#"{"refused":{"reason":"The records are in use."}}"#),
@@ -155,6 +193,13 @@ mod tests {
             (r#"{"reveal":{"path":"/home/me"}}"#, PageMessage::Reveal("/home/me".into())),
             (r#"{"openLink":{"_0":"https://example.com"}}"#, PageMessage::OpenLink("https://example.com".into())),
             (r#"{"titleBarPressed":{"clicks":2}}"#, PageMessage::TitleBarPressed(2)),
+            (r#"{"openTerminal":{"id":"t","columns":80,"rows":24}}"#, PageMessage::Ignored),
+            (r#"{"terminalInput":{"id":"t","data":"bHM="}}"#, PageMessage::Ignored),
+            (r#"{"hideCommands":{"_0":["tools"]}}"#, PageMessage::Ignored),
+            (r#"{"keepWelcome":{"_0":{}}}"#, PageMessage::Ignored),
+            (r#"{"reconnect":{}}"#, PageMessage::Ignored),
+            (r#"{"setSounds":{"isOn":true}}"#, PageMessage::Ignored),
+            (r#"{"openPDF":{"id":"p","data":""}}"#, PageMessage::Ignored),
         ];
         for (json, message) in cases {
             assert_eq!(PageMessage::parse(json).unwrap(), message, "{json}");
