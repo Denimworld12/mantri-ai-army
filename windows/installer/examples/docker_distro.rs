@@ -113,6 +113,7 @@ fn main() -> ExitCode {
         resume_exe: None,
         state_path: folder.join("state.json"),
         resumed: false,
+        toolchains: Default::default(),
     };
     let runner = DockerRunner { container: container.clone(), ran: Default::default() };
     let mut installer = Installer::new(&runner, config);

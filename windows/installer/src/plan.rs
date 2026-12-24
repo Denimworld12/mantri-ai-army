@@ -41,13 +41,17 @@ pub enum StepId {
     Engine,
     Claude,
     Codex,
+    Copilot,
+    Node,
+    Python,
     Protection,
     ClaudeSignIn,
     CodexSignIn,
+    CopilotSignIn,
 }
 
 impl StepId {
-    pub const ALL: [StepId; 14] = [
+    pub const ALL: [StepId; 18] = [
         StepId::Windows,
         StepId::Virtualisation,
         StepId::WslFeature,
@@ -59,13 +63,17 @@ impl StepId {
         StepId::Engine,
         StepId::Claude,
         StepId::Codex,
+        StepId::Copilot,
+        StepId::Node,
+        StepId::Python,
         StepId::Protection,
         StepId::ClaudeSignIn,
         StepId::CodexSignIn,
+        StepId::CopilotSignIn,
     ];
 
     fn is_sign_in(self) -> bool {
-        matches!(self, StepId::ClaudeSignIn | StepId::CodexSignIn)
+        matches!(self, StepId::ClaudeSignIn | StepId::CodexSignIn | StepId::CopilotSignIn)
     }
 }
 
@@ -175,7 +183,30 @@ pub struct Config {
     pub state_path: PathBuf,
     /// This run was started after the restart.
     pub resumed: bool,
+    /// The project toolchains offered: Git always comes with the Linux
+    /// programs; Node.js and Python are installed when missing, unless the
+    /// user leaves them out. Projects are ordinary code projects (web,
+    /// Python, Node), and SENAPATI has no internet, so a project's own
+    /// dependencies must already be in its folder.
+    pub toolchains: Toolchains,
 }
+
+/// Which of the common project toolchains to set up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Toolchains {
+    pub node: bool,
+    pub python: bool,
+}
+
+impl Default for Toolchains {
+    fn default() -> Self {
+        Toolchains { node: true, python: true }
+    }
+}
+
+/// The oldest GitHub Copilot MANTRI's court can use: it must take
+/// instructions mid-task (MantriCore's Copilot adapter, `CopilotACPBackend.minimumVersion`).
+pub const COPILOT_MIN_VERSION: &str = "1.0.125";
 
 impl Config {
     /// The configuration for this PC, from its environment.
@@ -194,6 +225,7 @@ impl Config {
             resume_exe: std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned()),
             state_path: mantri.join("installer").join("state.json"),
             resumed,
+            toolchains: Toolchains::default(),
         }
     }
 }
@@ -266,6 +298,7 @@ impl<'r> Installer<'r> {
         let mut command = Command::new("wsl.exe", &["-d", &self.config.distro, "-u", &self.config.linux_user, "--cd", "~", "--exec"]);
         match tool {
             "codex" => command = command.arg(format!("{home}/.local/bin/codex")).arg("login").arg("--device-auth"),
+            "copilot" => command = command.arg(format!("{home}/.local/bin/copilot")).arg("login"),
             _ => command = command.arg(format!("{home}/.local/bin/claude")).arg("auth").arg("login"),
         }
         command
@@ -510,18 +543,59 @@ impl<'r> Installer<'r> {
                     (None, _) => waiting(title, why),
                 }
             }
+            StepId::Copilot => {
+                let title = "GitHub Copilot";
+                let why = "GitHub Copilot is the third tool MANTRI's court can work with.";
+                let min = detect::Version::parse(COPILOT_MIN_VERSION).expect("a version");
+                match inside.map(|d| d.copilot.as_deref().map(detect::Version::find)) {
+                    None => waiting(title, why),
+                    Some(None) => card(title, Status::Missing, why, "GitHub Copilot will be installed inside MANTRI's Linux system, from GitHub.".into(), None),
+                    Some(Some(Some(v))) if v >= min => card(title, Status::Ready, why, format!("Installed ({v})."), None),
+                    Some(Some(Some(v))) => card(
+                        title,
+                        Status::Missing,
+                        why,
+                        format!("Copilot {v} is older than {COPILOT_MIN_VERSION}, the first that takes instructions in the middle of a task; it will be updated."),
+                        None,
+                    ),
+                    Some(Some(None)) => card(title, Status::Ready, why, "Installed; its version could not be read, so MANTRI checks it at each session.".into(), None),
+                }
+            }
+            StepId::Node | StepId::Python => {
+                let (title, wanted, have, what) = if step == StepId::Node {
+                    ("Node.js", self.config.toolchains.node, inside.map(|d| d.node.clone()), "Node.js (the long-term support line) will be installed from nodejs.org.")
+                } else {
+                    ("Python", self.config.toolchains.python, inside.map(|d| d.python.clone()), "Python 3, with venv and pip, will be installed.")
+                };
+                let why = "For web, Node and Python projects. Your project's own packages must already be in its folder: building work has no internet.";
+                match (inside, have.flatten()) {
+                    (None, _) => waiting(title, why),
+                    (Some(_), Some(v)) => card(title, Status::Ready, why, format!("Installed ({v})."), None),
+                    (Some(_), None) if !wanted => card(title, Status::Ready, why, "Left out, as chosen.".into(), None),
+                    (Some(_), None) => card(title, Status::Missing, why, what.into(), None),
+                }
+            }
             StepId::Protection => {
                 let why = "This proves the protection holds on this PC: commands stay in your project folder and cannot start Windows programs.";
                 let Some(inside) = inside else { return waiting("Protection check", why) };
-                let current = self.state.probed_claude == inside.claude && self.state.probed_codex == inside.codex;
+                let current = self.state.probed_claude == inside.claude
+                    && self.state.probed_codex == inside.codex
+                    && self.state.probed_copilot == inside.copilot;
                 match &self.state.last_probe {
                     Some(p) if current && p.senapati_allowed => card("Protection check", Status::Ready, why, p.statements.join(" "), None),
                     Some(p) if current => card("Protection check", Status::CantFix, why, p.statements.join(" "), Some("Check again")),
                     _ => card("Protection check", Status::Missing, why, "Will be checked now.".into(), None),
                 }
             }
-            StepId::ClaudeSignIn | StepId::CodexSignIn => {
-                let (title, signed_in, installed, how) = if step == StepId::ClaudeSignIn {
+            StepId::ClaudeSignIn | StepId::CodexSignIn | StepId::CopilotSignIn => {
+                let (title, signed_in, installed, how) = if step == StepId::CopilotSignIn {
+                    (
+                        "Sign in to GitHub Copilot",
+                        inside.and_then(|d| d.copilot_signed_in),
+                        inside.is_some_and(|d| d.copilot.is_some()),
+                        "Copilot needs you to sign in to GitHub once. A window opens with a link and a code; open the link in your browser, sign in and enter the code.",
+                    )
+                } else if step == StepId::ClaudeSignIn {
                     (
                         "Sign in to Claude",
                         inside.and_then(|d| d.claude_signed_in),
@@ -659,6 +733,9 @@ impl<'r> Installer<'r> {
             StepId::Engine => self.install_engine(),
             StepId::Claude => self.provision_step("claude", &[]),
             StepId::Codex => self.provision_step("codex", &[]),
+            StepId::Copilot => self.provision_step("copilot", &[]),
+            StepId::Node => self.provision_step("node", &[]),
+            StepId::Python => self.provision_step("python", &[]),
             StepId::Protection => {
                 self.probe();
                 StepResult::Done
@@ -795,6 +872,7 @@ impl<'r> Installer<'r> {
         let inside = self.run(&check).map(|o| detect::parse_distro_state(&o)).filter(|d| d.reachable);
         self.state.probed_claude = inside.as_ref().and_then(|d| d.claude.clone());
         self.state.probed_codex = inside.as_ref().and_then(|d| d.codex.clone());
+        self.state.probed_copilot = inside.as_ref().and_then(|d| d.copilot.clone());
         self.state.last_probe = Some(protection.clone());
         self.save();
         protection

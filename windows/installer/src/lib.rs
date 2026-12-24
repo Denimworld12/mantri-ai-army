@@ -6,8 +6,9 @@
 //! administrator approval, then perhaps one restart, after which MANTRI
 //! opens again by itself), MANTRI's own Linux system (`MANTRI`, apart from
 //! any of the user's), the Linux programs its sandbox needs, a `wsl.conf`
-//! that switches Windows programs off, MANTRI's engine, Claude Code and
-//! Codex, and the sign-ins. Then it proves the protection holds.
+//! that switches Windows programs off, MANTRI's engine, Claude Code, Codex
+//! and GitHub Copilot, the common project toolchains (Git, Node.js,
+//! Python), and the sign-ins. Then it proves the protection holds.
 //!
 //! # For the frame (`windows/frame`)
 //!

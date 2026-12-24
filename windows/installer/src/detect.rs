@@ -362,6 +362,13 @@ pub struct DistroState {
     pub codex: Option<String>,
     pub claude_signed_in: Option<bool>,
     pub codex_signed_in: Option<bool>,
+    /// GitHub Copilot's CLI, and the oldest version MANTRI's court can use.
+    pub copilot: Option<String>,
+    pub copilot_signed_in: Option<bool>,
+    pub copilot_min: Option<String>,
+    /// Node.js and Python (with venv and pip), for the projects themselves.
+    pub node: Option<String>,
+    pub python: Option<String>,
     pub machine: Option<String>,
 }
 
@@ -407,6 +414,11 @@ pub fn parse_distro_state(output: &Output) -> DistroState {
             "codex" => state.codex = some(value),
             "claude_signed_in" => state.claude_signed_in = flag(value),
             "codex_signed_in" => state.codex_signed_in = flag(value),
+            "copilot" => state.copilot = some(value),
+            "copilot_signed_in" => state.copilot_signed_in = flag(value),
+            "copilot_min" => state.copilot_min = some(value),
+            "node" => state.node = some(value),
+            "python" => state.python = some(value),
             "machine" => state.machine = some(value),
             _ => {}
         }

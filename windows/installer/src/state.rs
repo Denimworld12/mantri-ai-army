@@ -35,6 +35,7 @@ pub struct SavedState {
     pub last_probe: Option<Protection>,
     pub probed_claude: Option<String>,
     pub probed_codex: Option<String>,
+    pub probed_copilot: Option<String>,
 }
 
 pub const STATE_VERSION: u32 = 1;

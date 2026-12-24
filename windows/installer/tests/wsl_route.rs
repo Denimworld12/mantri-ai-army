@@ -46,6 +46,10 @@ struct Pc {
     claude: bool,
     codex: bool,
     claude_signed_in: bool,
+    /// Copilot's version, if installed.
+    copilot: Option<&'static str>,
+    node: bool,
+    python: bool,
     /// Windows programs can be started even with wsl.conf applied (a WSL fault).
     interop_leaks: bool,
     /// PowerShell cannot answer, so Windows says nothing about virtualisation.
@@ -77,6 +81,9 @@ impl Pc {
             claude: false,
             codex: false,
             claude_signed_in: false,
+            copilot: None,
+            node: false,
+            python: false,
             interop_leaks: false,
             powershell_fails: false,
             hyperv_code_before_restart: false,
@@ -99,6 +106,9 @@ impl Pc {
             claude: true,
             codex: true,
             claude_signed_in: true,
+            copilot: Some("1.0.128"),
+            node: true,
+            python: true,
             ..Pc::fresh()
         }
     }
@@ -224,11 +234,24 @@ impl Pc {
                         self.codex = true;
                         ok(vec![])
                     }
+                    "copilot" => {
+                        self.copilot = Some("1.0.130");
+                        ok(vec![])
+                    }
+                    "node" => {
+                        self.node = true;
+                        ok(vec![])
+                    }
+                    "python" => {
+                        self.python = true;
+                        ok(vec![])
+                    }
                     "probe" => ok(format!(
-                        "mantri-probe=1\nuserns=yes\nclaude_sandbox={}\ncodex_sandbox={}\ncodex_windows_programs={}\n",
+                        "mantri-probe=1\nuserns=yes\nclaude_sandbox={}\ncodex_sandbox={}\ncodex_windows_programs={}\ncopilot_sandbox={}\n",
                         if self.claude { "yes" } else { "absent" },
                         if self.codex { "yes" } else { "absent" },
                         if self.open() { "escaped" } else { "blocked" },
+                        if self.copilot.is_some() { "per-session" } else { "absent" },
                     )
                     .into_bytes()),
                     other => panic!("unknown step {other}"),
@@ -260,7 +283,7 @@ impl Pc {
     fn check(&self) -> String {
         let yes = |b: bool| if b { "yes" } else { "no" };
         format!(
-            "mantri-check=1\nmachine=x86_64\nuser={}\ndefault_user={}\npackages_missing={}\nwslconf={}\nwslconf_applied={}\nengine_sha256={}\nclaude={}\ncodex={}\nclaude_signed_in={}\ncodex_signed_in={}\n",
+            "mantri-check=1\nmachine=x86_64\nuser={}\ndefault_user={}\npackages_missing={}\nwslconf={}\nwslconf_applied={}\nengine_sha256={}\nclaude={}\ncodex={}\nclaude_signed_in={}\ncodex_signed_in={}\ncopilot={}\ncopilot_signed_in={}\ncopilot_min=1.0.125\nnode={}\npython={}\n",
             yes(self.user),
             if self.conf_written { "mantri" } else { "none" },
             if self.packages { "" } else { "bubblewrap socat libsqlite3-0" },
@@ -271,6 +294,10 @@ impl Pc {
             if self.codex { "0.166.0" } else { "none" },
             if self.claude { yes(self.claude_signed_in) } else { "unknown" },
             if self.codex { "no" } else { "unknown" },
+            self.copilot.unwrap_or("none"),
+            if self.copilot.is_some() { "no" } else { "unknown" },
+            if self.node { "24.12.0" } else { "none" },
+            if self.python { "3.12.3" } else { "none" },
         )
     }
 
@@ -329,6 +356,7 @@ impl Setup {
             resume_exe: Some(r"C:\Users\Asha\AppData\Local\Programs\MANTRI\MANTRI.exe".into()),
             state_path: self.folder.join("state.json"),
             resumed,
+            toolchains: Default::default(),
         }
     }
 }
@@ -396,6 +424,9 @@ fn a_fresh_pc_needs_one_approval_and_one_restart_then_carries_on_by_itself() {
             StepId::Engine,
             StepId::Claude,
             StepId::Codex,
+            StepId::Copilot,
+            StepId::Node,
+            StepId::Python,
             StepId::Protection
         ]
     );
@@ -408,7 +439,7 @@ fn a_fresh_pc_needs_one_approval_and_one_restart_then_carries_on_by_itself() {
     assert_eq!(report.problem, None);
     for step in StepId::ALL {
         let expected = match step {
-            StepId::ClaudeSignIn | StepId::CodexSignIn => Status::NeedsYou,
+            StepId::ClaudeSignIn | StepId::CodexSignIn | StepId::CopilotSignIn => Status::NeedsYou,
             _ => Status::Ready,
         };
         assert_eq!(status(&report.cards, step), expected, "{step:?}");
@@ -620,4 +651,37 @@ fn the_code_wsl_also_gives_for_virtualisation_off_means_restart_right_after_the_
     pc.0.borrow_mut().restart();
     let report = Installer::new(&pc, setup.config(true)).run_setup(false);
     assert_eq!(report.outcome, Outcome::NeedsSignIn, "{report:#?}");
+}
+
+#[test]
+fn a_copilot_too_old_for_the_court_is_updated_and_left_out_toolchains_stay_out() {
+    let setup = Setup::new("copilot-old");
+    let mut pc = Pc::set_up(&setup.engine.sha256);
+    pc.copilot = Some("1.0.120");
+    pc.node = false;
+    let pc = FakePc(RefCell::new(pc));
+    let mut installer = Installer::new(&pc, setup.config(false));
+    installer.config.toolchains.node = false;
+    let facts = installer.detect();
+    let cards = installer.assess(&facts);
+    let copilot = cards.iter().find(|c| c.step == StepId::Copilot).unwrap();
+    assert_eq!(copilot.status, Status::Missing);
+    assert!(copilot.message.contains("older than 1.0.125"), "{}", copilot.message);
+    assert_eq!(status(&cards, StepId::Node), Status::Ready, "left out, as chosen");
+    let report = installer.run_setup(false);
+    assert_eq!(report.ran, vec![StepId::Copilot, StepId::Protection]);
+    assert_eq!(pc.0.borrow().copilot, Some("1.0.130"));
+    assert!(!pc.0.borrow().node);
+    assert!(report.protection.unwrap().statements.iter().any(|s| s.contains("Copilot's own check")));
+}
+
+#[test]
+fn copilot_signs_in_inside_mantris_linux_system() {
+    let setup = Setup::new("copilot-sign-in");
+    let pc = FakePc(RefCell::new(Pc::fresh()));
+    let installer = Installer::new(&pc, setup.config(false));
+    assert_eq!(
+        installer.sign_in_command("copilot").line(),
+        "wsl.exe -d MANTRI -u mantri --cd ~ --exec /home/mantri/.local/bin/copilot login"
+    );
 }

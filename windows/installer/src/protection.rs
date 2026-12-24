@@ -12,7 +12,11 @@
 //!   Linux user namespaces work (bubblewrap's need); Claude Code's first
 //!   event, with a placeholder key and a throwaway settings folder, says
 //!   its sandbox is on; Codex's sandbox lets a write inside the folder and
-//!   stops one outside it, and cannot start `cmd.exe` either.
+//!   stops one outside it, and cannot start `cmd.exe` either. Copilot's
+//!   sandbox shows itself only once a command runs, which needs a model:
+//!   here it is checked to be new enough and Linux able to make a sandbox,
+//!   and MantriCore's Copilot adapter reads the sandbox each session runs
+//!   under and stops one whose commands are not confined.
 //!
 //! SENAPATI, who runs commands and changes files, is allowed on this route
 //! only when the engine proved Windows programs shut out.
@@ -73,6 +77,8 @@ pub enum Check {
     Absent,
     /// The check could not tell.
     Unknown,
+    /// Can only be proven in each session, which the engine does.
+    PerSession,
 }
 
 impl Check {
@@ -81,6 +87,7 @@ impl Check {
             "yes" | "blocked" => Check::Yes,
             "no" | "escaped" => Check::No,
             "absent" | "no-drive" => Check::Absent,
+            "per-session" => Check::PerSession,
             _ => Check::Unknown,
         }
     }
@@ -97,6 +104,14 @@ pub struct Sandboxes {
     pub codex: Check,
     /// Codex's sandbox cannot start `cmd.exe` from a Windows drive.
     pub codex_windows_programs: Check,
+    /// Copilot is new enough and Linux can make its sandbox; each session
+    /// is checked by the engine.
+    #[serde(default = "unknown")]
+    pub copilot: Check,
+}
+
+fn unknown() -> Check {
+    Check::Unknown
 }
 
 pub fn parse_sandboxes(output: &Output) -> Option<Sandboxes> {
@@ -115,6 +130,7 @@ pub fn parse_sandboxes(output: &Output) -> Option<Sandboxes> {
         claude: value("claude_sandbox"),
         codex: value("codex_sandbox"),
         codex_windows_programs: value("codex_windows_programs"),
+        copilot: value("copilot_sandbox"),
     })
 }
 
@@ -132,9 +148,10 @@ pub struct Protection {
 /// Plain statements for the setup screen and the court panel.
 pub const WINDOWS_PROGRAMS_OFF: &str =
     "MANTRI's Linux system cannot start Windows programs. This is switched off on purpose, and checked each time MANTRI opens.";
-pub const CLAUDE_CONFINED: &str = "Claude works inside MANTRI's own Linux system on this PC. Its commands can change only your project folder and cannot use the internet.";
+pub const CLAUDE_CONFINED: &str = "Claude works inside MANTRI's own Linux system on this PC. Linux locks its commands to your project folder, with no internet. Its file edits are kept to the folder by Claude's own rules.";
 pub const CODEX_CONFINED: &str =
     "Codex works inside MANTRI's own Linux system on this PC. Linux locks its commands and edits to your project folder, with no internet.";
+pub const COPILOT_CONFINED: &str = "Copilot works inside MANTRI's own Linux system on this PC. Its own sandbox, which Linux enforces, locks its commands to your project folder with no internet, and MANTRI checks that sandbox at the start of every Copilot session. Its file edits are held back only by Copilot's own check, not by Linux, which is weaker than Claude and Codex.";
 pub const SENAPATI_REFUSED: &str = "Building work (SENAPATI) is switched off on this PC for now: MANTRI's Linux system could still start Windows programs, which would run outside the protection. MANTRI and ACHARYA can still plan and research. Choose Check again; if this stays, set MANTRI's Linux system up again.";
 
 impl Protection {
@@ -166,6 +183,11 @@ impl Protection {
             match s.codex {
                 Check::Yes => statements.push(CODEX_CONFINED.into()),
                 Check::No => statements.push("Codex's sandbox did not hold here, so MANTRI will not use Codex for building work.".into()),
+                _ => {}
+            }
+            match s.copilot {
+                Check::PerSession | Check::Yes => statements.push(COPILOT_CONFINED.into()),
+                Check::No => statements.push("Copilot is too old here, or Linux could not make its sandbox, so MANTRI will not run Copilot's sessions.".into()),
                 _ => {}
             }
             if s.codex_windows_programs == Check::No {
@@ -203,10 +225,11 @@ mod tests {
 
     #[test]
     fn senapati_is_allowed_only_when_windows_programs_are_proven_shut() {
-        let sandboxes = "mantri-probe=1\nuserns=yes\nclaude_sandbox=yes\ncodex_sandbox=yes\ncodex_windows_programs=blocked\n";
+        let sandboxes = "mantri-probe=1\nuserns=yes\nclaude_sandbox=yes\ncodex_sandbox=yes\ncodex_windows_programs=blocked\ncopilot_sandbox=per-session\n";
         let ok = Protection::from_outputs(Some(&out(0, SHUT)), Some(&out(0, sandboxes)));
         assert!(ok.senapati_allowed);
-        assert_eq!(ok.statements, vec![WINDOWS_PROGRAMS_OFF, CLAUDE_CONFINED, CODEX_CONFINED]);
+        assert_eq!(ok.statements, vec![WINDOWS_PROGRAMS_OFF, CLAUDE_CONFINED, CODEX_CONFINED, COPILOT_CONFINED]);
+        assert_eq!(ok.sandboxes.unwrap().copilot, Check::PerSession);
 
         let open = Protection::from_outputs(Some(&out(1, OPEN)), Some(&out(0, sandboxes)));
         assert!(!open.senapati_allowed);
