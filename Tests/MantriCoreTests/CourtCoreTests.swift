@@ -54,7 +54,7 @@ struct CourtFixture {
     static let mantriTools = ["mcp__court__delegate", "mcp__court__court_status", "mcp__court__steer"]
     static let memberTools: [PersonaID: [String]] = [
         .acharya: ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "mcp__court__report"],
-        .senapati: ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "mcp__court__report"],
+        .senapati: ["Read", "Glob", "Grep", "Edit", "Write", Host.claudeShellTool, "mcp__court__report"],
     ]
 
     let mantriStarts = SessionEvent.started(sessionID: "mantri-1", tools: CourtFixture.mantriTools, sandboxed: true)
