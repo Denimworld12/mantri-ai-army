@@ -4,10 +4,13 @@ import Foundation
 import Darwin
 #elseif os(Linux)
 import Glibc
+#elseif os(Windows)
+// Windows has a `LineProcess` of its own: see LineProcess+Windows.swift.
 #else
 #error("Import this platform's C library.")
 #endif
 
+#if os(macOS) || os(Linux)
 /// Runs a program and hands back its standard output one line at a time.
 ///
 /// The program is started in a process group of its own, so that stopping
@@ -357,6 +360,7 @@ final class LineProcess: @unchecked Sendable {
         continuation.finish()
     }
 }
+#endif
 
 extension LineProcess {
     struct Captured: Sendable {
@@ -398,7 +402,7 @@ extension LineProcess {
         return nil
     }
 
-    private final class TimedOutFlag: @unchecked Sendable {
+    final class TimedOutFlag: @unchecked Sendable {
         private let lock = NSLock()
         private var value = false
         var isSet: Bool {

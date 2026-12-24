@@ -4,6 +4,8 @@ import Foundation
 import SQLite3
 #elseif os(Linux)
 import CLinuxSystem
+#elseif os(Windows)
+import SwiftToolchainCSQLite
 #else
 #error("Give MantriCore SQLite on this platform.")
 #endif

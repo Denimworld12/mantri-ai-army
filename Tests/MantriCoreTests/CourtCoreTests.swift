@@ -54,7 +54,7 @@ struct CourtFixture {
     static let mantriTools = ["mcp__court__delegate", "mcp__court__court_status", "mcp__court__steer"]
     static let memberTools: [PersonaID: [String]] = [
         .acharya: ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "mcp__court__report"],
-        .senapati: ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "mcp__court__report"],
+        .senapati: ["Read", "Glob", "Grep", "Edit", "Write", Host.claudeShellTool, "mcp__court__report"],
     ]
 
     let mantriStarts = SessionEvent.started(sessionID: "mantri-1", tools: CourtFixture.mantriTools, sandboxed: true)
@@ -1856,9 +1856,11 @@ struct CourtFixture {
         await core.shutdown()
     }
 
+    #if !os(Windows)
     /// The case the wait exists for: a session that ignores the polite stop
     /// is killed by this process a few seconds later. Shutdown must still be
     /// waiting then, and must not return while the process is alive.
+    /// Windows has no polite stop to ignore.
     @Test func shutdownOutlastsAProcessThatIgnoresThePoliteStop() async throws {
         let stubborn = ProcessBackend(script: "trap '' TERM; echo started; while :; do sleep 1; done")
         let core = try TestSupport.core(in: fixture.records, backend: stubborn)
@@ -1881,4 +1883,5 @@ struct CourtFixture {
         #expect(took >= LineProcess.killGrace, "the polite stop was ignored, so only the forced kill can have ended it")
         #expect(kill(pid, 0) == -1, "the process must be gone when shutdown returns")
     }
+    #endif
 }

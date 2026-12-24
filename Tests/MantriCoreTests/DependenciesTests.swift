@@ -1,3 +1,5 @@
+// Cloning by copy-on-write, which MANTRI does not do on Windows (see FileSystem.clone).
+#if !os(Windows)
 import Foundation
 import Testing
 
@@ -401,3 +403,4 @@ import Testing
         await core.shutdown()
     }
 }
+#endif

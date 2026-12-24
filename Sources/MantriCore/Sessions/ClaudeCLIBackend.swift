@@ -15,9 +15,13 @@ struct ClaudeCLIBackend: SessionBackend {
     /// Everything is shown by the session itself: its first event lists the
     /// tools and says whether the sandbox is on. File edits are kept inside
     /// the folder by the permission mode, which the session does not report.
+    ///
+    /// On native Windows Claude Code's own sandbox is new and not proven on
+    /// the PC, so MANTRI does not rely on it and counts none here; see
+    /// `HostRules` for what it may still do there.
     var abilities: BackendAbilities { Self.claudeAbilities }
     static let claudeAbilities = BackendAbilities(
-        steering: .whileWorking, commandConfinement: .proven, editConfinement: .declared,
+        steering: .whileWorking, commandConfinement: Host.isNativeWindows ? .none : .proven, editConfinement: .declared,
         canRemoveBuiltInTools: true, resumes: true, listsModels: false, streamsReplies: true)
     var locator: ClaudeLocator
     /// Replaces every persona's model. For cheap test runs only.
@@ -201,13 +205,13 @@ struct ClaudeCLIBackend: SessionBackend {
     /// the user set one of their own.
     func environment(for program: URL, account: BackendAccount = .ordinary(.claude)) -> [String: String] {
         var environment = locator.environment
-        environment["PATH"] = locator.searchPath(for: program)
-        if (environment[Self.summariseAtVariable] ?? "").isEmpty {
-            environment[Self.summariseAtVariable] = String(Self.summariseAtPercent)
+        Host.set("PATH", to: locator.searchPath(for: program), in: &environment)
+        if (Host.value(of: Self.summariseAtVariable, in: environment) ?? "").isEmpty {
+            Host.set(Self.summariseAtVariable, to: String(Self.summariseAtPercent), in: &environment)
         }
         if let folder = account.configDirectory {
-            environment["CLAUDE_CONFIG_DIR"] = folder.path
-            for name in Self.credentialVariables { environment[name] = nil }
+            Host.set("CLAUDE_CONFIG_DIR", to: folder.path, in: &environment)
+            for name in Self.credentialVariables { Host.set(name, to: nil, in: &environment) }
         }
         return environment
     }
@@ -225,12 +229,17 @@ struct ClaudeCLIBackend: SessionBackend {
     }
 
     func signInCommand(folder: String?) -> String {
+        #if os(Windows)
+        // As PowerShell, Windows' terminal, takes it.
+        (folder.map { "$env:CLAUDE_CONFIG_DIR='\($0.replacingOccurrences(of: "'", with: "''"))'; " } ?? "") + "claude auth login"
+        #else
         (folder.map { "CLAUDE_CONFIG_DIR=\(ContextMode.quoted($0)) " } ?? "") + "claude auth login"
+        #endif
     }
 
     /// `CLAUDE_CONFIG_DIR` as the app was started with it, or `~/.claude`.
     func ordinarySignInFolder() -> URL? {
-        if let configured = locator.environment["CLAUDE_CONFIG_DIR"], !configured.isEmpty {
+        if let configured = Host.value(of: "CLAUDE_CONFIG_DIR", in: locator.environment), !configured.isEmpty {
             return URL(fileURLWithPath: (configured as NSString).expandingTildeInPath)
         }
         return locator.homeDirectory.appendingPathComponent(".claude")
@@ -418,7 +427,8 @@ extension ClaudeCLIBackend {
     /// long output are added to the settings. Nothing above changes: see
     /// `ContextMode` for what is taken from it and what is left out.
     static func arguments(
-        for request: SessionRequest, modelOverride: String? = nil, contextMode: ContextMode? = nil
+        for request: SessionRequest, modelOverride: String? = nil, contextMode: ContextMode? = nil,
+        onNativeWindows: Bool = Host.isNativeWindows
     ) throws -> [String] {
         let persona = request.persona
         let contextMode = ContextMode.applies(to: persona) ? contextMode : nil
@@ -441,7 +451,9 @@ extension ClaudeCLIBackend {
             "--disable-slash-commands",
             "--permission-mode", "acceptEdits",
             "--permission-prompts", "none",
-            "--settings", try settings(with: contextMode),
+            "--settings",
+            try settings(
+                with: contextMode, mayStartWithoutSandbox: Self.mayStartWithoutSandbox(persona, onNativeWindows: onNativeWindows)),
         ]
         if contextMode != nil {
             arguments += ["--append-system-prompt", ContextMode.note]
@@ -472,11 +484,28 @@ extension ClaudeCLIBackend {
     /// Claude Code's own words when it refuses to start without its sandbox.
     static let refusalMarkers = ["failifunavailable", "sandbox is required", "sandbox required"]
 
-    /// The `--settings` value: the sandbox, and Context Mode's hooks when it is used.
-    static func settings(with contextMode: ContextMode?) throws -> String {
-        guard let contextMode else { return sandboxSettings }
+    /// Whether a session of `persona` may start where Claude Code's sandbox
+    /// cannot be applied. Only on native Windows, and only for a persona
+    /// that has no shell and edits nothing (MANTRI, ACHARYA): MANTRI does not
+    /// rely on Claude Code's sandbox there (see `HostRules`), so their
+    /// sessions must not need it to start. Everywhere else, and for any
+    /// persona that changes files, Claude Code refuses to start without it
+    /// (`failIfUnavailable`).
+    static func mayStartWithoutSandbox(_ persona: CourtDefinition.Persona, onNativeWindows: Bool = Host.isNativeWindows) -> Bool {
+        onNativeWindows && !persona.changesFiles
+    }
+
+    /// The `--settings` value: the sandbox, and Context Mode's hooks when it
+    /// is used. With `mayStartWithoutSandbox`, Claude Code starts even where
+    /// its sandbox cannot be applied (see `mayStartWithoutSandbox(_:)`).
+    static func settings(with contextMode: ContextMode?, mayStartWithoutSandbox: Bool = false) throws -> String {
+        guard contextMode != nil || mayStartWithoutSandbox else { return sandboxSettings }
         var settings = try JSONSerialization.jsonObject(with: Data(sandboxSettings.utf8)) as? [String: Any] ?? [:]
-        settings["hooks"] = contextMode.hooks
+        if mayStartWithoutSandbox, var sandbox = settings["sandbox"] as? [String: Any] {
+            sandbox["failIfUnavailable"] = false
+            settings["sandbox"] = sandbox
+        }
+        if let contextMode { settings["hooks"] = contextMode.hooks }
         return String(decoding: try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]), as: UTF8.self)
     }
 

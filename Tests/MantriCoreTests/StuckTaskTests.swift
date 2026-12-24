@@ -1,3 +1,6 @@
+// POSIX processes, signals and pipes throughout: not built on Windows (see
+// WindowsEngineTests for Windows' own).
+#if !os(Windows)
 import CourtContract
 #if canImport(Darwin)
 import Darwin
@@ -507,3 +510,4 @@ import Testing
         #expect(read.count == 2)
     }
 }
+#endif

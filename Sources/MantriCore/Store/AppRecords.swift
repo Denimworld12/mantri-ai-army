@@ -5,7 +5,8 @@ import Foundation
 ///
 /// A debug build (what `swift build`, `swift run` and `swift test` make, the
 /// app and `mantri-court` alike) refuses to open records inside
-/// `~/Library/Application Support/MANTRI AI Army`, so that a test or a trial
+/// `~/Library/Application Support/MANTRI AI Army` (on Windows,
+/// `%LOCALAPPDATA%\MANTRI AI Army`), so that a test or a trial
 /// run can never change the King's orders, accounts or usage by accident.
 /// Such a run is given a folder of its own with `MANTRI_DATA_DIR`; one that
 /// really means to open the app's records sets `MANTRI_USE_APP_RECORDS=1`.
@@ -16,8 +17,24 @@ public enum AppRecords {
 
     /// Where the app keeps its records unless `MANTRI_DATA_DIR` says otherwise.
     public static var folder: URL {
-        folderForTests ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MANTRI AI Army")
+        folderForTests ?? ownFolder.appendingPathComponent("MANTRI AI Army")
+    }
+
+    /// The folder the system gives programs for their own records. On
+    /// Windows that is the local one, `%LOCALAPPDATA%`: the roaming one
+    /// is copied between computers, and the records and the tasks' folders
+    /// belong to this PC.
+    private static var ownFolder: URL {
+        #if os(macOS) || os(Linux)
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #elseif os(Windows)
+        if let local = Host.value(of: "LOCALAPPDATA", in: ProcessInfo.processInfo.environment), !local.isEmpty {
+            return URL(fileURLWithPath: local, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("AppData/Local", isDirectory: true)
+        #else
+        #error("Name the folder this platform gives programs for their own records.")
+        #endif
     }
 
     /// Stands in for `folder` in a test, so that the guard can be checked
@@ -63,11 +80,7 @@ public enum AppRecords {
             rest.insert(existing.lastPathComponent, at: 0)
             existing.deleteLastPathComponent()
         }
-        var resolved = existing.path
-        if let real = realpath(existing.path, nil) {
-            resolved = String(cString: real)
-            free(real)
-        }
+        let resolved = FileSystem.canonicalPath(existing.path) ?? existing.path
         return URL(fileURLWithPath: resolved).pathComponents + rest
     }
 }

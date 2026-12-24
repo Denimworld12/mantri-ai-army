@@ -511,7 +511,7 @@ extension CourtCore {
         case .launched(let processID, let startTime):
             // Sessions are started leading a group of their own; the group is asked, not assumed, since
             // what is left in it is taken for the task's (`ProcessStatus`).
-            let launched = ProcessTree.Entry(pid: processID, parent: 0, group: getpgid(processID), startTime: startTime)
+            let launched = ProcessTree.Entry(pid: processID, parent: 0, group: ProcessTree.group(of: processID), startTime: startTime)
             session.process = launched
             seenProcesses[id, default: []].append(launched)
             if launched.group == processID { seenGroups[id, default: [:]][processID] = ProcessTree.now() }

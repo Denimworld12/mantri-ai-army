@@ -1,0 +1,6 @@
+# Text is kept with LF line endings in every checkout, Windows' included:
+# the court's own files, the test fixtures and the scripts are read as
+# written, and a CRLF checkout would change them.
+* text=auto eol=lf
+# Kept as its authors wrote it.
+Sources/MantriAppUI/Web/fonts/OFL-SpaceGrotesk.txt -text

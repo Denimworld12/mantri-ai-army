@@ -497,6 +497,9 @@ public struct ToolUse: Codable, Sendable, Hashable {
         case signedOut
         /// The chosen tool kept failing the task, and the King moved it.
         case keptFailing
+        /// The chosen tool cannot confine the member's commands on this
+        /// computer (native Windows).
+        case notOnThisComputer
     }
 
     public var orderID: String
@@ -820,6 +823,9 @@ public enum ToolsUsed {
                     case .limit: "\(toolName(from)) reached its limit, so it went on on \(toolName(use.backend))."
                     case .signedOut: "No \(toolName(from)) account was signed in, so it went on on \(toolName(use.backend))."
                     case .keptFailing: "\(toolName(from)) kept failing, so it went on on \(toolName(use.backend))."
+                    case .notOnThisComputer:
+                        "\(toolName(from)) cannot be relied on to confine commands on this PC, so it went on on "
+                            + "\(toolName(use.backend))."
                     }
                 if switches[use.persona, default: []].contains(said) == false { switches[use.persona, default: []].append(said) }
             }
@@ -1058,12 +1064,16 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
     /// The account the members' work on this tool goes to first, when the
     /// King chose one. See `CourtCommand.chooseAccount`.
     public var accountForMembers: String?
+    /// How well it keeps the court's work inside the working folder on this
+    /// computer, and so which members may use it, in plain words. `nil`
+    /// from a court that does not say.
+    public var protection: String?
 
     public init(
         id: BackendID, displayName: String, readiness: BackendReadiness, abilities: BackendAbilities,
         models: [ModelChoice] = [], accounts: [AccountStatus] = [], signInHint: String = "",
         defaultModel: String? = nil, chosenModel: String? = nil, accountForMantri: String? = nil,
-        accountForMembers: String? = nil
+        accountForMembers: String? = nil, protection: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -1076,6 +1086,7 @@ public struct BackendStatus: Codable, Sendable, Hashable, Identifiable {
         self.chosenModel = chosenModel
         self.accountForMantri = accountForMantri
         self.accountForMembers = accountForMembers
+        self.protection = protection
     }
 
     /// The model the tool's sessions run on: the King's choice, or the default.

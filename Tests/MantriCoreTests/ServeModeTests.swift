@@ -1,3 +1,6 @@
+// POSIX processes, signals and pipes throughout: not built on Windows (see
+// WindowsEngineTests for Windows' own).
+#if !os(Windows)
 import CourtContract
 import Foundation
 import Testing
@@ -538,3 +541,4 @@ private final class Served: @unchecked Sendable {
         process.waitUntilExit()
     }
 }
+#endif

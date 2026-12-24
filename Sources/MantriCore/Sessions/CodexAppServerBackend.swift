@@ -34,6 +34,9 @@ import Foundation
 /// - Skills Codex finds in the working folder are switched off one by one
 ///   before the thread starts, and the session refuses to start if any is
 ///   still on.
+/// - On native Windows, Codex must use its elevated Windows sandbox (see
+///   `CodexWindowsSandbox`): the account is not ready, and a session stops
+///   before its thread opens, while that sandbox is not set up.
 struct CodexAppServerBackend: SessionBackend {
     let id = BackendID.codex
     let displayName = "Codex"
@@ -49,11 +52,21 @@ struct CodexAppServerBackend: SessionBackend {
     var homesFolder: URL
     /// Replaces every persona's model. For cheap test runs only.
     var modelOverride: String?
+    /// The Windows sandbox Codex must use and have set up, on native
+    /// Windows; `nil` elsewhere. Set in tests to follow Windows' rules.
+    var windowsSandbox: String?
+    /// Whether each home hard links the sign-in rather than linking it symbolically: on Windows.
+    var hardLinksSignIn: Bool
 
-    init(locator: ProgramLocator = ProgramLocator(program: "codex"), homesFolder: URL, modelOverride: String? = nil) {
+    init(
+        locator: ProgramLocator = ProgramLocator(program: "codex"), homesFolder: URL, modelOverride: String? = nil,
+        windowsSandbox: String? = CodexWindowsSandbox.current, hardLinksSignIn: Bool = Host.isNativeWindows
+    ) {
         self.locator = locator
         self.homesFolder = homesFolder
         self.modelOverride = modelOverride
+        self.windowsSandbox = windowsSandbox
+        self.hardLinksSignIn = hardLinksSignIn
     }
 
     /// What Codex says when `thread/resume` names a thread it does not have.
@@ -61,16 +74,17 @@ struct CodexAppServerBackend: SessionBackend {
 
     func home(for account: BackendAccount) -> CodexHome {
         CodexHome.forAccount(
-            account, under: homesFolder, environment: locator.environment, homeDirectory: locator.homeDirectory)
+            account, under: homesFolder, environment: locator.environment, homeDirectory: locator.homeDirectory,
+            windowsSandbox: windowsSandbox, hardLinksSignIn: hardLinksSignIn)
     }
 
     /// The environment `codex` runs in: the app-owned home, and none of the
     /// credentials Codex would spend in place of the account's sign-in.
     func environment(for program: URL, home: CodexHome) -> [String: String] {
         var environment = locator.environment
-        environment["PATH"] = locator.searchPath(for: program)
-        environment["CODEX_HOME"] = home.folder.path
-        for name in ["CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] { environment[name] = nil }
+        Host.set("PATH", to: locator.searchPath(for: program), in: &environment)
+        Host.set("CODEX_HOME", to: home.folder.path, in: &environment)
+        for name in ["CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] { Host.set(name, to: nil, in: &environment) }
         return environment
     }
 
@@ -105,9 +119,76 @@ struct CodexAppServerBackend: SessionBackend {
         }
         // `login status` prints "Logged in using ..." or "Not logged in", and exits 1 when signed out.
         let said = status.output + "\n" + status.errorOutput
-        return status.exitCode == 0 && said.contains("Logged in")
-            ? .ready(version: version, path: program.path)
-            : .notSignedIn(version: version, path: program.path)
+        guard status.exitCode == 0, said.contains("Logged in") else {
+            return .notSignedIn(version: version, path: program.path)
+        }
+        if windowsSandbox != nil {
+            let answer = await ask(CodexWindowsSandbox.readinessMethod, nil, account: account)
+            let sandbox = answer?["status"] as? String
+            guard sandbox == CodexWindowsSandbox.ready else {
+                return .unusable(reason: CodexWindowsSandbox.notReady(status: sandbox))
+            }
+        }
+        return .ready(version: version, path: program.path)
+    }
+
+    /// Sets up Codex's Windows sandbox in `account`'s home, and waits until
+    /// Codex says it is done. Windows asks the user to allow it. Returns
+    /// why it failed, or `nil` once it is set up.
+    func setUpWindowsSandbox(account: BackendAccount, timeout: TimeInterval = CodexWindowsSandbox.setupTimeout) async -> String? {
+        guard let form = windowsSandbox else { return "Codex's Windows sandbox is set up only on Windows." }
+        guard let program = await locator.locate() else { return "Codex was not found on \(Host.thisComputer)." }
+        let home = home(for: account)
+        guard home.prepare() else { return "The app could not make its Codex folder at \(home.folder.path)." }
+        let process: LineProcess
+        do {
+            process = try LineProcess(
+                executable: program, arguments: ["app-server"], environment: environment(for: program, home: home),
+                workingDirectory: home.folder, input: nil, keepInputOpen: true)
+        } catch {
+            return "Codex could not be started: \(error.localizedDescription)"
+        }
+        let timedOut = LineProcess.TimedOutFlag()
+        let watchdog = Task {
+            try? await Task.sleep(for: .seconds(timeout))
+            guard !Task.isCancelled else { return }
+            timedOut.set()
+            process.stop()
+        }
+        defer { watchdog.cancel() }
+        process.write(CodexRPC.request(id: 1, "initialize", Self.initializeParameters))
+        process.write(CodexRPC.notification("initialized"))
+        process.write(CodexRPC.request(id: 2, CodexWindowsSandbox.setupMethod, ["mode": form, "cwd": home.folder.path]))
+        var outcome: String? = "Codex ended before it had set up its Windows sandbox."
+        func finish(_ result: String?) {
+            outcome = result
+            process.closeInput()
+            process.stop()
+        }
+        for await item in process.output {
+            guard case .line(let line) = item, let message = CodexRPC.decode(line) else { continue }
+            if message["method"] == nil, CodexRPC.id(of: message) == "2" {
+                if let error = (message["error"] as? [String: Any])?["message"] as? String {
+                    finish("Codex would not set up its Windows sandbox: \(error)")
+                } else if (message["result"] as? [String: Any])?["started"] as? Bool != true {
+                    finish("Codex did not start setting up its Windows sandbox.")
+                }
+                continue
+            }
+            guard message["method"] as? String == CodexWindowsSandbox.setupCompleted else { continue }
+            let params = message["params"] as? [String: Any] ?? [:]
+            if params["success"] as? Bool == true {
+                finish(nil)
+            } else {
+                let reason = (params["error"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Codex gave no reason."
+                finish("Setting up Codex's Windows sandbox failed: " + reason + (reason.hasSuffix(".") ? "" : "."))
+            }
+        }
+        if timedOut.isSet, outcome != nil {
+            return "Setting up Codex's Windows sandbox did not finish within \(Int(timeout / 60)) minutes. "
+                + "Was the Windows prompt allowed?"
+        }
+        return outcome
     }
 
     func models(account: BackendAccount) async -> [ModelChoice] {
@@ -134,7 +215,12 @@ struct CodexAppServerBackend: SessionBackend {
     }
 
     func signInCommand(folder: String?) -> String {
+        #if os(Windows)
+        // As PowerShell, Windows' terminal, takes it.
+        (folder.map { "$env:CODEX_HOME='\($0.replacingOccurrences(of: "'", with: "''"))'; " } ?? "") + "codex login"
+        #else
         (folder.map { "CODEX_HOME=\(ContextMode.quoted($0)) " } ?? "") + "codex login"
+        #endif
     }
 
     /// `CODEX_HOME` as the app was started with it, or `~/.codex`.
@@ -274,7 +360,8 @@ struct CodexAppServerBackend: SessionBackend {
         let (events, continuation) = AsyncStream<SessionEvent>.makeStream(bufferingPolicy: .unbounded)
         let session = CodexSession(
             request: request, threadParameters: Self.threadParameters(for: request, modelOverride: modelOverride),
-            offered: offeredToolNames(for: request.persona).sorted(), continuation: continuation)
+            offered: offeredToolNames(for: request.persona).sorted(), checksWindowsSandbox: windowsSandbox != nil,
+            continuation: continuation)
         let locator = self.locator
         let home = home(for: request.account)
         let backend = self
@@ -369,6 +456,7 @@ enum CodexRPC {
 final class CodexSession: @unchecked Sendable {
     private enum Pending {
         case initialize
+        case checkWindowsSandbox
         case listSkills(attempt: Int)
         case switchOffSkill
         case openThread
@@ -381,6 +469,8 @@ final class CodexSession: @unchecked Sendable {
     private let request: SessionRequest
     private let threadParameters: [String: Any]
     private let offered: [String]
+    /// Whether Codex must say its Windows sandbox is ready before any work starts.
+    private let checksWindowsSandbox: Bool
     private let continuation: AsyncStream<SessionEvent>.Continuation
     private var parser = CodexEventParser()
     private var process: LineProcess?
@@ -400,12 +490,13 @@ final class CodexSession: @unchecked Sendable {
     private var openCalls: [String: Any] = [:]
 
     init(
-        request: SessionRequest, threadParameters: [String: Any], offered: [String],
+        request: SessionRequest, threadParameters: [String: Any], offered: [String], checksWindowsSandbox: Bool = false,
         continuation: AsyncStream<SessionEvent>.Continuation
     ) {
         self.request = request
         self.threadParameters = threadParameters
         self.offered = offered
+        self.checksWindowsSandbox = checksWindowsSandbox
         self.continuation = continuation
         self.queued = [request.message]
         // The first message carries the attachments, in place of its words alone.
@@ -549,7 +640,19 @@ final class CodexSession: @unchecked Sendable {
         case .initialize:
             guard result != nil else { return fail("Codex did not start: \(error ?? "no answer")") }
             write(CodexRPC.notification("initialized"))
-            send(.listSkills(attempt: 0), "skills/list", ["cwds": [request.folder.path], "forceReload": true])
+            if checksWindowsSandbox {
+                send(.checkWindowsSandbox, CodexWindowsSandbox.readinessMethod, nil)
+            } else {
+                listSkills()
+            }
+        case .checkWindowsSandbox:
+            // Asked again for every session: the sandbox may have been
+            // undone, or Codex updated, since the account was checked.
+            let status = result?["status"] as? String
+            guard status == CodexWindowsSandbox.ready else {
+                return fail("Stopped for safety: " + CodexWindowsSandbox.notReady(status: status))
+            }
+            listSkills()
         case .listSkills(let attempt):
             guard let result else {
                 // A Codex without skills has nothing to switch off.
@@ -615,6 +718,10 @@ final class CodexSession: @unchecked Sendable {
     }
 
     private var pendingAttempt = 0
+
+    private func listSkills() {
+        send(.listSkills(attempt: 0), "skills/list", ["cwds": [request.folder.path], "forceReload": true])
+    }
 
     private func openThread() {
         let method = request.resumeSessionID == nil ? "thread/start" : "thread/resume"

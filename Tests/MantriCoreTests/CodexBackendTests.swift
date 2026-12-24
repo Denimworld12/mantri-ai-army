@@ -18,6 +18,10 @@ import Testing
 ///   SENAPATI task's does, hands back "Built on Codex." with the court's
 ///   `report` tool and ends once the tool is answered.
 ///   Any other turn says hello and ends.
+/// - `windowsSandbox/readiness` answers with what `windows-sandbox` beside
+///   it holds, or `notConfigured`; `windowsSandbox/setupStart` writes
+///   `ready` there and says it succeeded, unless `windows-setup-fails` is
+///   there too.
 enum FakeCodex {
     static let script = #"""
         #!/usr/bin/env python3
@@ -97,6 +101,19 @@ enum FakeCodex {
                 waiting_tool = request_id
                 send({"id": request_id, "method": "item/tool/call",
                       "params": {"threadId": thread, "callId": "call-1", "tool": "report", "arguments": {"text": "All done."}}})
+            elif method == "windowsSandbox/readiness":
+                state = os.path.join(here, "windows-sandbox")
+                status = open(state).read().strip() if os.path.exists(state) else "notConfigured"
+                send({"id": mid, "result": {"status": status}})
+            elif method == "windowsSandbox/setupStart":
+                send({"id": mid, "result": {"started": True}})
+                if os.path.exists(os.path.join(here, "windows-setup-fails")):
+                    note("windowsSandbox/setupCompleted",
+                         {"mode": params["mode"], "success": False, "error": "The Windows prompt was declined."})
+                else:
+                    with open(os.path.join(here, "windows-sandbox"), "w") as f:
+                        f.write("ready")
+                    note("windowsSandbox/setupCompleted", {"mode": params["mode"], "success": True, "error": None})
             elif method == "turn/interrupt":
                 send({"id": mid, "result": {}})
                 note("turn/completed", {"turn": {"id": "turn-%d" % turns, "status": "interrupted"}})

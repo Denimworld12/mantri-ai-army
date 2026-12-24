@@ -93,7 +93,7 @@ import Testing
         let court = try TestSupport.court()
         #expect(court.persona(.senapati)?.worksInOwnCopy == true)
         #expect(court.persona(.acharya)?.worksInOwnCopy == false)
-        #expect(court.persona(.senapati).map(ClaudeCLIBackend.offeredToolNames)?.contains("Bash") == true)
+        #expect(court.persona(.senapati).map(ClaudeCLIBackend.offeredToolNames)?.contains(Host.claudeShellTool) == true)
     }
 
     @Test func acharyaCannotChangeAnything() throws {
@@ -300,7 +300,7 @@ import Testing
         #expect(Array(agents.keys) == ["senapati"])
         #expect(
             agents["senapati"]?["tools"] as? [String] == [
-                "Read", "Glob", "Grep", "Edit", "Write", "Bash", "mcp__court__report", "mcp__court__ask", "mcp__court__propose",
+                "Read", "Glob", "Grep", "Edit", "Write", Host.claudeShellTool, "mcp__court__report", "mcp__court__ask", "mcp__court__propose",
                 "mcp__court__github",
             ])
         #expect(agents["senapati"]?["model"] as? String == "claude-sonnet-5-5")
@@ -320,9 +320,9 @@ import Testing
 
     @Test func theToolListIsExplicitAndTheUsersOwnSetupIsKeptOut() throws {
         let senapati = try ClaudeCLIBackend.arguments(for: request(.senapati))
-        #expect(value(after: "--tools", in: senapati) == "Read,Glob,Grep,Edit,Write,Bash")
+        #expect(value(after: "--tools", in: senapati) == "Read,Glob,Grep,Edit,Write,\(Host.claudeShellTool)")
         // Edit and Write are not approved outright: the permission mode confines them to the folder.
-        #expect(value(after: "--allowedTools", in: senapati) == "Read,Glob,Grep,Bash,mcp__court__report,mcp__court__ask,mcp__court__propose,mcp__court__github")
+        #expect(value(after: "--allowedTools", in: senapati) == "Read,Glob,Grep,\(Host.claudeShellTool),mcp__court__report,mcp__court__ask,mcp__court__propose,mcp__court__github")
         let acharya = try ClaudeCLIBackend.arguments(for: request(.acharya))
         #expect(value(after: "--tools", in: acharya) == "Read,Glob,Grep,WebSearch,WebFetch")
         for arguments in [senapati, acharya] {
@@ -335,6 +335,8 @@ import Testing
     @Test func nothingMayWaitForApprovalOrLeaveTheSandbox() throws {
         for persona in [PersonaID.mantri, .acharya, .senapati] {
             let arguments = try ClaudeCLIBackend.arguments(for: request(persona))
+            // Only MANTRI and ACHARYA on native Windows may start without the sandbox (see WindowsLaunchTests).
+            let refusesWithoutSandbox = try !ClaudeCLIBackend.mayStartWithoutSandbox(#require(TestSupport.court().persona(persona)))
             #expect(value(after: "--permission-mode", in: arguments) == "acceptEdits")
             #expect(value(after: "--permission-prompts", in: arguments) == "none")
             #expect(!arguments.contains("--dangerously-skip-permissions"))
@@ -343,7 +345,7 @@ import Testing
             let object = try #require(JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: [String: Bool]])
             #expect(
                 object["sandbox"]
-                    == ["enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false, "failIfUnavailable": true])
+                    == ["enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false, "failIfUnavailable": refusesWithoutSandbox])
         }
     }
 

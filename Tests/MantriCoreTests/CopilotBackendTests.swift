@@ -1,3 +1,6 @@
+// POSIX processes, signals and pipes throughout: not built on Windows (see
+// WindowsEngineTests for Windows' own).
+#if !os(Windows)
 import CourtContract
 import Foundation
 import Testing
@@ -672,3 +675,4 @@ struct CopilotCourtTests {
         #expect(await again.shutdown())
     }
 }
+#endif

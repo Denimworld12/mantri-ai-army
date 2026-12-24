@@ -19,8 +19,9 @@
 # tests as fully, skip it) or carries the `full-macos-tests` label (and always
 # on main), with superseded pull request runs cancelled; a job,
 # `linux-engine`, that builds and tests the engine in the official Swift image
-# for Ubuntu as an ordinary user; and a job, `linux-contract`, that builds the
-# court contract alone on Linux in the same image. After
-# `no-mistakes ci-workflow --force`, reapply all five.
+# for Ubuntu as an ordinary user; a job, `linux-contract`, that builds the
+# court contract alone on Linux in the same image; and a job,
+# `windows-engine`, that builds and tests the engine on native Windows. After
+# `no-mistakes ci-workflow --force`, reapply all six.
 commands:
   test: 'swift build && Scripts/test-leaves-nothing.sh'
