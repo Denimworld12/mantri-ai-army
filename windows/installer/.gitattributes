@@ -1,0 +1,3 @@
+# Recorded outputs are kept byte for byte: UTF-16 and Windows line ends.
+tests/fixtures/*.utf16 binary
+tests/fixtures/*.txt -text
