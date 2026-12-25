@@ -2,8 +2,18 @@ import AppKit
 import CourtContract
 import Foundation
 import Testing
+import UserNotifications
 
 @testable import MantriAppUI
+
+@Suite struct NotificationPresentationTests {
+    @Test func inFrontNotificationsDoNotPlayOverTheWindowChime() {
+        let options = NotificationPresentation.inFront
+        #expect(options.contains(.banner))
+        #expect(options.contains(.list))
+        #expect(!options.contains(.sound))
+    }
+}
 
 /// What is new and what the Mac is short of (notify.js): the New mark on a
 /// card, what comes while the King is away, the figure that breathes while

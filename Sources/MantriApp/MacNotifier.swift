@@ -46,7 +46,7 @@ final class MacNotifier: NSObject, NotificationPosting, UNUserNotificationCenter
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        NotificationPresentation.inFront
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
