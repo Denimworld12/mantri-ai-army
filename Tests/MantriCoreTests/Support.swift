@@ -332,6 +332,7 @@ enum TestSupport {
         newFoldersAskBeforeMerging: Bool = false, crashLoop: CourtCore.CrashLoop = .standard,
         stuckWait: TimeInterval = CourtCore.standardStuckWait, roomGauge: RoomGauge? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
+        windowsPrograms: WindowsPrograms.Finding = .notOnWSL,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws -> CourtCore {
         try CourtCore(
@@ -339,6 +340,7 @@ enum TestSupport {
             backend: backend, notifier: notifier, stallAfter: stallAfter,
             worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, taskLimits: taskLimits,
             newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, roomGauge: roomGauge, git: git,
+            windowsPrograms: windowsPrograms,
             shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays,
             crashLoop: crashLoop, stuckWait: stuckWait, now: now, awake: awake)
     }

@@ -24,12 +24,13 @@ struct CourtFixture {
         stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
         newFoldersAskBeforeMerging: Bool = false,
+        windowsPrograms: WindowsPrograms.Finding = .notOnWSL,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) async throws -> (CourtCore, EventLog) {
         let core = try TestSupport.core(
             in: records, backend: backend, notifier: notifier, stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout,
             git: git, turnRetryDelays: turnRetryDelays, taskLimits: taskLimits, newFoldersAskBeforeMerging: newFoldersAskBeforeMerging,
-            awake: awake)
+            windowsPrograms: windowsPrograms, awake: awake)
         return (core, await EventLog(core))
     }
 
@@ -38,12 +39,13 @@ struct CourtFixture {
         stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
         newFoldersAskBeforeMerging: Bool = false,
+        windowsPrograms: WindowsPrograms.Finding = .notOnWSL,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) async throws -> (CourtCore, EventLog) {
         let (core, log) = try await core(
             stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, git: git,
             turnRetryDelays: turnRetryDelays, taskLimits: taskLimits, newFoldersAskBeforeMerging: newFoldersAskBeforeMerging,
-            awake: awake)
+            windowsPrograms: windowsPrograms, awake: awake)
         await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: workspace.path))
         return (core, log)

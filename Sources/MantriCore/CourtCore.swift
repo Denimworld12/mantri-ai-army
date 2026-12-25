@@ -159,6 +159,10 @@ public actor CourtCore: CourtClient {
     let gitHubCLI: GitHubCLI
     /// Opens the Terminal or the browser for a sign-in. `nil` in a court with no window.
     let desktop: (any DesktopOpening)?
+    /// Whether a command run here can start a Windows program, as proven
+    /// when the court opened. In WSL2, a persona whose commands must stay in
+    /// the working folder is refused unless none can (`WindowsPrograms`).
+    let windowsPrograms: WindowsPrograms.Finding
     /// Held for as long as this court is open, when it takes up work, so no
     /// other process takes up the same work. See `CourtLock`.
     private let lock: CourtLock?
@@ -518,7 +522,9 @@ public actor CourtCore: CourtClient {
             lock: lock,
             roomGauge: configuration.waitsForRoom ? .live : nil,
             // An app started from the Dock has a bare PATH; look where the locator looks.
-            git: Git(searchPath: locator.searchPath(for: URL(fileURLWithPath: "/usr/bin/git"))))
+            git: Git(searchPath: locator.searchPath(for: URL(fileURLWithPath: "/usr/bin/git"))),
+            // Proven at each launch, in the folder SENAPATI's copies are made beside.
+            windowsPrograms: WindowsPrograms.probe(scratch: configuration.databaseURL.deletingLastPathComponent()))
     }
 
     /// The tools the app's court runs on. Their order is the switching
@@ -550,6 +556,7 @@ public actor CourtCore: CourtClient {
         stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
         worktreesFolder: URL, takesUpWork: Bool = true, taskLimits: TaskLimits = .standard,
         newFoldersAskBeforeMerging: Bool = false, lock: CourtLock? = nil, roomGauge: RoomGauge? = nil, git: Git = Git(),
+        windowsPrograms: WindowsPrograms.Finding = .notOnWSL,
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         gitShutdownTimeout: TimeInterval = 120,
         turnRetryDelays: [TimeInterval] = CourtCore.standardTurnRetryDelays,
@@ -562,6 +569,7 @@ public actor CourtCore: CourtClient {
             desktop: desktop, stallAfter: stallAfter,
             toolStallAfter: toolStallAfter, worktreesFolder: worktreesFolder, takesUpWork: takesUpWork, taskLimits: taskLimits,
             newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, lock: lock, roomGauge: roomGauge, git: git,
+            windowsPrograms: windowsPrograms,
             shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays,
             crashLoop: crashLoop, stuckWait: stuckWait, now: now, awake: awake)
     }
@@ -573,6 +581,7 @@ public actor CourtCore: CourtClient {
         stallAfter: TimeInterval, toolStallAfter: TimeInterval? = nil,
         worktreesFolder: URL, takesUpWork: Bool = true, taskLimits: TaskLimits = .standard,
         newFoldersAskBeforeMerging: Bool = false, lock: CourtLock? = nil, roomGauge: RoomGauge? = nil, git: Git = Git(),
+        windowsPrograms: WindowsPrograms.Finding = .notOnWSL,
         shutdownTimeout: TimeInterval = LineProcess.killGrace + LineProcess.drainGrace + 5,
         gitShutdownTimeout: TimeInterval = 120,
         turnRetryDelays: [TimeInterval] = CourtCore.standardTurnRetryDelays,
@@ -583,6 +592,7 @@ public actor CourtCore: CourtClient {
         self.crashLoop = crashLoop
         self.stuckWait = stuckWait
         self.newFoldersAskBeforeMerging = newFoldersAskBeforeMerging
+        self.windowsPrograms = windowsPrograms
         self.shutdownTimeout = shutdownTimeout
         self.gitShutdownTimeout = max(gitShutdownTimeout, shutdownTimeout)
         self.turnRetryDelays = turnRetryDelays
@@ -1351,6 +1361,22 @@ public actor CourtCore: CourtClient {
     /// Stops watching a session, and says so if it had been flagged.
     func stopWatching(key: String) {
         if supervisor.end(key: key) { emit(.stallsChanged(supervisor.flags)) }
+    }
+
+    /// Whether a command run here can start a Windows program, in one
+    /// line; `nil` outside WSL2, where none is within reach.
+    public func windowsProgramsStatus() -> String? {
+        windowsPrograms.onWSL ? windowsPrograms.summary : nil
+    }
+
+    /// Proves whether a command run here can start a Windows program, as a
+    /// court does when it opens, without opening the records. For
+    /// `mantri-court probe`, which MANTRI's installer for Windows runs.
+    public static func probeWindowsPrograms(configuration: Configuration) throws -> WindowsPrograms.Finding {
+        let folder = configuration.databaseURL.deletingLastPathComponent()
+        try AppRecords.guardAgainstOpening(folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return WindowsPrograms.probe(scratch: folder)
     }
 
     /// Whether court members' sessions run with Context Mode, in one line.

@@ -20,6 +20,7 @@ import MantriCore
 //   mantri-court discard <task id>
 //   mantri-court serve --stdio
 //   mantri-court codex-sandbox setup
+//   mantri-court probe [--json]
 //
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set. A
 // debug build refuses the app's own records unless MANTRI_USE_APP_RECORDS=1.
@@ -47,6 +48,12 @@ import MantriCore
 // Like the app, `order` holds the court's records while it runs, and refuses
 // to start while the app or another `order` is at work on them, so the same
 // unfinished work is never taken up twice. The others need no such hold.
+//
+// `probe` proves whether a command run here can start a Windows program, as
+// the court does each time it opens: in WSL2 a Windows program runs outside
+// the sandbox, so SENAPATI is refused unless none can. It opens no records,
+// prints what it found (as JSON with --json, for MANTRI's installer for
+// Windows), and exits 0 when no Windows program can be started, else 1.
 //
 // Closing the terminal, Ctrl-C and `kill` end the command the way a finished
 // order does: the court is shut down first, which stops every session it
@@ -102,6 +109,7 @@ let usage = """
       mantri-court discard <task id>
       mantri-court serve --stdio
       mantri-court codex-sandbox setup
+      mantri-court probe [--json]
     """
 
 var arguments = Array(CommandLine.arguments.dropFirst())
@@ -131,6 +139,25 @@ case "folder", "merge", "discard":
     guard arguments.count == 1 else { fail(usage) }
 case "codex-sandbox":
     guard arguments == ["setup"] else { fail(usage) }
+case "probe":
+    guard arguments.isEmpty || arguments == ["--json"] else { fail(usage) }
+    let finding: WindowsPrograms.Finding
+    do {
+        finding = try CourtCore.probeWindowsPrograms(configuration: .standard())
+    } catch {
+        fail("\(error)")
+    }
+    if arguments == ["--json"] {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        print(String(decoding: (try? encoder.encode(finding)) ?? Data(), as: UTF8.self))
+    } else {
+        print(finding.summary)
+        for attempt in finding.attempts {
+            print("  \(attempt.program) (\(attempt.way.rawValue)): \(attempt.detail)")
+        }
+    }
+    exit(finding.shut ? 0 : 1)
 case "order":
     guard arguments.count >= 3, arguments.count % 2 == 1, arguments[0] == "--workspace",
         stride(from: 2, to: arguments.count - 1, by: 2).allSatisfy({ arguments[$0] == "--attach" })
@@ -325,6 +352,7 @@ case "check":
         if case .readinessChanged(let readiness) = event, readiness != .checking {
             print(describe(readiness))
             print(await core.contextModeStatus())
+            if let windows = await core.windowsProgramsStatus() { print(windows) }
             if let help = SandboxHelp.whatToInstall() { print(help) }
             exit(readiness.isReady ? 0 : 1)
         }

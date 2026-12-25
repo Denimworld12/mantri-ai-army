@@ -1,0 +1,8 @@
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion
+    CurrentBuild    REG_SZ    18363
+    CurrentBuildNumber    REG_SZ    18363
+    EditionID    REG_SZ    Core
+    ProductName    REG_SZ    Windows 10 Home
+    ReleaseId    REG_SZ    1909
+    UBR    REG_DWORD    0x7a6
