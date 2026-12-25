@@ -39,6 +39,7 @@
   --cyan: #7cd9ff;
   --cyan-ink: #04202d;
   --cyan-dim: #1d3044;
+  --violet: #c9a4ff;
   --warm: #f7a25e;
   --red: #ff7f6e;
   --sans: "MANTRI Sans", "MANTRI Deva", system-ui, sans-serif;
@@ -150,6 +151,9 @@ time,
 }
 .cyan {
   color: var(--cyan);
+}
+.violet {
+  color: var(--violet);
 }
 .red {
   color: var(--red);

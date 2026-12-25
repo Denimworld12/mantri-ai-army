@@ -648,16 +648,25 @@ impl<'r> Installer<'r> {
         let mut ran: Vec<StepId> = vec![];
         let mut problem: Option<String> = None;
         let mut approval_shown = false;
+        // Optional tools that could not be installed while another tool could.
+        let mut left_out: Vec<StepId> = vec![];
         let outcome = loop {
             let facts = self.detect();
             let cards = self.assess(&facts);
             // A failed protection check does not hold up the rest: MANTRI and
             // ACHARYA still work, and the engine refuses SENAPATI by itself.
             let Some(next) = cards.iter().find(|c| {
-                c.status != Status::Ready && !c.step.is_sign_in() && !(c.step == StepId::Protection && c.status == Status::CantFix)
+                c.status != Status::Ready
+                    && !c.step.is_sign_in()
+                    && !left_out.contains(&c.step)
+                    && !(c.step == StepId::Protection && c.status == Status::CantFix)
             }) else {
                 if self.state.last_probe.as_ref().is_some_and(|p| !p.senapati_allowed) {
                     problem = Some(crate::protection::SENAPATI_REFUSED.into());
+                }
+                let installed = |tool: StepId| cards.iter().any(|c| c.step == tool && c.status == Status::Ready);
+                if !left_out.is_empty() && ![StepId::Claude, StepId::Codex, StepId::Copilot].into_iter().any(installed) {
+                    break Outcome::Failed;
                 }
                 break self.sign_in_outcome(&cards);
             };
@@ -691,8 +700,15 @@ impl<'r> Installer<'r> {
             match self.run_step(step, &facts) {
                 StepResult::Done | StepResult::Stopped => {}
                 StepResult::Failed(why) => {
-                    problem = Some(why);
-                    break Outcome::Failed;
+                    // One tool failing to install must not stop the others: a
+                    // person only needs one of them to start.
+                    if matches!(step, StepId::Claude | StepId::Codex | StepId::Copilot) {
+                        left_out.push(step);
+                        problem.get_or_insert(why);
+                    } else {
+                        problem = Some(why);
+                        break Outcome::Failed;
+                    }
                 }
             }
             self.save();

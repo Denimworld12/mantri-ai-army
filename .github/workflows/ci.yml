@@ -8,14 +8,10 @@
 # runner with WSL2.
 # See .no-mistakes.yaml before regenerating.
 #
-# GitHub bills a macOS minute at about ten times a Linux one. The full macOS
-# suite runs on every push to main, and on a pull request unless
-# Scripts/ci-needs-macos.sh finds every changed path on its short lists of
-# documentation, and of engine code that `linux-engine` tests as fully as the
-# Mac would; always when the pull request carries the `full-macos-tests`
-# label. `linux-engine` runs on every pull request either way. A macOS job
-# that is not needed is skipped, which GitHub counts as passing, so it never
-# waits forever if it is made a required check.
+# GitHub bills a macOS minute at about ten times a Linux one. The macOS and
+# Windows jobs run on every push to main, and on a pull request only when it
+# carries the `full-macos-tests` label. `linux-engine` and `linux-contract`
+# run on every pull request; Scripts/ci-local.sh runs them locally.
 name: CI
 
 on:
@@ -35,46 +31,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Cheap, on Linux: does this change need the full macOS suite?
-  changes:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      macos: ${{ steps.decide.outputs.macos }}
-    steps:
-      # A pull request is checked out as its merge into the base branch, so
-      # the merge's first parent is the base and its diff is the change.
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-
-      - name: Decide
-        id: decide
-        env:
-          EVENT: ${{ github.event_name }}
-          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'full-macos-tests') }}
-        run: |
-          set -o pipefail
-          # The decision's own tests first: a broken rule fails this job,
-          # and a failed `changes` runs the macOS suite.
-          Scripts/test-ci-needs-macos.sh
-          if [ "$EVENT" = pull_request ] && [ "$LABELLED" = true ]; then
-            echo "the pull request carries the full-macos-tests label"
-            echo "macos=true" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = pull_request ]; then
-            Scripts/ci-needs-macos.sh HEAD^1 HEAD | tee decision.txt
-            tail -n 1 decision.txt >> "$GITHUB_OUTPUT"
-          else
-            echo "$EVENT: always the full macOS suite"
-            echo "macos=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  # The whole package on macOS. Runs when `changes` says so, and also when
-  # `changes` itself failed, so a broken decision never skips the suite. Its
-  # name is kept as it was.
+  # The whole package on macOS. Runs on every push to main, and on a pull
+  # request only with the `full-macos-tests` label. Its name is kept as it was.
   build-test:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.macos == 'true') }}
+    if: ${{ github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'full-macos-tests') }}
     runs-on: macos-26
     timeout-minutes: 35
     steps:
@@ -141,6 +101,7 @@ jobs:
   # play `claude`, `codex` and their commands with those, and run on macOS
   # and Linux). WindowsEngineTests checks the calls into Windows itself.
   windows-engine:
+    if: ${{ github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'full-macos-tests') }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -174,6 +135,7 @@ jobs:
   # MANTRI's engine for Linux as MANTRI for Windows ships it: Swift's
   # standard library linked in, for the guided installer to put in WSL.
   linux-engine-binary:
+    if: ${{ github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'full-macos-tests') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     container: swift:6.4.4-noble
@@ -209,6 +171,7 @@ jobs:
   # with interop on, it can.
   windows-installer:
     needs: linux-engine-binary
+    if: ${{ github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'full-macos-tests') }}
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -255,7 +218,10 @@ jobs:
         run: |
           cargo run --manifest-path windows/installer/Cargo.toml --locked -- run | Tee-Object recorded\run-again.json
           $report = Get-Content recorded\run-again.json -Raw | ConvertFrom-Json
-          if ($report.ran.Count -ne 0) { throw "a second run ran: $($report.ran -join ', ')" }
+          # A tool left out on purpose (its download failed while another installed) is tried again.
+          $left = @($report.cards | Where-Object { $_.step -in "claude", "codex", "copilot" -and $_.status -ne "ready" } | ForEach-Object { $_.step })
+          $ran = @($report.ran | Where-Object { $_ -notin $left })
+          if ($ran.Count -ne 0) { throw "a second run ran: $($ran -join ', ')" }
 
       - name: The interop escape is closed
         run: |

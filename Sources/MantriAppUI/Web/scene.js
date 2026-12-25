@@ -23,6 +23,7 @@ const Scene = (() => {
   const WHITE = [255, 255, 255];
   const COLOUR = {
     cyan: [124, 217, 255],
+    violet: [201, 164, 255],
     warm: [247, 162, 94],
     red: [255, 127, 110],
     grey: [141, 148, 171],
@@ -59,7 +60,7 @@ const Scene = (() => {
     idle: { colour: COLOUR.dim, alpha: 0.95, turn: 0.35 },
     work: { colour: COLOUR.warm, alpha: 1, turn: 1.5, halo: 0.5, beats: true },
     wait: { colour: COLOUR.cyan, alpha: 0.95, turn: 0.3, ring: "arc", halo: 0.16 },
-    ask: { colour: COLOUR.cyan, alpha: 1, turn: 0.2, ring: "breath", halo: 0.22 },
+    ask: { colour: COLOUR.violet, alpha: 1, turn: 0.2, ring: "breath", halo: 0.22 },
     done: { colour: COLOUR.cyan, alpha: 1, turn: 0.12, ring: "whole", halo: 0.3 },
     fail: { colour: COLOUR.red, alpha: 1, turn: 0, ring: "broken", halo: 0.42 },
     stop: { colour: COLOUR.grey, alpha: 0.85, turn: 0, ring: "dashed" },
