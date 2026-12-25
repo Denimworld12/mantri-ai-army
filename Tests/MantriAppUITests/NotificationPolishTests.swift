@@ -15,7 +15,6 @@ import UserNotifications
         #expect(NotificationPresentation.inFront(windowChimes: false).contains(.sound))
     }
 }
-}
 
 /// What is new and what the Mac is short of (notify.js): the New mark on a
 /// card, what comes while the King is away, the figure that breathes while
