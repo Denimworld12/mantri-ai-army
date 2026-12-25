@@ -15,17 +15,15 @@
 #
 # The generator assumes a Linux runner with a Go toolchain. This is a Swift
 # package whose app is macOS-only, so ci.yml is corrected by hand after
-# generation: a macOS runner, no setup-go step, a first job, `changes`, that
-# runs Scripts/ci-needs-macos.sh so the macOS job runs on a pull request only
-# when the change needs it (documentation, and engine code that `linux-engine`
-# tests as fully, skip it) or carries the `full-macos-tests` label (and always
-# on main), with superseded pull request runs cancelled; a job,
+# generation: a macOS runner, no setup-go step, the macOS and Windows jobs
+# running on a pull request only when it carries the `full-macos-tests` label
+# (and always on main), with superseded pull request runs cancelled; a job,
 # `linux-engine`, that builds and tests the engine in the official Swift image
 # for Ubuntu as an ordinary user; a job, `linux-contract`, that builds the
 # court contract alone on Linux in the same image; a job,
 # `windows-engine`, that builds and tests the engine on native Windows; and
 # `linux-engine-binary` with `windows-installer`, which build the engine's
 # Linux binary and run the guided installer's WSL route on a Windows runner.
-# After `no-mistakes ci-workflow --force`, reapply all eight.
+# After `no-mistakes ci-workflow --force`, reapply all of them.
 commands:
   test: 'swift build && Scripts/test-leaves-nothing.sh && cargo test --manifest-path windows/installer/Cargo.toml --locked'

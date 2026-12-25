@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+
+  <title>MANTRI AI Army: you are the king, MANTRI runs the court</title>
+  <meta name="description" content="A Mac app for running a court of AI coding agents. You talk only to MANTRI, the chief minister. It hands the work to its court, reports back, and brings the decisions to you. Preview for macOS; Windows in progress.">
+  <link rel="canonical" href="https://denimworld12.github.io/mantri-ai-army/">
+  <meta name="theme-color" content="#163300">
+  <meta name="color-scheme" content="light">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="MANTRI AI Army">
+  <meta property="og:title" content="You are the king. MANTRI runs the court.">
+  <meta property="og:description" content="Give one order to MANTRI, the chief minister. Its court of AI agents plans and does the work, and brings its questions, plans and work to merge to you. Preview for macOS; Windows in progress.">
+  <meta property="og:url" content="https://denimworld12.github.io/mantri-ai-army/">
+  <meta property="og:image" content="https://denimworld12.github.io/mantri-ai-army/social-preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="MANTRI AI Army: You are the king. MANTRI runs the court.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="You are the king. MANTRI runs the court.">
+  <meta name="twitter:description" content="Give one order to MANTRI. Its court of AI agents plans and does the work, and brings its questions, plans and work to merge to you.">
+  <meta name="twitter:image" content="https://denimworld12.github.io/mantri-ai-army/social-preview.png">
+  <meta name="twitter:image:alt" content="MANTRI AI Army: You are the king. MANTRI runs the court.">
+
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="preload" href="fonts/inter-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script src="platforms.js" defer></script>
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <nav class="nav container" aria-label="Main">
+      <a class="brand" href="#top" aria-label="MANTRI AI Army, back to top">
+        <svg class="brand__mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <rect width="64" height="64" rx="16" fill="#163300"/>
+          <path d="M14 44 10 21l11.5 9.5L32 14l10.5 16.5L54 21l-4 23z" fill="#9fe870"/>
+          <rect x="14" y="47" width="36" height="5" rx="2.5" fill="#9fe870"/>
+          <circle cx="32" cy="33" r="4" fill="#163300"/>
+        </svg>
+        <span class="brand__name">MANTRI <span class="brand__sub">AI Army</span></span>
+      </a>
+
+      <button class="nav__toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="site-menu">
+        <span class="visually-hidden">Menu</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+
+      <div class="nav__menu" id="site-menu">
+        <ul class="nav__links">
+          <li><a href="#court">The court</a></li>
+          <li><a href="#how">How it works</a></li>
+          <li><a href="#projects">Projects</a></li>
+          <li><a href="#safety">Safety</a></li>
+          <li><a href="#platforms">Platforms</a></li>
+          <li><a href="#faq">FAQ</a></li>
+        </ul>
+        <div class="nav__actions">
+          <a class="btn btn--outline btn--sm" href="https://github.com/Denimworld12/mantri-ai-army">
+            <svg class="btn__icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+            GitHub
+          </a>
+          <a class="btn btn--primary btn--sm" href="#download">Download</a>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <!-- ================================================================ HERO -->
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="container hero__grid">
+        <div class="hero__copy">
+          <p class="eyebrow"><span class="eyebrow__dot" aria-hidden="true"></span>Preview 0.1.0 for Mac</p>
+          <h1 class="display" id="hero-title">
+            <span class="display__line">You are the king.</span>
+            <span class="display__line display__line--accent">MANTRI runs the court.</span>
+          </h1>
+          <p class="lede">
+            MANTRI AI Army is a native Mac app for running a court of AI coding agents.
+            You give your order to <strong>MANTRI</strong>, the chief minister. MANTRI answers you itself,
+            or hands the work to its court, and reports back. When something needs your word,
+            it comes to you.
+          </p>
+          <div class="hero__actions">
+            <a class="btn btn--primary btn--lg" data-download="macos" href="https://github.com/Denimworld12/mantri-ai-army/releases/tag/v0.1.0">
+              <svg class="btn__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Download for Mac
+            </a>
+            <a class="text-link text-link--strong" href="https://github.com/Denimworld12/mantri-ai-army">Read the source on GitHub</a>
+          </div>
+          <!-- No-JS fallback: site.js redraws these badges from platforms.js. Keep in step when a status changes. -->
+          <ul class="os-badges" data-platform-badges aria-label="Systems">
+            <li class="os-badge os-badge--available"><span class="os-badge__name">macOS</span><span class="os-badge__state">Preview 0.1.0</span></li>
+            <li class="os-badge os-badge--in-progress"><span class="os-badge__name">Windows</span><span class="os-badge__state">In progress</span></li>
+            <li class="os-badge os-badge--not-released"><span class="os-badge__name">Linux</span><span class="os-badge__state">Engine only</span></li>
+          </ul>
+          <p class="hero__fine">Apple silicon, macOS 15 or later. Runs on your own Claude Code, and optionally Codex or GitHub Copilot CLI. <a href="#platforms">See every system</a>.</p>
+        </div>
+
+        <figure class="hero__art">
+          <svg class="court-svg" viewBox="0 0 520 540" role="img" aria-labelledby="court-svg-title court-svg-desc">
+            <title id="court-svg-title">How the court is arranged</title>
+            <desc id="court-svg-desc">You, the king, at the top, talk only to MANTRI in the middle. Orders go down to MANTRI; reports and questions come back up. MANTRI hands work to the four below: ACHARYA reads and plans, SENAPATI builds, SARATHI watches, DOOT brings the news.</desc>
+
+            <!-- briefs from MANTRI to the court -->
+            <g class="court-svg__links" fill="none" stroke="#9fe870" stroke-width="2" stroke-linecap="round">
+              <path class="flow" d="M214 310 Q150 360 100 404"/>
+              <path class="flow" d="M240 330 Q228 380 214 430"/>
+              <path class="flow" d="M280 330 Q292 380 306 430"/>
+              <path class="flow" d="M306 310 Q370 360 420 404"/>
+            </g>
+
+            <!-- you and MANTRI -->
+            <g stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-width="2.5">
+              <path d="M244 140v52" stroke="#e2f6d5"/>
+              <path d="m236 184 8 10 8-10" stroke="#e2f6d5"/>
+              <path d="M276 194v-52" stroke="#9fe870"/>
+              <path d="m268 150 8-10 8 10" stroke="#9fe870"/>
+            </g>
+            <text x="230" y="172" text-anchor="end" class="svg-note" fill="#e2f6d5">your orders</text>
+            <text x="290" y="164" class="svg-note" fill="#9fe870">reports,</text>
+            <text x="290" y="180" class="svg-note" fill="#9fe870">questions, plans</text>
+
+            <circle cx="260" cy="80" r="48" fill="#9fe870"/>
+            <g transform="translate(234 52) scale(.82)">
+              <path d="M14 44 10 21l11.5 9.5L32 14l10.5 16.5L54 21l-4 23z" fill="#163300"/>
+              <rect x="14" y="47" width="36" height="5" rx="2.5" fill="#163300"/>
+            </g>
+            <text x="320" y="70" class="svg-label" fill="#ffffff">YOU</text>
+            <text x="320" y="88" class="svg-role" fill="#c7e9b0">the king</text>
+
+            <circle class="mantri-ring" cx="260" cy="268" r="74" fill="none" stroke="#9fe870" stroke-width="1.5" opacity=".45"/>
+            <circle cx="260" cy="268" r="62" fill="#054d28" stroke="#9fe870" stroke-width="3"/>
+            <text x="260" y="268" text-anchor="middle" class="svg-mantri" fill="#ffffff">MANTRI</text>
+            <text x="260" y="290" text-anchor="middle" class="svg-role" fill="#c7e9b0">chief minister</text>
+
+            <!-- the court -->
+            <g class="member">
+              <circle cx="90" cy="430" r="38" fill="#0b2a00" stroke="#9fe870" stroke-opacity=".55" stroke-width="2"/>
+              <g transform="translate(75 415) scale(1.25)" fill="none" stroke="#9fe870" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-6a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z"/></g>
+              <text x="90" y="490" text-anchor="middle" class="svg-label" fill="#ffffff">ACHARYA</text>
+              <text x="90" y="507" text-anchor="middle" class="svg-role" fill="#c7e9b0">reads, plans</text>
+            </g>
+            <g class="member">
+              <circle cx="210" cy="462" r="38" fill="#0b2a00" stroke="#9fe870" stroke-opacity=".55" stroke-width="2"/>
+              <g transform="translate(195 447) scale(1.25)" fill="none" stroke="#9fe870" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></g>
+              <text x="210" y="522" text-anchor="middle" class="svg-label" fill="#ffffff">SENAPATI</text>
+              <text x="210" y="539" text-anchor="middle" class="svg-role" fill="#c7e9b0">builds</text>
+            </g>
+            <g class="member">
+              <circle cx="310" cy="462" r="38" fill="#0b2a00" stroke="#9fe870" stroke-opacity=".55" stroke-width="2"/>
+              <g transform="translate(295 447) scale(1.25)" fill="none" stroke="#9fe870" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M12 3v7m0 4v7M3 12h7m4 0h7M5.6 5.6l5 5m2.8 2.8 5 5M18.4 5.6l-5 5m-2.8 2.8-5 5"/></g>
+              <text x="310" y="522" text-anchor="middle" class="svg-label" fill="#ffffff">SARATHI</text>
+              <text x="310" y="539" text-anchor="middle" class="svg-role" fill="#c7e9b0">watches</text>
+            </g>
+            <g class="member">
+              <circle cx="430" cy="430" r="38" fill="#0b2a00" stroke="#9fe870" stroke-opacity=".55" stroke-width="2"/>
+              <g transform="translate(415 415) scale(1.25)" fill="none" stroke="#9fe870" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></g>
+              <text x="430" y="490" text-anchor="middle" class="svg-label" fill="#ffffff">DOOT</text>
+              <text x="430" y="507" text-anchor="middle" class="svg-role" fill="#c7e9b0">brings news</text>
+            </g>
+          </svg>
+          <figcaption class="visually-hidden">An illustration of the court, not a picture of the app.</figcaption>
+        </figure>
+      </div>
+
+      <!--
+        SCREENSHOT SLOT: hero-window
+        A real picture of the app's window can go under the hero. Put the file at
+        site/screenshots/hero-window.png (about 2400 px wide), then move the
+        figure out of this template. See site/README.md before publishing any
+        picture of the window.
+      -->
+      <template data-screenshot-slot="hero-window">
+        <figure class="screenshot container">
+          <img src="screenshots/hero-window.png" width="1200" height="750" alt="The MANTRI AI Army window: MANTRI in the middle with the court around it, and the order box below." loading="lazy">
+        </figure>
+      </template>
+    </section>
+
+    <!-- ================================================================ THE COURT -->
+    <section class="section section--dark" id="court" aria-labelledby="court-title">
+      <div class="container">
+        <p class="kicker kicker--on-dark">The court</p>
+        <h2 class="headline headline--on-dark" id="court-title">One minister.<br>Four in the court.</h2>
+        <p class="section-lede section-lede--on-dark">
+          You talk to MANTRI. MANTRI gives out the work, keeps track of it and tells you how it went.
+          Each member does one kind of job, and none of them can do more than its job allows.
+        </p>
+
+        <ul class="persona-grid">
+          <li class="persona persona--lead">
+            <p class="persona__role">Chief minister</p>
+            <h3 class="persona__name">MANTRI</h3>
+            <p>The one you talk to. It gives out work, asks what is running, and sends a running task a new instruction. Nothing else: <strong>no file access, no commands.</strong></p>
+          </li>
+          <li class="persona">
+            <svg class="persona__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-6a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z"/></svg>
+            <p class="persona__role">Teacher and strategist</p>
+            <h3 class="persona__name">ACHARYA</h3>
+            <p>Reads, searches and plans in its own session for each task. It <strong>cannot change anything.</strong></p>
+          </li>
+          <li class="persona">
+            <svg class="persona__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+            <p class="persona__role">Commander</p>
+            <h3 class="persona__name">SENAPATI</h3>
+            <p>Edits files and runs commands, but <strong>only inside a copy of your folder</strong> made for its task (a git worktree), with no network.</p>
+          </li>
+          <li class="persona">
+            <svg class="persona__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M12 3v7m0 4v7M3 12h7m4 0h7"/></svg>
+            <p class="persona__role">Charioteer</p>
+            <h3 class="persona__name">SARATHI</h3>
+            <p>Watches every running session and flags any that goes quiet, so you can prompt it, give it more time or stop it.</p>
+          </li>
+          <li class="persona">
+            <svg class="persona__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
+            <p class="persona__role">Messenger</p>
+            <h3 class="persona__name">DOOT</h3>
+            <p>Posts a Mac notification when a report arrives, an order fails, the court asks you something, or work waits for you to merge it.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ================================================================ HOW IT WORKS -->
+    <section class="section" id="how" aria-labelledby="how-title">
+      <div class="container">
+        <p class="kicker">How an order runs</p>
+        <h2 class="headline" id="how-title">You give the order.<br>The court does the work.</h2>
+
+        <ol class="steps">
+          <li class="step">
+            <span class="step__num" aria-hidden="true">1</span>
+            <div>
+              <h3>You speak to MANTRI</h3>
+              <p>Choose a working folder, type an order, press Return. Give another while the first is still at work. Start with <code>@ACHARYA</code> or <code>@SENAPATI</code> to keep an order to one member.</p>
+            </div>
+          </li>
+          <li class="step">
+            <span class="step__num" aria-hidden="true">2</span>
+            <div>
+              <h3>MANTRI briefs the court</h3>
+              <p>MANTRI answers you itself, or writes a brief and hands out tasks. Each task is its own supervised session, so several run side by side.</p>
+            </div>
+          </li>
+          <li class="step">
+            <span class="step__num" aria-hidden="true">3</span>
+            <div>
+              <h3>ACHARYA reads and plans</h3>
+              <p>ACHARYA looks through your folder and lays out the plan, without touching a file.</p>
+            </div>
+          </li>
+          <li class="step">
+            <span class="step__num" aria-hidden="true">4</span>
+            <div>
+              <h3>SENAPATI builds in its own copy</h3>
+              <p>SENAPATI works in a copy of your folder made for its task. When it hands the work back, the app commits it on its own branch and brings it in, or holds it for your seal.</p>
+            </div>
+          </li>
+          <li class="step">
+            <span class="step__num" aria-hidden="true">5</span>
+            <div>
+              <h3>SARATHI watches, DOOT brings word</h3>
+              <p>A task gone quiet is flagged on a card. A report, a failure, a question or work to merge reaches you as a notification.</p>
+            </div>
+          </li>
+          <li class="step step--you">
+            <span class="step__num" aria-hidden="true">6</span>
+            <div>
+              <h3>You decide</h3>
+              <p>Questions arrive as <strong>Decision</strong> cards with options. Plans wait for <strong>Approve and carry out</strong>. In a folder set to <strong>Hold for my seal</strong>, finished work waits on a <strong>Merge</strong> card until you choose <strong>Seal and merge</strong>.</p>
+            </div>
+          </li>
+        </ol>
+
+        <div class="split">
+          <div class="split__copy">
+            <h3 class="subhead">Your word, on a card</h3>
+            <p>When a member of the court needs you, it puts a few numbered questions to you, each with options, one marked <em>Recommended</em> and one <em>Default</em>. Or it shows you a plan of steps to approve before it starts.</p>
+            <p>Only that task waits for your answer. MANTRI and every other task carry on. Your answer goes straight back into that one task, and MANTRI is told what was asked and answered.</p>
+            <p>You can also talk to a running task from its card, or tell MANTRI to steer it. Nothing is stopped or restarted.</p>
+          </div>
+
+          <figure class="mock" aria-labelledby="mock-decision-cap">
+            <div class="mock__card" aria-hidden="true">
+              <div class="mock__head">
+                <span class="mock__tag">Decision needed</span>
+                <span class="mock__who">SENAPATI</span>
+              </div>
+              <div class="mock__bar mock__bar--title"></div>
+              <div class="mock__bar mock__bar--short"></div>
+              <div class="mock__tiles">
+                <div class="mock__tile mock__tile--on"><span class="mock__pill">Recommended</span><div class="mock__bar"></div><div class="mock__bar mock__bar--short"></div></div>
+                <div class="mock__tile"><span class="mock__pill mock__pill--quiet">Default</span><div class="mock__bar"></div><div class="mock__bar mock__bar--short"></div></div>
+                <div class="mock__tile"><span class="mock__pill mock__pill--quiet">Your own answer…</span><div class="mock__bar mock__bar--short"></div></div>
+              </div>
+              <div class="mock__actions"><span class="mock__btn">Send answer</span></div>
+            </div>
+            <figcaption id="mock-decision-cap" class="mock__cap">Illustration of a Decision card, not a picture of the app.</figcaption>
+          </figure>
+        </div>
+
+        <!--
+          SCREENSHOT SLOT: decision-card
+          A real picture of a Decision card. Put it at site/screenshots/decision-card.png,
+          then swap it in for the illustration above. See site/README.md first.
+        -->
+        <template data-screenshot-slot="decision-card">
+          <img src="screenshots/decision-card.png" width="960" height="720" alt="A Decision card in MANTRI: a question from SENAPATI with options to choose from and a Send answer button." loading="lazy">
+        </template>
+      </div>
+    </section>
+
+    <!-- ================================================================ PROJECTS -->
+    <section class="section section--fog" id="projects" aria-labelledby="projects-title">
+      <div class="container">
+        <p class="kicker">Many projects, one court</p>
+        <h2 class="headline" id="projects-title">Every project keeps its own court.</h2>
+        <p class="section-lede">
+          Point MANTRI at a working folder and it carries on that folder's conversation. Each
+          folder keeps what it needs, so you can move between projects without briefing the court again.
+        </p>
+
+        <div class="projects">
+          <svg class="projects__art" viewBox="0 0 480 300" role="img" aria-labelledby="projects-art-title">
+            <title id="projects-art-title">One MANTRI, with three project folders, each with its own conversation, directions and task keys.</title>
+            <g fill="none" stroke="#163300" stroke-width="2" stroke-dasharray="4 6" stroke-linecap="round">
+              <path d="M240 110 Q150 150 90 200"/>
+              <path d="M240 118v82"/>
+              <path d="M240 110 Q330 150 390 200"/>
+            </g>
+            <circle cx="240" cy="70" r="46" fill="#163300"/>
+            <g transform="translate(214 44) scale(.82)">
+              <path d="M14 44 10 21l11.5 9.5L32 14l10.5 16.5L54 21l-4 23z" fill="#9fe870"/>
+              <rect x="14" y="47" width="36" height="5" rx="2.5" fill="#9fe870"/>
+            </g>
+            <g>
+              <path d="M30 206h40l10 10h50a8 8 0 0 1 8 8v56a8 8 0 0 1-8 8H38a8 8 0 0 1-8-8z" fill="#ffffff" stroke="#163300" stroke-width="2"/>
+              <text x="84" y="256" text-anchor="middle" class="svg-folder" fill="#163300">almanac</text>
+              <text x="84" y="274" text-anchor="middle" class="svg-key" fill="#454745">ALM-12</text>
+            </g>
+            <g>
+              <path d="M180 206h40l10 10h50a8 8 0 0 1 8 8v56a8 8 0 0 1-8 8H188a8 8 0 0 1-8-8z" fill="#9fe870" stroke="#163300" stroke-width="2"/>
+              <text x="234" y="256" text-anchor="middle" class="svg-folder" fill="#163300">website</text>
+              <text x="234" y="274" text-anchor="middle" class="svg-key" fill="#163300">WEB-3</text>
+            </g>
+            <g>
+              <path d="M330 206h40l10 10h50a8 8 0 0 1 8 8v56a8 8 0 0 1-8 8H338a8 8 0 0 1-8-8z" fill="#ffffff" stroke="#163300" stroke-width="2"/>
+              <text x="384" y="256" text-anchor="middle" class="svg-folder" fill="#163300">api</text>
+              <text x="384" y="274" text-anchor="middle" class="svg-key" fill="#454745">API-7</text>
+            </g>
+          </svg>
+
+          <ul class="feature-list">
+            <li>
+              <h3>Its own conversation</h3>
+              <p>MANTRI continues the folder's conversation with each order, and an order's follow-ups stay in the same thread.</p>
+            </li>
+            <li>
+              <h3>Its own standing directions</h3>
+              <p>Say it once, such as “Use pnpm, never npm”, and every order and task in that folder hears it.</p>
+            </li>
+            <li>
+              <h3>Its own rules of trust</h3>
+              <p>Hold for my seal, GitHub steps and how questions are answered are set per folder.</p>
+            </li>
+            <li>
+              <h3>Find past work everywhere</h3>
+              <p>Find Past Work looks through every order, report and task on record, in every working folder.</p>
+            </li>
+            <li>
+              <h3>News that names the project</h3>
+              <p>Each notification says what it asks of you and for which folder, such as <em>Report to read · almanac</em>.</p>
+            </li>
+            <li>
+              <h3>Several orders at once</h3>
+              <p>Within a folder, give a new order while earlier ones are still at work. Saved orders can be used in every folder.</p>
+            </li>
+          </ul>
+        </div>
+        <p class="note">The court works in one working folder at a time. To change folders, let the orders at work end first; each folder's records stay as they were.</p>
+      </div>
+    </section>
+
+    <!-- ================================================================ SAFETY -->
+    <section class="section" id="safety" aria-labelledby="safety-title">
+      <div class="container">
+        <p class="kicker">Safety</p>
+        <h2 class="headline" id="safety-title">Your folder stays yours.</h2>
+        <p class="section-lede">The court is built so that what it can touch is decided by the app, not by what a model chooses to do.</p>
+
+        <div class="safety-grid">
+          <article class="card card--lime">
+            <h3>Work happens in a copy</h3>
+            <p>SENAPATI works in a git worktree made for its task, in a sandbox, with no network. A command that writes outside that copy fails. All git work, from making the copy to merging, is done by the app itself.</p>
+          </article>
+          <article class="card">
+            <h3>Hold for my seal</h3>
+            <p>On for a new folder. Finished work is committed on its own branch and waits on a Merge card that shows what changed, what SENAPATI checked and didn't, and the risks, weightiest first.</p>
+          </article>
+          <article class="card">
+            <h3>GitHub, only on your click</h3>
+            <p>A member cannot reach GitHub itself. It asks, and you see the exact <code>gh</code> command before anything runs, unless you let a trusted folder run safe steps by itself. Only listing, showing, cloning and creating repositories can be asked for; push, merge and delete are refused.</p>
+          </article>
+          <article class="card">
+            <h3>Checked at every start</h3>
+            <p>When a session starts, the app checks what it was given. A member offered any tool beyond its own list, or running with its sandbox off, is stopped.</p>
+          </article>
+          <article class="card">
+            <h3>Trust before rules</h3>
+            <p>A folder's own <code>AGENTS.md</code>, <code>CLAUDE.md</code> or skills can steer the members, so they are given only after you choose <strong>Trust this folder</strong>.</p>
+          </article>
+          <article class="card card--dark">
+            <h3>Nothing phones home</h3>
+            <p>The app itself sends no usage figures, crash reports or other diagnostics, opens no port and runs no server. It never sees or stores your sign-ins.</p>
+          </article>
+        </div>
+
+        <div class="leaves">
+          <h3 class="subhead">What leaves your Mac, and when</h3>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="What leaves your Mac">
+            <table class="data-table data-table--stack">
+              <caption class="visually-hidden">What the app sends out, where it goes and when</caption>
+              <thead>
+                <tr><th scope="col">What</th><th scope="col">To</th><th scope="col">When</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">Your orders, files sent with them, and what members read in the folder</th><td data-label="To">The tool each member runs on: Anthropic for Claude Code, OpenAI for Codex, GitHub for GitHub Copilot</td><td data-label="When">While MANTRI or a member works on an order, through your own install and sign-in</td></tr>
+                <tr><th scope="row">Web searches and pages a member reads</th><td data-label="To">The search service of the member's tool, and each site it opens</td><td data-label="When">When a member that may read the web, such as ACHARYA, looks something up</td></tr>
+                <tr><th scope="row">A GitHub step a member asked for</th><td data-label="To">GitHub, through your own <code>gh</code></td><td data-label="When">Only when you choose to run it, or when a trusted folder runs safe steps by itself</td></tr>
+                <tr><th scope="row">Account checks: signed in, allowance left, models offered</th><td data-label="To">The same tool's service</td><td data-label="When">As MANTRI opens, and when you sign in or choose Check again</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">The full list is on the app's Records page and in the <a href="https://github.com/Denimworld12/mantri-ai-army#readme">README</a>.</p>
+        </div>
+
+        <!--
+          SCREENSHOT SLOT: merge-card
+          A real picture of a Merge card. Put it at site/screenshots/merge-card.png and
+          show it beside the "Hold for my seal" card. See site/README.md first.
+        -->
+        <template data-screenshot-slot="merge-card">
+          <figure class="screenshot">
+            <img src="screenshots/merge-card.png" width="960" height="720" alt="A Merge card in MANTRI listing changed files, what was checked, and risks, with Seal and merge and Discard buttons." loading="lazy">
+          </figure>
+        </template>
+      </div>
+    </section>
+
+    <!-- ================================================================ TOOLS -->
+    <section class="section section--fog" id="tools" aria-labelledby="tools-title">
+      <div class="container tools">
+        <div>
+          <p class="kicker">Bring your own tools</p>
+          <h2 class="headline headline--sm" id="tools-title">The court runs on the AI tools you already use.</h2>
+          <p class="section-lede">MANTRI drives your own installs and sign-ins. Choose a tool for the whole court, or a different one for each member. When an account reaches its limit, the work can move to another signed-in account or tool, with a brief of where it stood.</p>
+        </div>
+        <ul class="tool-list">
+          <li class="tool"><span class="tool__name">Claude Code</span><span class="tag tag--strong">Required</span></li>
+          <li class="tool"><span class="tool__name">Codex <span class="tool__ver">0.166 or later</span></span><span class="tag">Optional</span></li>
+          <li class="tool"><span class="tool__name">GitHub Copilot CLI <span class="tool__ver">1.0.125 or later</span></span><span class="tag">Optional</span></li>
+          <li class="tool"><span class="tool__name">GitHub CLI <code>gh</code> <span class="tool__ver">for GitHub steps</span></span><span class="tag">Optional</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ================================================================ PLATFORMS -->
+    <section class="section" id="platforms" aria-labelledby="platforms-title">
+      <div class="container">
+        <p class="kicker">Platforms</p>
+        <h2 class="headline" id="platforms-title">Where it runs today.</h2>
+        <p class="section-lede">Straight answers. Mac first; Windows is being built; Linux has the engine only.</p>
+
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Platform status">
+          <table class="data-table platform-table">
+            <caption class="visually-hidden">MANTRI AI Army on each system</caption>
+            <thead>
+              <tr><th scope="col">System</th><th scope="col">Status</th><th scope="col">What that means</th><th scope="col"><span class="visually-hidden">Links</span></th></tr>
+            </thead>
+            <tbody data-platform-rows>
+              <tr><td colspan="4">The platform list needs JavaScript. Every build is on the <a href="https://github.com/Denimworld12/mantri-ai-army/releases">Releases page</a>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- OS icons used by site.js -->
+      <template data-os-icon="macos"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/></svg></template>
+      <template data-os-icon="windows"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg></template>
+      <template data-os-icon="linux"><svg class="os-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 10 3 2.5L7 15m5 0h5"/></svg></template>
+    </section>
+
+    <!-- ================================================================ DOWNLOAD -->
+    <section class="section section--tight" id="download" aria-labelledby="download-title">
+      <div class="container">
+        <div class="download">
+          <div class="download__copy">
+            <p class="kicker kicker--on-dark">Try the preview</p>
+            <h2 class="headline headline--on-dark" id="download-title">Take your seat on the throne.</h2>
+            <p class="section-lede section-lede--on-dark">An early preview for people comfortable with developer tools. Expect rough edges.</p>
+            <div class="hero__actions">
+              <a class="btn btn--primary btn--lg" data-download="macos" href="https://github.com/Denimworld12/mantri-ai-army/releases/tag/v0.1.0">Download for Mac</a>
+              <a class="text-link text-link--on-dark" href="https://github.com/Denimworld12/mantri-ai-army/releases">All releases</a>
+            </div>
+          </div>
+
+          <div class="download__steps">
+            <h3 class="download__h">You need</h3>
+            <ul class="checks">
+              <li>A Mac with Apple silicon (M1 or later)</li>
+              <li>macOS 15 or later</li>
+              <li>Claude Code, installed and signed in</li>
+            </ul>
+            <h3 class="download__h">First open</h3>
+            <ol class="numbered">
+              <li>Download the <code>.dmg</code> from the release page and check its SHA-256 against the one printed there.</li>
+              <li>Drag <strong>MANTRI AI Army</strong> into Applications and open it. macOS stops it, because the build is signed ad hoc and not notarized.</li>
+              <li>In <strong>System Settings › Privacy &amp; Security</strong>, choose <strong>Open Anyway</strong> and confirm. No need to turn off Gatekeeper for the rest of your Mac.</li>
+            </ol>
+            <p class="download__src">Prefer to build it yourself? With Xcode 16 or later: <code>Scripts/build-app.sh</code>, then open <code>build/MANTRI AI Army.app</code>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ FAQ -->
+    <section class="section" id="faq" aria-labelledby="faq-title">
+      <div class="container faq">
+        <div>
+          <p class="kicker">FAQ</p>
+          <h2 class="headline headline--sm" id="faq-title">Questions from the court.</h2>
+        </div>
+        <div class="faq__list">
+          <details>
+            <summary>Which systems does it run on?</summary>
+            <!-- No-JS fallback: site.js rewrites this sentence from platforms.js. -->
+            <p><span data-platform-summary>Today you can download MANTRI for macOS. Windows: in progress. Linux: engine only.</span> The <a href="#platforms">platform table</a> has the details.</p>
+          </details>
+          <details>
+            <summary>Does it run on an Intel Mac?</summary>
+            <p>No. The 0.1.0 preview is built for Apple silicon only.</p>
+          </details>
+          <details>
+            <summary>Why does macOS block it the first time?</summary>
+            <p>The preview is signed ad hoc and not notarized by Apple. Open it once, then choose <strong>Open Anyway</strong> in System Settings › Privacy &amp; Security. macOS remembers that choice for this app only.</p>
+          </details>
+          <details>
+            <summary>Which AI tools do I need?</summary>
+            <p>Claude Code, installed and signed in. Codex and GitHub Copilot CLI are optional, as other tools for some or all members. MANTRI uses your own installs and never sees or stores your sign-in, so the work counts against those accounts' own allowances.</p>
+          </details>
+          <details>
+            <summary>Can the court change my files without asking?</summary>
+            <p>MANTRI and ACHARYA cannot change files at all. SENAPATI changes only its own copy of your folder. With <strong>Hold for my seal</strong> on, which it is for a new folder, nothing is merged into your folder until you choose <strong>Seal and merge</strong>. With it off, work that merges cleanly is brought in by itself, and work that clashes is kept aside on its branch.</p>
+          </details>
+          <details>
+            <summary>Does SENAPATI see my uncommitted changes?</summary>
+            <p>No. A task starts from your folder's last commit, and MANTRI is told to say so.</p>
+          </details>
+          <details>
+            <summary>Can SENAPATI install packages or reach the internet?</summary>
+            <p>No. Its commands have no network, so <code>npm install</code> and <code>pip install</code> fail; it gets copies of the dependencies you have already installed. Swift packages cannot be built in its sandbox. When work comes back unbuilt or untested, its report says so.</p>
+          </details>
+          <details>
+            <summary>Can I use it from a terminal?</summary>
+            <p>Yes. <code>mantri-court</code> is the same core with no window: <code>order</code> carries out work, and <code>show</code>, <code>merge</code> and <code>discard</code> answer work waiting for your seal.</p>
+          </details>
+          <details>
+            <summary>Is it finished?</summary>
+            <p>No. It is an early preview: its wording and look are still changing, and it has not yet been tried with VoiceOver by a person.</p>
+          </details>
+          <details>
+            <summary>Where do I report a bug or a security problem?</summary>
+            <p>Open an <a href="https://github.com/Denimworld12/mantri-ai-army/issues">issue on GitHub</a>, and leave out secrets and private code. For a security problem, please follow <a href="https://github.com/Denimworld12/mantri-ai-army/blob/main/SECURITY.md">SECURITY.md</a> instead of opening a public issue.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer">
+      <div class="footer__brand">
+        <p class="footer__title">MANTRI <span>AI Army</span></p>
+        <p class="footer__tag">You are the king. MANTRI runs the court.</p>
+      </div>
+      <nav class="footer__nav" aria-label="Project">
+        <ul>
+          <li><a href="https://github.com/Denimworld12/mantri-ai-army">GitHub repository</a></li>
+          <li><a href="https://github.com/Denimworld12/mantri-ai-army/releases">Releases</a></li>
+          <li><a href="https://github.com/Denimworld12/mantri-ai-army/issues">Issues</a></li>
+          <li><a href="https://github.com/Denimworld12/mantri-ai-army/issues/190">Windows progress</a></li>
+          <li><a href="https://github.com/Denimworld12/mantri-ai-army/blob/main/LICENSE">License (Apache-2.0)</a></li>
+        </ul>
+      </nav>
+      <p class="footer__fine">This site uses no cookies, analytics or trackers, and loads nothing from other servers.</p>
+    </div>
+  </footer>
+</body>
+</html>
