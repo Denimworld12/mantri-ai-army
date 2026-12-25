@@ -60,8 +60,7 @@ impl Route {
                     "{chosen} is in another Linux system ({share}), which MANTRI's own cannot reach. Choose or make a folder in \\\\wsl.localhost\\{distro}\\home instead."
                 ));
             }
-            let inside = inside.trim_end_matches('\\').replace('\\', "/");
-            let engine_path = format!("/{inside}");
+            let engine_path = resolve_dots(&inside.replace('\\', "/"));
             if let Some(drive) = drive_of(&engine_path) {
                 return Err(on_a_drive(chosen, drive, distro));
             }
@@ -104,6 +103,22 @@ impl Route {
     }
 }
 
+/// `inside` as an absolute Linux path with its `.` and `..` segments
+/// resolved, so a folder cannot reach a Windows drive by climbing to it.
+fn resolve_dots(inside: &str) -> String {
+    let mut kept: Vec<&str> = vec![];
+    for segment in inside.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                kept.pop();
+            }
+            name => kept.push(name),
+        }
+    }
+    format!("/{}", kept.join("/"))
+}
+
 /// The drive letter of an engine path where Windows' drives appear
 /// (`/mnt/c`, `/mnt/c/…`), if it is one.
 fn drive_of(engine_path: &str) -> Option<char> {
@@ -142,6 +157,7 @@ mod tests {
             (r"\\?\C:\Users\me\a very long name", "C:"),
             (r"\\wsl.localhost\MANTRI\mnt\c\Users\me", "C:"),
             (r"\\wsl$\MANTRI\mnt\d", "D:"),
+            (r"\\wsl.localhost\MANTRI\home\me\..\..\mnt\c\Users", "C:"),
         ] {
             let why = wsl().to_engine(chosen).unwrap_err();
             assert!(why.starts_with(chosen), "{why}");
@@ -158,6 +174,8 @@ mod tests {
         assert_eq!(wsl().to_engine(r"\\wsl$\mantri\home\me\").unwrap(), "/home/me");
         assert_eq!(wsl().to_engine(r"\\?\UNC\wsl.localhost\MANTRI\opt").unwrap(), "/opt");
         assert_eq!(wsl().to_engine(r"\\wsl.localhost\MANTRI").unwrap(), "/");
+        assert_eq!(wsl().to_engine(r"\\wsl.localhost\MANTRI\home\me\.\work\..\play").unwrap(), "/home/me/play");
+        assert_eq!(wsl().to_engine(r"\\wsl.localhost\MANTRI\..\..\opt").unwrap(), "/opt");
     }
 
     #[test]
