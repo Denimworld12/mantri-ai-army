@@ -7,7 +7,7 @@
   flex: none;
 }
 .mark.is-needs {
-  color: var(--cyan);
+  color: var(--violet);
 }
 .mark.is-work {
   color: var(--warm);
@@ -68,7 +68,7 @@
   font-weight: 400;
 }
 .is-needs > .group-head .count {
-  color: var(--cyan);
+  color: var(--violet);
 }
 .still .group-head svg {
   transition: none;

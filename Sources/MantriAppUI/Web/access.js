@@ -28,12 +28,13 @@ const MARK_SHAPES = {
   cross: '<path d="M2.2 2.2l5.6 5.6M7.8 2.2l-5.6 5.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
   triangle: '<path d="M5 1.2l4.2 7.4H.8z" fill="currentColor"/>',
   square: '<rect x="1.7" y="1.7" width="6.6" height="6.6" rx="1" fill="currentColor"/>',
+  diamond: '<path d="M5 .8L9.2 5 5 9.2.8 5z" fill="currentColor"/>',
   dash: '<path d="M2 5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
 };
 /** The shape for each way the scene shows a member (Scene's looks). */
-const LOOK_MARKS = { work: "dot", wait: "ring", ask: "ring", done: "check", fail: "cross", flag: "triangle", stop: "square", idle: "dash", off: "dash" };
+const LOOK_MARKS = { work: "dot", wait: "ring", ask: "diamond", done: "check", fail: "cross", flag: "triangle", stop: "square", idle: "dash", off: "dash" };
 /** The colour each of those looks is drawn in, by its class. Settings > Appearance writes both out as a key. */
-const LOOK_COLOURS = { work: "warm", wait: "cyan", ask: "cyan", done: "cyan", fail: "red", flag: "red", stop: "mute", idle: "mute", off: "mute" };
+const LOOK_COLOURS = { work: "warm", wait: "cyan", ask: "violet", done: "cyan", fail: "red", flag: "red", stop: "mute", idle: "mute", off: "mute" };
 /** The shape for each of ORDER_STATES. */
 const ORDER_MARKS = { waiting: "ring", running: "dot", reported: "check", stopped: "square", failed: "cross", setAside: "dash" };
 

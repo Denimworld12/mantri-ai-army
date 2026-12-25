@@ -37,11 +37,11 @@ const taskWithID = (id) => {
 
 /** How a task stands, as its record, its row and its summary say it: {word, colour, look}. */
 function taskStanding(record, task) {
-  if (task.status === "waiting" && record.order.status === "running" && droppedWaits(task).length) return { word: "Needs your choice", colour: "red", look: "ask" };
+  if (task.status === "waiting" && record.order.status === "running" && droppedWaits(task).length) return { word: "Needs your choice", colour: "violet", look: "ask" };
   const isLive = task.status === "running" && record.order.status === "running";
   if (isLive && stallOf(task.id)) return { word: "Gone quiet", colour: "red", look: "flag" };
   if (isLive && stuckOf(task.id)) return { word: "Held", colour: "red", look: "flag" };
-  if (isLive && questionOf(task.id)) return { word: "Awaits your word", colour: "cyan", look: "wait" };
+  if (isLive && questionOf(task.id)) return { word: "Awaits your word", colour: "violet", look: "ask" };
   if (isLive && isInterruptedTask(task)) return taskState(task);
   if (isLive && taskWait(record, task)) return { word: "Waiting", colour: "cyan", look: "wait" };
   return taskState(task);

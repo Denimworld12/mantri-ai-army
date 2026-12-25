@@ -1384,7 +1384,7 @@ function taskRow(record, task) {
   const state = taskState(task);
   const asking = questionOf(task.id);
   const isStuck = record.order.status === "running" && droppedWaits(task).length > 0;
-  const colour = stall || isStuck ? "red" : asking ? "cyan" : state.colour;
+  const colour = stall || isStuck ? "red" : asking ? "violet" : state.colour;
   const who = nameOf(task.persona);
   const isRunning = task.status === "running" && record.order.status === "running";
   const result = task.result
