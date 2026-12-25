@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <!-- Source of social-preview.png. Re-render at 1200x630 after editing; see site/README.md. -->
+  <defs>
+    <style>
+      @font-face {
+        font-family: "Inter";
+        font-weight: 400 900;
+        src: url("fonts/inter-latin-var.woff2") format("woff2");
+      }
+      text { font-family: "Inter", sans-serif; }
+      .big { font-weight: 900; font-size: 104px; letter-spacing: -4.5px; }
+      .brand { font-weight: 900; font-size: 34px; letter-spacing: -1px; }
+      .sub { font-weight: 600; font-size: 34px; letter-spacing: -0.6px; }
+      .tag { font-weight: 600; font-size: 24px; letter-spacing: -0.2px; }
+      .lbl { font-weight: 800; font-size: 20px; letter-spacing: 0.5px; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="630" fill="#163300"/>
+  <circle cx="1010" cy="330" r="300" fill="#1c3d05"/>
+
+  <!-- brand -->
+  <g transform="translate(64 52)">
+    <rect width="56" height="56" rx="14" fill="#9fe870"/>
+    <g transform="scale(.875)">
+      <path d="M14 44 10 21l11.5 9.5L32 14l10.5 16.5L54 21l-4 23z" fill="#163300"/>
+      <rect x="14" y="47" width="36" height="5" rx="2.5" fill="#163300"/>
+    </g>
+    <text x="74" y="40" class="brand" fill="#ffffff">MANTRI</text>
+    <text x="216" y="40" class="sub" fill="#c7e9b0">AI Army</text>
+  </g>
+
+  <!-- headline -->
+  <text x="60" y="226" class="big" fill="#ffffff">YOU ARE</text>
+  <text x="60" y="318" class="big" fill="#ffffff">THE KING.</text>
+  <text x="60" y="430" class="big" fill="#9fe870">MANTRI RUNS</text>
+  <text x="60" y="522" class="big" fill="#9fe870">THE COURT.</text>
+
+  <text x="64" y="584" class="tag" fill="#e2f6d5">A court of AI coding agents. You give the order; the court plans and does the work.</text>
+
+  <!-- the court -->
+  <g fill="none" stroke="#9fe870" stroke-width="3" stroke-linecap="round" stroke-dasharray="7 9">
+    <path d="M960 380 Q920 420 900 452"/>
+    <path d="M990 398v36"/>
+    <path d="M1030 398v36" transform="translate(0 0)"/>
+    <path d="M1060 380 Q1100 420 1120 452"/>
+  </g>
+  <path d="M1010 190v60" stroke="#e2f6d5" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="1010" cy="140" r="52" fill="#9fe870"/>
+  <g transform="translate(981 110) scale(.9)">
+    <path d="M14 44 10 21l11.5 9.5L32 14l10.5 16.5L54 21l-4 23z" fill="#163300"/>
+    <rect x="14" y="47" width="36" height="5" rx="2.5" fill="#163300"/>
+  </g>
+  <circle cx="1010" cy="325" r="76" fill="#054d28" stroke="#9fe870" stroke-width="4"/>
+  <text x="1010" y="334" text-anchor="middle" class="lbl" fill="#ffffff">MANTRI</text>
+  <g fill="#0b2a00" stroke="#9fe870" stroke-opacity=".7" stroke-width="3">
+    <circle cx="890" cy="480" r="28"/>
+    <circle cx="975" cy="470" r="28"/>
+    <circle cx="1045" cy="470" r="28"/>
+    <circle cx="1130" cy="480" r="28"/>
+  </g>
+</svg>
