@@ -122,6 +122,10 @@ import Testing
         try FileManager.default.createDirectory(at: copilotState, withIntermediateDirectories: true)
         await core.send(.addDirection(text: "Use pnpm"))
         #expect(try store.sessionID(forWorkspace: fixture.workspace.path) != nil)
+        try store.addNews(
+            CourtStore.FolderNews(
+                id: "news-1", workspacePath: fixture.workspace.path, text: "Work from a removed order was merged.",
+                createdAt: Date()))
 
         await core.send(.deleteAllContent)
         let snapshot = try await log.snapshot(from: core)
@@ -129,6 +133,7 @@ import Testing
         #expect(try store.endedOrders().isEmpty)
         // MANTRI's conversation held the deleted orders' words: its next order starts a new one.
         #expect(try store.sessionID(forWorkspace: fixture.workspace.path) == nil)
+        #expect(try store.waitingNews(inWorkspace: fixture.workspace.path).isEmpty)
         #expect(!FileManager.default.fileExists(atPath: files.path))
         #expect(!FileManager.default.fileExists(atPath: conversation.path))
         #expect(!FileManager.default.fileExists(atPath: codexHome.appendingPathComponent("history.jsonl").path))
