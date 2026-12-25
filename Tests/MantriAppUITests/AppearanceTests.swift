@@ -242,6 +242,8 @@ extension OpenPage {
             try await page.string(
                 "Object.entries(ORDER_STATES).filter(([k, s]) => !stateKey().some((r) => r.colour === s.colour && r.shape === ORDER_MARKS[k])).map(([k]) => k).join()"
             ) == "")
+        // Waiting and needing the King's word differ in colour and in mark, so neither is told by one alone.
+        #expect(try await page.bool("LOOK_COLOURS.wait !== LOOK_COLOURS.ask && LOOK_MARKS.wait !== LOOK_MARKS.ask"))
         // A figure's details are coloured by the same table.
         #expect(try await page.bool("['work', 'fail', 'flag', 'wait', 'ask', 'done', 'stop', 'idle'].every((l) => LOOK_COLOURS[l])"))
 

@@ -175,12 +175,12 @@ private func disk(_ free: Int64, name: String = "Macintosh HD", volume: String =
         try await page.say(snapshot(orders: [record]))
         try await page.takeTheClock()
 
-        // SENAPATI waits on the King: its own look, a breathing ring; ACHARYA works on.
+        // SENAPATI waits on the King: its own look, a breathing diamond; ACHARYA works on.
         #expect(try await page.string("cast.find((x) => x.id === 't1').state") == "ask")
         #expect(try await page.string("cast.find((x) => x.id === 't1').word") == "Awaits your word")
         #expect(try await page.lookOf(body: "t1") == "ask")
         #expect(try await page.lookOf(body: "t2") == "work")
-        #expect(try await page.string("LOOK_MARKS.ask") == "ring")
+        #expect(try await page.string("LOOK_MARKS.ask") == "diamond")
         // Its row in the list of what awaits your word breathes in the same colour.
         #expect(try await page.bool("$('#lines .wait-row .dot').classList.contains('breathes')"))
         #expect(try await page.bool("$('#lines .wait-row .dot').classList.contains('cyan')"))
@@ -188,9 +188,9 @@ private func disk(_ free: Int64, name: String = "Macintosh HD", volume: String =
         // The court goes on drawing it.
         #expect(try await page.picturesInASecond() > 0)
 
-        // Its details say so, with the mark of a wait.
+        // Its details say so, with the mark of a decision.
         try await page.run("ACTIONS.showDetails('t1'); draw()")
-        #expect(try await page.string("$('#details [data-mark]').dataset.mark") == "ring")
+        #expect(try await page.string("$('#details [data-mark]').dataset.mark") == "diamond")
 
         // Held still, nothing breathes.
         try await page.run("ui.isHeld = true; setStillness(); draw()")

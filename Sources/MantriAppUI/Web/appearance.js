@@ -98,7 +98,7 @@ const APPEARANCE_ACTIONS = {
 /* ---------- The key to the states ---------- */
 
 /** The colour of each kind of mark, by the class it is drawn with, in words. */
-const COLOUR_WORDS = { warm: "Amber", cyan: "Blue", red: "Red", mute: "Grey" };
+const COLOUR_WORDS = { warm: "Amber", cyan: "Blue", violet: "Violet", red: "Red", mute: "Grey" };
 
 /** Every way the court shows a state, in the order the key lists them, with what it means.
     `look` is one of LOOK_MARKS (access.js); its colour is LOOK_COLOURS[look]. */
@@ -178,5 +178,5 @@ function appearancePage() {
 }
 
 /** A mark's shape, in words. */
-const MARK_WORDS = { dot: "dot", ring: "ring", check: "tick", cross: "cross", triangle: "triangle", square: "square", dash: "dash" };
+const MARK_WORDS = { dot: "dot", ring: "ring", diamond: "diamond", check: "tick", cross: "cross", triangle: "triangle", square: "square", dash: "dash" };
 const statusMarkName = (shape) => MARK_WORDS[shape];

@@ -308,10 +308,19 @@ copilot)
     version=${copilot% *}
     if [ "$version" != none ] && [ "$version" != unknown ] && at_least "$version" "$COPILOT_MIN"; then exit 0; fi
     # GitHub's installer puts the copilot program in ~/.local/bin for an ordinary user.
-    as_user sh -c 'cd "$HOME" && curl -fsSL https://gh.io/copilot-install | bash' >&2
+    # The download is large (about 190 MB) and GitHub sometimes cuts it off,
+    # so it is tried up to three times, and its own words are kept for the card.
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    for attempt in 1 2 3; do
+        as_user sh -c 'cd "$HOME" && curl -fsSL https://gh.io/copilot-install | bash' >"$log" 2>&1 && break
+        cat "$log" >&2
+        sleep $((attempt * 5))
+    done
+    cat "$log" >&2
     copilot=$(copilot_state)
     version=${copilot% *}
-    [ "$version" != none ] || fail "GitHub Copilot did not install."
+    [ "$version" != none ] || fail "GitHub Copilot did not install ($(grep -v '^[[:space:]]*$' "$log" | tail -n 1 | cut -c1-200))."
     [ "$version" = unknown ] || at_least "$version" "$COPILOT_MIN" || fail "GitHub Copilot $version is older than $COPILOT_MIN."
     ;;
 
