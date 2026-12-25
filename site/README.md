@@ -64,7 +64,7 @@ ships with no screenshots for that reason; it uses simple drawings instead.
 1. In the repository, go to **Settings › Pages › Build and deployment** and set
    **Source** to **GitHub Actions**. This is a one-time setting.
 2. Merge to `main`. `.github/workflows/pages.yml` deploys `site/` on every push
-   to `main` that touches `site/`, on a Linux runner with no secrets. It can
+   to `main` that touches `site/` or the workflow file, on a Linux runner with no secrets. It can
    also be run by hand from the Actions tab.
 
 The site will be at <https://denimworld12.github.io/mantri-ai-army/>. If it
