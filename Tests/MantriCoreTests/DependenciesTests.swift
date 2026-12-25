@@ -63,7 +63,7 @@ import Testing
     }()
 
     /// Issue #51: `npm test` passed in the King's folder and failed in the task's with "Cannot find module".
-    @Test(.enabled(if: hasNpm)) func npmTestPassesInATasksCopyAsItDoesInTheKingsFolder() throws {
+    @Test(.enabled(if: hasNpm && diskSharesSpace)) func npmTestPassesInATasksCopyAsItDoesInTheKingsFolder() throws {
         try write("node_modules\n", to: ".gitignore", in: folder)
         try write(#"{"name":"app","version":"1.0.0","scripts":{"test":"node test.js"}}"#, to: "package.json", in: folder)
         try write("if (require('adder')(1, 2) !== 3) process.exit(1)\n", to: "test.js", in: folder)
