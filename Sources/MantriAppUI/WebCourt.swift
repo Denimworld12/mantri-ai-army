@@ -54,6 +54,8 @@ public final class WebCourt: NSObject {
     /// What the window keeps between launches, and the file it is kept in.
     @ObservationIgnored var memory: WindowMemory
     @ObservationIgnored let memoryFile: URL?
+    /// Whether the King's Sounds switch is on.
+    public var chimes: Bool { memory.sounds }
     @ObservationIgnored private var commands: AsyncStream<CourtCommand>.Continuation
     /// The King's own shells, shown in the page's terminal pane. Never the court's.
     @ObservationIgnored let terminals: TerminalRoom

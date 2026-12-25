@@ -11,6 +11,9 @@ final class MacNotifier: NSObject, NotificationPosting, UNUserNotificationCenter
     /// Opens an order in the window. Set once, before `prepare`.
     var openOrder: @MainActor (String) -> Void = { _ in }
 
+    /// Whether the window chimes; read when a notification arrives with the window in front.
+    var windowChimes: @MainActor () -> Bool = { false }
+
     /// Notifications need a real app bundle; a bare binary has none to post from.
     private var center: UNUserNotificationCenter? {
         Bundle.main.bundleIdentifier == nil ? nil : .current()
@@ -46,7 +49,7 @@ final class MacNotifier: NSObject, NotificationPosting, UNUserNotificationCenter
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        NotificationPresentation.inFront
+        await NotificationPresentation.inFront(windowChimes: windowChimes())
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

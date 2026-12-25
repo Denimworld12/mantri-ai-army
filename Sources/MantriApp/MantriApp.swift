@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         notifier.openOrder = { [weak self] orderID in self?.showOrder(orderID) }
+        notifier.windowChimes = { [weak self] in self?.launch.webCourt?.chimes ?? false }
         notifier.prepare()
         NSApp.activate()
         Task { await WindowAtLaunch.check() }
