@@ -623,6 +623,11 @@ final class CourtStore {
         try database.execute("DELETE FROM conversations")
     }
 
+    /// Forgets every piece of folder news: nothing it refers to is left on record.
+    func forgetAllFolderNews() throws {
+        try database.execute("DELETE FROM folder_news")
+    }
+
     // MARK: Writing
 
     func save(_ order: Order) throws {

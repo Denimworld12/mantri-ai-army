@@ -152,6 +152,8 @@ extension CourtCore {
         }
         // MANTRI's conversation remembers every order: its next one starts afresh.
         guard persist({ try store.forgetAllSessions() }) else { return nil }
+        // Folder news points at orders that no longer exist: nothing is left to hear it.
+        guard persist({ try store.forgetAllFolderNews() }) else { return nil }
         // Files and the tools' own folders hold nothing an order still needs: none is running or set aside.
         let manager = FileManager.default
         try? manager.removeItem(at: attachments.folder)
