@@ -6,7 +6,7 @@
 //!
 //! Every `wsl.exe -d MANTRI -u <user> [--cd ~] --exec ...` the installer
 //! runs becomes `docker exec -i -u <user> [-w <home>] <container> ...`, with
-//! the same standard input; `wsl.exe --terminate MANTRI` restarts the
+//! the same standard input; `wsl.exe --shutdown` restarts WSL for the
 //! container, which is what makes WSL read `wsl.conf` again. The Windows
 //! side (the Windows version, virtualisation, WSL itself and its list of
 //! Linux systems) is answered as a PC where WSL works and MANTRI's Linux
@@ -56,7 +56,7 @@ impl Runner for DockerRunner {
         }
         let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
         let docker = match args.as_slice() {
-            ["--terminate", "MANTRI"] => Command::new("docker", &["restart", "-t", "1", &self.container]),
+            ["--shutdown"] => Command::new("docker", &["restart", "-t", "1", &self.container]),
             ["-d", "MANTRI", "-u", user, rest @ ..] => {
                 let mut docker = Command::new("docker", &["exec", "-i", "-u", user]);
                 let rest = match rest {
@@ -80,7 +80,7 @@ impl Runner for DockerRunner {
         };
         let docker = Command { stdin: command.stdin.clone(), ..docker };
         let output = SystemRunner.run(&docker)?;
-        if args.first() == Some(&"--terminate") {
+        if args.first() == Some(&"--shutdown") {
             // Wait for the restarted container to take commands again.
             for _ in 0..50 {
                 let probe = Command::new("docker", &["exec", &self.container, "true"]);

@@ -206,7 +206,7 @@ impl Pc {
                 self.distro = true;
                 ok(fixture("wsl-install-distro-ok.utf16"))
             }
-            ["--terminate", "MANTRI"] => {
+            ["--shutdown"] => {
                 self.conf_applied = self.conf_written;
                 ok(vec![])
             }
@@ -437,8 +437,8 @@ fn a_fresh_pc_needs_one_approval_and_one_restart_then_carries_on_by_itself() {
     );
     let changes = pc.0.borrow().changes();
     assert!(!changes.iter().any(|c| c.contains("--no-distribution")), "no second approval: {changes:?}");
-    assert!(changes.contains(&"wsl.exe --terminate MANTRI".to_string()), "wsl.conf is applied by restarting only MANTRI's Linux system");
-    assert!(!changes.iter().any(|c| c.contains("--shutdown")), "never stops the user's other Linux systems");
+    assert!(changes.contains(&"wsl.exe --shutdown".to_string()), "wsl.conf is applied by restarting WSL, because interop lives in the shared WSL2 kernel");
+    assert!(!changes.iter().any(|c| c.contains("--terminate MANTRI")), "use a full shutdown, not a terminate");
     let protection = report.protection.unwrap();
     assert!(protection.senapati_allowed);
     assert_eq!(report.problem, None);
@@ -659,7 +659,7 @@ fn wsl_conf_written_but_not_yet_in_force_is_applied_by_restarting_only_mantris_l
     let report = Installer::new(&pc, setup.config(false)).run_setup(false);
     assert_eq!(report.ran, vec![StepId::WslConf, StepId::Protection]);
     assert!(report.protection.unwrap().senapati_allowed);
-    assert!(pc.0.borrow().changes().contains(&"wsl.exe --terminate MANTRI".to_string()));
+    assert!(pc.0.borrow().changes().contains(&"wsl.exe --shutdown".to_string()));
 }
 
 #[test]
@@ -679,7 +679,7 @@ fn a_windows_drive_that_does_not_mount_shows_on_the_card_and_is_tried_once_more(
     assert_eq!(report.outcome, Outcome::Failed, "{report:#?}");
     assert_eq!(report.ran, vec![StepId::WslConf]);
     assert!(report.problem.as_deref().unwrap_or_default().contains("is not mounted"), "{:?}", report.problem);
-    assert_eq!(pc.0.borrow().changes(), vec!["wsl.exe -d MANTRI -u root --exec /bin/sh -s -- wslconf mantri C:".to_string(), "wsl.exe --terminate MANTRI".to_string()]);
+    assert_eq!(pc.0.borrow().changes(), vec!["wsl.exe -d MANTRI -u root --exec /bin/sh -s -- wslconf mantri C:".to_string(), "wsl.exe --shutdown".to_string()]);
 
     // Mounted: the card is ready and setup carries on.
     pc.0.borrow_mut().drive_mount_fails = false;

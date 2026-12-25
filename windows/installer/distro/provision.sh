@@ -276,6 +276,11 @@ wslconf)
         mv -f "$FSTAB.new" "$FSTAB"
         mkdir -p "/mnt/$letter"
     fi
+    # Takes effect on the next start; also drop it from this running
+    # system now so a Windows program cannot start before the restart.
+    for handler in /proc/sys/fs/binfmt_misc/WSLInterop /proc/sys/fs/binfmt_misc/WSLInterop-late; do
+        [ -f "$handler" ] && echo 0 >"$handler" 2>/dev/null || true
+    done
     ;;
 
 claude)

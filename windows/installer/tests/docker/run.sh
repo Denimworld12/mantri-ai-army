@@ -11,7 +11,7 @@
 #    distribution, with a stand-in for the Windows system drive at /mnt/c
 #    (a cmd.exe that is a Windows program's first bytes, which Linux cannot
 #    start), and runs the real installer against it (examples/docker_distro.rs):
-#    Linux user, packages, wsl.conf (then a restart, as `wsl --terminate`),
+#    Linux user, packages, wsl.conf (then a restart, as `wsl --shutdown`),
 #    the engine sent on standard input, Claude Code and Codex from their
 #    makers, and the protection probe. A second run must change nothing.
 # 3. Turns on a stand-in for WSL interop the way WSL does it: a binfmt_misc

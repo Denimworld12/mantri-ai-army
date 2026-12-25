@@ -120,7 +120,7 @@ public enum WindowsPrograms {
     public static func probe(
         scratch: URL, environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Finding {
-        #if os(macOS)
+        #if os(macOS) || os(Windows)
         return .notOnWSL
         #elseif os(Linux)
         guard isWSL() || environment["MANTRI_PROBE_WINDOWS_PROGRAMS"] == "1" else { return .notOnWSL }

@@ -739,10 +739,12 @@ impl<'r> Installer<'r> {
                 if !matches!(result, StepResult::Done) {
                     return result;
                 }
-                // wsl.conf is read when the Linux system starts. --terminate
-                // stops only MANTRI's, never the user's other Linux systems.
-                let terminate = Command::new("wsl.exe", &["--terminate", &self.config.distro]);
-                match self.run(&terminate) {
+                // wsl.conf is read when the Linux system starts, and the
+                // interop binfmt handler lives in the shared WSL2 kernel, so a
+                // full shutdown is needed for the "no Windows programs" setting
+                // to take effect cleanly.
+                let shutdown = Command::new("wsl.exe", &["--shutdown"]);
+                match self.run(&shutdown) {
                     Some(output) if output.ok() => StepResult::Done,
                     Some(output) => StepResult::Failed(format!("MANTRI's Linux system could not be restarted: {}", output.text().trim())),
                     None => StepResult::Failed("wsl.exe could not be started.".into()),
