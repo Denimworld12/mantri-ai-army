@@ -218,7 +218,10 @@ jobs:
         run: |
           cargo run --manifest-path windows/installer/Cargo.toml --locked -- run | Tee-Object recorded\run-again.json
           $report = Get-Content recorded\run-again.json -Raw | ConvertFrom-Json
-          if ($report.ran.Count -ne 0) { throw "a second run ran: $($report.ran -join ', ')" }
+          # A tool left out on purpose (its download failed while another installed) is tried again.
+          $left = @($report.cards | Where-Object { $_.step -in "claude", "codex", "copilot" -and $_.status -ne "ready" } | ForEach-Object { $_.step })
+          $ran = @($report.ran | Where-Object { $_ -notin $left })
+          if ($ran.Count -ne 0) { throw "a second run ran: $($ran -join ', ')" }
 
       - name: The interop escape is closed
         run: |
