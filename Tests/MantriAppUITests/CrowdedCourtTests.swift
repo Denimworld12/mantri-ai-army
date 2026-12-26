@@ -22,14 +22,14 @@ private let members = [
 ]
 
 /// A court with one order at work and `tasks` tasks under it, every fifth one finished, and a kept folder.
-private func crowd(_ tasks: Int, order text: String = "Build many things at once") -> CourtEvent {
+private func crowd(_ tasks: Int, order text: String = "Build many things at once", folder: String = "/work/almanac") -> CourtEvent {
     let tool = BackendStatus(
         id: .claude, displayName: "Claude Code", readiness: ready,
         abilities: BackendAbilities(
             steering: .whileWorking, commandConfinement: .proven, editConfinement: .proven, canRemoveBuiltInTools: true,
             resumes: true, listsModels: false),
         accounts: [])
-    let order = Order(id: "a", text: text, workspacePath: "/work/almanac", status: .running, createdAt: given)
+    let order = Order(id: "a", text: text, workspacePath: folder, status: .running, createdAt: given)
     let work = (1...tasks).map { n in
         Delegation(
             id: "t\(n)", orderID: "a", persona: n % 2 == 0 ? .acharya : .senapati, summary: "Task number \(n) of the many",
@@ -42,7 +42,7 @@ private func crowd(_ tasks: Int, order text: String = "Build many things at once
     return .snapshot(
         CourtSnapshot(
             court: members, personas: idle, readiness: ready, backends: [tool], backendChoice: BackendChoice(),
-            workspacePath: "/work/almanac", orders: [OrderRecord(order: order, delegations: work)], runningOrderIDs: ["a"],
+            workspacePath: folder, orders: [OrderRecord(order: order, delegations: work)], runningOrderIDs: ["a"],
             waitingOrderIDs: [], stalls: [], keptWorktrees: [kept]))
 }
 
@@ -74,11 +74,12 @@ private let measures = """
 
 @MainActor
 private func openCourt(
-    tasks: Int, width: Int, height: Int, panels: String = "", order: String = "Build many things at once"
+    tasks: Int, width: Int, height: Int, panels: String = "", order: String = "Build many things at once",
+    folder: String = "/work/almanac"
 ) async throws -> OpenPage {
     let page = try await OpenPage()
     page.web.webView.frame = NSRect(x: 0, y: 0, width: width, height: height)
-    try await page.say(crowd(tasks, order: order))
+    try await page.say(crowd(tasks, order: order, folder: folder))
     try await waitUntil("the page to take its size") {
         try await page.string("[innerWidth, innerHeight].join()") == "\(width),\(height)"
     }
@@ -182,6 +183,23 @@ extension WebCourtTests {
                 """
             #expect(try await page.bool(everyHintClear), "with \(panels.isEmpty ? "no panel" : panels) open")
         }
+    }
+
+    /// A working folder with a long name gives way in the top bar: its name is cut short, and every button on the
+    /// right of the bar, Settings last, stays inside a narrow window (#270).
+    @Test func aLongFolderNameLeavesTheBarButtonsInTheWindow() async throws {
+        let folder = "/Users/king/Projects/acme-corporation-website-redesign-2026-frontend-application-monorepo"
+        for width in [760, 1000] {
+            let page = try await openCourt(tasks: 3, width: width, height: 640, folder: folder)
+            #expect(try await page.text("#bar-left .folder .clip") == "acme-corporation-website-redesign-2026-frontend-application-monorepo")
+            let outside = try await page.string(
+                "JSON.stringify([...$('#bar-right').querySelectorAll('button')].filter((b) => boxOf(b).right > innerWidth).map((b) => b.dataset.action))")
+            #expect(outside == "[]", "at \(width) wide")
+            #expect(try await page.canUse("$('#bar-right [data-action=openPage]')"), "at \(width) wide")
+            #expect(try await page.bool("!overlap(boxOf($('#bar-left')), boxOf($('#bar-right')))"), "at \(width) wide")
+        }
+        let page = try await openCourt(tasks: 3, width: 760, height: 640, folder: folder)
+        #expect(try await page.bool("(() => { const c = $('#bar-left .folder .clip'); return c.scrollWidth > c.clientWidth; })()"))
     }
 
     /// The Allowance panel at the top right keeps clear of the court's figures and their words. Without room for
