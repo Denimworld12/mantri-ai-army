@@ -52,6 +52,10 @@ pub fn parse(args: &[String]) -> Option<Invocation> {
             _ => return None,
         }
     }
+    let run_only = invocation.approve || invocation.resumed;
+    if (run_only && verb != Verb::Run) || (invocation.after_stop && verb != Verb::LaunchCheck) {
+        return None;
+    }
     Some(invocation)
 }
 
@@ -140,6 +144,19 @@ mod tests {
         for args in [&[][..], &["--resume-setup"], &["run", "--engine"], &["run", "--fast"], &["install"]] {
             assert_eq!(parse(&strings(args)), None, "{args:?}");
         }
+        for args in [
+            &["detect", "--approve"][..],
+            &["plan", "--resume-setup"],
+            &["probe", "--approve"],
+            &["launch-check", "--approve"],
+            &["provision-script", "--resume-setup"],
+            &["run", "--after-stop"],
+            &["detect", "--after-stop"],
+        ] {
+            assert_eq!(parse(&strings(args)), None, "{args:?}");
+        }
+        assert!(parse(&strings(&["launch-check", "--after-stop"])).unwrap().after_stop);
+        assert!(parse(&strings(&["run", "--approve", "--resume-setup"])).unwrap().approve);
         let run = parse(&strings(&["run", "--resume-setup"])).unwrap();
         assert_eq!(run.resume_args(), strings(&["run", "--resume-setup"]));
     }
