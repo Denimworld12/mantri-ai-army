@@ -886,6 +886,8 @@ button.panel-head:hover {
   inset: 44px calc(var(--right) + 20px) calc(54px + var(--news, 0px)) calc(var(--left) + 20px);
   display: grid;
   grid-template-rows: minmax(0, 1fr);
+  /* The card is never wider than the room, whatever its content would like. */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   pointer-events: none;
   z-index: 4;
@@ -923,6 +925,8 @@ button.panel-head:hover {
 }
 .card-top {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 10px;
   min-width: 0;
@@ -951,6 +955,7 @@ button.panel-head:hover {
   font-weight: 500;
   line-height: 1.35;
   letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
 }
 #card-scroll {
   padding: 4px 20px 22px;

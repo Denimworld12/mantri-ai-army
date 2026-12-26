@@ -22,14 +22,14 @@ private let members = [
 ]
 
 /// A court with one order at work and `tasks` tasks under it, every fifth one finished, and a kept folder.
-private func crowd(_ tasks: Int) -> CourtEvent {
+private func crowd(_ tasks: Int, order text: String = "Build many things at once") -> CourtEvent {
     let tool = BackendStatus(
         id: .claude, displayName: "Claude Code", readiness: ready,
         abilities: BackendAbilities(
             steering: .whileWorking, commandConfinement: .proven, editConfinement: .proven, canRemoveBuiltInTools: true,
             resumes: true, listsModels: false),
         accounts: [])
-    let order = Order(id: "a", text: "Build many things at once", workspacePath: "/work/almanac", status: .running, createdAt: given)
+    let order = Order(id: "a", text: text, workspacePath: "/work/almanac", status: .running, createdAt: given)
     let work = (1...tasks).map { n in
         Delegation(
             id: "t\(n)", orderID: "a", persona: n % 2 == 0 ? .acharya : .senapati, summary: "Task number \(n) of the many",
@@ -73,10 +73,12 @@ private let measures = """
     """
 
 @MainActor
-private func openCourt(tasks: Int, width: Int, height: Int, panels: String = "") async throws -> OpenPage {
+private func openCourt(
+    tasks: Int, width: Int, height: Int, panels: String = "", order: String = "Build many things at once"
+) async throws -> OpenPage {
     let page = try await OpenPage()
     page.web.webView.frame = NSRect(x: 0, y: 0, width: width, height: height)
-    try await page.say(crowd(tasks))
+    try await page.say(crowd(tasks, order: order))
     try await waitUntil("the page to take its size") {
         try await page.string("[innerWidth, innerHeight].join()") == "\(width),\(height)"
     }
@@ -126,6 +128,23 @@ extension WebCourtTests {
                 })
                 """
             #expect(try await page.bool(everyHintClear), "with \(panels.isEmpty ? "no panel" : panels) open")
+        }
+    }
+
+    /// An open card is never wider than the room it is given. In the smallest window, and with an order that
+    /// is one unbroken link longer than the window, the card and every button on it stay inside the window.
+    @Test func anOpenCardAndItsButtonsStayInsideTheWindow() async throws {
+        let link = "https://example.com/" + String(repeating: "verylongpathsegmentwithoutanybreaks", count: 6)
+        for (width, height) in [(760, 520), (900, 640), (1180, 760)] {
+            let page = try await openCourt(tasks: 3, width: width, height: height, order: "Look at \(link) and copy it")
+            try await page.run("ACTIONS.openCard('a'); draw()")
+            let outside = try await page.string(
+                """
+                JSON.stringify([$('.card'), ...$('.card').querySelectorAll('button')].filter((e) => e.checkVisibility())
+                  .map((e) => [e.getAttribute('aria-label') || e.className, boxOf(e)])
+                  .filter(([, box]) => box.left < -0.5 || box.right > innerWidth + 0.5).map(([name]) => name))
+                """)
+            #expect(outside == "[]", "at \(width) by \(height)")
         }
     }
 
