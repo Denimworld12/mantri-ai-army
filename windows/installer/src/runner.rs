@@ -3,12 +3,23 @@
 //! Everything the installer learns or changes goes through a `Runner`, so
 //! the whole plan can be tested on any computer with outputs recorded from
 //! Windows, and the frame can show what ran under "Details".
+//!
+//! Every command has a time limit, so a program that hangs (a stuck
+//! distro start, a prompt on a console no one sees) ends the step with a
+//! message instead of holding setup on it for good.
 
 use std::collections::VecDeque;
 use std::io;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::text;
+
+/// The time limit of a quick command: a check, a query, a restart of WSL.
+pub const QUICK: Duration = Duration::from_secs(60);
+/// The time limit of a long step: a download, an install, a step inside
+/// MANTRI's Linux system, the protection probe.
+pub const LONG: Duration = Duration::from_secs(30 * 60);
 
 /// One program to run, with its arguments, extra environment and input.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,11 +29,13 @@ pub struct Command {
     pub env: Vec<(String, String)>,
     /// Written to the program's standard input, which is then closed.
     pub stdin: Option<Vec<u8>>,
+    /// How long it may run before it is ended; [`QUICK`] unless set.
+    pub timeout: Duration,
 }
 
 impl Command {
     pub fn new(program: &str, args: &[&str]) -> Self {
-        Command { program: program.to_string(), args: args.iter().map(|a| a.to_string()).collect(), env: vec![], stdin: None }
+        Command { program: program.to_string(), args: args.iter().map(|a| a.to_string()).collect(), env: vec![], stdin: None, timeout: QUICK }
     }
 
     pub fn arg(mut self, arg: impl Into<String>) -> Self {
@@ -37,6 +50,16 @@ impl Command {
 
     pub fn stdin(mut self, bytes: Vec<u8>) -> Self {
         self.stdin = Some(bytes);
+        self
+    }
+
+    /// Gives it the time limit of a long step.
+    pub fn long(self) -> Self {
+        self.timeout(LONG)
+    }
+
+    pub fn timeout(mut self, limit: Duration) -> Self {
+        self.timeout = limit;
         self
     }
 
@@ -83,14 +106,29 @@ impl Output {
     }
 }
 
-/// Runs programs. `Err` means the program could not be started at all.
+/// What a command that ran past its time limit gives: an error of kind
+/// `TimedOut` that says so in plain words.
+pub fn timed_out(command: &Command) -> io::Error {
+    let limit = command.timeout;
+    let secs = limit.as_secs();
+    let limit = match secs {
+        60 => "1 minute".to_string(),
+        s if s > 60 && s % 60 == 0 => format!("{} minutes", s / 60),
+        s if s >= 1 && limit.subsec_nanos() == 0 => format!("{s} seconds"),
+        _ => format!("{} seconds", limit.as_secs_f64()),
+    };
+    io::Error::new(io::ErrorKind::TimedOut, format!("{} did not finish within {limit}.", command.program))
+}
+
+/// Runs programs. `Err` means the program could not be started at all, or
+/// ran past its time limit (kind `TimedOut`, see [`timed_out`]).
 pub trait Runner {
     fn run(&self, command: &Command) -> io::Result<Output>;
 }
 
 /// Runs programs for real. On Windows they get no console window of their
 /// own; `wsl.exe` is asked for UTF-8 (`WSL_UTF8=1`), though its output is
-/// decoded whatever it is.
+/// decoded whatever it is. One still running at its time limit is ended.
 pub struct SystemRunner;
 
 impl Runner for SystemRunner {
@@ -121,9 +159,40 @@ impl Runner for SystemRunner {
                 let _ = input.write_all(&bytes);
             });
         }
-        let output = child.wait_with_output()?;
-        Ok(Output { code: output.status.code(), stdout: output.stdout, stderr: output.stderr })
+        let deadline = Instant::now() + command.timeout;
+        let stdout = read_all(child.stdout.take().expect("stdout was piped"));
+        let stderr = read_all(child.stderr.take().expect("stderr was piped"));
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(timed_out(command));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // A program it started in the background can keep its output open
+        // after it ends, so the output is waited for only until the limit too.
+        let wait = |output: std::sync::mpsc::Receiver<Vec<u8>>| output.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        match (wait(stdout), wait(stderr)) {
+            (Ok(stdout), Ok(stderr)) => Ok(Output { code: status.code(), stdout, stderr }),
+            _ => Err(timed_out(command)),
+        }
     }
+}
+
+/// Reads a program's output to its end on a thread of its own, so that
+/// both outputs are drained while the program runs.
+fn read_all(mut from: impl io::Read + Send + 'static) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = vec![];
+        let _ = from.read_to_end(&mut bytes);
+        let _ = sender.send(bytes);
+    });
+    receiver
 }
 
 /// Answers from recordings, in order, and keeps every command it was given.
@@ -209,6 +278,33 @@ mod tests {
         assert_eq!(runner.run(&version).unwrap().stdout, b"always");
         assert!(runner.run(&Command::new("reg.exe", &[])).is_err());
         assert_eq!(runner.ran().len(), 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_still_running_at_its_limit_is_ended_with_a_message() {
+        let quick = Command::new("sh", &["-c", "printf hi; printf there >&2"]).timeout(Duration::from_secs(10));
+        let output = SystemRunner.run(&quick).unwrap();
+        assert_eq!((output.code, output.stdout, output.stderr), (Some(0), b"hi".to_vec(), b"there".to_vec()));
+
+        for script in ["sleep 30", "sleep 30 & printf started"] {
+            let start = Instant::now();
+            let hangs = Command::new("sh", &["-c", script]).timeout(Duration::from_millis(300));
+            let error = SystemRunner.run(&hangs).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{script}");
+            assert_eq!(error.to_string(), "sh did not finish within 0.3 seconds.");
+            assert!(start.elapsed() < Duration::from_secs(10), "{script}: {:?}", start.elapsed());
+        }
+    }
+
+    #[test]
+    fn the_limit_is_said_in_plain_words() {
+        let said = |limit: Duration| timed_out(&Command::new("wsl.exe", &[]).timeout(limit)).to_string();
+        assert_eq!(said(QUICK), "wsl.exe did not finish within 1 minute.");
+        assert_eq!(said(LONG), "wsl.exe did not finish within 30 minutes.");
+        assert_eq!(said(Duration::from_secs(45)), "wsl.exe did not finish within 45 seconds.");
+        assert_eq!(Command::new("wsl.exe", &[]).timeout, QUICK);
+        assert_eq!(Command::new("wsl.exe", &[]).long().timeout, LONG);
     }
 
     #[test]

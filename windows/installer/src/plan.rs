@@ -244,6 +244,9 @@ pub struct Installer<'r> {
     pub details: Vec<String>,
     /// What WSL said the last time MANTRI's Linux system would not start.
     pub start_error: Option<String>,
+    /// What the last command that ran past its time limit gave, if the
+    /// last command run did.
+    last_timeout: Option<String>,
 }
 
 /// How a step that was run went.
@@ -257,12 +260,30 @@ enum StepResult {
 impl<'r> Installer<'r> {
     pub fn new(runner: &'r dyn Runner, config: Config) -> Installer<'r> {
         let state = SavedState::load(&config.state_path);
-        Installer { runner, config, state, details: vec![], start_error: None }
+        Installer { runner, config, state, details: vec![], start_error: None, last_timeout: None }
     }
 
     fn run(&mut self, command: &Command) -> Option<Output> {
         self.details.push(command.line());
-        self.runner.run(command).ok()
+        self.last_timeout = None;
+        match self.runner.run(command) {
+            Ok(output) => Some(output),
+            Err(error) => {
+                if error.kind() == std::io::ErrorKind::TimedOut {
+                    self.last_timeout = Some(error.to_string());
+                }
+                None
+            }
+        }
+    }
+
+    /// Why the last command gave no output, for a step that fails on it:
+    /// that it ran past its time limit, or `otherwise`.
+    fn no_output(&self, otherwise: &str) -> String {
+        match &self.last_timeout {
+            Some(why) => format!("{why} Check your internet connection and try again."),
+            None => otherwise.to_string(),
+        }
     }
 
     fn save(&self) {
@@ -273,17 +294,17 @@ impl<'r> Installer<'r> {
     // MARK: Commands inside MANTRI's Linux system
 
     /// `provision.sh <step> <args>` as root inside MANTRI's Linux system,
-    /// the script given on standard input.
+    /// the script given on standard input, with the time limit of a long step.
     pub fn provision(&self, step: &str, args: &[&str]) -> Command {
         let mut command = Command::new("wsl.exe", &["-d", &self.config.distro, "-u", "root", "--exec", "/bin/sh", "-s", "--", step]);
         for arg in args {
             command = command.arg(*arg);
         }
-        command.stdin(PROVISION_SCRIPT.as_bytes().to_vec())
+        command.stdin(PROVISION_SCRIPT.as_bytes().to_vec()).long()
     }
 
     fn check_command(&self) -> Command {
-        self.provision("check", &[&self.config.linux_user, &self.config.system_drive])
+        self.provision("check", &[&self.config.linux_user, &self.config.system_drive]).timeout(crate::runner::QUICK)
     }
 
     /// `mantri-court probe --json` as MANTRI's Linux user, in its home.
@@ -292,6 +313,7 @@ impl<'r> Installer<'r> {
             "wsl.exe",
             &["-d", &self.config.distro, "-u", &self.config.linux_user, "--cd", "~", "--exec", "/usr/local/bin/mantri-court", "probe", "--json"],
         )
+        .long()
     }
 
     /// The command the frame runs, in a window the user can see, to sign
@@ -763,7 +785,7 @@ impl<'r> Installer<'r> {
                 match self.run(&shutdown) {
                     Some(output) if output.ok() => StepResult::Done,
                     Some(output) => StepResult::Failed(format!("MANTRI's Linux system could not be restarted: {}", output.text().trim())),
-                    None => StepResult::Failed("wsl.exe could not be started.".into()),
+                    None => StepResult::Failed(self.no_output("wsl.exe could not be started.")),
                 }
             }
             StepId::Engine => self.install_engine(),
@@ -782,9 +804,9 @@ impl<'r> Installer<'r> {
 
     fn enable_wsl(&mut self, facts: &Facts) -> StepResult {
         // Raises its own administrator prompt, the one approval.
-        let command = Command::new("wsl.exe", &["--install", "--no-distribution"]);
+        let command = Command::new("wsl.exe", &["--install", "--no-distribution"]).long();
         let Some(output) = self.run(&command) else {
-            return StepResult::Failed("wsl.exe could not be started, so WSL cannot be switched on from here.".into());
+            return StepResult::Failed(self.no_output("wsl.exe could not be started, so WSL cannot be switched on from here."));
         };
         let error = WslError::find(&output.text());
         let kind = error.as_ref().map(WslError::kind);
@@ -807,10 +829,10 @@ impl<'r> Installer<'r> {
     fn update_wsl(&mut self) -> StepResult {
         let mut last = String::new();
         for args in [&["--update"][..], &["--update", "--web-download"][..]] {
-            match self.run(&Command::new("wsl.exe", args)) {
+            match self.run(&Command::new("wsl.exe", args).long()) {
                 Some(output) if output.ok() => return StepResult::Done,
                 Some(output) => last = output.text().trim().to_string(),
-                None => return StepResult::Failed("wsl.exe could not be started.".into()),
+                None => return StepResult::Failed(self.no_output("wsl.exe could not be started.")),
             }
         }
         StepResult::Failed(format!("WSL could not be updated: {last}"))
@@ -822,12 +844,13 @@ impl<'r> Installer<'r> {
             let mut command = Command::new(
                 "wsl.exe",
                 &["--install", &self.config.release, "--name", &self.config.distro, "--location", &self.config.location, "--no-launch"],
-            );
+            )
+            .long();
             if web {
                 command = command.arg("--web-download");
             }
             let Some(output) = self.run(&command) else {
-                return StepResult::Failed("wsl.exe could not be started.".into());
+                return StepResult::Failed(self.no_output("wsl.exe could not be started."));
             };
             if output.ok() {
                 return StepResult::Done;
@@ -863,7 +886,7 @@ impl<'r> Installer<'r> {
                 let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
                 StepResult::Failed(format!("Setting up \"{step}\" inside MANTRI's Linux system failed: {last}"))
             }
-            None => StepResult::Failed("wsl.exe could not be started.".into()),
+            None => StepResult::Failed(self.no_output("wsl.exe could not be started.")),
         }
     }
 
@@ -887,11 +910,11 @@ impl<'r> Installer<'r> {
              ln -sf /opt/mantri/bin/mantri-court /usr/local/bin/mantri-court",
             sha = bundle.sha256
         );
-        let command = Command::new("wsl.exe", &["-d", &self.config.distro, "-u", "root", "--exec", "/bin/sh", "-c", &script]).stdin(bytes);
+        let command = Command::new("wsl.exe", &["-d", &self.config.distro, "-u", "root", "--exec", "/bin/sh", "-c", &script]).stdin(bytes).long();
         match self.run(&command) {
             Some(output) if output.ok() => StepResult::Done,
             Some(output) => StepResult::Failed(format!("MANTRI's engine could not be installed: {}", output.text().trim())),
-            None => StepResult::Failed("wsl.exe could not be started.".into()),
+            None => StepResult::Failed(self.no_output("wsl.exe could not be started.")),
         }
     }
 
