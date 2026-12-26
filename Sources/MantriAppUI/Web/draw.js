@@ -483,11 +483,13 @@ function drawTalk() {
   rows.push(echoRow(exchange.rounds));
   rows.push(mantriRow());
   const lines = $("#lines");
+  const wasAtBottom = lines.scrollTop + lines.clientHeight >= lines.scrollHeight - 24;
+  const top = lines.scrollTop;
   const isNew = put(lines, rows.join(""));
   markUnanswerable(lines);
   drawOrderBox();
   // Newest at the bottom: when the lines change, the last of them comes into sight.
-  if (isNew) lines.scrollTop = lines.scrollHeight;
+  if (isNew) lines.scrollTop = wasAtBottom ? lines.scrollHeight : top;
 }
 
 /** The reports that are ready, over the card or the settings, where the order box would be. The card makes room for them. */
