@@ -4,7 +4,8 @@
 //! in, and needs no administrator for it. A value that starts with `!` is
 //! deleted only after its program has run, so a sign-in that is cut short
 //! still gets it next time. Windows ignores a command longer than 260
-//! characters there.
+//! characters there, counted as UTF-16 units: a letter such as `ë` is one,
+//! though it is two bytes in a Rust string.
 
 use crate::runner::Command;
 
@@ -28,11 +29,9 @@ pub fn run_once_value(exe: &str, args: &[String]) -> Result<String, String> {
             value.push_str(&format!(" {arg}"));
         }
     }
-    if value.len() >= MAX_COMMAND {
-        return Err(format!(
-            "The path to MANTRI is too long ({} characters) for Windows to open it again after the restart.",
-            value.len()
-        ));
+    let length = value.encode_utf16().count();
+    if length >= MAX_COMMAND {
+        return Err(format!("The path to MANTRI is too long ({length} characters) for Windows to open it again after the restart."));
     }
     Ok(value)
 }
@@ -68,5 +67,22 @@ mod tests {
             r#"!"C:\mantri-installer.exe" run --resume-setup --engine "C:\Users\Asha Rao\mantri-court""#
         );
         assert!(run_once_value(exe, &["a\"b".to_string()]).is_err());
+    }
+
+    #[test]
+    fn the_length_is_counted_as_windows_counts_it() {
+        let flag = vec![RESUME_FLAG.to_string()];
+        // `!"C:\Users\` and `\MANTRI.exe" --resume-setup`: 38 units around the folder name.
+        let exe = |folder: &str| format!(r"C:\Users\{folder}\MANTRI.exe");
+        // 221 letters of two bytes each: 259 units, 480 bytes. Windows takes it.
+        assert_eq!(run_once_value(&exe(&"ë".repeat(221)), &flag).unwrap().encode_utf16().count(), 259);
+        assert!(run_once_value(&exe(&"张".repeat(221)), &flag).is_ok());
+        // One more is 260 units, and the message gives that number.
+        assert_eq!(
+            run_once_value(&exe(&"ë".repeat(222)), &flag).unwrap_err(),
+            "The path to MANTRI is too long (260 characters) for Windows to open it again after the restart."
+        );
+        // A letter outside the basic plane is two UTF-16 units: 111 of them make 260.
+        assert!(run_once_value(&exe(&"𝄞".repeat(111)), &flag).is_err());
     }
 }
