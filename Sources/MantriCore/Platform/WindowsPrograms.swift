@@ -113,8 +113,23 @@ public enum WindowsPrograms {
         /// A folder of MANTRI's own on Linux's disk, for the link and the copy.
         var scratch: URL
         /// How long one try may take before it is stopped and counted as started.
-        var timeout: TimeInterval = 10
+        /// It must outlast `WindowsPrograms.wslWaitForWindows`, or a try that
+        /// WSL refuses is stopped while WSL is still waiting, and counted as started.
+        var timeout: TimeInterval = 3 * WindowsPrograms.wslWaitForWindows
     }
+
+    /// How long WSL2 itself waits for Windows to take up a Windows program
+    /// it was asked to start: `ACCEPT_TIMEOUT` in WSL's `binfmt.cpp`.
+    ///
+    /// WSL2 hands every Windows program, wherever it is, to `/init`,
+    /// whatever `wsl.conf` says: the rule that does it is set for the whole
+    /// WSL2 machine, not per Linux system. With interop off, `/init` asks
+    /// the Linux system's own init to start the program, init has no line
+    /// to Windows and drops the request, and `/init` waits this long for
+    /// Windows to connect, prints nothing, and ends with exit 1. A copy of
+    /// `cmd.exe` on Linux's disk therefore stays silent this long before it
+    /// is proven not to run.
+    static let wslWaitForWindows: TimeInterval = 10
 
     /// Probes this computer, using a folder in `scratch` for the link and copy.
     public static func probe(
@@ -301,8 +316,10 @@ public enum WindowsPrograms {
     }
 
     /// Runs `path /c echo <marker>`. It started if it ended well or printed
-    /// the marker on a line of its own; one that does not end in time is stopped and counted as
-    /// started, since nothing shows it did not.
+    /// the marker on a line of its own; one that ends otherwise did not run.
+    /// One that does not end in time is stopped and counted as started,
+    /// since nothing shows it did not; the time allowed outlasts WSL's own
+    /// wait (`wslWaitForWindows`), so a program WSL refuses has ended by then.
     static func attempt(_ program: String, way: Attempt.Way, run path: String, timeout: TimeInterval) -> Attempt {
         let marker = "MANTRI-PROBE-\(UUID().uuidString)"
         let process = Process()

@@ -186,6 +186,33 @@ import Testing
         #expect(finding.problems.allSatisfy { $0.contains("/d/") })
     }
 
+    /// A program at `name` in the scratch folder that runs `script`.
+    private func program(_ name: String, _ script: String) throws -> String {
+        let path = scratch.appendingPathComponent(name)
+        try Data("#!/bin/sh\n\(script)\n".utf8).write(to: path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path.path)
+        return path.path
+    }
+
+    @Test func aCopyWSLRefusesIsNotCountedAsStarted() throws {
+        // As WSL2 with interop off runs a copy of cmd.exe on Linux's disk: its
+        // /init gets the program anyway, waits ACCEPT_TIMEOUT (10 seconds, in
+        // WSL's binfmt.cpp) for Windows, which never comes, then ends with exit 1
+        // having printed nothing.
+        let refused = try program("refused.exe", "sleep 10\nexit 1")
+        let timeout = WindowsPrograms.Inputs(onWSL: true, mounts: "", scratch: scratch).timeout
+        let attempt = WindowsPrograms.attempt(refused, way: .copy, run: refused, timeout: timeout)
+        #expect(!attempt.started, "\(attempt.detail)")
+        #expect(attempt.detail == "it did not run (exit 1)")
+    }
+
+    @Test func aProgramThatNeverEndsIsStillCountedAsStarted() throws {
+        let hung = try program("hung.exe", "exec sleep 30")
+        let attempt = WindowsPrograms.attempt(hung, way: .copy, run: hung, timeout: 1)
+        #expect(attempt.started)
+        #expect(attempt.detail == "it did not end within 1 seconds")
+    }
+
     @Test func theProbeLeavesNothingBehind() throws {
         _ = probe([try drive("c", runs: false)])
         let left = try FileManager.default.contentsOfDirectory(atPath: scratch.path).filter { $0.hasPrefix("windows-programs-probe-") }
