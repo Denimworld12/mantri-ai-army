@@ -623,6 +623,30 @@ private let kept = KeptWorktree(
         #expect(headTop <= stripTop + 2)
     }
 
+    /// In the smallest window, with Awaits your word up over the settings, every entry in the
+    /// settings list can still be clicked: the strip keeps to the page beside the list (#269).
+    @Test func theWaitingStripLeavesEverySettingsEntryClickable() async throws {
+        let page = try await OpenPage()
+        page.web.webView.frame = NSRect(x: 0, y: 0, width: 760, height: 520)
+        let asking = (1...2).map { n in
+            OrderRecord(
+                order: order("o\(n)", "Order \(n)"), delegations: [task("t\(n)", of: "o\(n)")],
+                questions: [choice("q\(n)", of: "o\(n)", task: "t\(n)", "Question \(n)")])
+        }
+        try await page.say(snapshot(orders: asking))
+        try await waitUntil("the page to take the smallest size") { try await page.number("innerHeight") == 520 }
+        try await page.run("ui.isHeld = true; setStillness(); ACTIONS.openPage('general'); draw()")
+        #expect(try await page.number("$('#news').querySelectorAll('.wait-row').length") == 2)
+        let entries = Int(try await page.number("$('#page nav').querySelectorAll('button').length"))
+        #expect(entries > 10)
+        for n in 0..<entries {
+            let entry = "$('#page nav').querySelectorAll('button')[\(n)]"
+            try await page.run("\(entry).scrollIntoView({ block: 'nearest' })")
+            let name = try await page.string("\(entry).textContent.trim()")
+            #expect(try await page.canUse(entry), "\(name) is covered")
+        }
+    }
+
     /// A question being asked stays in front. What came meanwhile is there once it is answered.
     @Test func aReplyThatComesWhileAQuestionIsAskedIsThereOnceItIsAnswered() async throws {
         let page = try await OpenPage()
