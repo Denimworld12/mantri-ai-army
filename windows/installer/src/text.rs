@@ -9,6 +9,11 @@
 /// Decodes a program's output: UTF-16LE (with or without a byte-order
 /// mark), UTF-16BE with a mark, or UTF-8 (with or without a mark). Line
 /// ends become `\n`, and stray NULs are dropped.
+///
+/// UTF-16LE without a mark is recognised by its NULs when it is mostly
+/// ASCII, and otherwise when it is not UTF-8 but is clean UTF-16LE text
+/// (see [`is_utf16le_text`]), as a message entirely in Chinese, Russian or
+/// Japanese is.
 pub fn decode(bytes: &[u8]) -> String {
     let text = if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         utf16(rest, false)
@@ -16,7 +21,7 @@ pub fn decode(bytes: &[u8]) -> String {
         utf16(rest, true)
     } else if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         String::from_utf8_lossy(rest).into_owned()
-    } else if looks_like_utf16le(bytes) {
+    } else if looks_like_utf16le(bytes) || is_utf16le_text(bytes) {
         utf16(bytes, false)
     } else {
         String::from_utf8_lossy(bytes).into_owned()
@@ -34,6 +39,35 @@ fn looks_like_utf16le(bytes: &[u8]) -> bool {
     let odd_nuls = bytes.iter().skip(1).step_by(2).filter(|b| **b == 0).count();
     let even_nuls = bytes.iter().step_by(2).filter(|b| **b == 0).count();
     odd_nuls * 10 >= pairs * 3 && even_nuls * 10 < pairs
+}
+
+/// Bytes that are not UTF-8 text but decode as UTF-16LE to text: an even
+/// length, no unpaired surrogates, and no control characters other than
+/// tab and line ends. Text with almost no ASCII has too few NULs for
+/// [`looks_like_utf16le`]. Not UTF-8 text means not UTF-8 at all (Chinese,
+/// Japanese), or UTF-8 only with control characters in it and every odd
+/// byte below 0x20, as Cyrillic and Greek in UTF-16LE are (high bytes
+/// 0x03 to 0x04, NUL for spaces). ASCII with terminal colour codes has
+/// letters in odd places, so real UTF-8 output is not taken for UTF-16.
+fn is_utf16le_text(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() % 2 != 0 {
+        return false;
+    }
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        if is_text(text) || bytes.iter().skip(1).step_by(2).any(|b| *b >= 0x20) {
+            return false;
+        }
+    }
+    char::decode_utf16(bytes.chunks(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])))
+        .all(|c| c.is_ok_and(|c| !is_stray_control(c)))
+}
+
+fn is_text(text: &str) -> bool {
+    !text.chars().any(is_stray_control)
+}
+
+fn is_stray_control(c: char) -> bool {
+    c.is_control() && !matches!(c, '\r' | '\n' | '\t')
 }
 
 fn utf16(bytes: &[u8], big_endian: bool) -> String {
@@ -78,6 +112,30 @@ mod tests {
     fn decodes_utf16le_that_is_not_ascii() {
         // German wsl --version, with an umlaut.
         assert_eq!(decode(&le("WSL-Version: 2.4.4.0\r\nKernelversion: 5.15\r\nÄ\r\n", false)), "WSL-Version: 2.4.4.0\nKernelversion: 5.15\nÄ\n");
+    }
+
+    // Synthetic: built with encode_utf16 here, not recorded from a Windows
+    // PC in these languages.
+    #[test]
+    fn decodes_utf16le_with_no_ascii_at_all() {
+        for said in ["没有已安装的分发。\r\n", "Нет установленных дистрибутивов.\r\n", "インストールされているディストリビューションはありません。\r\n", "无"] {
+            assert_eq!(decode(&le(said, false)), said.replace("\r\n", "\n"), "{said}");
+        }
+    }
+
+    #[test]
+    fn utf8_and_bytes_that_are_not_utf16_text_stay_utf8() {
+        // Valid UTF-8 of even length is never taken for UTF-16.
+        assert_eq!(decode("没有已安装的分发".as_bytes()), "没有已安装的分发");
+        assert_eq!(decode("Нет".as_bytes()), "Нет");
+        // Odd length, an unpaired surrogate, or control characters: not text.
+        assert!(!is_utf16le_text(b"\xff\xfe\x41"));
+        assert!(!is_utf16le_text(&[0x00, 0xD8, 0x41, 0x00]));
+        assert!(!is_utf16le_text(&[0x01, 0x00, 0xC0, 0x00]));
+        assert!(!is_utf16le_text(b"ok\r\n"));
+        // Terminal colour codes in ASCII output are not UTF-16.
+        assert_eq!(decode(b"\x1b[1mok!\x1b[0m"), "\x1b[1mok!\x1b[0m");
+        assert!(is_utf16le_text(&le("Нет\r\n\t", false)));
     }
 
     #[test]
