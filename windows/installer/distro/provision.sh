@@ -18,7 +18,8 @@
 #   wslconf   writes /etc/wsl.conf and /etc/fstab: Windows programs off,
 #             the system drive read-only and with nothing started from it
 #   claude    installs Claude Code for the user, from Anthropic
-#   codex     installs Codex for the user, from OpenAI's releases
+#   codex     installs Codex for the user, from OpenAI's releases: the
+#             version pinned below, checked against its pinned SHA-256
 #   copilot   installs GitHub Copilot's CLI for the user, from GitHub, or
 #             updates one older than MANTRI needs
 #   node      installs Node.js (LTS) from nodejs.org, checked against its
@@ -42,6 +43,12 @@ MARK="# MANTRI"
 COPILOT_MIN=1.0.125
 # The Node.js line installed when a project needs Node and none is there.
 NODE_MAJOR=24
+# The Codex release installed when Codex is not there, and the SHA-256 of
+# its Linux archives. OpenAI publishes no checksum file, so these are the
+# digests GitHub lists for that release's assets; update all three together.
+CODEX_VERSION=0.180.0
+CODEX_SHA256_X86_64=5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008
+CODEX_SHA256_AARCH64=4ed8e88d543f90fb5d695303f739f3ec50a515cf1d8cf04f6c24e3d5c9b7409c
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'mantri-provision: %s\n' "$*" >&2; exit 1; }
@@ -291,11 +298,18 @@ claude)
 
 codex)
     [ "$(tool_version codex)" = none ] || exit 0
-    url="https://github.com/openai/codex/releases/latest/download/codex-$(machine)-unknown-linux-musl.tar.gz"
+    case $(machine) in
+        x86_64) sha=$CODEX_SHA256_X86_64 ;;
+        aarch64) sha=$CODEX_SHA256_AARCH64 ;;
+        *) fail "no Codex for $(uname -m)" ;;
+    esac
+    name="codex-$(machine)-unknown-linux-musl.tar.gz"
+    url="https://github.com/openai/codex/releases/download/rust-v$CODEX_VERSION/$name"
     folder=$(mktemp -d)
     trap 'rm -rf "$folder"' EXIT
-    curl -fsSL "$url" -o "$folder/codex.tar.gz"
-    tar -xzf "$folder/codex.tar.gz" -C "$folder"
+    curl -fsSL "$url" -o "$folder/$name"
+    (cd "$folder" && say "$sha  $name" | sha256sum -c - >/dev/null 2>&1) || fail "the Codex download did not match its SHA-256."
+    tar -xzf "$folder/$name" -C "$folder"
     found=$(find "$folder" -type f -name 'codex*' ! -name '*.tar.gz' | head -n 1)
     [ -n "$found" ] || fail "the Codex download had no program in it."
     install -d -o "$user" -g "$user" "$home/.local" "$home/.local/bin"
