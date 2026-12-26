@@ -56,6 +56,16 @@ private func pdf(pages: Int) -> Data {
         #expect(readableSize(25 * 1024 * 1024) == "25 MB")
     }
 
+    @Test func sizesJustUnderAUnitRoundBeforeTheUnitIsPicked() {
+        #expect(readableSize(10230) == "10 KB")  // 9.99 KB
+        #expect(readableSize(10239) == "10 KB")
+        #expect(readableSize(1_048_166) == "1.0 MB")  // 1023.6 KB
+        #expect(readableSize(1_048_575) == "1.0 MB")
+        #expect(readableSize(10_485_759) == "10 MB")
+        #expect(readableSize(1024 * 1024 * 1024) == "1.0 GB")
+        #expect(readableSize(4 * 1024 * 1024 * 1024) == "4.0 GB")
+    }
+
     @Test func aClientThatSendsNoAttachmentsMayLeaveThemOut() throws {
         let command = try JSONDecoder().decode(CourtCommand.self, from: Data(#"{"issueOrder":{"text":"Go"}}"#.utf8))
         #expect(command == .issueOrder(text: "Go"))

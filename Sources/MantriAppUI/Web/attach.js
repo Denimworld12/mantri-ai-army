@@ -73,10 +73,15 @@ function base64Of(bytes) {
 /** A size as the King reads it, as the court writes it (readableSize). */
 function sizeWords(bytes) {
   if (bytes < 1024) return bytes === 1 ? "1 byte" : `${bytes} bytes`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return kb < 10 ? `${kb.toFixed(1)} KB` : `${Math.round(kb)} KB`;
-  const mb = kb / 1024;
-  return mb < 10 ? `${mb.toFixed(1)} MB` : `${Math.round(mb)} MB`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  // Rounded first, then the unit picked, so 1,048,575 bytes reads "1.0 MB", not "1024 KB".
+  while (unit < units.length - 1 && Math.round(value) >= 1024) {
+    value /= 1024;
+    unit += 1;
+  }
+  return value < 9.95 ? `${value.toFixed(1)} ${units[unit]}` : `${Math.round(value)} ${units[unit]}`;
 }
 
 /** Why `item` cannot join what is waiting, or null when it can. */
