@@ -184,6 +184,37 @@ extension WebCourtTests {
         }
     }
 
+    /// The Allowance panel at the top right keeps clear of the court's figures and their words. Without room for
+    /// the court beside it, the panel folds to its heading and the court sits below it; opened there anyway, the
+    /// court sits below the open panel; and with room beside it, it stays open and the court keeps to the middle (#275).
+    @Test func theAllowancePanelKeepsClearOfTheCourt() async throws {
+        let signedIn = AccountStatus(id: "claude:Work", backend: .claude, label: "Work", configPath: nil, readiness: ready)
+        let tool = BackendStatus(
+            id: .claude, displayName: "Claude Code", readiness: ready,
+            abilities: BackendAbilities(
+                steering: .whileWorking, commandConfinement: .proven, editConfinement: .proven, canRemoveBuiltInTools: true,
+                resumes: true, listsModels: false),
+            accounts: [signedIn])
+        let clear = "JSON.stringify(meeting([{ id: '#allowance', box: boxOf($('#allowance')) }].concat(seats())))"
+        let expanded = "$('#allowance .panel-head').getAttribute('aria-expanded')"
+        for (width, height, isOpen) in [(760, 520, false), (900, 640, false), (1180, 760, true)] {
+            let page = try await openCourt(tasks: 3, width: width, height: height)
+            try await page.say(.backendsChanged([tool], BackendChoice()))
+            try await page.run("draw()")
+            let size = "at \(width)×\(height)"
+            #expect(try await page.bool("!$('#allowance').hidden"), "\(size)")
+            #expect(try await page.string(expanded) == "\(isOpen)", "\(size)")
+            #expect(try await page.string(clear) == "[]", "\(size)")
+            #expect(try await page.string("JSON.stringify(outOfRoom())") == "[]", "\(size)")
+            if isOpen { continue }
+            try await page.press("#allowance [data-action=toggleAllowance]")
+            try await page.run("draw()")
+            #expect(try await page.string(expanded) == "true", "\(size), opened by the King")
+            #expect(try await page.string(clear) == "[]", "\(size), opened by the King")
+            #expect(try await page.string("JSON.stringify(outOfRoom())") == "[]", "\(size), opened by the King")
+        }
+    }
+
     /// An open card is never wider than the room it is given. In the smallest window, and with an order that
     /// is one unbroken link longer than the window, the card and every button on it stay inside the window.
     @Test func anOpenCardAndItsButtonsStayInsideTheWindow() async throws {
