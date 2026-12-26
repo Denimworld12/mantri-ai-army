@@ -201,6 +201,29 @@ extension WebCourtTests {
         }
     }
 
+    /// Settings fit their column in a narrow window: no page scrolls sideways, and on Orders a long order is cut
+    /// short on its row, which ends inside the column (#267).
+    @Test func settingsPagesFitANarrowWindow() async throws {
+        let long = "Add a monthly budget screen to the Budget App: categories, a spending chart, and a warning when I overspend, "
+            + "with a summary for each month that the bakers can read at a glance."
+        for width in [760, 1000, 1120] {
+            let page = try await openCourt(tasks: 3, width: width, height: 640, order: long)
+            let sideways = try await page.string(
+                """
+                JSON.stringify(Object.keys(PAGES).filter((name) => {
+                  ACTIONS.openPage(name); draw();
+                  const scroll = $('#page > .scroll');
+                  return scroll && scroll.scrollWidth > scroll.clientWidth;
+                }))
+                """)
+            #expect(sideways == "[]", "at \(width)")
+            try await page.run("ACTIONS.openPage('orders'); draw()")
+            let row = "withKey('openCard:a', $('#page'))"
+            #expect(try await page.number("boxOf(\(row)).right") <= (try await page.number("boxOf($('#page > .scroll')).right")), "at \(width)")
+            #expect(try await page.bool("(() => { const c = \(row).querySelector('.clip'); return c.scrollWidth > c.clientWidth; })()"), "at \(width)")
+        }
+    }
+
     /// Where a crowded court sits: a few on the path round MANTRI, more on a second path round it, and a court
     /// too large for both close in rows. In the smallest window, with 12, 24 and 48 tasks, no figure or its words
     /// meets another's, every one is inside the court, and a click at its middle reaches it.

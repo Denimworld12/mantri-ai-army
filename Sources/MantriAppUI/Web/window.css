@@ -1599,6 +1599,8 @@ button.panel-head:hover {
 #page > .scroll > div {
   max-width: 1010px;
   display: grid;
+  /* As wide as the column and no wider: a long line in a group is cut, and the page never scrolls sideways. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .group {
@@ -1607,6 +1609,7 @@ button.panel-head:hover {
   background: #0a0e1a;
   padding: 16px 18px 18px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .group > header {
