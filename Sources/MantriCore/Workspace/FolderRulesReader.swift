@@ -89,7 +89,7 @@ struct FolderRulesReader {
     }
 
     /// The words of a file inside the folder, up to `FolderRulesLimits.fileLength` characters,
-    /// with how many it has and whether they were cut. `nil` when it is not
+    /// with how many it has (for a file longer than `limit`, reckoned from what was read) and whether they were cut. `nil` when it is not
     /// there, is not a plain file inside the folder, or is not text.
     private func read(_ relativePath: String, limit: Int = FolderRulesReader.readLimit) -> (String, Int, Bool)? {
         let url = folder.appendingPathComponent(relativePath)
@@ -105,15 +105,22 @@ struct FolderRulesReader {
         guard let data = try? handle.read(upToCount: limit) else { return nil }
         // A cut may fall inside a letter: the broken end is dropped.
         var text: String?
+        var decodedBytes = 0
         for drop in 0...3 where data.count >= drop {
             if let decoded = String(data: data.dropLast(drop), encoding: .utf8) {
                 text = decoded
+                decodedBytes = data.count - drop
                 break
             }
             if size <= limit { break }
         }
         guard let text, !text.contains("\u{0}") else { return nil }
-        let characters = size > limit ? max(text.count, size) : text.count
+        var characters = text.count
+        if size > limit, decodedBytes > 0 {
+            // `size` is in bytes: a file cut short is reckoned at the letters per byte of what was read.
+            let estimate = Double(text.count) * Double(size) / Double(decodedBytes)
+            characters = max(text.count, Int(estimate.rounded()))
+        }
         let given = String(text.prefix(FolderRulesLimits.fileLength))
         return (given, characters, characters > given.count)
     }
