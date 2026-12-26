@@ -49,6 +49,9 @@ fn looks_like_utf16le(bytes: &[u8]) -> bool {
 /// byte below 0x20, as Cyrillic and Greek in UTF-16LE are (high bytes
 /// 0x03 to 0x04, NUL for spaces). ASCII with terminal colour codes has
 /// letters in odd places, so real UTF-8 output is not taken for UTF-16.
+/// Legacy code-page output (cp1252 and the like) is mostly ASCII, so half
+/// or more of its byte pairs are two printable ASCII bytes; such bytes are
+/// refused as UTF-16 rather than decoded as CJK.
 fn is_utf16le_text(bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes.len() % 2 != 0 {
         return false;
@@ -57,6 +60,10 @@ fn is_utf16le_text(bytes: &[u8]) -> bool {
         if is_text(text) || bytes.iter().skip(1).step_by(2).any(|b| *b >= 0x20) {
             return false;
         }
+    }
+    let ascii_pairs = bytes.chunks(2).filter(|p| p.iter().all(|b| (0x20..=0x7E).contains(b))).count();
+    if ascii_pairs * 2 >= bytes.len() / 2 {
+        return false;
     }
     char::decode_utf16(bytes.chunks(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])))
         .all(|c| c.is_ok_and(|c| !is_stray_control(c)))
@@ -136,6 +143,14 @@ mod tests {
         // Terminal colour codes in ASCII output are not UTF-16.
         assert_eq!(decode(b"\x1b[1mok!\x1b[0m"), "\x1b[1mok!\x1b[0m");
         assert!(is_utf16le_text(&le("Нет\r\n\t", false)));
+    }
+
+    #[test]
+    fn legacy_code_page_output_is_not_taken_for_utf16() {
+        assert_eq!(decode(b"caf\xe9"), "caf\u{fffd}");
+        let path = b"C:\\Users\\Zo\xeb\\x.exe";
+        assert_eq!(path.len() % 2, 0);
+        assert_eq!(decode(path), String::from_utf8_lossy(path));
     }
 
     #[test]
