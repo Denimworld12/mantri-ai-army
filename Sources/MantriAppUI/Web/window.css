@@ -1466,8 +1466,9 @@ button.panel-head:hover {
   z-index: 9;
   animation: fade var(--move) var(--ease) both;
 }
+/* On Settings it stays over the content column, which scrolls clear of it, and off the list. */
 #page:not([hidden]) ~ #news {
-  left: 24px;
+  left: calc(216px + 24px);
   right: 24px;
 }
 
