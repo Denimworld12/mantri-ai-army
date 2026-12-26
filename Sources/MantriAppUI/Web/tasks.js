@@ -170,15 +170,25 @@ function groupedOrders() {
   return groups;
 }
 
-/** The counts in the panel's head: what is under way, by group. */
+/** What is under way, by group, in words: the panel head's tip and what is read out. */
 function ordersSummary(groups) {
-  const parts = [
-    [groups.needs.length, "needs you", "need you"],
-    [groups.work.length, "at work", "at work"],
-    [groups.waiting.length, "waiting", "waiting"],
-  ];
-  const said = parts.filter(([n]) => n).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+  const said = summaryParts(groups).map(([, n, one, many]) => `${n} ${n === 1 ? one : many}`);
   return said.join(" · ") || "Nothing under way";
+}
+const summaryParts = (groups) =>
+  [
+    ["needs", groups.needs.length, "needs you", "need you"],
+    ["work", groups.work.length, "at work", "at work"],
+    ["wait", groups.waiting.length, "waiting", "waiting"],
+  ].filter(([, n]) => n);
+
+/** The counts in the panel's head, each beside its group's mark from the rows below, so they fit the head
+    in any window. The words are in its tip and read out. */
+function ordersSummaryHTML(groups) {
+  const words = ordersSummary(groups);
+  const counts = summaryParts(groups).map(([kind, n]) => `<span class="count">${groupMark(kind)}${n}</span>`);
+  if (!counts.length) return `<span class="mono clip">${words}</span>`;
+  return `<span class="mono summary" tabindex="0" role="note" data-key="orders-summary" aria-label="${words}" data-tip="${words}">${counts.join("")}</span>`;
 }
 
 function groupedRow(record, group) {

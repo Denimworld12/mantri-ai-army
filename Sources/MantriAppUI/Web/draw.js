@@ -933,7 +933,7 @@ function drawOrders() {
   const more = total > list.shown ? button("openPage", "orders", `All ${total} orders`, { look: "text-button" }) : "";
   put(
     "#orders",
-    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span><span class="mono clip">${ordersSummary(groups)}</span><span class="spacer"></span>${keptInHead}${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("openPage", "watch", "The court at work: every member at work, live", "watch")}${iconButton("toggleOrders", "", isOpen ? "Close the orders panel" : "Open the orders panel", isOpen ? "down" : "up", `aria-expanded="${isOpen}"`)}</div>${isOpen ? `<div class="scroll" data-scroll="orders" data-list>${rows}${more}</div>` : ""}</div>`,
+    `${keptRow}<div class="panel"><div class="panel-head"><span class="caps">Orders</span>${ordersSummaryHTML(groups)}<span class="spacer"></span>${keptInHead}${iconButton("openPage", "orders", "All orders", "grow")}${iconButton("openPage", "watch", "The court at work: every member at work, live", "watch")}${iconButton("toggleOrders", "", isOpen ? "Close the orders panel" : "Open the orders panel", isOpen ? "down" : "up", `aria-expanded="${isOpen}"`)}</div>${isOpen ? `<div class="scroll" data-scroll="orders" data-list>${rows}${more}</div>` : ""}</div>`,
   );
   $("#orders").classList.toggle("has-kept", !!keptRow);
 }

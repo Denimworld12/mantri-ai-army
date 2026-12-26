@@ -80,6 +80,11 @@ private final class PanelPage {
     }
     /// The mark and the reason on one order's row.
     func mark(_ id: String) async throws -> String { try await string("$('#orders .row[data-value=\"\(id)\"] .mark')?.dataset.mark") }
+    /// The Orders panel head's summary: what it shows, its tip, what is read out, and whether it is cut short.
+    func summary() async throws -> String {
+        try await string(
+            "(e => [e.textContent, [...e.querySelectorAll('.mark')].map(m => m.dataset.mark).join(','), e.dataset.tip ?? '', e.ariaLabel ?? '', e.scrollWidth > e.clientWidth ? 'cut' : 'whole'].join(' | '))($('#orders .panel > .panel-head .mono'))")
+    }
     func reason(_ id: String) async throws -> String { try await text("#orders .row[data-value=\"\(id)\"] .why") }
     /// A time as the page writes it, for a date given in seconds since 1970.
     func at(_ date: Date) async throws -> String { try await string("at(new Date(\(date.timeIntervalSince1970 * 1000)))") }
@@ -170,7 +175,10 @@ private func snapshot(
         #expect(
             try await page.groups()
                 == "Needs you1: s | At work1: w | Waiting2: q1,q2 | Done1last 7 days: d | Stopped or failed2last 7 days: f,x")
-        #expect(try await page.text("#orders .panel > .panel-head .mono") == "1 needs you · 1 at work · 2 waiting")
+        // Each count beside its group's mark, so the head holds them in any window; the words are in its tip.
+        #expect(
+            try await page.summary()
+                == "112 | needs,work,wait | 1 needs you · 1 at work · 2 waiting | 1 needs you · 1 at work · 2 waiting | whole")
         // An order ended a month ago is left to the Orders page, which the panel still leads to.
         #expect(try await page.text("#orders [data-action=openPage].text-button") == "All 8 orders")
         #expect(try await page.string("$('#group-done').ariaLabel") == "Done, 1, last 7 days")
@@ -222,7 +230,7 @@ private func snapshot(
         try await page.say(.orderChanged(order("w", .failed)))
         try await page.run("ui.unread = ['s', 'w']; ui.card = null; draw()")
         #expect(try await page.reason("w") == "Ended with an error; read what happened · since \(since)")
-        #expect(try await page.text("#orders .panel > .panel-head .mono") == "2 need you · 2 waiting")
+        #expect(try await page.summary() == "22 | needs,wait | 2 need you · 2 waiting | 2 need you · 2 waiting | whole")
     }
 
     @Test func anAllowanceAtItsLimitHoldsTheOrderUntilItFreesUp() async throws {
@@ -334,7 +342,7 @@ private func snapshot(
             try await page.string("[1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111].map(inLine).join('|')")
                 == "Next in line|2nd in line|3rd in line|4th in line|11th in line|12th in line|13th in line|21st in line|22nd in line|23rd in line|101st in line|111th in line")
         #expect(try await page.text("#orders .none") == "No orders yet.")
-        #expect(try await page.text("#orders .panel > .panel-head .mono") == "Nothing under way")
+        #expect(try await page.summary() == "Nothing under way |  |  |  | whole")
     }
 
     // MARK: With the other new parts of the window

@@ -25,6 +25,21 @@
   color: var(--red);
 }
 
+/* The counts in the Orders panel's head, by the marks of their groups. */
+.panel-head .summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  border-radius: 4px;
+}
+.panel-head .summary .count {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--soft);
+}
+
 /* ---------- Groups ---------- */
 .order-group + .order-group {
   margin-top: 6px;
