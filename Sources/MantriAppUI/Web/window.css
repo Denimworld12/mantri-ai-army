@@ -219,6 +219,8 @@ time,
   min-width: 0;
 }
 #bar-right {
+  /* The buttons keep their room; a long folder name is what gives way. */
+  flex: none;
   margin-left: auto;
 }
 .icon-button {
