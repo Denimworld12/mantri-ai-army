@@ -197,9 +197,7 @@ code {
   color: var(--obsidian);
   flex: none;
 }
-.brand__mark { width: 36px; height: 36px; }
-.brand__name { font-weight: 900; font-size: 1.1875rem; letter-spacing: -0.03em; }
-.brand__sub { font-weight: 600; color: var(--slate); letter-spacing: -0.01em; }
+.brand__logo { display: block; width: auto; height: 36px; }
 
 .nav__toggle {
   display: none;
@@ -881,8 +879,8 @@ code {
   gap: 24px 48px;
   align-items: start;
 }
-.footer__title { font-weight: 900; font-size: 1.75rem; letter-spacing: -0.03em; color: var(--paper); }
-.footer__title span { color: var(--lime); }
+.footer__title { margin: 0; }
+.footer__logo { display: block; width: auto; height: 44px; max-width: 100%; }
 .footer__tag { margin-top: 6px; }
 .footer__nav ul { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: flex-end; }
 .footer__nav a { color: var(--paper); }

@@ -10,7 +10,8 @@ requests. The Inter font is served from `fonts/`.
 | `styles.css` | All styling. Colours and sizes are in `:root` at the top. |
 | `platforms.js` | **The platform status.** The download table, the hero badges, the download buttons and the FAQ answer are all drawn from it. |
 | `site.js` | Draws the platform data into the page and runs the mobile menu. |
-| `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` | Icons. |
+| `logo-mark.svg`, `logo-wordmark.svg`, `logo-lockup.svg` | The logo: the mark (MANTRI, the chess minister), the name, and both together. Each has a `-dark` twin for dark backgrounds. Text is converted to outlines, so they need no font. |
+| `favicon.svg`, `favicon-32.png`, `favicon-512.png`, `apple-touch-icon.png` | Icons, drawn from the logo mark. |
 | `social-preview.svg`, `social-preview.png` | The 1200×630 picture shown when the link is shared. |
 | `fonts/` | Inter (variable, Latin) and its licence, `Inter-OFL.txt`. |
 | `.nojekyll` | Tells GitHub Pages to serve the files as they are. |
@@ -80,10 +81,16 @@ moves (another owner, or a custom domain), update the `canonical`, `og:url`,
 `og:image` and `twitter:image` addresses at the top of `index.html`; link
 previews need absolute addresses.
 
-## Change the social picture or icons
+## Change the social picture, logo or icons
 
-Edit `social-preview.svg` or `favicon.svg`, then re-render the PNGs at the same
-sizes (1200×630, 32×32 and 180×180) in any browser or SVG tool, for example by
+The logo mark is drawn on a 64-unit grid in `logo-mark.svg`; `favicon.svg`, the
+lockups and `social-preview.svg` repeat the same shapes, so change them
+together. The wordmark is Inter Black ("MANTRI") and Inter Semibold ("AI Army")
+converted to outlines.
+
+After editing, re-render the PNGs at the same sizes: `social-preview.png`
+1200×630, `favicon-32.png` 32×32, `favicon-512.png` 512×512 and
+`apple-touch-icon.png` 180×180, in any browser or SVG tool, for example by
 opening the SVG in Chrome with a 1200×630 window and taking a screenshot.
 
 ## Rules for the words
