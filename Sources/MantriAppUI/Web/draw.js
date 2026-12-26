@@ -482,9 +482,14 @@ function drawTalk() {
   rows.push(...exchange.rows);
   rows.push(echoRow(exchange.rounds));
   rows.push(mantriRow());
-  put("#lines", rows.join(""));
-  markUnanswerable($("#lines"));
+  const lines = $("#lines");
+  const wasAtBottom = lines.scrollTop + lines.clientHeight >= lines.scrollHeight - 24;
+  const top = lines.scrollTop;
+  const isNew = put(lines, rows.join(""));
+  markUnanswerable(lines);
   drawOrderBox();
+  // Newest at the bottom: when the lines change, the last of them comes into sight.
+  if (isNew) lines.scrollTop = wasAtBottom ? lines.scrollHeight : top;
 }
 
 /** The reports that are ready, over the card or the settings, where the order box would be. The card makes room for them. */
@@ -663,6 +668,8 @@ function fit() {
   app.style.setProperty("--left", `${left}px`);
   app.style.setProperty("--right", `${right}px`);
   const top = 40 + (court.notices.length ? $("#notices").offsetHeight + 8 : 0);
+  // The talk keeps out of the court's smallest strip, so the figures and every line in it stay in sight.
+  app.style.setProperty("--talk-top", `${top + 120 + 6}px`);
   const height = Math.max(120, $("#talk").offsetTop - top - 6);
   Scene.size(app.clientWidth, app.clientHeight, { x: left, y: top, w: app.clientWidth - left - right, h: height });
 }
