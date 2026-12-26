@@ -90,6 +90,35 @@ private func openCourt(
     return page
 }
 
+/// A court with more in its talk than a short window holds: three pieces of work ready to merge, an order at
+/// work, and a long report on an ended order.
+private func talkative() -> CourtEvent {
+    let work = (1...3).map { n in
+        Delegation(
+            id: "t\(n)", orderID: "a", persona: .senapati, summary: "Task number \(n)", brief: "Do it.", status: .completed,
+            branch: "mantri/task-t\(n)", startedAt: given)
+    }
+    let merges = work.map {
+        WaitingMerge(
+            delegationID: $0.id, orderID: "a", persona: .senapati, summary: $0.summary, orderText: "Build many things at once",
+            why: "Done.", workspacePath: "/work/almanac", branch: $0.branch ?? "", commit: "abc1234", files: [], createdAt: given)
+    }
+    let running = Order(id: "a", text: "Build many things at once", workspacePath: "/work/almanac", status: .running, createdAt: given)
+    let ended = Order(
+        id: "b", text: "Where do my projects stand?", workspacePath: "/work/almanac", status: .reported, createdAt: given,
+        endedAt: given.addingTimeInterval(60))
+    let report = (1...12).map { "Line \($0) of what MANTRI found." }.joined(separator: "\n\n")
+    return .snapshot(
+        CourtSnapshot(
+            court: members, personas: members.map { PersonaState(persona: $0.id, status: .idle, detail: "", since: given) },
+            readiness: ready, workspacePath: "/work/almanac",
+            orders: [
+                OrderRecord(order: ended, delegations: [], report: Report(id: "r", orderID: "b", text: report, createdAt: given)),
+                OrderRecord(order: running, delegations: work),
+            ],
+            runningOrderIDs: ["a"], stalls: [], waitingMerges: merges))
+}
+
 @MainActor
 private func resize(_ page: OpenPage, to width: Int, _ height: Int) async throws {
     page.web.webView.frame = NSRect(x: 0, y: 0, width: width, height: height)
@@ -100,6 +129,30 @@ private func resize(_ page: OpenPage, to width: Int, _ height: Int) async throws
 }
 
 extension WebCourtTests {
+    /// A talk with more in it than a short window holds stops below the court's figures and scrolls, newest at the
+    /// bottom, so the first line's Review button can still be scrolled to and clicked (#266).
+    @Test func aLongTalkStopsBelowTheCourtAndScrolls() async throws {
+        for (width, height) in [(760, 520), (1120, 811)] {
+            let page = try await openCourt(tasks: 3, width: width, height: height)
+            try await page.say(talkative())
+            try await page.run("ui.unread = []; ui.readsWhole = 'b'; draw()")
+            let size = "at \(width)×\(height)"
+            #expect(try await page.number("$('#lines').scrollHeight - $('#lines').clientHeight") > 0, "\(size): the talk is long enough to scroll")
+            #expect(try await page.string("JSON.stringify(meeting([{ id: '#talk', box: boxOf($('#talk')) }].concat(seats())))") == "[]", "\(size)")
+            #expect(try await page.number("boxOf($('#talk')).top") >= 40, "\(size)")
+            #expect(try await page.number("boxOf($('#order-box')).bottom") <= Double(height), "\(size)")
+            let lines = "$('#lines')"
+            #expect(try await page.bool("\(lines).scrollTop + \(lines).clientHeight >= \(lines).scrollHeight - 1"), "\(size): newest in sight")
+            try await page.run("\(lines).scrollTop = 0")
+            let review = "$('#lines [data-action=openMerge]')"
+            #expect(try await page.number("boxOf(\(review)).top") >= 40, "\(size)")
+            #expect(
+                try await page.bool(
+                    "(() => { const r = boxOf(\(review)); return \(review).contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)); })()"),
+                "\(size): Review can be clicked")
+        }
+    }
+
     /// The window can be made as small as 760 by 520, and at that size the parts of the window keep clear of
     /// each other: the top strip, the corner panels, the talk and the order box, and the court between them.
     @Test func theSmallestWindowIs760By520AndNothingInItOverlaps() async throws {

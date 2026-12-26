@@ -491,10 +491,14 @@ time,
   position: absolute;
   left: calc(var(--left) + 24px);
   right: calc(var(--right) + 24px);
-  bottom: 62px;
+  --talk-bottom: 62px;
+  bottom: var(--talk-bottom);
+  /* It stops below the court's strip (--talk-top, set by fit()); what does not fit scrolls in #lines. */
+  max-height: calc(100% - var(--talk-top, 166px) - var(--talk-bottom));
   max-width: 640px;
   margin: 0 auto;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 9px;
   container: talk / inline-size;
   transition:
@@ -506,6 +510,12 @@ time,
   display: grid;
   gap: 7px;
   padding: 0 16px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#order-box {
+  flex: none;
 }
 .asked {
   display: flex;
@@ -1943,7 +1953,7 @@ select {
     top: 63px;
   }
   #talk {
-    bottom: 54px;
+    --talk-bottom: 54px;
   }
   #activity,
   #orders {
