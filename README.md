@@ -188,7 +188,7 @@ Tools other than Claude Code, Codex and GitHub Copilot (local models come later,
 
 ## Build and run
 
-There is no download yet, so build the app from source:
+To use the macOS download instead, see the [Releases page](https://github.com/Denimworld12/mantri-ai-army/releases). To build the app from source:
 
 ```sh
 git clone https://github.com/Denimworld12/mantri-ai-army.git
