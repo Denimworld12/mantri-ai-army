@@ -659,19 +659,47 @@ function keepCaretInSight(text) {
   else if (top + line > text.scrollTop + text.clientHeight - below) text.scrollTop = top + line + below - text.clientHeight;
 }
 
-/** Tells the scene how much room it has between the panels, the bar and the order box. */
-function fit() {
-  const app = $("#app");
+/** The room across the window between the corner panels. */
+function roomAcross() {
   const open = panelsOpen();
   const left = open.activity ? PANEL : 0;
-  const right = open.orders ? PANEL : 0;
-  app.style.setProperty("--left", `${left}px`);
-  app.style.setProperty("--right", `${right}px`);
-  const top = 40 + (court.notices.length ? $("#notices").offsetHeight + 8 : 0);
+  return { x: left, w: $("#app").clientWidth - left - (open.orders ? PANEL : 0) };
+}
+/** The Allowance panel's box in the window (allowance.js), or null when it is not drawn. */
+function allowanceBox() {
+  const el = $("#allowance");
+  if (el.hidden) return null;
+  const [box, app] = [el.getBoundingClientRect(), $("#app").getBoundingClientRect()];
+  return { left: box.left - app.left, bottom: box.bottom - app.top };
+}
+/** The room beside the Allowance panel: as much is kept clear at the left as the panel takes at the right, so the
+    court stays in the middle of the window, over the talk. */
+function besideAllowance(room, panel) {
+  const cut = Math.max(0, room.x + room.w - (panel.left - 8));
+  return { ...room, x: room.x + cut, w: room.w - 2 * cut };
+}
+/** Whether the court keeps the least room it needs beside the Allowance panel. */
+function hasRoomBesideAllowance() {
+  const panel = allowanceBox();
+  return !panel || besideAllowance(roomAcross(), panel).w >= COURT_ROOM;
+}
+
+/** Tells the scene how much room it has between the panels, the bar and the order box. The court keeps clear of the
+    Allowance panel: beside it while that leaves the court its least room, and below it when not. */
+function fit() {
+  const app = $("#app");
+  let room = { ...roomAcross(), y: 40 + (court.notices.length ? $("#notices").offsetHeight + 8 : 0) };
+  app.style.setProperty("--left", `${room.x}px`);
+  app.style.setProperty("--right", `${app.clientWidth - room.x - room.w}px`);
+  const panel = allowanceBox();
+  if (panel && panel.bottom + 6 > room.y) {
+    const beside = besideAllowance(room, panel);
+    room = beside.w >= COURT_ROOM ? beside : { ...room, y: panel.bottom + 6 };
+  }
   // The talk keeps out of the court's smallest strip, so the figures and every line in it stay in sight.
-  app.style.setProperty("--talk-top", `${top + 120 + 6}px`);
-  const height = Math.max(120, $("#talk").offsetTop - top - 6);
-  Scene.size(app.clientWidth, app.clientHeight, { x: left, y: top, w: app.clientWidth - left - right, h: height });
+  app.style.setProperty("--talk-top", `${room.y + 120 + 6}px`);
+  const height = Math.max(120, $("#talk").offsetTop - room.y - 6);
+  Scene.size(app.clientWidth, app.clientHeight, { ...room, h: height });
 }
 
 function drawNotices() {

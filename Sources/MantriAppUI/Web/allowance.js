@@ -11,6 +11,8 @@
 
 const allowance = {
   isOpen: true, // the panel on the court shows a line per account, not only its heading
+  isOpenedNarrow: false, // the King opened it with no room for it beside the court, which then sits below it
+  isShownOpen: false, // as last drawn: open only while the court has room beside it, or the King opened it anyway
   out: null, // {persona, backend, orderID, taskID, summary, orderText}: the card about spent work
 };
 
@@ -142,14 +144,21 @@ function drawAllowancePanel(now = new Date()) {
   const el = $("#allowance");
   const lines = signedInAccounts();
   el.hidden = !showsCourt() || !!ui.page || !lines.length;
-  if (el.hidden) return put(el, "");
+  if (el.hidden) {
+    put(el, "");
+    return fit();
+  }
+  // Like the corner panels, it folds to its heading when the court has no room beside it, and opens again by itself
+  // when the room comes back. Folded or open, the court keeps clear of it (fit, draw.js).
+  const isOpen = allowance.isOpen && (allowance.isOpenedNarrow || hasRoomBesideAllowance());
+  allowance.isShownOpen = isOpen;
   const spent = lines.filter(({ account }) => isResting(account)).length;
   const summary = spent ? `<span class="mono red">${plural(spent, "account")} spent</span>` : `<span class="mono">${plural(lines.length, "account")}</span>`;
   const head = button(
     "toggleAllowance",
     "",
-    `<span class="caps" id="allowance-title">Allowance</span>${summary}<span class="spacer"></span>${allowance.isOpen ? ICONS.up : ICONS.down}`,
-    { look: "panel-head", more: `aria-expanded="${allowance.isOpen}"` },
+    `<span class="caps" id="allowance-title">Allowance</span>${summary}<span class="spacer"></span>${isOpen ? ICONS.up : ICONS.down}`,
+    { look: "panel-head", more: `aria-expanded="${isOpen}"` },
   );
   const rows = court.backends
     .filter((tool) => lines.some((l) => l.tool === tool))
@@ -161,8 +170,9 @@ function drawAllowancePanel(now = new Date()) {
           .join("")}</tbody>`,
     );
   const columns = '<thead><tr><td></td><th scope="col">Session</th><th scope="col">Week</th><td></td></tr></thead>';
-  const body = allowance.isOpen ? `<table aria-labelledby="allowance-title">${columns}${rows.join("")}</table>` : "";
+  const body = isOpen ? `<table aria-labelledby="allowance-title">${columns}${rows.join("")}</table>` : "";
   put(el, head + body);
+  fit();
 }
 
 /* ---------- The card when work stops because the allowance is spent ---------- */
@@ -262,7 +272,9 @@ function drawAllowanceOut(now = new Date()) {
 /** The buttons of the panel and the card. window.js adds them to its ACTIONS. */
 const ALLOWANCE_ACTIONS = {
   toggleAllowance() {
-    allowance.isOpen = !allowance.isOpen;
+    const isOpening = !allowance.isShownOpen;
+    allowance.isOpen = isOpening;
+    allowance.isOpenedNarrow = isOpening && !hasRoomBesideAllowance();
   },
   closeAllowanceOut() {
     allowance.out = null;
