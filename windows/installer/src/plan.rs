@@ -304,7 +304,7 @@ impl<'r> Installer<'r> {
     }
 
     fn check_command(&self) -> Command {
-        self.provision("check", &[&self.config.linux_user, &self.config.system_drive]).timeout(crate::runner::QUICK)
+        self.provision("check", &[&self.config.linux_user, &self.config.system_drive]).timeout(crate::runner::SLOW)
     }
 
     /// `mantri-court probe --json` as MANTRI's Linux user, in its home.
@@ -781,7 +781,7 @@ impl<'r> Installer<'r> {
                 // interop binfmt handler lives in the shared WSL2 kernel, so a
                 // full shutdown is needed for the "no Windows programs" setting
                 // to take effect cleanly.
-                let shutdown = Command::new("wsl.exe", &["--shutdown"]);
+                let shutdown = Command::new("wsl.exe", &["--shutdown"]).timeout(crate::runner::SLOW);
                 match self.run(&shutdown) {
                     Some(output) if output.ok() => StepResult::Done,
                     Some(output) => StepResult::Failed(format!("MANTRI's Linux system could not be restarted: {}", output.text().trim())),

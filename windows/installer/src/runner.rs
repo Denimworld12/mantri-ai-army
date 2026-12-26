@@ -17,6 +17,9 @@ use crate::text;
 
 /// The time limit of a quick command: a check, a query, a restart of WSL.
 pub const QUICK: Duration = Duration::from_secs(60);
+/// The time limit of a command that may start MANTRI's Linux system or make
+/// the first Windows management query on a cold machine.
+pub const SLOW: Duration = Duration::from_secs(3 * 60);
 /// The time limit of a long step: a download, an install, a step inside
 /// MANTRI's Linux system, the protection probe.
 pub const LONG: Duration = Duration::from_secs(30 * 60);
@@ -305,6 +308,7 @@ mod tests {
         assert_eq!(said(Duration::from_secs(45)), "wsl.exe did not finish within 45 seconds.");
         assert_eq!(Command::new("wsl.exe", &[]).timeout, QUICK);
         assert_eq!(Command::new("wsl.exe", &[]).long().timeout, LONG);
+        assert!(QUICK < SLOW && SLOW < LONG);
     }
 
     #[test]
