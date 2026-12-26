@@ -122,7 +122,7 @@ pub fn virtualisation_command() -> Command {
         'HypervisorPresent=' + $c.HypervisorPresent;\
         'VirtualizationFirmwareEnabled=' + $p.VirtualizationFirmwareEnabled;\
         'LastBootUpTime=' + $o.LastBootUpTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')";
-    Command::new("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+    Command::new("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]).timeout(crate::runner::SLOW)
 }
 
 pub fn parse_virtualisation(output: &Output) -> Virtualisation {
@@ -467,6 +467,12 @@ pub fn detect(runner: &dyn Runner, arch: &str, distro_name: &str, check: &Comman
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtualisation_query_gets_the_slow_limit() {
+        assert_eq!(virtualisation_command().timeout, crate::runner::SLOW);
+        assert_eq!(Command::new("wsl.exe", &["--version"]).timeout, crate::runner::QUICK);
+    }
 
     fn out(code: i32, stdout: &[u8]) -> Output {
         Output { code: Some(code), stdout: stdout.to_vec(), stderr: vec![] }

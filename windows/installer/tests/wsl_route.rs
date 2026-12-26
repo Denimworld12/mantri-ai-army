@@ -60,6 +60,8 @@ struct Pc {
     /// virtualisation switched off.
     hyperv_code_before_restart: bool,
     run_once: Option<String>,
+    /// A command whose line contains this never finishes.
+    hangs: Option<&'static str>,
     ran: Vec<Command>,
 }
 
@@ -91,6 +93,7 @@ impl Pc {
             powershell_fails: false,
             hyperv_code_before_restart: false,
             run_once: None,
+            hangs: None,
             ran: vec![],
         }
     }
@@ -329,6 +332,9 @@ impl Runner for FakePc {
     fn run(&self, command: &Command) -> io::Result<Output> {
         let mut pc = self.0.borrow_mut();
         pc.ran.push(command.clone());
+        if pc.hangs.is_some_and(|h| command.line().contains(h)) {
+            return Err(mantri_installer::runner::timed_out(command));
+        }
         pc.answer(command)
     }
 }
@@ -660,6 +666,9 @@ fn wsl_conf_written_but_not_yet_in_force_is_applied_by_restarting_only_mantris_l
     assert_eq!(report.ran, vec![StepId::WslConf, StepId::Protection]);
     assert!(report.protection.unwrap().senapati_allowed);
     assert!(pc.0.borrow().changes().contains(&"wsl.exe --shutdown".to_string()));
+    let pc = pc.0.borrow();
+    let shutdown = pc.ran.iter().find(|c| c.line() == "wsl.exe --shutdown").unwrap();
+    assert_eq!(shutdown.timeout, mantri_installer::runner::SLOW);
 }
 
 #[test]
@@ -686,6 +695,30 @@ fn a_windows_drive_that_does_not_mount_shows_on_the_card_and_is_tried_once_more(
     let report = installer.run_setup(false);
     assert_eq!(report.outcome, Outcome::Ready, "{report:#?}");
     assert_eq!(status(&report.cards, StepId::WslConf), Status::Ready);
+}
+
+#[test]
+fn a_step_that_never_finishes_ends_at_its_time_limit_and_says_so() {
+    let setup = Setup::new("hangs");
+    let mut pc = Pc::set_up(&setup.engine.sha256);
+    pc.packages = false;
+    pc.hangs = Some("-- packages ");
+    let pc = FakePc(RefCell::new(pc));
+    let mut installer = Installer::new(&pc, setup.config(false));
+    let report = installer.run_setup(false);
+    assert_eq!(report.outcome, Outcome::Failed, "{report:#?}");
+    assert_eq!(report.ran, vec![StepId::Packages]);
+    assert_eq!(
+        report.problem.as_deref(),
+        Some("wsl.exe did not finish within 30 minutes. Check your internet connection and try again.")
+    );
+
+    // Long steps get the long limit; the checks around them stay quick.
+    let ran = &pc.0.borrow().ran;
+    let limit = |part: &str| ran.iter().find(|c| c.line().contains(part)).unwrap().timeout;
+    assert_eq!(limit("-- packages "), mantri_installer::runner::LONG);
+    assert_eq!(limit("-- check "), mantri_installer::runner::SLOW);
+    assert_eq!(limit("wsl.exe --version"), mantri_installer::runner::QUICK);
 }
 
 #[test]
