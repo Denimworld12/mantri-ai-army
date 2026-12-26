@@ -70,6 +70,23 @@ private let measures = """
       const r = b.getBoundingClientRect();
       return !b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
     }).map((b) => b.dataset.value);
+    window.outOfWindow = () => [...document.querySelectorAll('button, a, input')]
+      .filter((e) => e.checkVisibility() && !e.closest('[inert]') && e.getBoundingClientRect().width > 0)
+      .filter((e) => {
+        // A row scrolled out of a list that scrolls up and down is reached by scrolling: then the list is what must be in the window.
+        let box = boxOf(e);
+        for (let a = e.parentElement; a; a = a.parentElement) {
+          if (!['auto', 'scroll'].includes(getComputedStyle(a).overflowY) || a.scrollHeight <= a.clientHeight) continue;
+          const list = boxOf(a);
+          if (box.top < list.top - 1 || box.bottom > list.bottom + 1) box = list;
+        }
+        return box.left < -1 || box.right > innerWidth + 1 || box.top < -1 || box.bottom > innerHeight + 1;
+      })
+      .map((e) => (e.getAttribute('aria-label') || e.dataset.action || e.textContent).trim());
+    window.sideways = () => [...document.querySelectorAll('*')]
+      .filter((e) => e.checkVisibility() && !e.closest('[inert]') && ['auto', 'scroll'].includes(getComputedStyle(e).overflowX)
+        && e.scrollWidth > e.clientWidth + 1)
+      .map((e) => (e.id ? '#' + e.id : e.className));
     """
 
 @MainActor
@@ -118,6 +135,61 @@ private func talkative() -> CourtEvent {
                 OrderRecord(order: running, delegations: work),
             ],
             runningOrderIDs: ["a"], stalls: [], waitingMerges: merges))
+}
+
+/// A court with something on every main surface: an order waiting on ACHARYA's decision, one waiting on its plan,
+/// two pieces of work ready to merge, and a long report on an ended order, so the talk is longer than a short window.
+private func everySurface(folder: String = "/work/almanac") -> CourtEvent {
+    func order(_ id: String, _ text: String, _ status: OrderStatus = .running) -> Order {
+        Order(
+            id: id, text: text, workspacePath: folder, status: status, createdAt: given,
+            endedAt: status == .running ? nil : given.addingTimeInterval(60))
+    }
+    func task(_ id: String, of orderID: String, _ persona: PersonaID, _ summary: String, _ status: DelegationStatus = .running) -> Delegation {
+        Delegation(
+            id: id, orderID: orderID, persona: persona, summary: summary, brief: "Do it.", status: status,
+            result: status == .running ? nil : "Done.", branch: "mantri/task-\(id)", startedAt: given)
+    }
+    let budget = order("a", "Add a monthly budget screen to the Budget App: categories, a spending chart, and a warning when I overspend.")
+    let game = order("b", "Add a daily challenge to the mobile game, and fix the jump that fails on level 4.")
+    let cakes = order("c", "Let customers order birthday cakes online, with a pickup time.")
+    let ended = order("d", "Where do my projects stand?", .reported)
+    let choose = task("t1", of: "a", .acharya, "Choose how overspending is shown")
+    let plan = task("t2", of: "b", .acharya, "Plan the daily challenge")
+    let built = [task("t3", of: "c", .senapati, "Build the cake order form", .completed), task("t4", of: "c", .senapati, "Add the pickup times", .completed)]
+    let decision = CourtQuestion(
+        id: "q1", orderID: "a", delegationID: "t1", persona: .acharya, kind: .choice, title: "How should overspending be shown?",
+        context: "The brief does not say.",
+        items: [
+            QuestionItem(
+                prompt: "Which warning?",
+                options: [
+                    QuestionOption(label: "Turn the bar red", isRecommended: true), QuestionOption(label: "Send a notification"),
+                    QuestionOption(label: "Both"),
+                ])
+        ], askedAt: given)
+    let steps = CourtQuestion(
+        id: "q2", orderID: "b", delegationID: "t2", persona: .acharya, kind: .plan, title: "Daily challenge: the plan",
+        context: "One challenge a day, the same for every player.",
+        steps: [PlanStep(title: "Pick a challenge each day"), PlanStep(title: "Show it on the menu"), PlanStep(title: "Reward a win")],
+        askedAt: given)
+    let merges = built.map {
+        WaitingMerge(
+            delegationID: $0.id, orderID: "c", persona: .senapati, summary: $0.summary, orderText: cakes.text, why: "Done.",
+            workspacePath: folder, branch: $0.branch ?? "", commit: "abc1234", files: [], createdAt: given)
+    }
+    let report = (1...12).map { "Line \($0) of what MANTRI found." }.joined(separator: "\n\n")
+    return .snapshot(
+        CourtSnapshot(
+            court: members, personas: members.map { PersonaState(persona: $0.id, status: .idle, detail: "", since: given) },
+            readiness: ready, workspacePath: folder,
+            orders: [
+                OrderRecord(order: ended, delegations: [], report: Report(id: "r", orderID: "d", text: report, createdAt: given)),
+                OrderRecord(order: budget, delegations: [choose], questions: [decision]),
+                OrderRecord(order: game, delegations: [plan], questions: [steps]),
+                OrderRecord(order: cakes, delegations: built),
+            ],
+            runningOrderIDs: ["a", "b", "c"], stalls: [], waitingMerges: merges))
 }
 
 @MainActor
@@ -270,6 +342,35 @@ extension WebCourtTests {
             let row = "withKey('openCard:a', $('#page'))"
             #expect(try await page.number("boxOf(\(row)).right") <= (try await page.number("boxOf($('#page > .scroll')).right")), "at \(width)")
             #expect(try await page.bool("(() => { const c = \(row).querySelector('.clip'); return c.scrollWidth > c.clientWidth; })()"), "at \(width)")
+        }
+    }
+
+    /// Every main surface fits the smallest window and the next size up (#274): an open decision, plan or merge
+    /// card, the General and Orders pages of Settings, a talk with two pieces of work to merge, and a long working
+    /// folder's name. Every button, link and field that can be seen and used is inside the window, or inside a list
+    /// that is and scrolls to it, nothing scrolls sideways, and with the court on show the talk keeps clear of it.
+    @Test(arguments: ["decision card", "plan card", "merge card", "Settings General", "Settings Orders", "talk with two merges", "long folder"])
+    func everySurfaceFitsASmallWindow(surface: String) async throws {
+        let folder = surface == "long folder"
+            ? "/Users/king/Projects/acme-corporation-website-redesign-2026-frontend-application-monorepo" : "/work/almanac"
+        let open = switch surface {
+        case "decision card": "ACTIONS.openCard('a')"
+        case "plan card": "ACTIONS.openCard('b')"
+        case "merge card": "ACTIONS.openMerge('t3')"
+        case "Settings General": "ACTIONS.openPage('general')"
+        case "Settings Orders": "ACTIONS.openPage('orders')"
+        default: "ui.unread = []; ui.readsWhole = 'd'"
+        }
+        for (width, height) in [(760, 520), (900, 640)] {
+            let page = try await openCourt(tasks: 3, width: width, height: height, folder: folder)
+            try await page.say(everySurface(folder: folder))
+            try await page.run("\(open); draw()")
+            let size = "\(surface) at \(width)×\(height)"
+            #expect(try await page.string("JSON.stringify(outOfWindow())") == "[]", "\(size)")
+            #expect(try await page.string("JSON.stringify(sideways())") == "[]", "\(size)")
+            if surface == "talk with two merges" || surface == "long folder" {
+                #expect(try await page.string("JSON.stringify(meeting([{ id: '#talk', box: boxOf($('#talk')) }].concat(seats())))") == "[]", "\(size)")
+            }
         }
     }
 
