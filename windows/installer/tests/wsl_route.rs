@@ -666,6 +666,9 @@ fn wsl_conf_written_but_not_yet_in_force_is_applied_by_restarting_only_mantris_l
     assert_eq!(report.ran, vec![StepId::WslConf, StepId::Protection]);
     assert!(report.protection.unwrap().senapati_allowed);
     assert!(pc.0.borrow().changes().contains(&"wsl.exe --shutdown".to_string()));
+    let pc = pc.0.borrow();
+    let shutdown = pc.ran.iter().find(|c| c.line() == "wsl.exe --shutdown").unwrap();
+    assert_eq!(shutdown.timeout, mantri_installer::runner::SLOW);
 }
 
 #[test]
@@ -714,7 +717,7 @@ fn a_step_that_never_finishes_ends_at_its_time_limit_and_says_so() {
     let ran = &pc.0.borrow().ran;
     let limit = |part: &str| ran.iter().find(|c| c.line().contains(part)).unwrap().timeout;
     assert_eq!(limit("-- packages "), mantri_installer::runner::LONG);
-    assert_eq!(limit("-- check "), mantri_installer::runner::QUICK);
+    assert_eq!(limit("-- check "), mantri_installer::runner::SLOW);
     assert_eq!(limit("wsl.exe --version"), mantri_installer::runner::QUICK);
 }
 
