@@ -56,7 +56,7 @@
   background: var(--card);
   border: 1px solid var(--line-2);
   border-radius: 11px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--rim), var(--lift-2);
   font-size: 13px;
   color: var(--soft);
   animation: fade var(--move) var(--ease) both;

@@ -55,12 +55,15 @@ import Testing
 
         let waiting = claude.folder.appendingPathComponent("waiting-senapati")
         // Waits no longer than mantri-court runs, and says what it printed if SENAPATI never started.
-        try await TestSupport.eventually { FileManager.default.fileExists(atPath: waiting.path) || !process.isRunning }
-        guard FileManager.default.fileExists(atPath: waiting.path) else {
+        // The file is created before its pid is written, so it is read only once the pid is there.
+        @Sendable func waitingPid() -> pid_t? {
+            (try? String(contentsOf: waiting, encoding: .utf8)).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        try await TestSupport.eventually { waitingPid() != nil || !process.isRunning }
+        guard let member = waitingPid() else {
             Issue.record("SENAPATI's session never started. mantri-court printed:\n\((try? String(contentsOf: output, encoding: .utf8)) ?? "")")
             return
         }
-        let member = try #require(pid_t(try String(contentsOf: waiting, encoding: .utf8)))
         let started = try #require(ProcessTree.startTime(of: member))
         #expect(ProcessTree.isAlive(member, startedAt: started))
 

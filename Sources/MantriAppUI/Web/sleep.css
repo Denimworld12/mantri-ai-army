@@ -36,8 +36,6 @@
 /* ---------- Back from sleep, and asleep ---------- */
 .back-tag {
   font: 600 10px var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   padding: 1px 6px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--warm) 60%, transparent);

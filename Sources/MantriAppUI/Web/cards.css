@@ -4,12 +4,10 @@
 .kind {
   display: inline-flex;
   align-items: center;
-  font: 500 10.5px var(--sans);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 5px;
-  border: 1px solid currentColor;
+  font: 600 11.5px var(--sans);
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 13%, transparent);
   flex: none;
   color: var(--soft);
 }
@@ -57,10 +55,8 @@
   padding: 0 4px;
 }
 .wait-head .caps {
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--mute);
+  font-size: 12.5px;
+  color: var(--soft);
 }
 .wait-row {
   display: flex;
@@ -72,6 +68,9 @@
   border-radius: 8px;
   text-align: left;
   color: var(--soft);
+}
+.wait-row {
+  transition: background var(--quick);
 }
 .wait-row:hover {
   background: var(--raise);
@@ -106,16 +105,21 @@
   min-width: 0;
 }
 .new-pill {
-  font: 600 10.5px var(--mono);
-  letter-spacing: 0.06em;
-  padding: 3px 8px;
+  font: 600 11.5px var(--sans);
+  padding: 2px 9px;
   border-radius: 999px;
-  background: var(--cyan);
-  color: var(--cyan-ink);
+  background: color-mix(in srgb, var(--cyan) 14%, transparent);
+  color: var(--cyan);
   flex: none;
+  transition:
+    background var(--quick),
+    transform 160ms var(--ease-out);
 }
 .new-pill:hover {
-  background: #a5e5ff;
+  background: color-mix(in srgb, var(--cyan) 22%, transparent);
+}
+.new-pill:active {
+  transform: scale(0.96);
 }
 
 /* ---------- The stack, and its pager ---------- */
@@ -138,24 +142,26 @@
     0 6px 0 -2px var(--line),
     0 12px 0 -6px var(--well),
     0 12px 0 -5px var(--line),
-    0 24px 90px rgba(0, 0, 0, 0.6);
+    var(--rim),
+    var(--lift-3);
 }
+/* Paging through the stack is a short, firm step: a nudge in the direction of travel, not a sweep. */
 .card.slides-next {
-  animation: slide-next var(--move) var(--ease) both;
+  animation: slide-next 240ms var(--ease-out) both;
 }
 .card.slides-previous {
-  animation: slide-previous var(--move) var(--ease) both;
+  animation: slide-previous 240ms var(--ease-out) both;
 }
 @keyframes slide-next {
   from {
     opacity: 0;
-    transform: translateX(28px);
+    transform: translateX(16px);
   }
 }
 @keyframes slide-previous {
   from {
     opacity: 0;
-    transform: translateX(-28px);
+    transform: translateX(-16px);
   }
 }
 
@@ -298,8 +304,6 @@
 }
 .tag {
   font-size: 10.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--mute);
   border: 1px solid var(--line);
   border-radius: 4px;
