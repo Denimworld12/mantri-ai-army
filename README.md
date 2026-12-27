@@ -228,8 +228,11 @@ The main actions are in the menu bar too. A command can be used whenever its but
 | Move the › on to the decision card's following question | Cmd-J | |
 | Previous or next card in the stack | Shift-Cmd-[ or Shift-Cmd-] | |
 | Keep the card in front for later | Shift-Cmd-M | |
+| On a card: fold or open the proceedings | Option-Cmd-3 | |
+| On a card: copy the report | Shift-Cmd-C | |
 | Show the List, the Card or the Chronicle | Control-Cmd-1, Control-Cmd-2, Control-Cmd-3 | |
 | Next or previous part of the window | F6 or Shift-F6 | |
+| Fold or open the Activity panel, the Orders panel | Option-Cmd-1, Option-Cmd-2 | |
 | Up and down a list of orders; to a row's own buttons and back | Up and Down Arrow, Home, End; Right and Left Arrow | |
 | Scroll the card while you write in its reply box | Page Up, Page Down | |
 | Find words in the open card; next and previous match | Cmd-F; Cmd-G and Shift-Cmd-G | |
