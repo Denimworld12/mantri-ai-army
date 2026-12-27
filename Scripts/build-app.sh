@@ -22,6 +22,8 @@ cp -R "$products/MantriAIArmy_MantriCore.bundle" "$app/Contents/Resources/"
 # The window's page. PageFiles.directory looks for it here.
 cp -R "$products/MantriAIArmy_MantriAppUI.bundle" "$app/Contents/Resources/"
 cp "$root/Scripts/Info.plist" "$app/Contents/Info.plist"
+# The app icon. Info.plist names it in CFBundleIconFile; Scripts/AppIcon.svg is its source.
+cp "$root/Scripts/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 
 codesign --force --sign - "$app"
 echo "$app"
