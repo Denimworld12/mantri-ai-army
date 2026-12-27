@@ -924,8 +924,9 @@ code {
   .data-table th, .data-table td { padding: 14px 18px; }
 }
 
-/* Small screens: the platform table becomes stacked cards, with no sideways scroll. */
-@media (max-width: 760px) {
+/* Narrow screens: the platform table becomes stacked cards, with no sideways scroll.
+   The table needs 760px plus the page gutters, so it stacks until the viewport is 840px. */
+@media (max-width: 840px) {
   .platform-table { min-width: 0; }
   .platform-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .platform-table,
