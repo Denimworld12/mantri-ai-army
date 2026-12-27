@@ -2,18 +2,18 @@
 
 A static site for GitHub Pages: plain HTML, CSS and a little JavaScript. There is
 no build step, no framework, no cookies, no analytics and no third-party
-requests. The Inter font is served from `fonts/`.
+requests. The fonts are served from `fonts/`.
 
 | File | What it is |
 |---|---|
 | `index.html` | The whole page. |
 | `styles.css` | All styling. Colours and sizes are in `:root` at the top. |
 | `platforms.js` | **The platform status.** The download table, the hero badges, the download buttons and the FAQ answer are all drawn from it. |
-| `site.js` | Draws the platform data into the page and runs the mobile menu. |
+| `site.js` | Draws the platform data into the page and runs the small interactions: the mobile menu, the decision card, the project tabs, the copy button, the steps rail and the scroll reveals. All motion stops when the visitor asks for reduced motion, and the page works with JavaScript off. |
 | `logo-mark.svg`, `logo-wordmark.svg`, `logo-lockup.svg` | The logo: the mark (MANTRI, the chess minister), the name, and both together. Each has a `-dark` twin for dark backgrounds. Text is converted to outlines, so they need no font. |
 | `favicon.svg`, `favicon-32.png`, `favicon-512.png`, `apple-touch-icon.png` | Icons, drawn from the logo mark. |
 | `social-preview.svg`, `social-preview.png` | The 1200×630 picture shown when the link is shared. |
-| `fonts/` | Inter (variable, Latin) and its licence, `Inter-OFL.txt`. |
+| `fonts/` | Bricolage Grotesque (headings) and Familjen Grotesk (text), variable, Latin, with their licence `Bricolage-Familjen-OFL.txt`. Inter and `Inter-OFL.txt` are kept for `social-preview.svg`. |
 | `.nojekyll` | Tells GitHub Pages to serve the files as they are. |
 
 ## Preview it locally
@@ -56,8 +56,8 @@ data-screenshot-slot="...">` block in `index.html`:
 | Slot | Where it sits | File to add |
 |---|---|---|
 | `hero-window` | Under the hero | `screenshots/hero-window.png` |
-| `decision-card` | In "How it works" | `screenshots/decision-card.png` |
-| `merge-card` | In "Safety" | `screenshots/merge-card.png` |
+| `decision-card` | In "Your word, on a card" | `screenshots/decision-card.png` |
+| `merge-card` | In "Your folder stays yours" (safety) | `screenshots/merge-card.png` |
 
 To fill one: add the image under `site/screenshots/`, then replace the
 `<template ...>` and `</template>` lines around its `<figure>` so the figure is
@@ -86,7 +86,8 @@ previews need absolute addresses.
 The logo mark is drawn on a 64-unit grid in `logo-mark.svg`; `favicon.svg`, the
 lockups and `social-preview.svg` repeat the same shapes, so change them
 together. The wordmark is Inter Black ("MANTRI") and Inter Semibold ("AI Army")
-converted to outlines.
+converted to outlines, so the logo files keep Inter even though the page text
+uses other fonts.
 
 After editing, re-render the PNGs at the same sizes: `social-preview.png`
 1200×630, `favicon-32.png` 32×32, `favicon-512.png` 512×512 and
