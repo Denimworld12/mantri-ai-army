@@ -56,7 +56,7 @@ import Testing
         let waiting = claude.folder.appendingPathComponent("waiting-senapati")
         // Waits no longer than mantri-court runs, and says what it printed if SENAPATI never started.
         // The file is created before its pid is written, so it is read only once the pid is there.
-        func waitingPid() -> pid_t? {
+        @Sendable func waitingPid() -> pid_t? {
             (try? String(contentsOf: waiting, encoding: .utf8)).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         }
         try await TestSupport.eventually { waitingPid() != nil || !process.isRunning }
