@@ -4,8 +4,8 @@
 
 @font-face {
   font-family: "MANTRI Sans";
-  src: url("fonts/SpaceGrotesk.woff") format("woff");
-  font-weight: 300 700;
+  src: url("fonts/InstrumentSans.woff") format("woff");
+  font-weight: 400 700;
 }
 @font-face {
   font-family: "MANTRI Mono";
@@ -26,15 +26,17 @@
 
 :root {
   color-scheme: dark;
-  --bg: #05060b;
-  --card: #0e1224;
-  --raise: #151b33;
-  --well: #080b16;
-  --line: #262d47;
-  --line-2: #5b6b90;
+  /* Graphite, not navy: the surfaces stay out of the way so the state colours carry the meaning. */
+  --bg: #0a0b0d;
+  --card: #131417;
+  --raise: #1b1c20;
+  --well: #0d0e10;
+  --line: #25272c;
+  /* The edge of a control: at least 3 to 1 against the surfaces it sits on. */
+  --line-2: #62666f;
   --glow: 124, 217, 255;
-  --text: #f3f5fc;
-  --soft: #b9bfd3;
+  --text: #ededf0;
+  --soft: #b6b8c0;
   --mute: #8d94ab;
   --cyan: #7cd9ff;
   --cyan-ink: #04202d;
@@ -47,8 +49,19 @@
   /* What reports and answers are read in: the window's own letters, unless the King chose others. */
   --read: var(--sans);
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* A firm ease-out for things that arrive, and a quicker one for things that leave. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
   --quick: 140ms;
   --move: 320ms;
+  --enter: 220ms;
+  /* Depth from soft, layered shadow and a hairline of light on the top edge, never from a glow. */
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --lift-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.22);
+  --lift-2: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.38);
+  --lift-3: 0 2px 4px rgba(0, 0, 0, 0.35), 0 24px 64px rgba(0, 0, 0, 0.5);
+  --ivory: #ecebe6;
+  --ivory-ink: #141417;
 }
 
 /* ---------- Everywhere ---------- */
@@ -65,7 +78,7 @@ body {
   color: var(--text);
   font: 400 14px/1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: "kern";
+  font-feature-settings: "kern", "calt";
 }
 button,
 input,
@@ -123,7 +136,7 @@ svg {
 }
 * {
   scrollbar-width: thin;
-  scrollbar-color: #36405e transparent;
+  scrollbar-color: #3a3d46 transparent;
 }
 code {
   font: 0.9em var(--mono);
@@ -179,10 +192,8 @@ time,
   flex: 1;
 }
 .caps {
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--soft);
 }
 
@@ -233,7 +244,11 @@ time,
   flex: none;
   transition:
     color var(--quick),
-    background var(--quick);
+    background var(--quick),
+    transform 160ms var(--ease-out);
+}
+.icon-button:active {
+  transform: scale(0.94);
 }
 .icon-button:hover {
   color: var(--text);
@@ -430,12 +445,12 @@ time,
   top: 0;
   width: 300px;
   background: var(--card);
-  border: 1px solid var(--line-2);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
   padding: 13px 15px;
   z-index: 5;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
-  animation: fade var(--quick) both;
+  box-shadow: var(--rim), var(--lift-2);
+  animation: pop var(--enter) var(--ease-out) both;
 }
 #details .stem {
   position: absolute;
@@ -459,11 +474,9 @@ time,
   line-height: 1.4;
 }
 #details dt {
-  font-size: 11px;
-  letter-spacing: 0.09em;
+  font-size: 12px;
   color: var(--mute);
   line-height: 18px;
-  text-transform: uppercase;
 }
 #details dd .mono {
   white-space: normal;
@@ -486,6 +499,13 @@ time,
 @keyframes fade {
   from {
     opacity: 0;
+  }
+}
+/* Popovers settle in from just short of their size; they never grow from nothing. */
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
   }
 }
 
@@ -587,19 +607,18 @@ time,
   padding: 10px 10px 10px 30px;
   border: 1.5px solid var(--line-2);
   border-radius: 30px;
-  background: var(--bg);
-  box-shadow:
-    0 0 22px rgba(var(--glow), 0.17),
-    inset 0 0 14px rgba(var(--glow), 0.04);
+  background: var(--card);
+  box-shadow: var(--rim), var(--lift-2);
   transition:
-    box-shadow var(--move),
+    background var(--quick),
     border-color var(--quick);
 }
+#order-box:hover,
 #order-box:focus-within {
-  border-color: #7287b5;
-  box-shadow:
-    0 0 30px rgba(var(--glow), 0.27),
-    inset 0 0 14px rgba(var(--glow), 0.05);
+  border-color: #7c808a;
+}
+#order-box:focus-within {
+  background: var(--raise);
 }
 #order-box textarea {
   resize: none;
@@ -652,9 +671,10 @@ time,
   opacity: 0;
   transform: scale(0.8);
   transition:
-    opacity var(--quick),
-    transform var(--quick),
-    background var(--quick);
+    opacity 180ms var(--ease-out),
+    transform 180ms var(--ease-out),
+    background var(--quick),
+    color var(--quick);
   pointer-events: none;
 }
 #order-box.has-text #give {
@@ -663,8 +683,11 @@ time,
   pointer-events: auto;
 }
 #give:hover {
-  background: var(--cyan);
-  color: var(--cyan-ink);
+  background: var(--ivory);
+  color: var(--ivory-ink);
+}
+#order-box.has-text #give:active {
+  transform: scale(0.92);
 }
 #order-box.blocked #give {
   color: var(--mute);
@@ -689,10 +712,10 @@ time,
 }
 kbd {
   font: 11px var(--mono);
-  border: 1px solid var(--line-2);
-  border-bottom-width: 2px;
+  border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--raise);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.35);
   padding: 2px 6px;
   color: var(--soft);
 }
@@ -879,7 +902,8 @@ button.panel-head:hover {
   padding: 11px 14px;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
+  box-shadow: var(--rim), var(--lift-1);
   font-size: 13px;
   color: var(--soft);
 }
@@ -912,9 +936,9 @@ button.panel-head:hover {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   background: var(--card);
-  border: 1px solid var(--line-2);
-  border-radius: 15px;
-  box-shadow: 0 24px 90px rgba(0, 0, 0, 0.6);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--rim), var(--lift-3);
 }
 #card-room.full .card {
   max-width: none;
@@ -924,12 +948,12 @@ button.panel-head:hover {
   outline: none;
 }
 .card.rises {
-  animation: rise var(--move) var(--ease) both;
+  animation: rise 260ms var(--ease-out) both;
 }
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(12px) scale(0.985);
+    transform: translateY(10px) scale(0.985);
   }
 }
 .card > header {
@@ -949,13 +973,11 @@ button.panel-head:hover {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 11.5px;
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  padding: 4px 9px;
-  border-radius: 6px;
-  background: color-mix(in srgb, currentColor 16%, transparent);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 3px 10px 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
   flex: none;
 }
 .chip .dot {
@@ -963,10 +985,11 @@ button.panel-head:hover {
   height: 6px;
 }
 .card h2 {
-  font-size: 19px;
-  font-weight: 500;
-  line-height: 1.35;
-  letter-spacing: -0.005em;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: -0.015em;
+  text-wrap: pretty;
   overflow-wrap: anywhere;
 }
 #card-scroll {
@@ -1310,10 +1333,9 @@ button.panel-head:hover {
   gap: 13px;
 }
 .label {
-  font-size: 11px;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--mute);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--soft);
   margin-bottom: 3px;
 }
 .fact {
@@ -1389,16 +1411,22 @@ button.panel-head:hover {
   padding: 0 15px;
   border: 1px solid var(--line-2);
   border-radius: 9px;
-  background: var(--card);
+  background: var(--raise);
+  box-shadow: var(--rim);
   font-weight: 500;
   white-space: nowrap;
   flex: none;
   transition:
     background var(--quick),
-    border-color var(--quick);
+    border-color var(--quick),
+    transform 160ms var(--ease-out);
 }
 .button:hover {
-  background: var(--raise);
+  background: #23252a;
+  border-color: #7c808a;
+}
+.button:not([disabled], [data-off]):active {
+  transform: scale(0.97);
 }
 .button kbd {
   border: 0;
@@ -1407,13 +1435,17 @@ button.panel-head:hover {
   color: inherit;
   opacity: 0.75;
 }
+/* The one thing to do next is ivory, so the state colours stay free to mean states. */
 .button.main {
-  background: var(--cyan);
-  border-color: var(--cyan);
-  color: var(--cyan-ink);
+  background: var(--ivory);
+  border-color: var(--ivory);
+  color: var(--ivory-ink);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 1px 2px rgba(0, 0, 0, 0.4);
 }
 .button.main:hover {
-  background: #a5e5ff;
+  background: #ffffff;
+  border-color: #ffffff;
 }
 .button.main kbd {
   opacity: 1;
@@ -1421,6 +1453,7 @@ button.panel-head:hover {
 .button.ghost {
   border-color: transparent;
   background: none;
+  box-shadow: none;
   color: var(--soft);
 }
 .button.ghost:hover {
@@ -1462,11 +1495,11 @@ button.panel-head:hover {
   gap: 7px;
   padding: 8px 14px;
   background: var(--raise);
-  border: 1px solid var(--line-2);
-  border-radius: 12px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--rim), var(--lift-3);
   z-index: 9;
-  animation: fade var(--move) var(--ease) both;
+  animation: pop var(--enter) var(--ease-out) both;
 }
 /* On Settings it stays over the content column, which scrolls clear of it, and off the list. */
 #page:not([hidden]) ~ #news {
@@ -1515,6 +1548,7 @@ button.panel-head:hover {
   border: 1px solid var(--line-2);
   border-radius: 8px;
   background: var(--well);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
   color: var(--mute);
   flex: none;
 }
@@ -1549,11 +1583,14 @@ button.panel-head:hover {
   position: relative;
   min-height: 32px;
   padding: 0 12px;
-  border-radius: 6px;
+  border-radius: 7px;
   color: var(--mute);
   display: flex;
   align-items: center;
   gap: 10px;
+  transition:
+    color var(--quick),
+    background var(--quick);
 }
 #page nav button svg {
   width: 16px;
@@ -1564,8 +1601,9 @@ button.panel-head:hover {
   color: var(--text);
 }
 #page nav button[aria-current="true"] {
-  background: #0f1529;
+  background: var(--raise);
   color: var(--text);
+  box-shadow: var(--rim);
 }
 #page nav button[aria-current="true"] svg {
   color: var(--cyan);
@@ -1577,7 +1615,7 @@ button.panel-head:hover {
   color: var(--text);
 }
 #page nav button.found:hover {
-  background: #0f1529;
+  background: #111216;
 }
 #page-list .none {
   padding: 4px 2px;
@@ -1607,13 +1645,18 @@ button.panel-head:hover {
   gap: 12px;
 }
 .group {
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: #0a0e1a;
-  padding: 16px 18px 18px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  padding: 18px 2px 8px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
+}
+.group:first-child {
+  border-top: 0;
+  padding-top: 4px;
 }
 .group > header {
   display: flex;
@@ -1623,7 +1666,8 @@ button.panel-head:hover {
 }
 .group h2 {
   font-size: 15px;
-  font-weight: 500;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 h3.label {
   margin: 8px 12px 0;
@@ -1634,8 +1678,9 @@ h3.label {
 }
 .item {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--card);
+  box-shadow: var(--rim);
   padding: 12px 14px;
   display: grid;
   gap: 9px;
@@ -1713,7 +1758,7 @@ select {
 .gauge {
   height: 4px;
   border-radius: 4px;
-  background: #1b2238;
+  background: #202228;
   overflow: hidden;
 }
 .gauge i {
@@ -1777,7 +1822,14 @@ select {
   height: 14px;
   border-radius: 50%;
   background: var(--soft);
-  transition: transform var(--quick) var(--ease);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  transition:
+    transform 200ms var(--ease-out),
+    width 160ms var(--ease-out),
+    background var(--quick);
+}
+.switch:not([disabled]):active i {
+  width: 18px;
 }
 .switch[aria-checked="true"] {
   background: var(--cyan);
@@ -1786,6 +1838,9 @@ select {
 .switch[aria-checked="true"] i {
   transform: translateX(16px);
   background: var(--cyan-ink);
+}
+.switch[aria-checked="true"]:not([disabled]):active i {
+  transform: translateX(12px);
 }
 .switch[disabled] {
   opacity: 0.45;
@@ -1841,8 +1896,9 @@ select {
   color: var(--cyan);
 }
 #setup h1 {
-  font-size: 19px;
-  font-weight: 500;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
   margin-bottom: 8px;
 }
 .reason {
@@ -1899,7 +1955,7 @@ select {
 #scrim {
   position: absolute;
   inset: 0;
-  background: rgba(3, 4, 8, 0.7);
+  background: rgba(5, 5, 7, 0.7);
   display: grid;
   place-items: center;
   padding: 20px;
@@ -1912,15 +1968,18 @@ select {
   max-height: 100%;
   overflow: auto;
   background: var(--card);
-  border: 1px solid var(--line-2);
-  border-radius: 13px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--rim), var(--lift-3);
   padding: 18px 20px;
   display: grid;
   gap: 13px;
+  animation: pop var(--enter) var(--ease-out) both;
 }
 .dialog h2 {
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .dialog footer {
   display: flex;
@@ -1931,20 +1990,27 @@ select {
   position: absolute;
   left: 50%;
   bottom: 140px;
-  transform: translateX(-50%);
+  transform: translate(-50%, 6px);
   background: var(--raise);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line);
   border-radius: 99px;
+  box-shadow: var(--rim), var(--lift-2);
   padding: 5px 15px;
   font-size: 13px;
   opacity: 0;
-  transition: opacity var(--quick);
+  transition:
+    opacity 160ms var(--ease-in),
+    transform 160ms var(--ease-in);
   pointer-events: none;
   z-index: 11;
   max-width: 90%;
 }
 #toast.shown {
   opacity: 1;
+  transform: translate(-50%, 0);
+  transition:
+    opacity var(--enter) var(--ease-out),
+    transform var(--enter) var(--ease-out);
 }
 
 /* ---------- A narrow window, a short one, and one that holds still ---------- */
@@ -1969,6 +2035,17 @@ select {
 .still * {
   animation: none !important;
   transition: none !important;
+}
+/* Held still, a press does not squeeze or stretch either. */
+.still :is(.button, .icon-button, .new-pill):active,
+#app.still #order-box.has-text #give:active {
+  transform: none;
+}
+.still .switch:active i {
+  width: 14px;
+}
+.still .switch[aria-checked="true"]:active i {
+  transform: translateX(16px);
 }
 
 /* ---------- GitHub actions and sign-ins (github.js) ---------- */

@@ -660,6 +660,6 @@ The window has not yet been tried with VoiceOver by a person; what it says, and 
 
 No license has been chosen yet; licensing is one of the open decisions listed above.
 
-The window's fonts are parts of Space Grotesk, JetBrains Mono and Poppins, each under the SIL Open Font License 1.1. Their licences are beside them in `Sources/MantriAppUI/Web/fonts`.
+The window's fonts are parts of Instrument Sans, JetBrains Mono and Poppins, each under the SIL Open Font License 1.1. Their licences are beside them in `Sources/MantriAppUI/Web/fonts`.
 
 The terminal pane uses xterm.js and its fit add-on, under the MIT License. Their licences are beside them in `Sources/MantriAppUI/Web/xterm`.

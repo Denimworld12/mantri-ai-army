@@ -5,7 +5,7 @@
 #finder {
   position: absolute;
   inset: 0;
-  background: rgba(3, 4, 8, 0.62);
+  background: rgba(5, 5, 7, 0.62);
   display: grid;
   justify-items: center;
   align-items: start;
@@ -25,7 +25,7 @@
   background: var(--card);
   border: 1px solid var(--line-2);
   border-radius: 14px;
-  box-shadow: 0 24px 90px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--rim), var(--lift-3);
   animation: rise var(--move) var(--ease) both;
 }
 .finder:focus-visible {

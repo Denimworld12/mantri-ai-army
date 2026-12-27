@@ -65,10 +65,8 @@
 }
 .facts dt {
   font-size: 11px;
-  letter-spacing: 0.09em;
   color: var(--mute);
   line-height: 19px;
-  text-transform: uppercase;
 }
 .facts dd {
   display: flex;
@@ -99,7 +97,7 @@
   background: var(--card);
   border: 1px solid var(--line-2);
   border-radius: 8px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--rim), var(--lift-2);
   pointer-events: none;
   animation: fade var(--quick) both;
 }
@@ -121,10 +119,8 @@
 }
 .row-facts dt {
   font-size: 11px;
-  letter-spacing: 0.09em;
   color: var(--mute);
   line-height: 18px;
-  text-transform: uppercase;
 }
 .row-facts dd {
   color: var(--soft);
@@ -193,8 +189,6 @@ table.processes {
 table.processes th {
   font-size: 10.5px;
   font-weight: 500;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
   color: var(--mute);
   text-align: left;
   padding: 8px 10px 6px;

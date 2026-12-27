@@ -31,8 +31,6 @@
 }
 .wait-facts dt {
   font-size: 10.5px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
   color: var(--mute);
   padding-top: 3px;
 }
@@ -80,8 +78,6 @@
 .trow .tag {
   flex: none;
   font: 500 10px var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--cyan);
   border: 1px solid currentColor;
   border-radius: 5px;
