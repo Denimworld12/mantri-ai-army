@@ -27,7 +27,8 @@ const FOUND_LIMIT = 40;
 /** About how much of a long text is shown around what was found. */
 const SNIPPET_LENGTH = 150;
 
-ICONS.findPast = icon('<circle cx="8.5" cy="8.5" r="5.25"/><path d="M12.4 12.4l4.6 4.6"/>');
+/** A clock whose rim turns back: past work, told apart from the magnifier of Find a command beside it. */
+ICONS.findPast = icon('<path d="M3.8 10.5a6.5 6.5 0 1 0 1.9-4.7L3.5 8"/><path d="M3.5 4.3V8h3.7"/><path d="M10.3 6.8v3.6l2.4 1.5"/>');
 
 /* ---------- Finding ---------- */
 

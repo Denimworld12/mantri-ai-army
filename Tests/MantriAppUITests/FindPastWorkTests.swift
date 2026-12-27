@@ -315,6 +315,22 @@ private let pastWork: [OrderRecord] = [
         #expect(try await page.text("#card-title") == "Your order: Count the moons")
     }
 
+    /// Find past work and Find a command sit side by side in the bar, so each has its own picture: the
+    /// magnifier is Find a command's, and the finder's heading shows Find past work's own (#276).
+    @Test func itsButtonIsToldApartFromFindACommandAtAGlance() async throws {
+        let page = try await FinderPage()
+        try await page.say(snapshot(pastWork))
+        let picture = { (action: String) in "$('#bar-right [data-action=\(action)] svg').innerHTML" }
+        // Drawn from other shapes, not the same magnifier a little larger.
+        let shapes = { (action: String) in
+            "[...$('#bar-right [data-action=\(action)] svg').children].map((s) => s.tagName).join()"
+        }
+        #expect(try await page.bool("$('#bar-right [data-action=findPastWork]')"))
+        #expect(try await page.string(shapes("findPastWork")) != (try await page.string(shapes("findCommand"))))
+        try await page.openFinder()
+        #expect(try await page.string("$('#finder header svg').innerHTML") == (try await page.string(picture("findPastWork"))))
+    }
+
     @Test func theMenuOffersItWheneverTheCourtIsOnShow() async throws {
         let page = try await FinderPage()
         #expect(!page.web.canDo(.findPastWork))
