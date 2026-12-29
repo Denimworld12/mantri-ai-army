@@ -60,6 +60,9 @@ app does not do.
 |---|---|---|
 | `decision-card.webp` | Hero, right column | A Decision card from ACHARYA, with SENAPATI at work beside it. 1600 px wide. |
 | `decision-card-narrow.webp` | Hero, phones | The same card cropped to the question. 1000 px wide. |
+| `how-order.webp` | How it works, step 1 | The whole window: the court around MANTRI and an order on its way to ACHARYA. 1400 px wide. |
+| `how-plan.webp` | How it works, step 2 | An open order: ACHARYA's plan and SENAPATI's proceedings. 1400 px wide. |
+| `how-merge.webp` | How it works, step 3 | A Merge card waiting for Seal and merge. 1400 px wide. |
 
 The page also has empty slots, each a `<template data-screenshot-slot="...">`
 block in `index.html`:
