@@ -80,7 +80,7 @@ window.MANTRI_PLATFORMS = {
         },
         "not-released": {
           short: "Engine only",
-          detail: "No release and no window. The engine and its mantri-court terminal command build from source on Linux (Ubuntu 22.04 or later), and the engine's tests pass there, but no real order has been run on Linux yet.",
+          detail: "Not available yet. No release and no window. The engine does not build on Linux today, so the mantri-court terminal command does not build there either.",
         },
       },
       moreUrl: "https://github.com/Denimworld12/mantri-ai-army",
