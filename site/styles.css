@@ -404,39 +404,43 @@ code {
   display: grid;
   grid-template-columns: minmax(0, 3fr) var(--seam) minmax(0, 5fr);
   grid-template-areas:
-    "title title title"
-    "act   .     lede"
+    "head  head  head"
     "order seam  proof"
     ".     .     proof";
   row-gap: clamp(28px, 3.4vw, 52px);
   align-items: start;
 }
 
-.hero__title {
-  grid-area: title;
+/* One block: both lines of the title on the left, the lede and the download beside them. */
+.hero__head {
+  grid-area: head;
   display: grid;
-  grid-template-columns: subgrid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  column-gap: clamp(32px, 4vw, 72px);
+  row-gap: 28px;
+  align-items: start;
+}
+
+.hero__title {
   font-family: var(--display);
   font-weight: 520;
-  font-size: clamp(min(2.5rem, 11.5vw), 0.8rem + 5.6vw, 6.75rem);
+  font-size: clamp(min(2.5rem, 11.5vw), 0.6rem + 4.4vw, 5.75rem);
   line-height: 0.98;
   letter-spacing: -0.035em;
   color: var(--ink);
 }
-.hero__line { grid-column: 1 / -1; }
-/* The court's line starts on the seam's far side, where MANTRI's column begins. */
-.hero__line--court { grid-column: 3; color: var(--forest); text-wrap: balance; }
+.hero__line { display: block; }
+.hero__line--court { color: var(--forest); text-wrap: balance; }
 
 .hero__lede {
-  grid-area: lede;
   max-width: 40ch;
-  font-size: clamp(1.125rem, 1rem + 0.4vw, 1.3125rem);
+  font-size: clamp(1.0625rem, 1rem + 0.25vw, 1.25rem);
   line-height: 1.5;
   color: var(--text);
   text-wrap: pretty;
 }
 
-.hero__act { grid-area: act; min-width: 0; }
+.hero__act { margin-top: 24px; min-width: 0; }
 
 .hero__actions {
   display: flex;
@@ -519,13 +523,14 @@ code {
 .seam__mark { width: 44px; height: 44px; border-radius: 11px; }
 .seam__name { font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.04em; color: var(--ink); }
 
-/* What comes back: the real window, level with the order; its caption on the row below. */
+/* What comes back: the real window, level with the order, its caption right under it. */
 .proof {
   grid-column: 3;
-  grid-row: 3 / span 2;
-  display: grid;
-  grid-template-rows: subgrid;
-  row-gap: 14px;
+  grid-row: 2 / span 2;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   min-width: 0;
 }
 .proof img {
@@ -1136,7 +1141,7 @@ code {
 
   .hero__line { animation: arrive 700ms var(--ease-out) both; }
   .hero__line--court { animation-delay: 90ms; }
-  .hero__lede, .hero__act { animation: arrive 700ms var(--ease-out) 180ms both; }
+  .hero__intro { animation: arrive 700ms var(--ease-out) 180ms both; }
   .order { animation: arrive 700ms var(--ease-out) 320ms both; }
   .seam { animation: seam-in 600ms var(--ease-out) 480ms both; }
   .proof { animation: arrive 800ms var(--ease-out) 560ms both; }
@@ -1174,9 +1179,9 @@ code {
 @media (max-width: 1000px) {
   .hero__grid {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "title" "lede" "act" "order" "seam" "proof" "proof";
+    grid-template-areas: "head" "order" "seam" "proof" "proof";
   }
-  .hero__line--court { grid-column: 1; }
+  .hero__head { grid-template-columns: minmax(0, 1fr); }
   .proof { grid-column: 1; grid-row: auto / span 2; }
   .order { max-width: 640px; }
   .seam { margin-block: -12px; }
@@ -1284,4 +1289,3 @@ code {
   font-weight: 600;
   color: var(--ink);
 }
-.no-js [data-decision-send] { display: none; }
