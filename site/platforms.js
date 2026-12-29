@@ -79,7 +79,7 @@ window.MANTRI_PLATFORMS = {
           detail: "A Linux release is being prepared. No build to download yet.",
         },
         "not-released": {
-          short: "Engine only",
+          short: "Not available yet",
           detail: "Not available yet. No release and no window. The engine does not build on Linux today, so the mantri-court terminal command does not build there either.",
         },
       },
