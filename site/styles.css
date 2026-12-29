@@ -1,21 +1,13 @@
 /* MANTRI AI Army: marketing site. Plain CSS, no build step.
-   Type: Bricolage Grotesque for titles, Familjen Grotesk for text (fonts/, SIL OFL 1.1).
+   Type: Instrument Sans for titles and text (fonts/, SIL OFL 1.1).
    Colour: the logo's forest and lime on warm stone; paper only for things that are papers (cards). */
 
 @font-face {
-  font-family: "Bricolage Grotesque";
-  font-style: normal;
-  font-weight: 200 800;
-  font-display: swap;
-  src: url("fonts/bricolage-grotesque-var.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Familjen Grotesk";
+  font-family: "Instrument Sans";
   font-style: normal;
   font-weight: 400 700;
   font-display: swap;
-  src: url("fonts/familjen-grotesk-var.woff2") format("woff2");
+  src: url("fonts/instrument-sans-var.woff2") format("woff2");
 }
 
 :root {
@@ -36,8 +28,8 @@
   --on-dark-muted: #b9c9ad;
   --line-dark: rgba(238, 244, 232, 0.16);
 
-  --display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
-  --font: "Familjen Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --font: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
   --max: 1240px;
@@ -401,60 +393,67 @@ code {
   }
 }
 
-/* ---------------------------------------------------------------- Hero */
+/* ---------------------------------------------------------------- Hero
+   Two columns that share one seam: you on the left (your line, your download, your order),
+   MANTRI and its court on the right (its line, what it does, what it brings back). */
 
-.hero { padding-block: clamp(32px, 4.4vw, 72px) clamp(72px, 9vw, 136px); }
+.hero { padding-block: clamp(28px, 4vw, 64px) clamp(72px, 9vw, 136px); }
 
 .hero__grid {
+  --seam: clamp(64px, 7vw, 112px);
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 3fr) var(--seam) minmax(0, 5fr);
   grid-template-areas:
-    "t t t t t t t t t t t t"
-    "c c c c c c h h h h h h";
-  column-gap: clamp(16px, 2.4vw, 40px);
-  row-gap: clamp(28px, 3.2vw, 48px);
+    "title title title"
+    "act   .     lede"
+    "order seam  proof"
+    ".     .     proof";
+  row-gap: clamp(28px, 3.4vw, 52px);
   align-items: start;
 }
-.hero__title { grid-area: t; }
-.hero__context { grid-area: c; min-width: 0; padding-top: clamp(8px, 2vw, 32px); }
-.handoff { grid-area: h; min-width: 0; }
 
 .hero__title {
+  grid-area: title;
+  display: grid;
+  grid-template-columns: subgrid;
   font-family: var(--display);
-  font-weight: 420;
-  font-size: clamp(min(2.6rem, 12.5vw), 0.7rem + 6vw, 6.6rem);
-  line-height: 0.96;
-  letter-spacing: -0.045em;
+  font-weight: 520;
+  font-size: clamp(min(2.5rem, 11.5vw), 0.8rem + 5.6vw, 6.75rem);
+  line-height: 0.98;
+  letter-spacing: -0.035em;
   color: var(--ink);
 }
-.hero__line { display: block; }
-.hero__line--second { color: var(--forest); padding-inline-start: 0.9em; }
+.hero__line { grid-column: 1 / -1; }
+/* The court's line starts on the seam's far side, where MANTRI's column begins. */
+.hero__line--court { grid-column: 3; color: var(--forest); text-wrap: balance; }
 
-.lede {
+.hero__lede {
+  grid-area: lede;
   max-width: 40ch;
-  font-size: clamp(1.125rem, 1rem + 0.45vw, 1.375rem);
-  line-height: 1.48;
+  font-size: clamp(1.125rem, 1rem + 0.4vw, 1.3125rem);
+  line-height: 1.5;
   color: var(--text);
   text-wrap: pretty;
 }
+
+.hero__act { grid-area: act; min-width: 0; }
 
 .hero__actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 16px 26px;
-  margin-top: 32px;
+  gap: 14px 24px;
 }
 
-.hero__fine { margin-top: 14px; font-size: 0.9375rem; color: var(--muted); max-width: 46ch; }
+.hero__fine { margin-top: 14px; font-size: 0.9375rem; color: var(--muted); max-width: 44ch; }
 
-/* Platform line under the hero, drawn from platforms.js by site.js. */
+/* Platform line, drawn from platforms.js by site.js. */
 .os-line {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 22px;
-  margin-top: 36px;
-  padding-top: 18px;
+  gap: 6px 20px;
+  margin-top: 28px;
+  padding-top: 16px;
   border-top: 1px solid var(--line);
   font-size: 0.9375rem;
 }
@@ -473,187 +472,69 @@ code {
   stroke-linejoin: round;
 }
 
-/* The handoff: route, then the card that was carried. */
-.route {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  position: relative;
-  margin-bottom: 22px;
-  font-size: 0.875rem;
-  color: var(--muted);
+/* Your order: the input. Same height as the window it turns into. */
+.order {
+  grid-area: order;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: clamp(22px, 2.4vw, 36px);
+  background: var(--paper);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-paper);
 }
-.route::before {
-  content: "";
-  position: absolute;
-  top: 17px;
-  left: 17px;
-  right: 17px;
-  height: 1px;
-  background: var(--line-strong);
-  transform-origin: left center;
+.order__label { font-size: 0.9375rem; font-weight: 600; color: var(--muted); }
+.order__text { margin: 0; }
+.order__text p {
+  font-family: var(--display);
+  font-size: clamp(1.25rem, 0.85rem + 0.8vw, 1.625rem);
+  font-weight: 480;
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  text-wrap: pretty;
 }
-.route__stop {
-  position: relative;
+.order__text p::before { content: "“"; }
+.order__text p::after { content: "”"; }
+.order__note { margin-top: auto; font-size: 0.9375rem; line-height: 1.45; color: var(--muted); }
+
+/* The seam: MANTRI stands between your order and the court's answer. */
+.seam {
+  grid-area: seam;
+  align-self: stretch;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  text-align: center;
+  gap: 10px;
 }
-.route__stop:first-child { align-items: flex-start; text-align: left; }
-.route__stop:last-child { align-items: flex-end; text-align: right; }
-.route__icon {
-  width: 34px; height: 34px;
-  padding: 7px;
-  border-radius: 50%;
-  background: var(--stone);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.route__mark { width: 34px; height: 34px; border-radius: 9px; }
-.route__stop--you { color: var(--ink); font-weight: 600; }
-.route__stop--you .route__icon { background: var(--forest); stroke: var(--lime); box-shadow: none; }
-
-.slip {
-  position: relative;
-  padding: clamp(20px, 2.4vw, 30px);
-  border-radius: var(--radius);
-  background: var(--paper);
-  box-shadow: var(--shadow-paper);
-  transform: rotate(-0.8deg);
-  transform-origin: 30% 100%;
-}
-
-.slip__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  padding-bottom: 16px;
-  margin-bottom: 18px;
-  border-bottom: 1px dashed var(--line-strong);
-  font-size: 0.875rem;
-}
-.slip__tag { font-weight: 700; color: var(--forest); }
-.slip__who { color: var(--muted); }
-
-.slip__q legend {
-  margin-bottom: 14px;
-  font-family: var(--display);
-  font-size: clamp(1.2rem, 1.05rem + 0.5vw, 1.45rem);
-  font-weight: 480;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-  color: var(--ink);
-}
-.slip__n { color: var(--muted); }
-
-.choice {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
-  padding: 10px 14px;
-  margin-top: 8px;
-  border-radius: 10px;
-  box-shadow: inset 0 0 0 1px var(--line);
-  font-size: 1rem;
-  color: var(--ink);
-  cursor: pointer;
-  transition:
-    box-shadow var(--t-fast) var(--ease-out),
-    background-color var(--t-fast) var(--ease-out);
-}
-.choice:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
-.choice:has(input:checked) { background: var(--lime-soft); box-shadow: inset 0 0 0 1.5px var(--forest); }
-.choice:has(input:focus-visible) { outline: 2px solid var(--forest); outline-offset: 2px; }
-
-.choice input {
-  appearance: none;
-  -webkit-appearance: none;
-  flex: none;
-  display: grid;
-  place-content: center;
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px var(--line-strong);
-  background: var(--paper);
-  cursor: pointer;
-}
-.choice input:focus-visible { outline: 0; }
-.choice input::before {
+.seam::before,
+.seam::after {
   content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--forest);
-  opacity: 0;
-  transform: scale(0.6);
-  transition: opacity var(--t-fast) var(--ease-out), transform var(--t-mid) var(--ease-out);
+  flex: 1;
+  width: 1px;
+  min-height: 20px;
+  background: var(--line-strong);
 }
-.choice input:checked { box-shadow: inset 0 0 0 1.5px var(--forest); }
-.choice input:checked::before { opacity: 1; transform: none; }
+.seam__mark { width: 44px; height: 44px; border-radius: 11px; }
+.seam__name { font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.04em; color: var(--ink); }
 
-.choice__text { flex: 1; min-width: 0; }
-.choice__tag {
-  flex: none;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--forest);
-}
-.choice__tag--quiet { color: var(--muted); font-weight: 500; }
-
-.slip__foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px 20px;
-  margin-top: 20px;
-}
-.slip__note { flex: 1 1 16ch; font-size: 0.875rem; color: var(--muted); line-height: 1.4; }
-
-.slip__sent {
+/* What comes back: the real window, level with the order; its caption on the row below. */
+.proof {
+  grid-column: 3;
+  grid-row: 3 / span 2;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: 18px;
-  row-gap: 6px;
-  align-items: start;
-  min-height: 236px;
-  align-content: center;
+  grid-template-rows: subgrid;
+  row-gap: 14px;
+  min-width: 0;
 }
-.slip__sent[hidden], .slip__ask[hidden] { display: none; }
-.seal {
-  grid-row: span 3;
-  display: grid;
-  place-items: center;
-  width: 72px;
-  height: 72px;
-  border-radius: 50%;
-  background: var(--forest);
-  box-shadow: inset 0 0 0 4px var(--forest), inset 0 0 0 5px rgba(159, 232, 112, 0.5), 0 6px 14px -6px rgba(10, 24, 3, 0.6);
-  transform: rotate(-8deg);
+.proof img {
+  width: 100%;
+  border-radius: calc(var(--radius) + 2px);
+  background: #0e1224;
+  box-shadow: var(--shadow-paper);
 }
-.seal svg { width: 38px; height: 38px; fill: var(--lime); }
-.slip__sent-title {
-  font-family: var(--display);
-  font-size: 1.4rem;
-  font-weight: 480;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
-  color: var(--ink);
-}
-.slip__sent-title:focus { outline: 0; }
-.slip__sent-body { font-size: 1rem; color: var(--text); }
-.slip__again { justify-self: start; margin-top: 8px; font-size: 0.9375rem; }
+.proof__cap { max-width: 62ch; font-size: 0.875rem; line-height: 1.45; color: var(--muted); }
 
 /* ---------------------------------------------------------------- Sections */
 
@@ -1242,33 +1123,23 @@ code {
 .screenshot img { border-radius: var(--radius); box-shadow: var(--shadow-paper); }
 
 /* ---------------------------------------------------------------- Motion
-   Purposeful only: the hero hands over its card once; things arrive as you reach them;
+   Purposeful only: the hero's order arrives before what comes back, once; things arrive as you reach them;
    controls answer the hand. No loops. Everything here is skipped under reduced motion. */
 
 @media (prefers-reduced-motion: no-preference) {
   @keyframes arrive {
     from { opacity: 0; transform: translateY(14px); filter: blur(6px); }
   }
-  @keyframes handover {
-    from { opacity: 0; transform: translate(-36px, 18px) rotate(-6deg); filter: blur(4px); }
-  }
-  @keyframes draw-route {
-    from { transform: scaleX(0); }
-  }
-  @keyframes stop-in {
-    from { opacity: 0; transform: translateY(6px); }
+  @keyframes seam-in {
+    from { opacity: 0; transform: scaleY(0.6); }
   }
 
-  .hero__line { animation: arrive 760ms var(--ease-out) both; }
-  .hero__line--second { animation-delay: 90ms; }
-  .hero__context { animation: arrive 760ms var(--ease-out) 200ms both; }
-  .route::before { animation: draw-route 900ms var(--ease-out) 360ms both; }
-  .route__stop { animation: stop-in 480ms var(--ease-out) both; }
-  .route__stop:nth-child(1) { animation-delay: 320ms; }
-  .route__stop:nth-child(2) { animation-delay: 560ms; }
-  .route__stop:nth-child(3) { animation-delay: 800ms; }
-  .slip { animation: handover 900ms var(--ease-out) 620ms both; }
-  .handoff .caption { animation: arrive 600ms var(--ease-out) 1100ms both; }
+  .hero__line { animation: arrive 700ms var(--ease-out) both; }
+  .hero__line--court { animation-delay: 90ms; }
+  .hero__lede, .hero__act { animation: arrive 700ms var(--ease-out) 180ms both; }
+  .order { animation: arrive 700ms var(--ease-out) 320ms both; }
+  .seam { animation: seam-in 600ms var(--ease-out) 480ms both; }
+  .proof { animation: arrive 800ms var(--ease-out) 560ms both; }
 
   /* Arrive when scrolled into view. Hidden only once site.js has started watching. */
   .js [data-reveal].is-waiting {
@@ -1282,20 +1153,6 @@ code {
       transform var(--t-slow) var(--ease-out),
       filter var(--t-slow) var(--ease-out);
   }
-
-  /* Decision card: the question leaves quietly, the seal lands with weight. */
-  @keyframes leave {
-    to { opacity: 0; transform: translateY(-6px); filter: blur(2px); }
-  }
-  @keyframes stamp {
-    0% { opacity: 0; transform: scale(1.35) rotate(-20deg); filter: blur(3px); }
-    60% { opacity: 1; transform: scale(0.94) rotate(-6deg); filter: none; }
-    100% { transform: scale(1) rotate(-8deg); }
-  }
-  .slip__ask.is-leaving { animation: leave 160ms var(--ease-in-out) forwards; }
-  .slip__sent:not([hidden]) .seal { animation: stamp 520ms var(--ease-out) both; }
-  .slip__sent:not([hidden]) > :not(.seal) { animation: arrive 420ms var(--ease-out) 160ms both; }
-  .slip__ask.is-back { animation: arrive 320ms var(--ease-out) both; }
 
   /* Folder switch: the new panel settles in. Not used when the keyboard drives the tabs. */
   @keyframes settle {
@@ -1317,10 +1174,14 @@ code {
 @media (max-width: 1000px) {
   .hero__grid {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "t" "c" "h";
+    grid-template-areas: "title" "lede" "act" "order" "seam" "proof" "proof";
   }
-  .hero__context { padding-top: 0; }
-  .handoff { max-width: 560px; }
+  .hero__line--court { grid-column: 1; }
+  .proof { grid-column: 1; grid-row: auto / span 2; }
+  .order { max-width: 640px; }
+  .seam { margin-block: -12px; }
+  .seam::before, .seam::after { flex: 0 0 20px; }
+  .seam { animation-name: arrive; }
 
   .court, .how, .word, .projects, .download, .install, .faq, .tools {
     grid-template-columns: minmax(0, 1fr);
@@ -1342,17 +1203,14 @@ code {
 
 @media (max-width: 560px) {
   body { font-size: 1.0625rem; }
-  .hero__line--second { padding-inline-start: 0; }
   .hero__actions .btn--lg { width: 100%; }
   .btn { white-space: normal; text-align: center; max-width: 100%; }
   .platform-row__action { white-space: normal; }
   .platform-row__action > * { max-width: 100%; }
-  .slip { transform: none; }
   .folder { grid-template-columns: minmax(0, 1fr); }
   .folders__tabs { gap: 0; }
   .folders__tab { padding-inline: 10px; }
   .folder > div:nth-child(even) { padding-left: 0; border-left: 0; }
-  .route { font-size: 0.8125rem; }
   .faq summary { font-size: 1.0625rem; }
   .faq details p { padding-right: 0; }
   .data-table th, .data-table td { padding: 14px 18px; }
@@ -1406,11 +1264,11 @@ code {
 }
 
 @media (forced-colors: active) {
-  .btn, .choice, .status__mark, .seal { border: 1px solid CanvasText; }
+  .btn, .status__mark { border: 1px solid CanvasText; }
 }
 
 @media print {
-  .site-header, .handoff, .nav__toggle, .copy { display: none; }
+  .site-header, .seam, .nav__toggle, .copy { display: none; }
   .section--court, .section--throne, .site-footer { background: none; color: #000; }
 }
 

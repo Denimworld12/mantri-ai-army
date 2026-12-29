@@ -51,44 +51,6 @@
     });
   }
 
-  // ---- The sample Decision card ------------------------------------------
-  // Nothing is sent anywhere: this only shows what answering a card feels like.
-  var card = document.querySelector("[data-decision]");
-  if (card) {
-    var ask = card.querySelector("[data-decision-ask]");
-    var sent = card.querySelector("[data-decision-sent]");
-    var send = card.querySelector("[data-decision-send]");
-    var reset = card.querySelector("[data-decision-reset]");
-    var title = card.querySelector("[data-decision-title]");
-    var choiceOut = card.querySelector("[data-decision-choice]");
-    var live = card.querySelector("[data-decision-live]");
-
-    var showSent = function () {
-      var picked = card.querySelector('input[type="radio"]:checked');
-      choiceOut.textContent = picked ? picked.value : "";
-      ask.hidden = true;
-      ask.classList.remove("is-leaving", "is-back");
-      sent.hidden = false;
-      title.focus({ preventScroll: true });
-      live.textContent = "Sample answer sent: " + choiceOut.textContent + ".";
-    };
-
-    send.addEventListener("click", function () {
-      if (calm()) { showSent(); return; }
-      ask.classList.add("is-leaving");
-      window.setTimeout(showSent, 160);
-    });
-
-    reset.addEventListener("click", function () {
-      sent.hidden = true;
-      ask.hidden = false;
-      if (!calm()) ask.classList.add("is-back");
-      live.textContent = "";
-      var picked = card.querySelector('input[type="radio"]:checked') || card.querySelector('input[type="radio"]');
-      if (picked) picked.focus({ preventScroll: true });
-    });
-  }
-
   // ---- Sample folders: an ARIA tabs widget ----------------------------------
   var folders = document.querySelector("[data-folders]");
   if (folders) {
