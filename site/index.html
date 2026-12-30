@@ -9,8 +9,8 @@
   <title>MANTRI AI Army: you are the king, MANTRI runs the court</title>
   <meta name="description" content="A Mac app for running a court of AI coding agents. You talk only to MANTRI, the chief minister. It hands the work to its court, reports back, and brings the decisions to you. Preview for macOS; Windows in progress.">
   <link rel="canonical" href="https://denimworld12.github.io/mantri-ai-army/">
-  <meta name="theme-color" content="#f4f2ea">
-  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#05060b">
+  <meta name="color-scheme" content="dark">
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="MANTRI AI Army">
@@ -31,7 +31,7 @@
   <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="favicon-512.png" type="image/png" sizes="512x512">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="preload" href="fonts/instrument-sans-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/SpaceGrotesk.woff" as="font" type="font/woff" crossorigin>
   <link rel="stylesheet" href="styles.css">
   <script src="platforms.js" defer></script>
   <script src="site.js" defer></script>
@@ -42,7 +42,7 @@
   <header class="site-header" data-header>
     <nav class="nav container" aria-label="Main">
       <a class="brand" href="#top" rel="home" aria-label="MANTRI AI Army, back to top">
-        <img class="brand__logo" src="logo-lockup.svg" width="377" height="64" alt="">
+        <img class="brand__logo" src="logo-lockup-dark.svg" width="377" height="64" alt="">
       </a>
 
       <button class="nav__toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="site-menu">
@@ -118,15 +118,15 @@
         </figure>
 
         <div class="seam" aria-hidden="true">
-          <img class="seam__mark" src="logo-mark.svg" width="44" height="44" alt="">
+          <img class="seam__mark" src="logo-mark-dark.svg" width="44" height="44" alt="">
           <span class="seam__name">MANTRI</span>
         </div>
 
         <figure class="proof" aria-describedby="proof-cap">
           <picture>
             <source media="(max-width: 640px)" srcset="screenshots/decision-card-narrow.webp" width="1000" height="702">
-            <img src="screenshots/decision-card.webp" width="1600" height="809" fetchpriority="high"
-              alt="The MANTRI AI Army window with that order open. ACHARYA has a question, “How should overspending be shown?”, with three answers to pick from: Turn the bar red (recommended), Send a notification, or Both, or your own answer.">
+            <img src="screenshots/decision-card.webp" width="1770" height="1140" fetchpriority="high"
+              alt="The MANTRI AI Army window with that order open. ACHARYA has a question, “How should overspending be shown?”, with three answers to pick from: Turn the bar red (recommended), Send a notification, or Both, or your own answer. Beside it, SENAPATI is at work editing the budget screen and running its tests.">
           </picture>
           <figcaption class="proof__cap" id="proof-cap">What comes back: ACHARYA asks one question before the screen is finished, and SENAPATI keeps working meanwhile. The app’s own window, showing a sample project with simulated data.</figcaption>
         </figure>
@@ -231,7 +231,7 @@
               <p>MANTRI answers you itself, or writes a brief and hands out tasks. Each task is its own supervised session, so several run side by side.</p>
             </div>
             <figure class="step__shot">
-              <img src="screenshots/how-order.webp" width="1400" height="902" loading="lazy" decoding="async"
+              <img src="screenshots/how-order.webp" width="1770" height="1140" loading="lazy" decoding="async"
                 alt="The MANTRI window: SENAPATI, SARATHI, DOOT and ACHARYA drawn around MANTRI’s mark, ACHARYA working on “Plan the cake-catching cat”. Below, the King’s order “Make a game where a bakery cat catches falling cakes.” sits above the box “Your order for MANTRI”.">
               <figcaption>An order on its way to ACHARYA. Sample project, simulated data.</figcaption>
             </figure>
@@ -244,8 +244,8 @@
               <p>SARATHI flags a task gone quiet. DOOT brings word: a report, a failure, a question or work to merge reaches you as a notification.</p>
             </div>
             <figure class="step__shot">
-              <img src="screenshots/how-plan.webp" width="1400" height="707" loading="lazy" decoding="async"
-                alt="An order open in the app: ACHARYA proposes “Daily challenge: the plan” in five numbered steps and says nothing starts until you approve. Beside it, SENAPATI’s proceedings show it reading and editing PlayerJump.cs and running the level 4 play test.">
+              <img src="screenshots/how-plan.webp" width="1770" height="1140" loading="lazy" decoding="async"
+                alt="The MANTRI window with an order open: ACHARYA proposes “Daily challenge: the plan” in five numbered steps and says nothing starts until you approve. Beside it, SENAPATI’s proceedings show it reading and editing PlayerJump.cs and running the level 4 play test.">
               <figcaption>ACHARYA’s plan on the left, SENAPATI at work on the right. Sample project, simulated data.</figcaption>
             </figure>
           </li>
@@ -257,8 +257,8 @@
               <p>When SENAPATI hands work back, the app commits it on its own branch and brings it in. In a folder set to <strong>Hold for my seal</strong>, it waits instead on a <strong>Merge</strong> card until you choose <strong>Seal and merge</strong>.</p>
             </div>
             <figure class="step__shot">
-              <img src="screenshots/how-merge.webp" width="1400" height="866" loading="lazy" decoding="async"
-                alt="A Merge card from SENAPATI titled “Build the cake order form”: your order, an offer of ACHARYA’s review, why the change was made, six changed files with their line counts, and the buttons Discard and Seal and merge.">
+              <img src="screenshots/how-merge.webp" width="1770" height="1140" loading="lazy" decoding="async"
+                alt="The MANTRI window with a Merge card from SENAPATI titled “Build the cake order form”: your order, an offer of ACHARYA’s review, why the change was made, six changed files with their line counts, and the buttons Discard and Seal and merge. Below it, two more cards wait for your word.">
               <figcaption>Finished work waiting for your seal. Sample project, simulated data.</figcaption>
             </figure>
           </li>
