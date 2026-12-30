@@ -430,10 +430,11 @@ code {
 .hero__title {
   font-family: var(--display);
   font-weight: 520;
-  font-size: clamp(min(2.5rem, 11.5vw), 0.6rem + 4.4vw, 5.75rem);
+  font-size: clamp(min(2.5rem, 11.5vw), 0.6rem + 5.2vw, 4.75rem);
   line-height: 0.98;
   letter-spacing: -0.035em;
   color: var(--text);
+  align-self: center; /* balanced against the taller lede and download column beside it */
 }
 .hero__line { display: block; }
 .hero__line--court { color: var(--mute); text-wrap: balance; }
