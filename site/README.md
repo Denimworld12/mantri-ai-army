@@ -66,7 +66,7 @@ captured from a Mac; only the page inside it is the app's own.
 | `decision-card.webp` | Hero, right column | The whole window: a Decision card from ACHARYA, with SENAPATI at work beside it. 1770 px wide. |
 | `decision-card-narrow.webp` | Hero, phones | The same card cropped to the question. 1000 px wide. |
 | `how-order.webp` | How it works, step 1 | The whole window: the court around MANTRI and an order on its way to ACHARYA. 1770 px wide. |
-| `how-plan.webp` | How it works, step 2 | An open order: The whole window: an open order, with ACHARYA's plan and SENAPATI's proceedings. 1770 px wide. |
+| `how-plan.webp` | How it works, step 2 | The whole window: an open order, with ACHARYA's plan and SENAPATI's proceedings. 1770 px wide. |
 | `how-merge.webp` | How it works, step 3 | The whole window: a Merge card waiting for Seal and merge. 1770 px wide. |
 
 The page also has empty slots, each a `<template data-screenshot-slot="...">`
