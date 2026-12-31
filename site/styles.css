@@ -262,7 +262,7 @@ code {
 }
 
 .brand { display: inline-flex; flex: 0 1 auto; min-width: 0; }
-.brand__logo { height: 30px; width: auto; max-width: 100%; object-fit: contain; object-position: left center; }
+.brand__logo { height: 44px; width: auto; max-width: 100%; object-fit: contain; object-position: left center; }
 
 .nav__menu {
   display: flex;
@@ -527,7 +527,7 @@ code {
   min-height: 20px;
   background: var(--line-2);
 }
-.seam__mark { width: 44px; height: 44px; border-radius: 11px; }
+.seam__mark { width: 44px; height: 44px; }
 .seam__name { font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.04em; color: var(--text); }
 
 /* What comes back: the real window, level with the order, its caption right under it. */
@@ -601,7 +601,7 @@ code {
   padding-block: clamp(22px, 2.6vw, 34px);
   border-bottom: 1px solid var(--line);
 }
-.roster__mark { width: 44px; height: 44px; border-radius: 11px; }
+.roster__mark { width: 44px; height: 44px; }
 .roster__icon {
   width: 44px; height: 44px;
   padding: 10px;
@@ -1130,7 +1130,7 @@ code {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 32px 48px;
 }
-.footer__logo { height: 34px; width: auto; }
+.footer__logo { height: 48px; width: auto; }
 .footer__tag { margin-top: 14px; font-family: var(--display); font-size: 1.35rem; letter-spacing: -0.02em; color: var(--text); }
 .footer__nav ul { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
 .footer__nav a { color: var(--text); text-decoration: none; }

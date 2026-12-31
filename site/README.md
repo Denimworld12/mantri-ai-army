@@ -10,7 +10,7 @@ requests. The fonts are served from `fonts/`.
 | `styles.css` | All styling. Colours and sizes are in `:root` at the top; the colours are the app's own, from `Sources/MantriAppUI/Web/window.css`, so the page and the app look like one product. |
 | `platforms.js` | **The platform status.** The download table, the hero badges, the download buttons and the FAQ answer are all drawn from it. |
 | `site.js` | Draws the platform data into the page and runs the small interactions: the mobile menu, the project tabs, the copy button, the steps rail and the scroll reveals. All motion stops when the visitor asks for reduced motion, and the page works with JavaScript off. |
-| `logo-mark.svg`, `logo-wordmark.svg`, `logo-lockup.svg` | The logo: the mark (MANTRI, the chess minister), the name, and both together. Each has a `-dark` twin for dark backgrounds. Text is converted to outlines, so they need no font. |
+| `logo-mark.svg`, `logo-wordmark.svg`, `logo-lockup.svg` | The logo: the mark (MANTRI, the minister), the name, and both together. Each has a `-dark` twin for dark backgrounds. Text is converted to outlines, so they need no font. |
 | `favicon.svg`, `favicon-32.png`, `favicon-512.png`, `apple-touch-icon.png` | Icons, drawn from the logo mark. |
 | `social-preview.svg`, `social-preview.png` | The 1200×630 picture shown when the link is shared. |
 | `screenshots/` | Pictures of the app's own window, showing a sample project with simulated data. See [Screenshots](#screenshots). |
@@ -96,15 +96,21 @@ previews need absolute addresses.
 
 ## Change the social picture, logo or icons
 
-The logo mark is drawn on a 64-unit grid in `logo-mark.svg`; `favicon.svg`, the
-lockups and `social-preview.svg` repeat the same shapes, so change them
-together. The wordmark is Inter Black ("MANTRI") and Inter Semibold ("AI Army")
-converted to outlines, so the logo files keep Inter even though the page text
-uses Space Grotesk.
+The logo is a royal crest: a crown (the king) over a heraldic shield that holds
+the minister's seal (MANTRI, the chief minister), between two laurel sprigs. The
+mark is drawn on a 64-unit grid in `logo-mark.svg`; `favicon.svg` is a bolder,
+filled form of the same crest for tiny sizes, and the lockups and
+`social-preview.svg` repeat the detailed shapes, so change them together. The
+plain files are midnight (`#05060b`) for light backgrounds and the `-dark` twins
+are cyan (`#7cd9ff`) for dark ones. The wordmark is Cinzel ("MANTRI" and
+"AI ARMY") converted to outlines (licence in `fonts/OFL-Cinzel.txt`), so the logo
+files need no font. `Scripts/AppIcon.svg` is the macOS app icon source: the same
+crest on a midnight rounded square.
 
 After editing, re-render the PNGs at the same sizes: `social-preview.png`
 1200×630, `favicon-32.png` 32×32, `favicon-512.png` 512×512 and
-`apple-touch-icon.png` 180×180, in any browser or SVG tool, for example by
+`apple-touch-icon.png` 180×180 (and, for the app, `Scripts/AppIcon.png` and
+`Scripts/AppIcon.icns`), in any browser or SVG tool, for example by
 opening the SVG in Chrome with a 1200×630 window and taking a screenshot.
 
 ## Rules for the words
