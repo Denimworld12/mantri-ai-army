@@ -96,16 +96,15 @@ previews need absolute addresses.
 
 ## Change the social picture, logo or icons
 
-The logo is a royal crest: a crown (the king) over a heraldic shield that holds
-the minister's seal (MANTRI, the chief minister), between two laurel sprigs. The
-mark is drawn on a 64-unit grid in `logo-mark.svg`; `favicon.svg` is a bolder,
-filled form of the same crest for tiny sizes, and the lockups and
-`social-preview.svg` repeat the detailed shapes, so change them together. The
-plain files are midnight (`#05060b`) for light backgrounds and the `-dark` twins
-are cyan (`#7cd9ff`) for dark ones. The wordmark is Cinzel ("MANTRI" and
-"AI ARMY") converted to outlines (licence in `fonts/OFL-Cinzel.txt`), so the logo
-files need no font. `Scripts/AppIcon.svg` is the macOS app icon source: the same
-crest on a midnight rounded square.
+The logo is the king and his minister (MANTRI) as two 16-bit chess sprites, an
+older-computer look: a pixel king with a cross and a pixel minister with a
+mitre, on a ground line with a one-pixel shadow. The mark is drawn on a 64-unit
+grid in `logo-mark.svg`; `favicon.svg`, the lockups and `social-preview.svg`
+repeat the same shapes, so change them together. The plain files are midnight
+(`#05060b`) for light backgrounds and the `-dark` twins are cyan (`#7cd9ff`)
+for dark ones. The lettering is a hand-drawn 5x7 bitmap font, drawn as shapes,
+so the logo files need no font. `Scripts/AppIcon.svg` is the macOS app icon
+source: the same sprites on a midnight rounded square.
 
 After editing, re-render the PNGs at the same sizes: `social-preview.png`
 1200×630, `favicon-32.png` 32×32, `favicon-512.png` 512×512 and
