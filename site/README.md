@@ -7,13 +7,14 @@ requests. The fonts are served from `fonts/`.
 | File | What it is |
 |---|---|
 | `index.html` | The whole page. |
-| `styles.css` | All styling. Colours and sizes are in `:root` at the top. |
+| `styles.css` | All styling. Colours and sizes are in `:root` at the top; the colours are the app's own, from `Sources/MantriAppUI/Web/window.css`, so the page and the app look like one product. |
 | `platforms.js` | **The platform status.** The download table, the hero badges, the download buttons and the FAQ answer are all drawn from it. |
-| `site.js` | Draws the platform data into the page and runs the small interactions: the mobile menu, the decision card, the project tabs, the copy button, the steps rail and the scroll reveals. All motion stops when the visitor asks for reduced motion, and the page works with JavaScript off. |
+| `site.js` | Draws the platform data into the page and runs the small interactions: the mobile menu, the project tabs, the copy button, the steps rail and the scroll reveals. All motion stops when the visitor asks for reduced motion, and the page works with JavaScript off. |
 | `logo-mark.svg`, `logo-wordmark.svg`, `logo-lockup.svg` | The logo: the mark (MANTRI, the chess minister), the name, and both together. Each has a `-dark` twin for dark backgrounds. Text is converted to outlines, so they need no font. |
 | `favicon.svg`, `favicon-32.png`, `favicon-512.png`, `apple-touch-icon.png` | Icons, drawn from the logo mark. |
 | `social-preview.svg`, `social-preview.png` | The 1200×630 picture shown when the link is shared. |
-| `fonts/` | Bricolage Grotesque (headings) and Familjen Grotesk (text), variable, Latin, with their licence `Bricolage-Familjen-OFL.txt`. Inter and `Inter-OFL.txt` are kept for `social-preview.svg`. |
+| `screenshots/` | Pictures of the app's own window, showing a sample project with simulated data. See [Screenshots](#screenshots). |
+| `fonts/` | The app's own fonts, copied from `Sources/MantriAppUI/Web/fonts/`: Space Grotesk (headings and text) and JetBrains Mono (code), with their licences `OFL-SpaceGrotesk.txt` and `OFL-JetBrainsMono.txt`. Inter and `Inter-OFL.txt` are kept for `social-preview.svg`. |
 | `.nojekyll` | Tells GitHub Pages to serve the files as they are. |
 
 ## Preview it locally
@@ -48,25 +49,37 @@ release notes, including the `.dmg` file name, its SHA-256 and the commit it was
 built from. When a new release is published, update them from its release page
 in the same change as the `download` link in `platforms.js`.
 
-## Add real screenshots
+## Screenshots
 
-The page has three empty slots for pictures of the app, each a `<template
-data-screenshot-slot="...">` block in `index.html`:
+The pictures in `screenshots/` are the app's real window (`Sources/MantriAppUI/Web`)
+rendered with the sample projects of its test harness, so every caption says
+the data is simulated. Keep it that way: never show a picture of something the
+app does not do.
+
+Each render is 1180×760 points at 1.5×, framed as the macOS window it runs in:
+rounded corners, a faint edge and the three window buttons drawn in the empty
+strip the app leaves for them (it hides the title bar). The frame is drawn, not
+captured from a Mac; only the page inside it is the app's own.
+
+| File | Where it sits | What it shows |
+|---|---|---|
+| `decision-card.webp` | Hero, right column | The whole window: a Decision card from ACHARYA, with SENAPATI at work beside it. 1770 px wide. |
+| `decision-card-narrow.webp` | Hero, phones | The same card cropped to the question. 1000 px wide. |
+| `how-order.webp` | How it works, step 1 | The whole window: the court around MANTRI and an order on its way to ACHARYA. 1770 px wide. |
+| `how-plan.webp` | How it works, step 2 | The whole window: an open order, with ACHARYA's plan and SENAPATI's proceedings. 1770 px wide. |
+| `how-merge.webp` | How it works, step 3 | The whole window: a Merge card waiting for Seal and merge. 1770 px wide. |
+
+The page also has empty slots, each a `<template data-screenshot-slot="...">`
+block in `index.html`:
 
 | Slot | Where it sits | File to add |
 |---|---|---|
-| `hero-window` | Under the hero | `screenshots/hero-window.png` |
 | `decision-card` | In "Your word, on a card" | `screenshots/decision-card.png` |
 | `merge-card` | In "Your folder stays yours" (safety) | `screenshots/merge-card.png` |
 
 To fill one: add the image under `site/screenshots/`, then replace the
 `<template ...>` and `</template>` lines around its `<figure>` so the figure is
 part of the page. Keep the `width`, `height` and `alt` attributes accurate.
-
-**Before you publish any picture of the app window:** the project README says
-the window's look and motion closely follow another product, so it must have a
-lawyer's review before any public release, demo or marketing picture. The site
-ships with no screenshots for that reason; it uses simple drawings instead.
 
 ## Publish on GitHub Pages
 
@@ -87,7 +100,7 @@ The logo mark is drawn on a 64-unit grid in `logo-mark.svg`; `favicon.svg`, the
 lockups and `social-preview.svg` repeat the same shapes, so change them
 together. The wordmark is Inter Black ("MANTRI") and Inter Semibold ("AI Army")
 converted to outlines, so the logo files keep Inter even though the page text
-uses other fonts.
+uses Space Grotesk.
 
 After editing, re-render the PNGs at the same sizes: `social-preview.png`
 1200×630, `favicon-32.png` 32×32, `favicon-512.png` 512×512 and
