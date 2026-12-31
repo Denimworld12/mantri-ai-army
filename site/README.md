@@ -89,8 +89,8 @@ part of the page. Keep the `width`, `height` and `alt` attributes accurate.
    to `main` that touches `site/` or the workflow file, on a Linux runner with no secrets. It can
    also be run by hand from the Actions tab.
 
-The site will be at <https://denimworld12.github.io/mantri-ai-army/>. If it
-moves (another owner, or a custom domain), update the `canonical`, `og:url`,
+The site is served from <https://mantri.callynixai.com/> (set by `CNAME`). If it
+moves, update the `canonical`, `og:url`,
 `og:image` and `twitter:image` addresses at the top of `index.html`; link
 previews need absolute addresses.
 
