@@ -213,6 +213,7 @@ jobs:
           $report = Get-Content recorded\run.json -Raw | ConvertFrom-Json
           if ($report.outcome -ne "needs_sign_in" -and $report.outcome -ne "ready") { throw "outcome: $($report.outcome)" }
           if (-not $report.protection.senapati_allowed) { throw "the protection probe refused SENAPATI" }
+          $global:LASTEXITCODE = 0
 
       - name: A second run changes nothing
         run: |
@@ -222,6 +223,7 @@ jobs:
           $left = @($report.cards | Where-Object { $_.step -in "claude", "codex", "copilot" -and $_.status -ne "ready" } | ForEach-Object { $_.step })
           $ran = @($report.ran | Where-Object { $_ -notin $left })
           if ($ran.Count -ne 0) { throw "a second run ran: $($ran -join ', ')" }
+          $global:LASTEXITCODE = 0
 
       - name: The interop escape is closed
         run: |
