@@ -35,7 +35,7 @@ extension CourtCore {
     /// that was told the same ended with an error.
     private func startTurn(
         for order: Order, items: [CourtStore.InboxItem], after previous: ResumePoint?, lost: ResumePoint? = nil,
-        toldBefore: Bool = false
+        why: String = "the earlier conversation could not be found", toldBefore: Bool = false
     ) {
         if let gone = folderGone(order.workspacePath) {
             end(order.id, as: .failed, reason: gone + Self.chooseFolderAgain)
@@ -48,7 +48,7 @@ extension CourtCore {
             resolution = .fresh(
                 SessionPlace(backend: backend, account: account),
                 handoff: Handoff(
-                    fromBackend: backendID, fromAccount: account.id, reason: "the earlier conversation could not be found"))
+                    fromBackend: backendID, fromAccount: account.id, reason: why))
         } else if let resolved = resolvePlace(for: court.orchestrator, after: previous, mayChangeTool: mayChangeTool(order.id)) {
             resolution = resolved
         } else {
@@ -103,6 +103,11 @@ extension CourtCore {
         if items.contains(where: { $0.delegationID == nil }), let directions = directionsForMantri(in: order.workspacePath) {
             message = directions + "\n\n" + message
         }
+        // What the King did in the folder since MANTRI last heard comes last,
+        // so it is read after anything older that it changes.
+        var news: [CourtStore.FolderNews] = []
+        persist { news = try store.waitingNews(inWorkspace: order.workspacePath) }
+        if !news.isEmpty { message += "\n\n" + Self.newsWords(news) }
         let attached = attachmentsForMantri(of: order, items: items)
         if let attached { message = attached.words + "\n\n" + message }
         if let handoff { message = handoff.text + "\n\n" + message }
@@ -122,7 +127,7 @@ extension CourtCore {
         recordToolUse(on: place, request: request, away: resolution.away, orderID: order.id, delegationID: nil)
 
         let started = MantriTurn(
-            orderID: order.id, items: items, run: run, backend: place.backend.id, accountID: place.account.id,
+            orderID: order.id, items: items, news: news, run: run, backend: place.backend.id, accountID: place.account.id,
             handoffID: handoff?.id, resumed: sessionID != nil)
         turn = started
         supervisor.begin(
@@ -139,6 +144,20 @@ extension CourtCore {
                 await self.handleTurn(event, token: token)
             }
         }
+    }
+
+    /// Keeps word of what the King did in the folder at `path`, for MANTRI
+    /// to hear with its next turn there. It wakes no turn of its own: an
+    /// order that is over is not taken up again to hear it.
+    func tellMantriLater(_ text: String, in path: String) {
+        persist { try store.addNews(CourtStore.FolderNews(id: UUID().uuidString, workspacePath: path, text: text, createdAt: now())) }
+    }
+
+    /// How a turn tells MANTRI the news of its folder.
+    static func newsWords(_ news: [CourtStore.FolderNews]) -> String {
+        "[Court news] Since you last heard from the court, the King has done this in the working folder, oldest first. "
+            + "It is how things stand now, whatever an earlier message said:\n"
+            + news.map { "- \($0.text)" }.joined(separator: "\n")
     }
 
     /// Whether MANTRI's part in an order may still go on on another tool: it moves to one once.
@@ -206,6 +225,12 @@ extension CourtCore {
         case .conversationLost:
             current.conversationLost = true
 
+        case .summarised(let tokens):
+            note(.mantri, Self.summarisedWords(name(.mantri), tokensBefore: tokens), orderID: orderID)
+
+        case .contextFull:
+            current.contextFull = true
+
         case .signedOut:
             current.signedOut = true
 
@@ -270,6 +295,16 @@ extension CourtCore {
                 lost: ResumePoint(sessionID: nil, backend: ended.backend, accountID: ended.accountID))
             return
         }
+        // Its conversation in this folder is full: it goes on in a new one,
+        // from a summary of the court's records, unless this turn already began from one.
+        if ended.contextFull, ended.handoffID == nil {
+            persist { try store.forgetSession(forWorkspace: order.workspacePath) }
+            // Starting it says why, and that MANTRI is given a summary of the work so far.
+            startTurn(
+                for: order, items: ended.items, after: nil,
+                lost: ResumePoint(sessionID: nil, backend: ended.backend, accountID: ended.accountID), why: Self.contextFullReason)
+            return
+        }
         if let guardFailure = ended.guardFailure {
             end(orderID, as: .failed, reason: guardFailure)
             return
@@ -322,6 +357,7 @@ extension CourtCore {
         var stillOwed = false
         let written = persist {
             try store.markDelivered(ended.items, at: now())
+            try store.markDelivered(ended.news, at: now())
             stillOwed = try store.waitingInbox().contains { $0.orderID == orderID }
         }
         guard written else {
@@ -362,8 +398,9 @@ extension CourtCore {
         let tried = turnRetries[order.id, default: 0]
         guard tried < turnRetryDelays.count else {
             turnRetries[order.id] = nil
-            var reason = reason
             let tool = backend(for: .mantri)
+            // A reply cut off at a length limit is named as that, not as an error in general.
+            var reason = Self.isLengthLimit(reason) ? "\(tool.displayName) cut the reply off at its length limit: \(reason)" : reason
             if let freeAt = everyAccountResting(on: tool.id) {
                 if let last = reason.last, !".!?…".contains(last) { reason += "." }
                 reason +=
@@ -374,7 +411,10 @@ extension CourtCore {
             return
         }
         turnRetries[order.id] = tried + 1
-        note(.mantri, "This turn ended with an error: \(retryWords(after: reason, tried: tried))", orderID: order.id)
+        let trouble =
+            Self.isLengthLimit(reason)
+            ? "\(backend(for: .mantri).displayName) cut this turn's reply off at its length limit: " : "This turn ended with an error: "
+        note(.mantri, trouble + retryWords(after: reason, tried: tried), orderID: order.id)
         let orderID = order.id
         retryWaits[orderID] = afterPause(tried: tried) { await $0.retryWaitEnded(orderID) }
         refreshCourt()
@@ -436,7 +476,7 @@ extension CourtCore {
         case .courtStatus:
             answer(courtStatus(), false)
         case .steer:
-            let (text, isError) = steer(taskID: argument("task"), instruction: argument("instruction"))
+            let (text, isError) = steer(taskID: argument("task"), instruction: argument("instruction"), orderID: orderID)
             answer(text, isError)
         case .report, .ask, .propose:
             answer("That tool is for the members of the court, not for \(name(.mantri)).", true)
@@ -456,6 +496,9 @@ extension CourtCore {
         guard let personaID = court.agent(named: to), let persona = court.persona(personaID) else {
             let members = court.agents.map(\.info.id.rawValue).joined(separator: ", ")
             return answer("There is no court member \"\(to)\" to give work to. Give it to one of: \(members).", true)
+        }
+        if let refusal = addressedRefusal(for: order, to: personaID) {
+            return answer(refusal, true)
         }
         guard !brief.isEmpty else {
             return answer("The brief is empty. \(persona.info.name) sees only the brief, so it must say what is wanted.", true)
@@ -527,9 +570,11 @@ extension CourtCore {
         return refusal
     }
 
-    /// Makes the task's own copy of the King's folder, then starts the task in it.
-    private func giveOwnCopy(
-        to delegation: Delegation, with persona: CourtDefinition.Persona, of order: Order, turn token: UUID,
+    /// Makes the task's own copy of the King's folder, then starts the task
+    /// in it. `token` is the turn of MANTRI's that gave it out; `nil` for a
+    /// part of a plan, which starts only while it is still waiting.
+    func giveOwnCopy(
+        to delegation: Delegation, with persona: CourtDefinition.Persona, of order: Order, turn token: UUID?,
         stop: GitStop, answer: ToolAnswer
     ) async {
         let (id, orderID) = (delegation.id, delegation.orderID)
@@ -566,7 +611,8 @@ extension CourtCore {
         // While git worked the order may have been stopped or the court may
         // have begun to close. Then the task is not started, and the copy,
         // which nothing has been written to, is taken away again.
-        guard turn?.token == token, orders[orderID] != nil, endings[orderID] == nil, !shuttingDown else {
+        let stillWanted = token.map { turn?.token == $0 } ?? (delegations[id]?.status == .waiting)
+        guard stillWanted, orders[orderID] != nil, endings[orderID] == nil, !shuttingDown else {
             await offActor { workspace.abandon(worktree.root, branch: worktree.branch, git: git) }
             return answer(Self.orderStoppedAnswer, true)
         }
@@ -579,7 +625,8 @@ extension CourtCore {
         }
         // Held work it could not start from, so MANTRI does not take it for there.
         let missed = held.flatMap { worktree.builtOn == nil ? $0.merge.delegationID : nil }
-        let (text, isError) = begin(delegation, in: worktree, builtOn: builtOn, notBuiltOn: missed, with: persona)
+        let (text, isError) = begin(
+            delegation, in: worktree, builtOn: builtOn, notBuiltOn: missed, with: persona, tellsMantriOfFailure: token == nil)
         answer(text, isError)
     }
 
@@ -625,10 +672,12 @@ extension CourtCore {
         return sentences.isEmpty ? nil : sentences.joined(separator: " ")
     }
 
-    /// Puts a task on record and starts its session. Returns what MANTRI is told.
-    private func begin(
+    /// Puts a task on record and starts its session. Returns what MANTRI is
+    /// told. With `tellsMantriOfFailure`, for a task no call of MANTRI's is
+    /// waiting on, a task that cannot start ends telling MANTRI so.
+    func begin(
         _ delegation: Delegation, in worktree: TaskWorktree?, builtOn: BuiltOn? = nil, notBuiltOn missed: String? = nil,
-        with persona: CourtDefinition.Persona
+        with persona: CourtDefinition.Persona, tellsMantriOfFailure: Bool = false
     ) -> (String, isError: Bool) {
         let (id, orderID, personaID) = (delegation.id, delegation.orderID, delegation.persona)
         guard
@@ -651,13 +700,16 @@ extension CourtCore {
         record(personaID, .assigned, delegation.summary, orderID: orderID, delegationID: id)
 
         if let failure = startTask(delegation, after: nil) {
-            closeDelegation(delegation, as: .failed, result: failure, tellMantri: false)
+            closeDelegation(delegation, as: .failed, result: failure, tellMantri: tellsMantriOfFailure)
             return ("\(persona.info.name) could not be started on the task: \(failure)", true)
         }
 
         var answer =
             "Task \(id)\(Self.kingsName(delegation)) is with \(persona.info.name), who works on it alone from here. "
             + "The result will be brought to you as a message when it is ready; there is no need to wait or to check."
+        if let hold = roomHolds[id] {
+            answer += " It waits for room on this Mac before it starts (\(hold.wait.short)), and starts by itself once there is room."
+        }
         if let count = commitsNotInCopy[id], let below = builtOn?.delegationID {
             answer += " Its copy starts from task \(below)'s work, which waits for the King. " + Self.commitsNotInCopySentence(count)
         }
@@ -698,8 +750,14 @@ extension CourtCore {
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
         let betweenTries = tasksBetweenTries()
         let parked = delegations.values.filter { isParked($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        let signingIn = tasksWaitingForSignIn()
         let interrupted = delegations.values.filter { isInterrupted($0.id) }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
-        guard !atWork.isEmpty || !beingBroughtIn.isEmpty || !betweenTries.isEmpty || !parked.isEmpty || !interrupted.isEmpty else {
+        let held = stuckDelegations()
+        let waitingParts = delegations.values.filter { $0.status == .waiting }.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        guard
+            !atWork.isEmpty || !beingBroughtIn.isEmpty || !betweenTries.isEmpty || !parked.isEmpty || !signingIn.isEmpty
+                || !interrupted.isEmpty || !held.isEmpty || !waitingParts.isEmpty
+        else {
             return "No task is running."
         }
 
@@ -718,10 +776,28 @@ extension CourtCore {
                 "- task \(delegation.id)\(Self.kingsName(delegation)): \(name(delegation.persona)), \"\(delegation.summary)\", waiting for the King's answer to "
                     + "\"\(openQuestion(of: delegation.id)?.title ?? "")\"; it carries on once the King answers")
         }
+        for delegation in signingIn {
+            let tool = signInHolds[delegation.id].flatMap { registry.backend($0.backend)?.displayName } ?? "its tool"
+            lines.append(
+                "- task \(delegation.id)\(Self.kingsName(delegation)): \(name(delegation.persona)), \"\(delegation.summary)\", waiting for the King to sign in to "
+                    + "\(tool), with no session at work; it carries on once the King signs in or moves it to another tool")
+        }
+        for delegation in held {
+            let tool = stuckHolds[delegation.id].map { toolDisplayName($0.backend) } ?? "its tool"
+            lines.append(
+                "- task \(delegation.id)\(Self.kingsName(delegation)): \(name(delegation.persona)), \"\(delegation.summary)\", held because "
+                    + "\(tool) kept failing it, with no session at work; the King decides whether it moves to another tool, waits "
+                    + "and tries again, or stops")
+        }
         for delegation in interrupted {
             lines.append(
                 "- task \(delegation.id): \(name(delegation.persona)), \"\(delegation.summary)\", interrupted by the King, with no "
                     + "session at work; it carries on at the King's word")
+        }
+        for delegation in waitingParts {
+            lines.append(
+                "- task \(delegation.id)\(Self.kingsName(delegation)): \(name(delegation.persona)), \"\(delegation.summary)\", a step of "
+                    + "an approved plan, not started: it starts by itself once \(waitWords(delegation) ?? "what it waits for") is merged")
         }
         for delegation in atWork {
             var line =
@@ -742,12 +818,24 @@ extension CourtCore {
         return lines.joined(separator: "\n")
     }
 
-    private func steer(taskID: String, instruction: String) -> (String, isError: Bool) {
+    /// Sends `instruction` to a running task, for MANTRI's turn on `orderID`.
+    private func steer(taskID: String, instruction: String, orderID: String) -> (String, isError: Bool) {
         guard !instruction.isEmpty else {
             return ("The instruction is empty.", true)
         }
+        // An order the King gave to one member alone cannot reach another member through a task already at work.
+        if let order = orders[orderID], let part = delegations[taskID],
+            let refusal = addressedRefusal(for: order, to: part.persona)
+        {
+            return (refusal, true)
+        }
         guard !landing.contains(taskID) else {
             return ("Task \(taskID) has already finished its work. Its result is on its way to you.", true)
+        }
+        if roomHolds[taskID] != nil, taskRetryWaits[taskID] != nil {
+            return (
+                "Task \(taskID) has not started yet: it waits for room on this Mac. It is told its brief when it starts; "
+                    + "send the instruction again then.", true)
         }
         guard taskRetryWaits[taskID] == nil else {
             return ("Task \(taskID) is about to be tried again after an error. Send the instruction again in a minute.", true)
@@ -757,11 +845,26 @@ extension CourtCore {
                 "Task \(taskID) is waiting for the King's answer to \"\(question.title)\", with no session at work. It "
                     + "carries on once the King answers on its card; send the instruction again then.", true)
         }
+        if let hold = stuckHolds[taskID] {
+            return (
+                "Task \(taskID) is held because \(toolDisplayName(hold.backend)) kept failing it, with no session at work. "
+                    + "The King decides on its card whether it moves to another tool, waits and tries again, or stops.", true)
+        }
+        if signInHolds[taskID] != nil {
+            return (
+                "Task \(taskID) is waiting for the King to sign in to its tool, with no session at work. It carries on once "
+                    + "the King signs in or moves it to another tool; send the instruction again then.", true)
+        }
         // The King interrupted it, so the King says when it goes on, not MANTRI.
         if delegations[taskID]?.status == .running, delegations[taskID]?.interruptedAt != nil {
             return (
                 "Task \(taskID) was interrupted by the King and waits for the King's word. It carries on once the King "
                     + "tells it something on its card; send the instruction again then.", true)
+        }
+        if let part = delegations[taskID], part.status == .waiting {
+            return (
+                "Task \(taskID) has not started: it waits for \(waitWords(part) ?? "earlier steps") to be merged. It is told "
+                    + "its brief when it starts; send the instruction again then.", true)
         }
         guard let session = tasks[taskID], let delegation = delegations[taskID], endings[delegation.orderID] == nil else {
             return ("No running task has the id \"\(taskID)\". \(courtStatus())", true)
@@ -774,7 +877,7 @@ extension CourtCore {
     }
 
     /// A short id that no task has had.
-    private func newTaskID() -> String {
+    func newTaskID() -> String {
         while true {
             let id = String(UUID().uuidString.prefix(8)).lowercased()
             var taken = delegations[id] != nil || preparing[id] != nil

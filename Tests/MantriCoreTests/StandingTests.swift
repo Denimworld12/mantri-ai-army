@@ -366,6 +366,16 @@ import Testing
         #expect(found[0].text.count == FolderRulesLimits.fileLength)
     }
 
+    @Test func aLongRulesFileInHindiCountsLettersNotBytes() throws {
+        // 300,000 bytes in UTF-8, over the 256 KB read limit.
+        let long = String(repeating: "क", count: 100_000)
+        try fixture.write(long, to: "AGENTS.md", in: workspace)
+        let found = FolderRulesReader(folder: workspace).files()
+        #expect(found.count == 1)
+        #expect(found[0].file.isCut)
+        #expect(abs(found[0].file.characters - 100_000) < 1_000)
+    }
+
     @Test func aSkillIsNamedByItsFrontMatterOrItsFolder() throws {
         for (place, name, text) in [
             (".agents/skills", "deploy", "---\ndescription: 'Ship it.'\n---\n"),

@@ -1,3 +1,5 @@
+// The Mac's sandbox only: there is no sandbox-exec on Linux.
+#if os(macOS)
 import Darwin
 import Foundation
 import Testing
@@ -133,3 +135,4 @@ struct SwiftBuildInSandboxTests {
         #expect(test.status == 0, "\(test.output)")
     }
 }
+#endif

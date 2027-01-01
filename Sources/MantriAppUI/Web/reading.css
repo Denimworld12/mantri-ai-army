@@ -7,8 +7,8 @@
   flex: none;
   font: 400 11.5px var(--mono);
   padding: 2px 7px;
-  border-radius: 5px;
-  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raise);
   color: var(--soft);
 }
 .model-chip {
@@ -95,8 +95,6 @@
   right: 0;
   top: -9px;
   font: 500 9.5px var(--sans);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--cyan-ink);
   background: var(--cyan);
   border-radius: 4px;

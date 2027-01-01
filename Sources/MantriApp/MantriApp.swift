@@ -19,6 +19,7 @@ struct MantriApp: App {
         .defaultSize(width: 1180, height: 760)
         // One window, always there at launch: without these, quitting with the
         // window closed makes the next launch come up with no window at all.
+        // `WindowAtLaunch` covers the launches these do not.
         .defaultLaunchBehavior(.presented)
         .restorationBehavior(.disabled)
         .commands {
@@ -38,11 +39,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() {
         do {
             let configuration = CourtCore.Configuration.standard()
-            let core = try CourtCore(configuration: configuration, notifier: SwitchedNotifier(notifier), desktop: MacDesktop())
+            let notifications = SwitchedNotifier(notifier)
+            let core = try CourtCore(configuration: configuration, notifier: notifications, desktop: MacDesktop())
             self.core = core
             // Beside the records, which the core has made sure are there.
             let memory = configuration.databaseURL.deletingLastPathComponent().appendingPathComponent("window.json")
-            launch = .ready(CourtViewModel(client: core), WebCourt(client: core, memoryFile: memory))
+            launch = .ready(CourtViewModel(client: core), WebCourt(client: core, memoryFile: memory, notifier: notifications))
         } catch {
             core = nil
             launch = .failed("\(error)")
@@ -52,8 +54,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         notifier.openOrder = { [weak self] orderID in self?.showOrder(orderID) }
+        notifier.windowChimes = { [weak self] in self?.launch.webCourt?.chimes ?? false }
         notifier.prepare()
         NSApp.activate()
+        Task { await WindowAtLaunch.check() }
     }
 
     /// Brings the window forward, out of the Dock if need be, with the order on show.

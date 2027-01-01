@@ -17,10 +17,14 @@ import os
 public final class WebCourt: NSObject {
     /// The folder dialog is open.
     var isChoosingFolder = false
+    /// The window is up, on the screen or in the Dock.
+    var isOnShow = false
     /// Why the page could not be shown, when it could not.
     private(set) var failure: String?
     /// The menu commands the page can take now.
     private var usableCommands: Set<MenuCommand> = []
+    /// The menu commands left out of the menu bar, for features the King has not been introduced to yet (welcome.js).
+    private var hiddenCommands: Set<MenuCommand> = []
     private var orderToShow: String?
     /// When the page stopped lately, within `lossWindow`.
     @ObservationIgnored private var losses: [Date] = []
@@ -35,6 +39,9 @@ public final class WebCourt: NSObject {
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
     @ObservationIgnored private let settings: any MacSettings
+    /// Tells the King outside the window that a card came back from sleep. The app's notifier, behind the
+    /// switch in Settings, General; none in most tests.
+    @ObservationIgnored private let notifier: (any NotificationPosting)?
     /// Plays one of the window's sounds; only asked while the King's Sounds switch is on.
     @ObservationIgnored private let ring: @MainActor (Chime) -> Void
     /// Downloads and the clipboard, for the file viewer.
@@ -47,6 +54,8 @@ public final class WebCourt: NSObject {
     /// What the window keeps between launches, and the file it is kept in.
     @ObservationIgnored var memory: WindowMemory
     @ObservationIgnored let memoryFile: URL?
+    /// Whether the King's Sounds switch is on.
+    public var chimes: Bool { memory.sounds }
     @ObservationIgnored private var commands: AsyncStream<CourtCommand>.Continuation
     /// The King's own shells, shown in the page's terminal pane. Never the court's.
     @ObservationIgnored let terminals: TerminalRoom
@@ -56,6 +65,9 @@ public final class WebCourt: NSObject {
     /// What comes meanwhile stays new until the King is back (see `setAway` in notify.js).
     @ObservationIgnored private var isAppActive = true
     @ObservationIgnored private var isMinimized = false
+    /// VoiceOver runs: the terminal pane then keeps a copy of its lines VoiceOver can read (see `setScreenReader` in terminal.js).
+    @ObservationIgnored private(set) var isScreenReaderOn = NSWorkspace.shared.isVoiceOverEnabled
+    @ObservationIgnored private var voiceOverWatch: NSKeyValueObservation?
     /// Written only on the main actor, in `watchAway`; read once more as the window goes, in `deinit`.
     @ObservationIgnored nonisolated(unsafe) private var watchers: [any NSObjectProtocol] = []
     @ObservationIgnored private(set) lazy var webView = makeWebView()
@@ -67,9 +79,10 @@ public final class WebCourt: NSObject {
 
     /// `memoryFile` is where the window keeps unsent words and its page size
     /// between launches; with none, it keeps them only while the app runs.
-    public convenience init(client: any CourtClient, memoryFile: URL? = nil) {
+    /// `notifier` tells the King of a card that came back from sleep.
+    public convenience init(client: any CourtClient, memoryFile: URL? = nil, notifier: (any NotificationPosting)? = nil) {
         self.init(
-            client: client, memoryFile: memoryFile,
+            client: client, memoryFile: memoryFile, notifier: notifier,
             copyText: { text in
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
@@ -77,20 +90,29 @@ public final class WebCourt: NSObject {
             openURL: { NSWorkspace.shared.open($0) },
             settings: SystemMacSettings(),
             // Task copies are kept beside the records, as the window's memory is.
-            machine: MachineWatch(tasksFolder: memoryFile?.deletingLastPathComponent()), ring: { Chime.play($0) })
+            machine: MachineWatch(tasksFolder: memoryFile?.deletingLastPathComponent()), ring: { Chime.play($0) },
+            welcome: WelcomeStart.of(memoryFile: memoryFile))
     }
 
     /// Tests put copied text, opened links, saved files, sounds and the Mac's settings elsewhere, and may give the terminal pane shells of their own.
     /// Unless a test asks for them, its sounds go nowhere, so a run of the tests is silent.
+    /// `welcome` is where a memory with no welcome on record starts from: unless a test asks, as a King who has seen it all.
     init(
-        client: any CourtClient, memoryFile: URL? = nil, copyText: @escaping @MainActor (String) -> Void,
+        client: any CourtClient, memoryFile: URL? = nil, notifier: (any NotificationPosting)? = nil,
+        copyText: @escaping @MainActor (String) -> Void,
         openURL: @escaping @MainActor (URL) -> Void, settings: any MacSettings = SystemMacSettings(),
         terminals: TerminalRoom = TerminalRoom(), files: FileHands = .mac, machine: MachineWatch? = nil,
-        ring: @escaping @MainActor (Chime) -> Void = { _ in }
+        ring: @escaping @MainActor (Chime) -> Void = { _ in }, welcome: WelcomeStart = .settled
     ) {
         self.client = client
         self.memoryFile = memoryFile
-        let memory = WindowMemory.read(from: memoryFile)
+        self.notifier = notifier
+        var memory = WindowMemory.read(from: memoryFile)
+        if memory.welcome == nil {
+            memory.welcome = welcome.memory(version: settings.version)
+            // Kept at once: a file written later for any other reason must not make a new King look like an old one.
+            if welcome != .settled { memory.write(to: memoryFile) }
+        }
         self.memory = memory
         pageSize = memory.pageSize
         keys = memory.keys
@@ -105,6 +127,7 @@ public final class WebCourt: NSObject {
         super.init()
         machine?.changed = { [weak self] strain in self?.tellMachine(strain) }
         watchAway()
+        watchVoiceOver()
         terminals.callPage = { [weak self] script, arguments in
             guard let self else { return }
             _ = try await webView.callAsyncJavaScript(script, arguments: arguments, contentWorld: .page)
@@ -136,6 +159,7 @@ public final class WebCourt: NSObject {
         failure = nil
         // A page loaded again knows nothing of the Mac until it is told.
         tellAway()
+        tellScreenReader()
         if let machine {
             machine.start()
             if machine.strain != MachineStrain() { tellMachine(machine.strain) }
@@ -196,6 +220,10 @@ public final class WebCourt: NSObject {
         switch event {
         case .snapshot(let snapshot): machine?.workingFolder = snapshot.workspacePath
         case .workspaceChanged(let path): machine?.workingFolder = path
+        case .courtReset:
+            // The page is loaded again with nothing kept, and asks for everything afresh.
+            forgetWindowMemory()
+            return
         default: break
         }
         do {
@@ -226,6 +254,8 @@ public final class WebCourt: NSObject {
         case .ready: pageIsReady()
         case .send(let command): commands.yield(command)
         case .menuChanged(let commands): usableCommands = commands
+        case .hideCommands(let commands): hiddenCommands = commands
+        case .keepWelcome(let welcome): keepWelcome(welcome)
         case .chooseFolder: isChoosingFolder = true
         case .copy(let text): copyText(text)
         case .reveal(let path): NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
@@ -244,8 +274,16 @@ public final class WebCourt: NSObject {
         case .changePageSize(let change): changePageSize(change)
         case .setSounds(let isOn): keepLooks { $0.sounds = isOn }
         case .setFigureLabel(let label): keepLooks { $0.figureLabel = label }
+        case .setSendKey(let key): keepLooks { $0.sendKey = key }
+        case .setFonts(let fonts): keepLooks { $0.fonts = fonts }
+        case .setCardSize(let size): keepLooks { $0.cardSize = size }
+        case .setKeepsCardsLarge(let isOn): keepLooks { $0.keepsCardsLarge = isOn }
         case .chime(let chime): if memory.sounds { ring(chime) }
         case .setKeys(let keys): keepKeys(keys)
+        case .keepSleeping(let cards): keepSleeping(cards)
+        case .cardWoke(let title, let body, let orderID, let identifier):
+            guard let notifier else { return }
+            Task { _ = await notifier.post(title: title, body: body, identifier: identifier, orderID: orderID) }
         case .loadGeneral:
             refusals["opensAtLogin"] = nil
             Task { await tellGeneral() }
@@ -310,6 +348,24 @@ public final class WebCourt: NSObject {
         webView.callAsyncJavaScript("setAway(isAway)", arguments: ["isAway": isAway], in: nil, in: .page)
     }
 
+    /// Follows VoiceOver being turned on and off.
+    private func watchVoiceOver() {
+        voiceOverWatch = NSWorkspace.shared.observe(\.isVoiceOverEnabled, options: [.new]) { [weak self] _, change in
+            let isOn = change.newValue ?? NSWorkspace.shared.isVoiceOverEnabled
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.screenReaderChanged(isOn: isOn) } }
+        }
+    }
+
+    func screenReaderChanged(isOn: Bool) {
+        guard isScreenReaderOn != isOn else { return }
+        isScreenReaderOn = isOn
+        tellScreenReader()
+    }
+
+    private func tellScreenReader() {
+        webView.callAsyncJavaScript("setScreenReader(isOn)", arguments: ["isOn": isScreenReaderOn], in: nil, in: .page)
+    }
+
     private func tellMachine(_ strain: MachineStrain) {
         let json = String(decoding: (try? JSONEncoder().encode(strain)) ?? Data("{}".utf8), as: UTF8.self)
         webView.callAsyncJavaScript("machineChanged(json)", arguments: ["json": json], in: nil, in: .page)
@@ -335,6 +391,11 @@ public final class WebCourt: NSObject {
         guard !reason.isEmpty else { return "\(attempt)." }
         return reason.hasSuffix(".") ? "\(attempt): \(reason)" : "\(attempt): \(reason)."
     }
+
+    /// The app's version and build, as the King reads it in Settings, General.
+    var appVersion: String { settings.version }
+    /// The version changes are told by: none for a copy built from source, which has no release to speak of.
+    var releaseVersion: String { appVersion == SystemMacSettings.builtFromSource ? "" : appVersion }
 
     func generalSettings() async -> GeneralSettings {
         GeneralSettings(
@@ -369,12 +430,14 @@ public final class WebCourt: NSObject {
     // MARK: The page
 
     private func makeWebView() -> WKWebView {
+        Self.typedAsWritten()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(PageFiles(), forURLScheme: PageFiles.scheme)
         configuration.preferences.tabFocusesLinks = true
         configuration.userContentController.add(WeakHandler(self), name: "court")
         let view = PageView(frame: .zero, configuration: configuration)
+        view.folderDropped = { [weak self] folder, files in self?.folderDropped(folder, files: files) }
         installStartScript(in: view)
         view.pageZoom = pageSize
         view.navigationDelegate = self
@@ -383,6 +446,20 @@ public final class WebCourt: NSObject {
         view.setAccessibilityIdentifier("webCourt")
         view.load(URLRequest(url: PageFiles.start))
         return view
+    }
+
+    /// What the King types goes to the court as typed: `--flag` is not made a
+    /// dash, quotes are not curled, and no word is corrected or replaced, for
+    /// orders and directions are read by coding tools. Web views take these
+    /// from the app's defaults once, before the first is made; registered
+    /// here, they are written nowhere.
+    static func typedAsWritten() {
+        UserDefaults.standard.register(defaults: [
+            "WebAutomaticDashSubstitutionEnabled": false,
+            "WebAutomaticQuoteSubstitutionEnabled": false,
+            "WebAutomaticTextReplacementEnabled": false,
+            "WebAutomaticSpellingCorrectionEnabled": false,
+        ])
     }
 
     /// The Mac's language and region for the page's dates and times, with its
@@ -397,6 +474,10 @@ public final class WebCourt: NSObject {
 extension WebCourt: CourtMenuTarget {
     func canDo(_ command: MenuCommand) -> Bool {
         !isChoosingFolder && usableCommands.contains(command)
+    }
+
+    func isShown(_ command: MenuCommand) -> Bool {
+        !hiddenCommands.contains(command)
     }
 
     func perform(_ command: MenuCommand) {
@@ -428,6 +509,10 @@ enum PageMessage: Decodable {
     case send(CourtCommand)
     /// The menu commands that can be used now, whenever they change.
     case menuChanged(Set<MenuCommand>)
+    /// The menu commands to leave out of the menu bar, whenever they change: features still to come (welcome.js).
+    case hideCommands(Set<MenuCommand>)
+    /// What the King has now seen of the tour, the notes and the later features.
+    case keepWelcome(WelcomeMemory)
     case chooseFolder
     case copy(String)
     /// Show a folder in Finder.
@@ -454,10 +539,22 @@ enum PageMessage: Decodable {
     case setSounds(isOn: Bool)
     /// The King chose what shows under each figure.
     case setFigureLabel(FigureLabel)
+    /// The King chose the key that gives an order from the order box.
+    case setSendKey(SendKey)
+    /// The King chose the letters for the window, for reading or for code: all three as they are now.
+    case setFonts(Fonts)
+    /// The King chose how wide cards open.
+    case setCardSize(CardSize)
+    /// The King chose whether a card made to fill the window leaves the next ones filling it.
+    case setKeepsCardsLarge(isOn: Bool)
     /// Something happened that has a sound: played if sounds are on.
     case chime(Chime)
     /// The King changed a command's keys: every change there is now, as `WindowMemory.keys` keeps them.
     case setKeys(keys: [String: String])
+    /// The cards put to sleep, whenever they change: kept so they come back after a restart.
+    case keepSleeping(cards: [String: SleepingCard])
+    /// A card came back from sleep: the King is told outside the window too. A click opens `orderID`.
+    case cardWoke(title: String, body: String, orderID: String, identifier: String)
     /// The General settings are on show, or have been looked at again: say what they are.
     case loadGeneral
     case setOpensAtLogin(isOn: Bool)
@@ -533,9 +630,21 @@ private final class WeakHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-/// A web view that takes the keyboard as soon as it is in a window, and leaves
-/// a browser's own commands out of its context menu.
+/// A web view that takes the keyboard as soon as it is in a window, leaves
+/// a browser's own commands out of its context menu, and takes a dropped
+/// folder itself, since the page is never told where a dropped folder is.
 private final class PageView: WKWebView {
+    /// A folder was dropped: the first one, and how many files came with it.
+    var folderDropped: ((URL, Int) -> Void)?
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let urls =
+            sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let dropped = DroppedItems(urls)
+        guard let folder = dropped.folders.first, let folderDropped else { return super.performDragOperation(sender) }
+        folderDropped(folder, dropped.files.count)
+        return true
+    }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.makeFirstResponder(self)

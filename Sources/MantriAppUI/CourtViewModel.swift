@@ -19,6 +19,8 @@ public final class CourtViewModel {
     var isConfirmingDelete = false
     /// Goes up each time the keyboard is asked to go to the order box.
     private(set) var orderBoxRequests = 0
+    /// The window is up, on the screen or in the Dock.
+    var isOnShow = false
 
     private let client: any CourtClient
     private var listening: Task<Void, Never>?

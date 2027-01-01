@@ -100,11 +100,16 @@ public enum AttachmentLimits {
     }
 }
 
-/// A size as the King reads it: "512 bytes", "240 KB", "2.1 MB".
+/// A size as the King reads it: "512 bytes", "240 KB", "2.1 MB", "4.0 GB".
 public func readableSize(_ bytes: Int) -> String {
     if bytes < 1024 { return bytes == 1 ? "1 byte" : "\(bytes) bytes" }
-    let kilobytes = Double(bytes) / 1024
-    if kilobytes < 1024 { return kilobytes < 10 ? String(format: "%.1f KB", kilobytes) : "\(Int(kilobytes.rounded())) KB" }
-    let megabytes = kilobytes / 1024
-    return megabytes < 10 ? String(format: "%.1f MB", megabytes) : "\(Int(megabytes.rounded())) MB"
+    let units = ["KB", "MB", "GB"]
+    var value = Double(bytes) / 1024
+    var unit = 0
+    // Rounded first, then the unit picked, so 1,048,575 bytes reads "1.0 MB", not "1024 KB".
+    while unit < units.count - 1, value.rounded() >= 1024 {
+        value /= 1024
+        unit += 1
+    }
+    return value < 9.95 ? String(format: "%.1f", value) + " " + units[unit] : "\(Int(value.rounded())) \(units[unit])"
 }

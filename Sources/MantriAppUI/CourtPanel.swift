@@ -153,6 +153,7 @@ extension DelegationStatus {
         case .completed: "Done"
         case .failed: "Failed"
         case .stopped: "Stopped"
+        case .waiting: "Waiting to start"
         }
     }
 
@@ -162,6 +163,7 @@ extension DelegationStatus {
         case .completed: .blue
         case .failed: .red
         case .stopped: .secondary
+        case .waiting: .secondary
         }
     }
 }

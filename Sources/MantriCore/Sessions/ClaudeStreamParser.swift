@@ -14,6 +14,10 @@ struct ClaudeStreamParser {
     /// What the CLI calls an error that has to do with the sign-in.
     private static let signInError = "authentication_failed"
 
+    /// How the CLI's `result` begins when the conversation is more than the
+    /// model can take and summarising it did not make room. Read off CLI 2.1.353.
+    static let contextFullWords = "Prompt is too long"
+
     /// Delegations the orchestrator has made, by tool-use id.
     private var delegationIDs: Set<String> = []
     /// The last message was the CLI's own, about an error with the sign-in.
@@ -48,6 +52,7 @@ struct ClaudeStreamParser {
             let text = event["result"] as? String ?? ""
             let isError = event["is_error"] as? Bool ?? false
             let result = SessionEvent.turnResult(text: text, isError: isError)
+            if isError, text.hasPrefix(Self.contextFullWords) { return [.contextFull, result] }
             return isError && signInFailed && Self.saysSignedOut(event) ? [.signedOut, result] : [result]
         case "rate_limit_event":
             return [Self.room(from: event).map(SessionEvent.roomObserved) ?? .heartbeat]
@@ -129,6 +134,11 @@ struct ClaudeStreamParser {
                     sandboxed: event["sandbox_enabled"] as? Bool ?? false
                 )
             ]
+        case "compact_boundary":
+            // The CLI summarised the conversation, by itself or as told:
+            // `{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":N}}`.
+            let metadata = event["compact_metadata"] as? [String: Any]
+            return [.summarised(tokensBefore: (metadata?["pre_tokens"] as? NSNumber)?.intValue)]
         case "task_started":
             guard let id = event["tool_use_id"] as? String, delegationIDs.contains(id) else { return [.heartbeat] }
             return [.delegateStarted(id: id)]

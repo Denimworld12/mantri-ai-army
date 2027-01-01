@@ -93,6 +93,14 @@ enum SessionEvent: Sendable, Equatable {
     case turnResult(text: String, isError: Bool)
     /// The conversation the request asked to continue no longer exists.
     case conversationLost
+    /// The conversation had grown past the size the tool summarises at, and
+    /// the tool summarised it to make room; the session carries on.
+    /// `tokensBefore` is how large it had grown, when the tool said.
+    case summarised(tokensBefore: Int?)
+    /// The conversation holds as much as the model can take, and the tool
+    /// could not make room: this session can do no more. Comes before the
+    /// `turnResult` it explains.
+    case contextFull
     /// The tool said how much of the account's allowance is left.
     case roomObserved(AccountRoom)
     /// The tool refused to work because nobody is signed in to the account

@@ -12,6 +12,13 @@ import Testing
 /// with nobody signed in, whatever was planned; the plan is kept for later.
 /// A step with `limited` reports the account's limit reached until that
 /// time, as the CLI's `rate_limit_event` does, and fails as the refusal does.
+/// With an `unconfined` file beside it, every session says its sandbox is
+/// off, as the real CLI does on Linux without bubblewrap and socat. A step
+/// with `wait` writes the session's process id to `waiting-<agent>` and
+/// then waits that many seconds, as a long command would.
+/// A step with `linger` starts `sleep 61` under the session, and a shell in
+/// a group of its own that leaves `sleep 62` running in the background once
+/// a file named `released` is in its folder; then waits until it is stopped.
 ///
 /// A persona named in the `no-sandbox` folder runs where the sandbox cannot
 /// be applied: asked to fail without it, it refuses to start, as the real
@@ -19,13 +26,16 @@ import Testing
 /// an error result; otherwise it starts with its commands unconfined. With
 /// `after-start` in the file, the sandbox is there when the session starts
 /// and gone just after, and the session ends saying so.
+///
+/// A step with `hold` stays at work until it is stopped, whatever its input
+/// does, for up to a minute, and leaves `held-<process id>` behind.
 struct FakeClaude {
     let folder: URL
     let backend: ClaudeCLIBackend
 
     static let script = #"""
         #!/usr/bin/env python3
-        import json, os, sys, uuid
+        import json, os, sys, time, uuid
         here = os.path.dirname(os.path.abspath(__file__))
         args = sys.argv[1:]
         account = os.path.basename(os.environ.get("CLAUDE_CONFIG_DIR", "ordinary"))
@@ -62,7 +72,8 @@ struct FakeClaude {
         with open(os.path.join(here, "calls.jsonl"), "a") as f:
             f.write(json.dumps({"agent": agent, "resume": resumed, "session": session, "account": account,
                                 "message": message["content"][0]["text"]}) + "\n")
-        send({"type": "system", "subtype": "init", "session_id": session, "sandbox_enabled": not no_sandbox,
+        sandboxed = not no_sandbox and not os.path.exists(os.path.join(here, "unconfined"))
+        send({"type": "system", "subtype": "init", "session_id": session, "sandbox_enabled": sandboxed,
               "tools": [t for t in option("--allowedTools").split(",") if t]})
         send({"type": "user", "message": message, "isReplay": True})
         if mode == "after-start":
@@ -80,11 +91,25 @@ struct FakeClaude {
         steps = open(plan).read().splitlines() if os.path.exists(plan) else []
         step = json.loads(steps[0]) if steps else {"say": "Nothing was planned."}
         with open(plan, "w") as f: f.write("\n".join(steps[1:]))
+        if "wait" in step:
+            with open(os.path.join(here, "waiting-" + agent), "w") as f: f.write(str(os.getpid()))
+            import time; time.sleep(step["wait"])
         def call(tool, arguments):
             rid = str(uuid.uuid4())
             send({"type": "control_request", "request_id": rid, "request": {"subtype": "mcp_message", "server_name": "court",
                   "message": {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}}})
             while read("control_response")["response"]["request_id"] != rid: pass
+        if "linger" in step:
+            # A command left at work, and a shell in a group of its own that starts `sleep 62` in the
+            # background and ends once a file named `released` is in its folder, leaving it running.
+            import subprocess
+            null = open(os.devnull, "r+")
+            subprocess.Popen(["/bin/sleep", "61"], stdin=null, stdout=null, stderr=null)
+            subprocess.Popen(
+                ["/bin/sh", "-c", "/bin/sleep 62 & while [ ! -e released ]; do /bin/sleep 0.1; done"],
+                stdin=null, stdout=null, stderr=null, start_new_session=True)
+            for raw in sys.stdin: pass
+            sys.exit(0)
         for member in step.get("delegate", []):
             call("delegate", {"to": member, "summary": "Work for " + member, "brief": "Do the work."})
         if "report" in step: call("report", {"result": step["report"]})
@@ -93,6 +118,11 @@ struct FakeClaude {
             send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": reset,
                   "unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": reset}}}})
             fail("Claude AI usage limit reached", "rate_limit")
+        if step.get("hold"):
+            open(os.path.join(here, "held-%d" % os.getpid()), "w").close()
+            end = time.time() + 60
+            while time.time() < end: time.sleep(0.1)
+            sys.exit(0)
         if "error" in step: fail(step["error"], *step.get("as", []))
         text = step.get("say", "Handed back.")
         send({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
@@ -102,8 +132,7 @@ struct FakeClaude {
     init() throws {
         folder = try TestSupport.temporaryFolder()
         let program = folder.appendingPathComponent("claude")
-        try Self.script.write(to: program, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        try TestSupport.writeProgram(Self.script, to: program)
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("signed-out"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("no-sandbox"), withIntermediateDirectories: true)
         backend = ClaudeCLIBackend(
@@ -204,17 +233,26 @@ struct FakeClaude {
         #expect(try claude.calls(of: .mantri).allSatisfy { !$0.message.contains("did not finish") })
     }
 
-    @Test func aMemberWhoseErrorDoesNotPassFailsOnceTheTriesRunOut() async throws {
+    @Test func aMemberWhoseErrorDoesNotPassIsHeldOnceTheTriesRunOut() async throws {
         let (core, log) = try await readyCore(retries: [0.05, 0.05])
         try claude.plan(.mantri, [["delegate": ["acharya"], "say": "At work."], ["say": "It failed."]])
         try claude.plan(.acharya, [["error": "API Error: 1"], ["error": "API Error: 2"], ["error": "API Error: 3"], ["report": "Too late."]])
         await core.send(.issueOrder(text: "Plan"))
 
+        // Held for the King once the tries are used, naming what the real CLI said last.
+        let stuck = try await log.first { event -> StuckTask? in
+            if case .stuckTasksChanged(let stuck) = event { return stuck.first }
+            return nil
+        }
+        #expect(stuck.why == .refused)
+        #expect(stuck.tries == 3)
+        #expect(stuck.lastError == "API Error: 3")
+        await core.send(.stopTask(delegationID: stuck.delegationID))
         #expect(try await ended("Plan", log).status == .reported)
         #expect(try claude.calls(of: .acharya).count == 3)
         let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
-        #expect(task.status == .failed)
-        #expect(task.result == "API Error: 3")
+        #expect(task.status == .stopped)
+        #expect(task.result?.hasSuffix("answered every try with an error: API Error: 3.") == true)
         #expect(try claude.calls(of: .mantri).last?.message.contains("did not finish") == true)
     }
 
@@ -250,7 +288,7 @@ struct FakeClaude {
         let errors = claude.folder.appendingPathComponent("errors.txt")
         FileManager.default.createFile(atPath: errors.path, contents: nil)
         let process = Process()
-        process.executableURL = Bundle(for: FakeBackend.self).bundleURL.deletingLastPathComponent().appendingPathComponent("mantri-court")
+        process.executableURL = TestSupport.courtCommand
         process.arguments = ["order", "--workspace", fixture.workspace.path, "Build"]
         process.environment = [
             "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin",
@@ -259,11 +297,13 @@ struct FakeClaude {
             "MANTRI_CLAUDE_PATH": claude.folder.appendingPathComponent("claude").path,
             "MANTRI_CODEX_PATH": claude.folder.appendingPathComponent("no-codex").path,
             "MANTRI_CONTEXT_MODE": "off",
+            // The task is SENAPATI's: on a busy machine (a CI runner) it would wait for room and never end.
+            "MANTRI_WAIT_FOR_ROOM": "off",
         ]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = try FileHandle(forWritingTo: errors)
-        try process.run()
+        try Spawning.run(process)
         defer { if process.isRunning { process.terminate() } }
         try await TestSupport.eventually { !process.isRunning }
 
@@ -354,7 +394,8 @@ struct FakeClaude {
         let posted = try #require(fixture.notifier.posted.first)
         #expect(posted.body.contains("Think hard"))
         #expect(posted.body.contains(Self.unreachable))
-        #expect(await log.activity.contains { $0.persona == .doot })
+        // DOOT notes the post after the notifier has it: wait for the note, not a fixed time.
+        try await TestSupport.eventually { await log.activity.contains { $0.persona == .doot } }
 
         try claude.plan(.mantri, [["error": Self.unreachable], ["error": Self.unreachable]])
         await core.send(.issueOrder(text: "Stop this"))
@@ -409,6 +450,8 @@ struct FakeClaude {
             await log.activity.contains {
                 $0.delegationID == task.id
                     && $0.text == "The session ended with an error: API Error: Connection error. Trying again in 1 seconds (1 of 1)."
+                    // On its timeline the task waits in line from here, until it is tried again.
+                    && $0.lane == .queued
             })
         let snapshot = try await log.snapshot(from: core)
         #expect(snapshot.runningOrderIDs == [order.id])
@@ -438,6 +481,7 @@ struct FakeClaude {
         #expect(retried.resumeSessionID == "a-1")
         #expect(retried.message == CourtCore.retryMessage)
         _ = try await log.delegation(.completed, persona: .acharya)
+        #expect(await log.activity.contains { $0.delegationID == task.id && $0.text == "Trying the task again." && $0.lane == .working })
     }
 
     @Test func stoppingTheTaskTheOrderOrTheCourtDuringAWaitTakesEffectAtOnce() async throws {
@@ -606,22 +650,29 @@ struct FakeClaude {
         #expect(try await log.order(.reported).text == "Second")
     }
 
-    @Test func aTaskOnAnotherToolThatIsSignedOutIsToldToMantri() async throws {
+    @Test func aTaskOnAnotherToolThatIsSignedOutWaitsForTheKingToSignIn() async throws {
         let codex = FakeBackend(id: .codex, displayName: "Codex")
         let core = try TestSupport.core(in: fixture.records, registry: BackendRegistry([backend, codex]))
         let log = await EventLog(core)
-        // Kept on its tool, so the sign-in is what MANTRI hears of.
+        // Kept on its tool, so the sign-in is what it waits on.
         await core.send(.allowToolSwitching(allowed: false))
         await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: fixture.workspace.path))
         await core.send(.chooseBackend(persona: .acharya, backend: .codex))
         backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "At work."))
         codex.script(.acharya, [fixture.starts(.acharya, session: "a-1")] + signedOut)
-        backend.script(.mantri, fixture.turn(saying: "My King, Codex is signed out."))
         await core.send(.issueOrder(text: "Plan"))
-        _ = try await log.order(.reported)
-        #expect(backend.sessions(of: .mantri).last?.request.message.contains("run “codex login” in the Terminal") == true)
-        #expect(try await log.snapshot(from: core).readiness.isReady)
+        let wait = try await log.first { event -> SignInWait? in
+            if case .signInWaitsChanged(let waits) = event { return waits.first }
+            return nil
+        }
+        #expect(wait.backend == .codex)
+        #expect(wait.persona == .acharya)
+        // MANTRI is not told of a failure, and the court stays ready.
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.readiness.isReady)
+        #expect(snapshot.orders.first?.delegations.map(\.status) == [.running])
+        #expect(backend.sessions(of: .mantri).count == 1)
     }
 
     /// A court on an added Claude Code account only, with Codex signed out.
@@ -636,15 +687,19 @@ struct FakeClaude {
         return (core, log)
     }
 
-    @Test func aTaskMovedToASignedOutToolDuringAWaitIsToldThatToolsOwnSignIn() async throws {
+    @Test func aTaskMovedToASignedOutToolDuringAWaitWaitsForThatToolsOwnSignIn() async throws {
         let (core, log) = try await coreOnAnAddedAccount()
-        // Kept on the tool it was moved to, so that tool's sign-in is what it is told.
+        // Kept on the tool it was moved to, so that tool's sign-in is what it waits on.
         await core.send(.allowToolSwitching(allowed: false))
-        _ = try await orderBetweenTries(core, log)
-        backend.script(.mantri, fixture.turn(saying: "My King, Codex is signed out."))
+        let (_, task) = try await orderBetweenTries(core, log)
         await core.send(.chooseBackend(persona: .acharya, backend: .codex))
-        let failed = try await log.delegation(.failed, persona: .acharya)
-        #expect(failed.result?.contains("No Codex account is signed in. To sign in, run “codex login”") == true)
+        let wait = try await log.first { event -> SignInWait? in
+            if case .signInWaitsChanged(let waits) = event { return waits.first }
+            return nil
+        }
+        #expect(wait.delegationID == task.id)
+        #expect(wait.backend == .codex)
+        #expect(wait.accountID == "codex:ordinary")
     }
 
     @Test(arguments: [false, true])

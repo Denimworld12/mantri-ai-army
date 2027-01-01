@@ -6,6 +6,8 @@
 /** The settings pages, in the order the list down the left shows them. */
 const PAGES = {
   general: { title: "General", icon: "settings", draw: generalPage },
+  // appearance.js loads after this file, so its page is reached when it is drawn.
+  appearance: { title: "Appearance", icon: "looks", draw: () => appearancePage() },
   folder: { title: "Working folder", icon: "folder", draw: folderPage },
   directions: { title: "Directions", icon: "signpost", draw: directionsPage },
   tools: { title: "Tools", icon: "tools", draw: toolsPage },
@@ -15,6 +17,10 @@ const PAGES = {
   kept: { title: "Kept folders", icon: "tray", draw: keptPage },
   saved: { title: "Saved orders", icon: "bookmark", draw: savedOrdersPage },
   orders: { title: "Orders", icon: "list", draw: ordersPage },
+  // records.js loads after this file, so its page is reached when it is drawn.
+  records: { title: "Records", icon: "chest", draw: () => recordsPage() },
+  // watch.js loads after this file, so its page is reached when it is drawn.
+  watch: { title: "At work", icon: "watch", draw: () => watchPage() },
 };
 const PAGE_ORDER = Object.keys(PAGES);
 
@@ -26,6 +32,12 @@ const SETTINGS = [
   { page: "general", id: "sounds", name: "Sounds", words: "chime sound audio bell ding mute quiet merge waiting" },
   { page: "general", id: "figureLabel", name: "Under each figure", words: "figure label caption tool task key title name nothing court members" },
   { page: "general", id: "version", name: "Version", words: "about build release number" },
+  { page: "appearance", id: "appFont", name: "Letters for the window", words: "font typeface type letters text app window system rounded serif" },
+  { page: "appearance", id: "readingFont", name: "Letters for reading", words: "font typeface type letters reading report answers prose serif" },
+  { page: "appearance", id: "codeFont", name: "Letters for code", words: "font typeface type letters code monospace mono terminal menlo" },
+  { page: "appearance", id: "cardSize", name: "Cards open", words: "card size width wide narrow default fill window large big maximise maximize" },
+  { page: "appearance", id: "keepsCardsLarge", name: "Keep cards large", words: "card size fill window large big maximise maximize stay keep" },
+  { page: "appearance", id: "stateKey", name: "What the colours mean", words: "colour color state key legend shape mark dot ring tick cross square triangle dash meaning" },
   { page: "folder", id: "folder", name: "Working folder", words: "workspace project directory repository change choose" },
   { page: "folder", id: "merging", name: "Hold for my seal", words: "merge merging card branch hold seal before ask review discard approve" },
   { page: "folder", id: "reviewing", name: "A second reading by ACHARYA", words: "review reviewer acharya careful second read verdict findings rigour" },
@@ -43,10 +55,17 @@ const SETTINGS = [
   { page: "integrations", id: "github", name: "GitHub sign-in", words: "gh github cli repository clone login integrations" },
   { page: "integrations", id: "signIns", name: "Sign in to the tools", words: "sign in login claude code codex copilot integrations" },
   { page: "accounts", id: "addAccount", name: "Add another account", words: "new account configuration config folder sign in" },
+  { page: "accounts", id: "accountChoice", name: "Which account MANTRI and the members use", words: "account choose prefer preferred first mantri members work own" },
   { page: "keyboard", id: "keys", name: "Keyboard shortcuts", words: "keys shortcut hotkey command record change remove restore conflict f6" },
+  { page: "keyboard", id: "sendKey", name: "Give an order with", words: "send key return command enter new line submit order box" },
   { page: "keyboard", id: "resetKeys", name: "Reset all keys", words: "keyboard shortcuts restore defaults back as they came" },
   { page: "kept", id: "kept", name: "Kept folders", words: "worktrees branches task folders remove show in finder" },
   { page: "orders", id: "orders", name: "Orders", words: "history past orders by day delete" },
+  { page: "records", id: "keepFor", name: "Keep ended orders", words: "data retention how long keep days remove old prune history logs reports" },
+  { page: "records", id: "deleteAll", name: "Delete every order", words: "data delete all content clear erase records history files" },
+  { page: "records", id: "resetAll", name: "Reset MANTRI", words: "data reset start over factory everything settings clear" },
+  { page: "records", id: "goesOut", name: "What goes out from this Mac", words: "privacy data network leaves sent internet service github anthropic openai" },
+  { page: "watch", id: "watch", name: "The court at work", words: "watch observe live every all members tasks steps talk usage used tools now" },
 ];
 
 /** Text as it is compared when looking for a setting: no case, no accents, one kind of quote. */
@@ -316,11 +335,10 @@ function toolsPage() {
   const tools = court.backends.map((b) => {
     const version = b.readiness.ready ? `<span class="mono mute">${escape(shortVersion(b.readiness.ready.version))}</span>` : "";
     return item(
-      `<div class="item-row"><div class="words"><span>${escape(b.displayName)} ${version}</span><span class="note">${abilityWords(b.abilities)}</span></div><span class="chip ${b.readiness.ready ? "cyan" : "warm"}">${readinessWords(b.readiness)}</span></div>` +
+      `<div class="item-row"><div class="words"><span>${escape(b.displayName)} ${version}</span><span class="note">${abilityWords(b.abilities)}</span>${b.protection ? `<span class="note" data-protection>${escape(b.protection)}</span>` : ""}</div><span class="chip ${b.readiness.ready ? "cyan" : "warm"}">${readinessWords(b.readiness)}</span></div>` +
         (b.defaultModel
           ? `<div class="item-row"><div class="words"><span>Model</span><span class="note">Every member on ${escape(b.displayName)} runs on it</span></div>${modelMenu(b)}</div>${refusalOf(`model:${b.id}`)}`
           : ""),
-      b.defaultModel && !court.backends.slice(0, court.backends.indexOf(b)).some((o) => o.defaultModel) ? "models" : "",
     );
   });
   return (
@@ -360,7 +378,7 @@ function accountsPage() {
     const how = b.accounts[0]?.signsInFromApp ? "its sign-in page opens in your browser" : "the Terminal opens with its sign-in command";
     const hint = `<p class="note">Once it is added, choose Sign in beside it: ${how}.</p>`;
     return item(
-      `<div class="item-row"><span class="caps cyan">${name}</span><span class="note">${plural(b.accounts.length, "account")}</span></div>${b.accounts.map((a) => accountRow(a, b)).join("")}
+      `<div class="item-row"><span class="caps cyan">${name}</span><span class="note">${plural(b.accounts.length, "account")}</span></div>${b.accounts.map((a) => accountRow(a, b)).join("")}${accountChoiceMenus(b)}
       <details data-opens="add-${id}" ${ui.opened[`add-${b.id}`] ? "open" : ""} ${b === court.backends[0] ? 'data-setting="addAccount"' : ""}><summary data-key="add-${id}">Add another ${name} account</summary><form class="add" data-backend="${id}">
       <label class="field">Name<input name="label" data-key="label-${id}" placeholder="Such as Work"></label>
       <label class="field">Its own configuration folder<input name="folder" data-key="folder-${id}" required placeholder="Such as ~/.${id}-work"></label>${hint}<div><button class="button small">Add account</button></div></form></details>${refusalOf(`accounts:${b.id}`)}`,
@@ -379,13 +397,13 @@ function keptPage() {
     const state = TASK_STATES[kept.status];
     return item(
       `<div class="item-row">${emblem(kept.persona, 0.08)}<div class="words"><span>${escape(kept.summary)}</span><span class="note">${escape(nameOf(kept.persona))}</span></div><span class="chip ${state.colour}">${state.word}</span></div><p class="path">${escape(kept.path)}<br>Branch ${escape(kept.branch)}</p>
-      <div class="actions">${button("reveal", kept.path, "Show in Finder", { look: "button small", name: `Show in Finder: ${kept.summary}` })}${button("askToRemove", kept.delegationID, "Remove…", { look: "button small bad", name: `Remove… the kept folder of: ${kept.summary}` })}</div>`,
+      <div class="actions">${kept.mergeable ? button("putBackOnMergeCard", kept.delegationID, "Merge…", { look: "button small main", name: `Merge… the kept work of: ${kept.summary}`, tip: "Put this work back on a Merge card, where Seal and merge brings it in with the same checks as any other work, or Discard keeps it here again." }) : ""}${button("reveal", kept.path, "Show in Finder", { look: "button small", name: `Show in Finder: ${kept.summary}` })}${button("askToRemove", kept.delegationID, "Remove…", { look: "button small bad", name: `Remove… the kept folder of: ${kept.summary}` })}</div>`,
     );
   });
   return group(
     "Kept folders",
     `<span class="mono">${rows.length}</span>`,
-    `<p>The work of a task that was stopped, failed, could not be merged into your folder, was not merged at your word, or wrote inside another repository is kept in its own folder and on its own branch. Removing one deletes both.</p>${rows.join("") || '<p class="note">No task folders are kept.</p>'}`,
+    `<p>The work of a task that was stopped, failed, could not be merged into your folder, was not merged at your word, or wrote inside another repository is kept in its own folder and on its own branch. Removing one deletes both. The work of a task that finished can be merged from here: Merge… puts it back on a Merge card.</p>${rows.join("") || '<p class="note">No task folders are kept.</p>'}`,
     "kept",
   );
 }
@@ -469,6 +487,8 @@ function dialogWords({ kind, id }) {
       yes: "Merge anyway",
     };
   }
+  if (kind === "deleteAllContent" || kind === "resetEverything") return clearingWords(kind);
+  if (kind === "unsentChoices") return unsentWords();
   if (kind === "resetKeys") {
     return { title: "Reset every key?", text: "Every command goes back to the key it came with, and the keys you changed are forgotten.", yes: "Reset all" };
   }
@@ -491,15 +511,28 @@ function drawDialog() {
   const el = $("#scrim");
   const wasHidden = el.hidden;
   el.hidden = !ui.dialog;
+  if (!ui.dialog || ui.dialog.kind !== "tour") el.classList.remove("touring");
   if (!ui.dialog) {
     put(el, "");
+    el.tourAt = null;
     if (!wasHidden) focusAfterDialog();
     return;
   }
-  const { title, text, yes } = dialogWords(ui.dialog);
+  // The sleep dialog chooses a time, and has no yes of its own (sleep.js).
+  if (ui.dialog.kind === "sleepCard") {
+    put(el, sleepDialog(ui.dialog.id));
+    if (wasHidden) el.querySelector("button").focus();
+    return;
+  }
+  // The court tour stands in front the way a dialog does (welcome.js).
+  if (ui.dialog.kind === "tour") return drawTour(el, wasHidden);
+  const { title, text, yes, drop, stay } = dialogWords(ui.dialog);
+  // Sending is the way on for unsent choices; dropping them is the one that loses something.
+  const isMain = ui.dialog.kind === "closeTask" || ui.dialog.kind === "unsentChoices";
+  const dropping = drop ? button("dropChoices", "", drop, { look: "button bad" }) : "";
   put(
     el,
-    `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-text"><h2 id="dialog-title">${title}</h2><p class="note" id="dialog-text">${escape(text)}</p><footer>${button("cancel", "", "Cancel")}${button("confirm", "", yes, { look: ui.dialog.kind === "closeTask" ? "button main" : "button bad" })}</footer></div>`,
+    `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-text"><h2 id="dialog-title">${title}</h2><p class="note" id="dialog-text">${escape(text)}</p><footer>${button("cancel", "", stay || "Cancel")}${dropping}${button("confirm", "", yes, { look: isMain ? "button main" : "button bad" })}</footer></div>`,
   );
   if (wasHidden) el.querySelector("button").focus();
 }

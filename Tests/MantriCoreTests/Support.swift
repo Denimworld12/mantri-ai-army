@@ -261,6 +261,54 @@ enum TestSupport {
     /// parallel, can take many times longer than a local machine.
     static let timeout: TimeInterval = 120
 
+    /// The built `mantri-court`, beside the tests. On the Mac the tests are
+    /// a bundle in that folder; on Linux they are a program in it.
+    static var courtCommand: URL {
+        let tests = Bundle(for: FakeBackend.self).bundleURL
+        let besideBundle = tests.deletingLastPathComponent().appendingPathComponent("mantri-court")
+        return FileManager.default.isExecutableFile(atPath: besideBundle.path)
+            ? besideBundle : tests.appendingPathComponent("mantri-court")
+    }
+
+    /// Markdown as a notification shows it. The Mac reads it as plain
+    /// words; Linux's Foundation has no markdown reader, so there it stays
+    /// as written (see `PlainText.reading`).
+    static func readAsPlain(_ markdown: String) -> String {
+        #if os(macOS)
+        markdown.replacingOccurrences(of: "**", with: "")
+        #else
+        markdown
+        #endif
+    }
+
+    /// Writes a program for a test to run, such as a stand-in `claude`,
+    /// so that it can be started at once.
+    ///
+    /// Linux refuses to start a program while any process has it open for
+    /// writing ("Text file busy"), and a child another test starts at that
+    /// moment holds a copy of every descriptor this process has open until
+    /// it closes them on its way to running. So this process never opens
+    /// the program itself for writing: it writes a draft, a child of its
+    /// own (`cp`) makes the copy, and the copy is renamed into place.
+    static func writeProgram(_ text: String, to url: URL) throws {
+        let folder = url.deletingLastPathComponent()
+        let draft = folder.appendingPathComponent(".draft-\(UUID().uuidString)")
+        let copy = folder.appendingPathComponent(".copy-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: draft)
+            try? FileManager.default.removeItem(at: copy)
+        }
+        try text.write(to: draft, atomically: false, encoding: .utf8)
+        let cp = Process()
+        cp.executableURL = URL(fileURLWithPath: "/bin/cp")
+        cp.arguments = [draft.path, copy.path]
+        try Spawning.run(cp)
+        cp.waitUntilExit()
+        guard cp.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: copy.path)
+        guard rename(copy.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
     /// A new empty folder, removed when the test ends. See `Scratch`.
     static func temporaryFolder() throws -> URL {
         try Scratch.folder()
@@ -281,26 +329,35 @@ enum TestSupport {
         in folder: URL, backend: any SessionBackend, notifier: FakeNotifier? = nil, stallAfter: TimeInterval = 60,
         shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, takesUpWork: Bool = true, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
-        newFoldersAskBeforeMerging: Bool = false,
+        newFoldersAskBeforeMerging: Bool = false, crashLoop: CourtCore.CrashLoop = .standard,
+        stuckWait: TimeInterval = CourtCore.standardStuckWait, roomGauge: RoomGauge? = nil,
+        now: @escaping @Sendable () -> Date = { Date() },
+        windowsPrograms: WindowsPrograms.Finding = .notOnWSL,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")),
             backend: backend, notifier: notifier, stallAfter: stallAfter,
             worktreesFolder: folder.appendingPathComponent("worktrees"), takesUpWork: takesUpWork, taskLimits: taskLimits,
-            newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, git: git,
-            shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays, awake: awake)
+            newFoldersAskBeforeMerging: newFoldersAskBeforeMerging, roomGauge: roomGauge, git: git,
+            windowsPrograms: windowsPrograms,
+            shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, turnRetryDelays: turnRetryDelays,
+            crashLoop: crashLoop, stuckWait: stuckWait, now: now, awake: awake)
     }
 
     /// A core over several backends, with its records and its tasks' folders in `folder`.
     static func core(
-        in folder: URL, registry: BackendRegistry, backendOverride: BackendID? = nil, shutdownTimeout: TimeInterval = 120,
-        turnRetryDelays: [TimeInterval] = [], now: @escaping @Sendable () -> Date = { Date() }
+        in folder: URL, registry: BackendRegistry, backendOverride: BackendID? = nil, hostRules: HostRules = .current,
+        shutdownTimeout: TimeInterval = 120,
+        turnRetryDelays: [TimeInterval] = [], crashLoop: CourtCore.CrashLoop = .standard,
+        stuckWait: TimeInterval = CourtCore.standardStuckWait, notifier: FakeNotifier? = nil,
+        now: @escaping @Sendable () -> Date = { Date() }
     ) throws -> CourtCore {
         try CourtCore(
             court: court(), store: CourtStore(url: folder.appendingPathComponent("court.sqlite")), registry: registry,
-            backendOverride: backendOverride, notifier: nil, stallAfter: 60, worktreesFolder: folder.appendingPathComponent("worktrees"),
-            shutdownTimeout: shutdownTimeout, turnRetryDelays: turnRetryDelays, now: now)
+            backendOverride: backendOverride, hostRules: hostRules, notifier: notifier, stallAfter: 60,
+            worktreesFolder: folder.appendingPathComponent("worktrees"),
+            shutdownTimeout: shutdownTimeout, turnRetryDelays: turnRetryDelays, crashLoop: crashLoop, stuckWait: stuckWait, now: now)
     }
 
     /// Waits until `condition` holds.
@@ -471,7 +528,10 @@ final class ProcessBackend: SessionBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var _pid: Int32?
     private var _abandoned = false
+    private var _hasSpoken = false
     var pid: Int32? { lock.withLock { _pid } }
+    /// The script has written its first line, so whatever it does before that, such as setting a trap, is done.
+    var hasSpoken: Bool { lock.withLock { _hasSpoken } }
     private var abandoned: Bool { lock.withLock { _abandoned } }
 
     /// Stands in for the app being killed: the process runs on, and nothing
@@ -508,6 +568,7 @@ final class ProcessBackend: SessionBackend, @unchecked Sendable {
         continuation.yield(.launched(processID: process.processIdentifier, startTime: process.startTime))
         Task {
             for await item in process.output {
+                if case .line = item { lock.withLock { _hasSpoken = true } }
                 guard !abandoned else { continue }
                 switch item {
                 case .line: continuation.yield(.started(sessionID: "process", tools: [], sandboxed: true))
@@ -545,7 +606,7 @@ final class GitGate: Sendable {
         let script = bin.appendingPathComponent("git")
         // Counted in turns of the loop, so a slow machine waits longer, never less.
         let turns = Int(Self.longestHold / 0.02)
-        try """
+        try TestSupport.writeProgram("""
             #!/bin/sh
             turns=0
             while [ -e '\(gate.path)' ]; do
@@ -558,8 +619,7 @@ final class GitGate: Sendable {
             done
             exec '\(real)' "$@"
 
-            """.write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+            """, to: script)
         git = Git(searchPath: "\(bin.path):\(path)")
     }
 

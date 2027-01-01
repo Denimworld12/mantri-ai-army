@@ -179,6 +179,13 @@ final class CopilotSession: @unchecked Sendable {
     private func emit(_ events: [SessionEvent]) {
         guard !events.isEmpty else { return }
         lock.lock()
+        // Once confinement is refused, only what says why the work ended is passed on.
+        if refusesAll {
+            let why = events.filter(Self.saysWhyItEnded)
+            lock.unlock()
+            for event in why { continuation.yield(event) }
+            return
+        }
         // Until the first stretch of work is asked for, nothing is done that needs confining.
         if stretch > 0, !verified, !finished {
             held.append(contentsOf: events.filter { $0 != .heartbeat })

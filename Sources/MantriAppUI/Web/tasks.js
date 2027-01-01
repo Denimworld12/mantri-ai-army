@@ -82,6 +82,29 @@ function orderWait(record) {
     const what = asked.kind === "plan" ? "plan" : "question";
     return { kind: "question", words: `${nameOf(asked.persona)} waits on your answer to its ${what}`, since: toDate(asked.askedAt), needsYou: true };
   }
+  // A task the court stopped trying (waits.js).
+  const held = court.stuckTasks.find((s) => s.orderID === order.id);
+  if (held) {
+    const words = isCrashLoop(held) ? `${nameOf(held.persona)} keeps crashing on ${toolName(held.backend)}` : `${nameOf(held.persona)} is held: ${toolName(held.backend)} keeps failing`;
+    return { kind: "held", words, since: toDate(held.since), needsYou: !held.triesAgainAt };
+  }
+  // A step of a plan that waits for work that will never be merged, or for the King to merge it (state.js).
+  const parts = record.delegations.filter((t) => t.status === "waiting");
+  const stuck = parts.find((t) => droppedWaits(t).length);
+  if (stuck) {
+    const gone = droppedWaits(stuck);
+    return { kind: "dropped", words: `${taskKey(stuck)} waits for ${waitNames(gone)}, which ${gone.length === 1 ? "was" : "were"} not merged`, needsYou: true };
+  }
+  const forMerge = parts.find((t) => openWaits(t).some((w) => w.standing === "held"));
+  if (forMerge) {
+    const held = openWaits(forMerge).filter((w) => w.standing === "held");
+    return { kind: "mergeFirst", words: `${taskKey(forMerge)} waits for you to merge ${waitNames(held)}`, needsYou: true };
+  }
+  // A task that stopped for want of a sign-in (waits.js).
+  const signing = court.signInWaits.find((w) => w.orderID === order.id);
+  if (signing) {
+    return { kind: "signIn", words: `${nameOf(signing.persona)} needs a sign-in to ${toolName(signing.backend)}`, since: toDate(signing.since), needsYou: true };
+  }
   const personas = [...new Set(live.map((t) => t.persona))];
   for (const persona of personas) {
     const hold = toolHold(persona);
@@ -147,15 +170,25 @@ function groupedOrders() {
   return groups;
 }
 
-/** The counts in the panel's head: what is under way, by group. */
+/** What is under way, by group, in words: the panel head's tip and what is read out. */
 function ordersSummary(groups) {
-  const parts = [
-    [groups.needs.length, "needs you", "need you"],
-    [groups.work.length, "at work", "at work"],
-    [groups.waiting.length, "waiting", "waiting"],
-  ];
-  const said = parts.filter(([n]) => n).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+  const said = summaryParts(groups).map(([, n, one, many]) => `${n} ${n === 1 ? one : many}`);
   return said.join(" · ") || "Nothing under way";
+}
+const summaryParts = (groups) =>
+  [
+    ["needs", groups.needs.length, "needs you", "need you"],
+    ["work", groups.work.length, "at work", "at work"],
+    ["wait", groups.waiting.length, "waiting", "waiting"],
+  ].filter(([, n]) => n);
+
+/** The counts in the panel's head, each beside its group's mark from the rows below, so they fit the head
+    in any window. The words are in its tip and read out. */
+function ordersSummaryHTML(groups) {
+  const words = ordersSummary(groups);
+  const counts = summaryParts(groups).map(([kind, n]) => `<span class="count">${groupMark(kind)}${n}</span>`);
+  if (!counts.length) return `<span class="mono clip">${words}</span>`;
+  return `<span class="mono summary" tabindex="0" role="note" data-key="orders-summary" aria-label="${words}" data-tip="${words}">${counts.join("")}</span>`;
 }
 
 function groupedRow(record, group) {
@@ -193,7 +226,7 @@ function rowWays(record) {
       chips.push(
         button("openTask", `${order.id}|${task.id}`, `${escape(who)}<span class="key mono">${escape(taskKey(task))}</span><span class="clip">${escape(task.summary)}</span>`, {
           look,
-          name: `Open ${who}'s work and talk to it${asking ? ", waiting for your answer" : ""}: ${taskKey(task)}, ${task.summary}`,
+          name: `Open ${who}'s work and talk to it${asking ? ", waiting on your answer" : ""}: ${taskKey(task)}, ${task.summary}`,
           more: 'aria-describedby="row-facts"',
         }),
       );

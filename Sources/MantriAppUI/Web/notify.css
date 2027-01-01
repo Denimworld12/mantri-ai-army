@@ -4,10 +4,8 @@
 .new-tag {
   display: inline-flex;
   align-items: center;
-  font: 600 10.5px var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  padding: 2px 7px;
+  font: 600 11.5px var(--sans);
+  padding: 2px 8px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--cyan) 16%, transparent);
   color: var(--cyan);

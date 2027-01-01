@@ -25,6 +25,8 @@ struct CodexEventParser {
     private var lastError: String?
     /// That error was the service refusing the account's sign-in.
     private var lastErrorWasSignIn = false
+    /// That error was the conversation holding more than the model can take.
+    private var lastErrorWasContextFull = false
     /// The message being written, from `item/agentMessage/delta`: its item
     /// and its words so far.
     private var writing: (item: String, text: String)?
@@ -53,12 +55,14 @@ struct CodexEventParser {
                 lastWords = ""
                 lastError = nil
                 lastErrorWasSignIn = false
+                lastErrorWasContextFull = false
                 writing = nil
             }
             switch status {
             case "failed":
                 let result = SessionEvent.turnResult(
                     text: error ?? lastError ?? "Codex ended the turn with an error.", isError: true)
+                if details.map(Self.isContextFull) == true || lastErrorWasContextFull { return [.contextFull, result] }
                 return details.map(Self.isSignedOut) == true || lastErrorWasSignIn ? [.signedOut, result] : [result]
             case "interrupted":
                 return [.turnResult(text: lastWords.isEmpty ? "The work was interrupted." : lastWords, isError: true)]
@@ -71,6 +75,7 @@ struct CodexEventParser {
             {
                 lastError = message
                 lastErrorWasSignIn = Self.isSignedOut(error)
+                lastErrorWasContextFull = Self.isContextFull(error)
             }
             return [.heartbeat]
         case "account/rateLimits/updated":
@@ -88,6 +93,12 @@ struct CodexEventParser {
         if let kind = error["codexErrorInfo"] as? String { return kind == "unauthorized" }
         let kinds = error["codexErrorInfo"] as? [String: Any] ?? [:]
         return kinds.values.contains { ($0 as? [String: Any])?["httpStatusCode"] as? Int == 401 }
+    }
+
+    /// Whether an error is the conversation holding more than the model can
+    /// take, by the kind Codex 0.179.0 gives it: `"contextWindowExceeded"`.
+    static func isContextFull(_ error: [String: Any]) -> Bool {
+        error["codexErrorInfo"] as? String == "contextWindowExceeded"
     }
 
     private func started(_ item: [String: Any]) -> [SessionEvent] {
@@ -150,6 +161,10 @@ struct CodexEventParser {
                 events.append(.toolRefused(.orchestrator, reason: "The file change was not allowed."))
             }
             return events
+        case "contextCompaction":
+            // Codex summarised the conversation to make room: `{"type": "contextCompaction", "id"}`,
+            // per Codex 0.179.0's `app-server generate-json-schema`. It does not say how large it was.
+            return [.summarised(tokensBefore: nil)]
         case "agentMessage":
             if writing?.item == id { writing = nil }
             let text = (item["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -173,7 +188,43 @@ struct CodexEventParser {
             let inner = command.dropFirst(prefix.count).dropLast()
             return ClaudeStreamParser.wholeCommand(inner.replacingOccurrences(of: "\\\"", with: "\""))
         }
+        if let inner = windowsShellBody(command) { return ClaudeStreamParser.wholeCommand(inner) }
         return ClaudeStreamParser.wholeCommand(command)
+    }
+
+    /// The command inside a Windows shell's wrapper, as Codex on Windows
+    /// reports it: `powershell.exe -NoProfile -Command "..."`, `pwsh -c ...`,
+    /// `cmd.exe /c ...`, the program possibly a full, quoted path. `nil`
+    /// when `command` is not so wrapped.
+    static func windowsShellBody(_ command: String) -> String? {
+        var rest = Substring(command)
+        let program: Substring
+        if rest.hasPrefix("\"") {
+            guard let close = rest.dropFirst().firstIndex(of: "\"") else { return nil }
+            program = rest[rest.index(after: rest.startIndex)..<close]
+            rest = rest[rest.index(after: close)...]
+        } else {
+            guard let space = rest.firstIndex(of: " ") else { return nil }
+            program = rest[..<space]
+            rest = rest[space...]
+        }
+        let name = (program.split(whereSeparator: { $0 == "\\" || $0 == "/" }).last.map(String.init) ?? "").lowercased()
+        let markers: [String]
+        switch name {
+        case "powershell.exe", "powershell", "pwsh.exe", "pwsh": markers = ["-command", "-c"]
+        case "cmd.exe", "cmd": markers = ["/c", "/s /c"]
+        default: return nil
+        }
+        // Options before the marker, such as `-NoProfile` or `/d`, are passed over.
+        var words = rest.split(separator: " ", omittingEmptySubsequences: true)[...]
+        while let word = words.first, !markers.contains(word.lowercased()) {
+            guard word.hasPrefix("-") || word.hasPrefix("/") else { return nil }
+            words = words.dropFirst()
+        }
+        guard let marker = words.first, let at = rest.range(of: " " + marker + " ") else { return nil }
+        var body = rest[at.upperBound...].trimmingCharacters(in: .whitespaces)
+        if body.count >= 2, body.hasPrefix("\""), body.hasSuffix("\"") { body = String(body.dropFirst().dropLast()) }
+        return body.isEmpty ? nil : body
     }
 
     /// The account's allowance from one rate-limit snapshot: the tighter of

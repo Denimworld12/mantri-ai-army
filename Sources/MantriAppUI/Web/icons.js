@@ -21,6 +21,7 @@ const ICONS = {
   warning: icon('<path d="M10 3l7.5 13.5h-15zM10 8.5v3.5M10 14.3v.1"/>'),
   info: icon('<circle cx="10" cy="10" r="7"/><path d="M10 9.3v4M10 6.7v.1"/>'),
   remove: icon('<path d="M5 5l10 10M15 5L5 15"/>', 1.8),
+  chest: icon('<path d="M3.5 9h13v7.5h-13zM3.5 9c0-2.8 2.9-4.5 6.5-4.5s6.5 1.7 6.5 4.5M9 11.5h2v2H9z"/>'),
   tray: icon('<path d="M10 3v8M7 8.5l3 3 3-3M3.5 12v4.5h13V12"/>'),
   search: icon('<circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2l4.3 4.3"/>'),
   clock: icon('<circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/>'),
@@ -32,7 +33,10 @@ const ICONS = {
   plug: icon('<path d="M7 3v4M13 3v4M5 7h10v2.5a5 5 0 0 1-10 0zM10 14.5V17"/>'),
   keyboard: icon('<rect x="2.5" y="5" width="15" height="10" rx="1.5"/><path d="M5.5 8h.1M8.5 8h.1M11.5 8h.1M14.5 8h.1M5.5 11h.1M14.5 11h.1M8 12h4"/>', 1.5),
   find: icon('<circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3l4.2 4.2"/>'),
+  watch: icon('<path d="M2.5 10c1.8-3.4 4.3-5.2 7.5-5.2s5.7 1.8 7.5 5.2c-1.8 3.4-4.3 5.2-7.5 5.2S4.3 13.4 2.5 10z"/><circle cx="10" cy="10" r="2.4"/>'),
+  looks: icon('<path d="M3 16l4.5-12 4.5 12M4.8 11.5h5.4"/><circle cx="15" cy="13.5" r="2.5"/>'),
   aside: icon('<path d="M3.5 6h8M3.5 10h5M3.5 14h5M12 9.5l4 3-4 3"/>'),
+  sleep: icon('<path d="M13.5 13.8A6 6 0 0 1 7.2 4a6.3 6.3 0 1 0 8.6 8.2 6 6 0 0 1-2.3 1.6z"/><path d="M13 3.5h3l-3 3h3"/>'),
 };
 
 /** One of the FIGURES, held still and drawn as a small picture. */

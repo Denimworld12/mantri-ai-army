@@ -24,12 +24,13 @@ struct CourtFixture {
         stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
         newFoldersAskBeforeMerging: Bool = false,
+        windowsPrograms: WindowsPrograms.Finding = .notOnWSL,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) async throws -> (CourtCore, EventLog) {
         let core = try TestSupport.core(
             in: records, backend: backend, notifier: notifier, stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout,
             git: git, turnRetryDelays: turnRetryDelays, taskLimits: taskLimits, newFoldersAskBeforeMerging: newFoldersAskBeforeMerging,
-            awake: awake)
+            windowsPrograms: windowsPrograms, awake: awake)
         return (core, await EventLog(core))
     }
 
@@ -38,12 +39,13 @@ struct CourtFixture {
         stallAfter: TimeInterval = 60, shutdownTimeout: TimeInterval = 120, gitShutdownTimeout: TimeInterval = 120, git: Git = Git(),
         turnRetryDelays: [TimeInterval] = [], taskLimits: CourtCore.TaskLimits = .standard,
         newFoldersAskBeforeMerging: Bool = false,
+        windowsPrograms: WindowsPrograms.Finding = .notOnWSL,
         awake: @escaping @Sendable () -> TimeInterval = CourtCore.awakeTime
     ) async throws -> (CourtCore, EventLog) {
         let (core, log) = try await core(
             stallAfter: stallAfter, shutdownTimeout: shutdownTimeout, gitShutdownTimeout: gitShutdownTimeout, git: git,
             turnRetryDelays: turnRetryDelays, taskLimits: taskLimits, newFoldersAskBeforeMerging: newFoldersAskBeforeMerging,
-            awake: awake)
+            windowsPrograms: windowsPrograms, awake: awake)
         await core.send(.checkBackends)
         await core.send(.chooseWorkspace(path: workspace.path))
         return (core, log)
@@ -54,7 +56,7 @@ struct CourtFixture {
     static let mantriTools = ["mcp__court__delegate", "mcp__court__court_status", "mcp__court__steer"]
     static let memberTools: [PersonaID: [String]] = [
         .acharya: ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "mcp__court__report"],
-        .senapati: ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "mcp__court__report"],
+        .senapati: ["Read", "Glob", "Grep", "Edit", "Write", Host.claudeShellTool, "mcp__court__report"],
     ]
 
     let mantriStarts = SessionEvent.started(sessionID: "mantri-1", tools: CourtFixture.mantriTools, sandboxed: true)
@@ -358,6 +360,8 @@ struct CourtFixture {
         backend.script(.mantri, fixture.turn(saying: "My King, it is built."))
         await core.send(.issueOrder(text: "Build it"))
         _ = try await log.delegation(.running, persona: .senapati)
+        // The task is running a moment before its session is started.
+        try await TestSupport.eventually { !backend.sessions(of: .senapati).isEmpty }
 
         // As `claude` reports them.
         let script = "cat > deploy.sh <<'EOF'\necho one\necho two\nEOF"
@@ -931,6 +935,63 @@ struct CourtFixture {
         backend.script(.mantri, fixture.turn(saying: "My King, yes."))
         await core.send(.issueOrder(text: "Next"))
         try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
+        // MANTRI hears with it that the King stopped the earlier order, so it does not report its work as still at work.
+        let told = try #require(backend.sessions(of: .mantri).last?.request.message)
+        #expect(told.hasPrefix("Next\n\n[Court news] "))
+        #expect(told.contains("- The King stopped the order \"Plan and build\" before it finished. It is over"))
+        #expect(told.contains("Its tasks still at work were stopped, and nothing they wrote was merged"))
+        for task in tasks { #expect(told.contains("task \(task.id) (\"\(task.summary)\")")) }
+    }
+
+    @Test func mantriHearsOfAnOrderStoppedWhileItsTurnWaitsToBeTriedAgain() async throws {
+        // The wait is far longer than the test may take.
+        let (core, log) = try await fixture.readyCore(turnRetryDelays: [600])
+        backend.script(
+            .mantri, [fixture.mantriStarts, .turnResult(text: "API Error: overloaded", isError: true), .ended(exitCode: 1, errorOutput: "")])
+        await core.send(.issueOrder(text: "Think it over"))
+        let order = try await log.order(.running)
+        try await TestSupport.eventually { await log.activity.contains { $0.text.hasPrefix("This turn ended with an error") } }
+
+        await core.send(.stopOrder(orderID: order.id))
+        _ = try await log.order(.stopped)
+        backend.script(.mantri, fixture.turn(saying: "My King, yes."))
+        await core.send(.issueOrder(text: "Next"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 2 }
+        #expect(
+            backend.sessions(of: .mantri)[1].request.message.contains(
+                "- The King stopped the order \"Think it over\" before it finished. It is over"))
+    }
+
+    @Test func mantriHearsOfAStoppedOrderOnlyIfItHadTakenItUp() async throws {
+        let (core, log) = try await fixture.readyCore()
+        backend.script(.mantri, [fixture.mantriStarts])
+        await core.send(.issueOrder(text: "Think for a long time"))
+        try await TestSupport.eventually { backend.sessions.count == 1 }
+        // The second order waits for MANTRI, and the King stops it before MANTRI hears it.
+        await core.send(.issueOrder(text: "Never heard"))
+        let waiting = try await log.first { event -> Order? in
+            if case .orderChanged(let order) = event, order.text == "Never heard" { return order }
+            return nil
+        }
+        await core.send(.stopOrder(orderID: waiting.id))
+        _ = try await log.first { event -> Bool? in
+            if case .orderChanged(let order) = event, order.id == waiting.id, order.status == .stopped { return true }
+            return nil
+        }
+        let thinking = try #require(try await log.snapshot(from: core).orders.first { $0.order.text == "Think for a long time" }?.order)
+        await core.send(.stopOrder(orderID: thinking.id))
+        _ = try await log.first { event -> Bool? in
+            if case .orderChanged(let order) = event, order.id == thinking.id, order.status == .stopped { return true }
+            return nil
+        }
+
+        backend.script(.mantri, fixture.turn(saying: "My King, yes."))
+        await core.send(.issueOrder(text: "Next"))
+        try await TestSupport.eventually { backend.sessions.count == 2 }
+        let told = backend.sessions[1].request.message
+        #expect(told.contains("The King stopped the order \"Think for a long time\" before it finished."))
+        #expect(!told.contains("Never heard"))
+        #expect(!told.contains("Its tasks still at work"))
     }
 
     @Test func stoppingAnOrderInTheMiddleOfMantrisTurnStopsThatTurn() async throws {
@@ -943,11 +1004,18 @@ struct CourtFixture {
         await core.send(.stopOrder(orderID: order.id))
         _ = try await log.order(.stopped)
         #expect(backend.sessions[0].stopCount == 1)
-        // What it was about to be told is not told to a later turn.
+        // What it was about to be told is not told to a later turn: only that the King stopped it.
         backend.script(.mantri, fixture.turn(saying: "My King, yes."))
         await core.send(.issueOrder(text: "Next"))
         try await TestSupport.eventually { try await log.snapshot(from: core).orders.last?.report != nil }
-        #expect(backend.sessions.last?.request.message == "Next")
+        #expect(
+            backend.sessions.last?.request.message
+                == "Next\n\n" + CourtCore.newsWords([
+                    CourtStore.FolderNews(
+                        id: "", workspacePath: "",
+                        text: "The King stopped the order \"Think for a long time\" before it finished. "
+                            + "It is over, and nothing more will come of it.", createdAt: Date())
+                ]))
     }
 
     @Test func aStoppedOrderIsOnlyRecordedOnceItsSessionsAreGone() async throws {
@@ -1178,17 +1246,25 @@ struct CourtFixture {
         #expect(told.contains("Stopped for safety: commands could not be confined"))
     }
 
-    @Test func aMemberWhoseSessionDiesIsToldToMantriWithTheReason() async throws {
+    @Test func aMemberWhoseSessionDiesIsHeldAndStoppingItTellsMantriTheReason() async throws {
         let (core, log) = try await fixture.readyCore()
         backend.script(.mantri, fixture.turn(fixture.delegates("c1", to: "acharya", "Plan it"), saying: "My King, asking."))
         backend.script(.acharya, [fixture.starts(.acharya, session: "a-1"), .said(.orchestrator, text: "Starting."), .ended(exitCode: 1, errorOutput: "boom")])
         backend.script(.mantri, fixture.turn(saying: "My King, ACHARYA failed: boom."))
         await core.send(.issueOrder(text: "Plan it"))
 
+        // With no tries to spare it is held for the King, not failed (see StuckTaskTests).
+        let stuck = try await log.first { event -> StuckTask? in
+            if case .stuckTasksChanged(let stuck) = event { return stuck.first }
+            return nil
+        }
+        #expect(stuck.why == .crashing)
+        #expect(stuck.lastError == "boom")
+        await core.send(.stopTask(delegationID: stuck.delegationID))
         _ = try await log.order(.reported)
         let task = try #require(try await log.snapshot(from: core).orders.first?.delegations.first)
-        #expect(task.status == .failed)
-        #expect(task.result == "boom")
+        #expect(task.status == .stopped)
+        #expect(task.result?.hasSuffix("its session on Claude Code ended abruptly on its last try: boom.") == true)
         let told = try #require(backend.sessions(of: .mantri).last?.request.message)
         #expect(told.contains("ACHARYA did not finish task \(task.id) (\"Plan it\")"))
         #expect(told.contains("boom"))
@@ -1782,9 +1858,11 @@ struct CourtFixture {
         await core.shutdown()
     }
 
+    #if !os(Windows)
     /// The case the wait exists for: a session that ignores the polite stop
     /// is killed by this process a few seconds later. Shutdown must still be
     /// waiting then, and must not return while the process is alive.
+    /// Windows has no polite stop to ignore.
     @Test func shutdownOutlastsAProcessThatIgnoresThePoliteStop() async throws {
         let stubborn = ProcessBackend(script: "trap '' TERM; echo started; while :; do sleep 1; done")
         let core = try TestSupport.core(in: fixture.records, backend: stubborn)
@@ -1793,8 +1871,9 @@ struct CourtFixture {
         await core.send(.chooseWorkspace(path: fixture.workspace.path))
         await core.send(.issueOrder(text: "Runs a process that will not stop when asked"))
         _ = try await log.order(.running)
-        // Wait for the script's first line, which means the TERM trap is in place.
-        try await Task.sleep(for: .milliseconds(500))
+        // Wait for the script's first line, which means the TERM trap is in place. A fixed wait was
+        // sometimes too short on a loaded machine: the polite stop then came before the trap and ended it at once.
+        try await TestSupport.eventually { stubborn.hasSpoken }
         let pid = try #require(stubborn.pid)
         #expect(kill(pid, 0) == 0, "the process should be running before shutdown")
 
@@ -1806,4 +1885,5 @@ struct CourtFixture {
         #expect(took >= LineProcess.killGrace, "the polite stop was ignored, so only the forced kill can have ended it")
         #expect(kill(pid, 0) == -1, "the process must be gone when shutdown returns")
     }
+    #endif
 }

@@ -29,6 +29,11 @@ extension CourtCore {
             case limit
             /// No account of the chosen tool is signed in.
             case signedOut
+            /// The chosen tool kept failing the task, and the King moved it (see `CourtCore+Stuck`).
+            case keptFailing
+            /// The chosen tool cannot confine the persona's commands on
+            /// this computer (`HostRules`).
+            case notOnThisComputer
         }
         /// The tool chosen for the persona, and the one it runs on instead.
         var from: BackendID
@@ -75,9 +80,11 @@ extension CourtCore {
     /// Why `persona` may not run on `backend` at all, if it may not.
     ///
     /// The safety floor: a persona that changes files never runs on a tool
-    /// with no sandbox for its commands, and MANTRI, which may run nothing,
-    /// never runs on a tool whose own tools cannot be taken away.
+    /// with no sandbox for its commands, on this computer or at all, and
+    /// MANTRI, which may run nothing, never runs on a tool whose own tools
+    /// cannot be taken away.
     func policyRefusal(for persona: CourtDefinition.Persona, on backend: any SessionBackend) -> String? {
+        if let refusal = hostRefusal(for: persona, on: backend) { return refusal }
         if persona.changesFiles, backend.abilities.commandConfinement == .none {
             return "\(backend.displayName) has no sandbox for commands, so \(persona.info.name), who changes files, "
                 + "cannot run on it."
@@ -87,6 +94,12 @@ extension CourtCore {
                 + "cannot run on it."
         }
         return nil
+    }
+
+    /// Why `persona` may not run on `backend` on this computer, if it may
+    /// not: Claude Code on native Windows, for a persona that changes files.
+    func hostRefusal(for persona: CourtDefinition.Persona, on backend: any SessionBackend) -> String? {
+        hostRules.refusal(for: persona, on: backend.id, named: backend.displayName)
     }
 
     /// A tool that confines file changes less than the court promises is
@@ -118,8 +131,11 @@ extension CourtCore {
         }
         guard let persona else {
             guard let backendID, let backend = registry.backend(backendID) else { return }
-            // Every persona without an override follows the default.
+            // Every persona without an override follows the default. One
+            // that may not run on it on this computer works on another tool
+            // (see `resolvePlace`), so the default may still be chosen.
             for member in court.personas where member.info.kind != .service && choice.overrides[member.info.id] == nil {
+                if hostRefusal(for: member, on: backend) != nil { continue }
                 if let refusal = policyRefusal(for: member, on: backend) {
                     emit(.settingRefused(refusal))
                     return
@@ -140,9 +156,15 @@ extension CourtCore {
                 return
             }
             warnOnce(for: member, on: backend)
-        } else if let refusal = policyRefusal(for: member, on: registry.backend(for: persona, choice: BackendChoice(courtDefault: choice.courtDefault))) {
-            emit(.settingRefused(refusal))
-            return
+        } else {
+            // Following the default: as when the default is chosen, a
+            // persona that may not run on it on this computer works on
+            // another tool (see `resolvePlace`), so that is no refusal.
+            let defaultBackend = registry.backend(for: persona, choice: BackendChoice(courtDefault: choice.courtDefault))
+            if hostRefusal(for: member, on: defaultBackend) == nil, let refusal = policyRefusal(for: member, on: defaultBackend) {
+                emit(.settingRefused(refusal))
+                return
+            }
         }
         persist { try store.setBackend(backendID, for: persona) }
         choice.overrides[persona] = backendID
@@ -189,6 +211,8 @@ extension CourtCore {
         }
         announceBackends()
         settleReadiness()
+        // The member's tool, or the court's leave to switch, may have changed.
+        if readiness.isReady, takesUpWork { resumeSignInWaits() }
     }
 
     // MARK: - Accounts
@@ -220,7 +244,7 @@ extension CourtCore {
         }
         let trimmed = configPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let path = (trimmed as NSString).expandingTildeInPath
-        guard path.hasPrefix("/") else {
+        guard Host.isAbsolutePath(path) else {
             emit(.settingRefused("The folder for a \(backend.displayName) account must be a full path, such as ~/.codex-work."))
             return
         }
@@ -274,6 +298,12 @@ extension CourtCore {
             return
         }
         guard persist({ try store.removeAccount(id: id) }) else { return }
+        for use in AccountUse.allCases {
+            for (backend, chosen) in accountChoices[use] ?? [:] where chosen == id {
+                persist { try store.setSetting(Self.accountChoiceKey(use, backend), nil) }
+                accountChoices[use]?[backend] = nil
+            }
+        }
         addedAccounts.removeAll { $0.id == id }
         accountReadiness[id] = nil
         accountUsage[id] = nil
@@ -386,6 +416,8 @@ extension CourtCore {
         if readiness.isReady, takesUpWork {
             recover()
             pump()
+            // A task that waited for a sign-in carries on once its tool has one.
+            resumeSignInWaits()
         }
     }
 
@@ -438,14 +470,21 @@ extension CourtCore {
                 .appendingPathComponent(".\(backend.id.rawValue)-second")
             return BackendStatus(
                 id: backend.id, displayName: backend.displayName, readiness: readiness(of: backend.id),
-                abilities: backend.abilities, models: backendModels[backend.id] ?? [], accounts: accounts,
+                abilities: hostRules.abilities(of: backend.id, saying: backend.abilities), models: backendModels[backend.id] ?? [],
+                accounts: accounts,
                 signInHint: backend.signInHint(folder: folder), defaultModel: backend.defaultModel,
-                chosenModel: backend.defaultModel == nil ? nil : chosenModel(on: backend.id))
+                chosenModel: backend.defaultModel == nil ? nil : chosenModel(on: backend.id),
+                accountForMantri: chosenAccount(for: .mantri, on: backend.id),
+                accountForMembers: chosenAccount(for: .members, on: backend.id),
+                protection: hostRules.protection(of: backend.id, named: backend.displayName, abilities: backend.abilities))
         }
     }
 
     func announceBackends() {
         emit(.backendsChanged(backendStatuses(), effectiveChoice))
+        // Where a task waiting for a sign-in could be moved follows the accounts.
+        if !signInHolds.isEmpty { announceSignInWaits() }
+        if !stuckHolds.isEmpty { announceStuckTasks() }
     }
 
     // MARK: - Where a session runs
@@ -479,6 +518,23 @@ extension CourtCore {
         AccountPicker.isHealthy(
             AccountPicker.Candidate(account: account, readiness: accountReadiness[account.id] ?? .unknown, usage: accountUsage[account.id]),
             now: now())
+    }
+
+    /// The account a fresh session of `persona` on `backend` runs on, or
+    /// `nil` if none is signed in: the one the King chose for MANTRI or for
+    /// the members while it can be used, otherwise the one with most room.
+    func pickAccount(on backend: BackendID, for persona: PersonaID) -> BackendAccount? {
+        if let id = chosenAccount(for: Self.accountUse(of: persona), on: backend), let chosen = account(id: id),
+            chosen.backend == backend, isUsable(chosen)
+        {
+            return chosen
+        }
+        return pickAccount(on: backend)
+    }
+
+    /// Whose account choice applies to `persona`'s sessions.
+    static func accountUse(of persona: PersonaID) -> AccountUse {
+        persona == .mantri ? .mantri : .members
     }
 
     /// The account a fresh session on `backend` runs on, or `nil` if none is signed in.
@@ -523,8 +579,18 @@ extension CourtCore {
     ///
     /// Returns `nil` when no account of the persona's tool is signed in and
     /// the work goes to no other tool.
+    ///
+    /// A persona that may not run on its tool on this computer (SENAPATI on
+    /// Claude Code on native Windows) works on another tool it may run on,
+    /// whatever the King allows, unless `MANTRI_BACKEND` holds every
+    /// persona on one tool. With no such tool signed in, the session is
+    /// placed on its own tool all the same, and the caller refuses it with
+    /// the plain reason.
     func resolvePlace(for persona: CourtDefinition.Persona, after previous: ResumePoint?, mayChangeTool: Bool) -> Resolution? {
         let chosen = backend(for: persona.info.id)
+        if hostRefusal(for: persona, on: chosen) != nil {
+            return placeElsewhere(persona, awayFrom: chosen, after: previous)
+        }
         if effectiveChoice.switchesTools, let why = nothingLeft(on: chosen.id) {
             if let earlierID = previous?.backend, earlierID != chosen.id, let earlier = registry.backend(earlierID),
                 policyRefusal(for: persona, on: earlier) == nil,
@@ -540,6 +606,26 @@ extension CourtCore {
         return resolvePlace(for: persona, on: chosen, after: previous, away: nil)
     }
 
+    /// Where a session for `persona` runs when its own tool, `chosen`, may
+    /// not run it on this computer: the first other tool it may run on that
+    /// can take a session, or else one whose accounts are only resting at
+    /// their limit, where it waits as on its own tool. With neither, a
+    /// place on `chosen`, which the caller refuses.
+    private func placeElsewhere(
+        _ persona: CourtDefinition.Persona, awayFrom chosen: any SessionBackend, after previous: ResumePoint?
+    ) -> Resolution? {
+        // In the switching order (Claude Code, Codex, then Copilot): first a
+        // tool with room, then one whose every account is at its limit.
+        let allowed = backendOverride == nil ? registry.backends.filter { $0.id != chosen.id && policyRefusal(for: persona, on: $0) == nil } : []
+        let candidates = allowed.filter { nothingLeft(on: $0.id) == nil } + allowed.filter { nothingLeft(on: $0.id) == .limit }
+        for other in candidates {
+            let away = ToolSwitch(from: chosen.id, to: other.id, why: .notOnThisComputer)
+            if let resolved = resolvePlace(for: persona, on: other, after: previous, away: away) { return resolved }
+        }
+        let account = pickAccount(on: chosen.id) ?? BackendAccount.ordinary(chosen.id)
+        return .fresh(SessionPlace(backend: chosen, account: account), handoff: nil)
+    }
+
     /// Where a session for `persona` runs on `backend`, given where its last one ran.
     ///
     /// The last session's account is kept while it can be used, so a task
@@ -550,7 +636,7 @@ extension CourtCore {
     /// even then while every account of the tool is at its limit. `away` is
     /// set when `backend` is not the persona's own tool.
     /// Returns `nil` when no account of `backend` is signed in.
-    private func resolvePlace(
+    func resolvePlace(
         for persona: CourtDefinition.Persona, on backend: any SessionBackend, after previous: ResumePoint?, away: ToolSwitch?
     ) -> Resolution? {
         let lastAccount = previous?.backend.map { previous?.accountID ?? BackendAccount.ordinary($0).id }
@@ -562,7 +648,7 @@ extension CourtCore {
             if let sessionID = previous.sessionID { return .resume(place, sessionID: sessionID, away: away) }
             return .fresh(place, handoff: nil, away: away)
         }
-        guard let account = pickAccount(on: backend.id) else { return nil }
+        guard let account = pickAccount(on: backend.id, for: persona.info.id) else { return nil }
         // When every account of the tool is at its limit, another one is no
         // better, and moving would lose the conversation: stay on the last
         // account while it is signed in.
@@ -610,6 +696,11 @@ extension CourtCore {
             "every \(toolName(away.from)) account has reached its usage limit, so \(persona) continues on \(toolName(away.to))"
         case .signedOut:
             "no \(toolName(away.from)) account is signed in, so \(persona) continues on \(toolName(away.to))"
+        case .keptFailing:
+            "\(toolName(away.from)) kept failing the task, so the King moved \(persona) on to \(toolName(away.to))"
+        case .notOnThisComputer:
+            "\(toolName(away.from)) cannot be relied on to keep \(persona)'s commands inside the folder on this "
+                + "computer, so \(persona) continues on \(toolName(away.to))"
         }
     }
 
@@ -618,6 +709,10 @@ extension CourtCore {
         switch away.why {
         case .limit: "\(toolName(away.from)) reached its limit; \(name(persona)) continues on \(toolName(away.to))."
         case .signedOut: "No \(toolName(away.from)) account is signed in; \(name(persona)) continues on \(toolName(away.to))."
+        case .keptFailing: "\(toolName(away.from)) kept failing; the King moved \(name(persona)) on to \(toolName(away.to))."
+        case .notOnThisComputer:
+            "\(toolName(away.from)) cannot be relied on to confine commands on this PC; \(name(persona)) works on "
+                + "\(toolName(away.to))."
         }
     }
 
@@ -633,6 +728,10 @@ extension CourtCore {
         switch away.why {
         case .limit: told = "\(toolName(away.from)) reached its limit, so \(name(persona)) continued on \(toolName(away.to))."
         case .signedOut: told = "No \(toolName(away.from)) account was signed in, so \(name(persona)) continued on \(toolName(away.to))."
+        case .keptFailing: told = "\(toolName(away.from)) kept failing, so the King moved \(name(persona)) on to \(toolName(away.to))."
+        case .notOnThisComputer:
+            told = "\(toolName(away.from)) cannot be relied on to confine commands on this PC, so \(name(persona)) "
+                + "worked on \(toolName(away.to))."
         }
         if toolSwitches[orderID, default: []].contains(told) == false { toolSwitches[orderID, default: []].append(told) }
         return switchWords(for: away, persona: persona)
@@ -657,6 +756,8 @@ extension CourtCore {
                 switch $0.why {
                 case .limit: .limit
                 case .signedOut: .signedOut
+                case .keptFailing: .keptFailing
+                case .notOnThisComputer: .notOnThisComputer
                 }
             }, at: now())
         var recorded = false

@@ -12,7 +12,7 @@
   background: var(--card);
   border: 1px solid var(--line-2);
   border-radius: 13px;
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--rim), var(--lift-3);
   overflow: hidden;
 }
 #search[open] {
@@ -21,7 +21,7 @@
   animation: rise var(--move) var(--ease) both;
 }
 #search::backdrop {
-  background: rgba(3, 4, 8, 0.6);
+  background: rgba(5, 5, 7, 0.6);
 }
 .search-box {
   display: flex;

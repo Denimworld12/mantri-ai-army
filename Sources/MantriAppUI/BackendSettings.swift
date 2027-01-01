@@ -151,6 +151,13 @@ struct BackendSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let protection = backend.protection {
+                // How well it keeps the work in the folder on this computer.
+                Text(protection)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let defaultModel = backend.defaultModel {
                 Picker("Model", selection: modelBinding) {
                     Text("Default (\(defaultModel))").tag(String?.none)
@@ -279,7 +286,7 @@ extension BackendAbilities {
         switch commandConfinement {
         case .proven: parts.append("commands sandboxed, and the sandbox is confirmed at start")
         case .declared: parts.append("commands sandboxed, unconfirmed")
-        case .none: parts.append("no sandbox: personas that change files cannot run on it")
+        case .none: parts.append("no sandbox MANTRI relies on: personas that change files cannot run on it")
         }
         switch editConfinement {
         case .proven: parts.append("file changes kept to the folder by the system")

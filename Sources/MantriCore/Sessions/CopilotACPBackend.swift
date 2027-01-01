@@ -66,6 +66,8 @@ struct CopilotACPBackend: SessionBackend {
     var modelOverride: String?
     /// How long to wait for Copilot to write the session's confinement.
     var evidenceTimeout: TimeInterval = 90
+    /// The program the court's tool server is joined through. Tests point it elsewhere.
+    var relayJoiner = CourtRelay.joiner
 
     init(
         locator: ProgramLocator = ProgramLocator(program: "copilot"), homesFolder: URL, modelOverride: String? = nil
@@ -111,6 +113,9 @@ struct CopilotACPBackend: SessionBackend {
                 return .badProgramSetting(variable: "MANTRI_COPILOT_PATH", path: explicitPath)
             }
             return .notInstalled
+        }
+        if let missing = CourtRelay.missingJoiner(at: relayJoiner) {
+            return .unusable(reason: missing)
         }
         let home = home(for: account)
         guard home.prepare() else {

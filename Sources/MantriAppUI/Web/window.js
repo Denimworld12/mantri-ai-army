@@ -6,12 +6,13 @@
    `receive` and commands go out through `send`, both as the JSON that Swift's
    JSONEncoder makes of CourtEvent and CourtCommand. What only the app can do
    (the clipboard, Finder, the folder dialog, the menu bar) is asked for with a
-   message of its own; WebCourt.swift lists them all. */
+   message of its own; WebCourt.swift lists them all. transport.js picks the
+   way they travel: the Mac app, a Windows window, or a WebSocket. */
 
 const ui = {
   card: null, // the order whose card is open, or MERGE_CARD and a task whose held work is on show
   cardOpener: null, // where the button it was opened from is, as placeOf gives it
-  isCardFull: false,
+  isCardFull: opensFull(), // whether the card fills the window: it opens at the size chosen on Settings > Appearance
   task: null, // the task to open in the card when it is next drawn
   page: null, // the settings page, one of PAGES
   pageOpener: null, // the same for the settings page
@@ -20,12 +21,13 @@ const ui = {
   general: null, // the Mac's own settings, as the app last said: see MacSettings.swift
   refusals: {}, // what the court said of a setting just changed, by the key of its control
   saving: null, // {key, until}: the setting whose answer from the court is awaited
-  dialog: null, // {kind: "deleteOrder", "removeKept", "discardWork", "closeTask" or "resetKeys", id}
+  dialog: null, // {kind: "deleteOrder", "removeKept", "discardWork", "closeTask", "resetKeys", "unsentChoices", "deleteAllContent", "resetEverything" or "sleepCard", id}
   dialogOpener: null,
   search: null, // {typed, chosen, told}: the command search (⌘K), while it is open
   member: null, // {id, isPinned}: whose details are out
-  showsActivity: false,
+  showsActivity: false, // the King opened the Activity panel; without room for it, it is folded (panelsOpen, draw.js)
   showsOrders: false,
+  lastPanel: null, // the corner panel opened last, which stays open when there is room for only one
   isHeld: false, // the King has asked the court to hold still
   draft: "", // what is in the order box; typing.js keeps it through a restart
   waitsToGo: false, // the draft was given while the court was starting, and goes once it can
@@ -34,7 +36,7 @@ const ui = {
   opened: {}, // tasks, lines and forms whose details are open, by id
   cardTask: null, // the task whose own work the card shows, in place of the report
   cardTaskIsInner: false, // it was opened from inside the card, so Escape goes back to the order, not out
-  taskTab: null, // the tab a task's record shows, Info or Activity (record.js)
+  taskTab: null, // the tab a task's record shows: Info, Activity, Timeline or History (record.js)
   replies: {}, // what is written in a card's reply box and not yet sent, by where it goes (see replyTarget)
   replyError: null, // {key, reason}: why the court refused the last reply
   replyMoved: null, // {key, said}: words written for a member that the follow-up box took over, and the note saying so
@@ -45,18 +47,25 @@ const ui = {
   givenAgain: new Set(), // orders that came to nothing and were given to MANTRI again, until the follow-up comes
   readsWhole: null, // the order whose whole word from MANTRI is open above the order box (exchange.js)
   answered: new Map(), // held work the King has said to merge or discard, until the court has done it: id → "merge" or "discard"
+  puttingBack: new Set(), // kept work the King has asked to put back on a Merge card: its card opens once it is there; let go if the court says it is still kept
   showsChanges: {}, // held work whose changes are open, line by line, on its Merge card, by task id
   askedChanges: new Set(), // held work whose changes have been asked of the court and have not come
+  askedTaskChanges: new Map(), // tasks whose changes, for their record's Files tab, have been asked of the court and have not come, with what the task was then
   askedReview: new Set(), // held work the King asked ACHARYA to review, until the court says it has begun or why not
   deliveryNotes: [], // tasks whose work the court merged on its own in this launch, not yet read, oldest first
   kingsSteps: [], // tasks merged in this launch whose approved plan left steps only the King can do, not yet marked done, oldest first
   answers: {}, // what is chosen on each open question's card and not yet sent, by question id (see draftOf)
   sentAnswers: {}, // answers sent and not yet taken, by question id: the words written with each, to go back if refused
   answerError: null, // {questionID, reason}: why the court refused the last answer, or why it cannot be sent
+  ended: {}, // questions withdrawn while open in this launch, whose ended cards stay in view until the King dismisses them, by id
   activeQuestion: null, // the question the card's keys act on, when the card shows more than one
   aside: {}, // what was kept for later, by its key in the stack: the stamp it had then (see waitingItems)
   seen: {}, // what the King has seen on a card, the same way
   showsAside: false, // the fold of what was kept for later is open
+  sleeping: { ...(window.launchSleeping || {}) }, // cards put to sleep, by key in the stack: {stamp, until, title, pill, kind, orderID, persona}; the app keeps them (sleep.js)
+  back: {}, // cards that came back from sleep, by key: the stamp each came back with
+  showsAsleep: false, // the fold of what sleeps is open
+  sleepError: null, // why the time picked in the sleep dialog was not taken
   front: null, // the key, in the stack, of the card in front
   slide: null, // "next" or "previous": the card in front came by paging, and slides in from that side
   freshCard: null, // the card in front came there with something new on it, and says New (notify.js)
@@ -66,6 +75,8 @@ const ui = {
   cardFind: null, // {orderID, query, at, count, reveal}: Find in this card, while it is open
   change: -1, // the part that changed last brought into view by Show what changed
   toPastCards: false, // the past cards are to be brought into view at the next drawing
+  showsWhatChanged: false, // Help > What Changed asked for the note of this version's changes again (welcome.js)
+  focusNote: null, // the note to give the focus to at the next drawing, by its id (welcome.js)
 };
 
 /** What `ui.card` holds, before a task's id, while that task's held work is on show. */
@@ -75,7 +86,7 @@ const DELIVERY_CARD = "delivered:";
 
 /* ---------- To and from the app ---------- */
 
-const post = (name, values = {}) => webkit.messageHandlers.court.postMessage(JSON.stringify({ [name]: values }));
+const post = Transport.post;
 const send = (command) => post("send", { _0: command });
 
 /** Takes one CourtEvent as JSON. */
@@ -111,7 +122,9 @@ function usableCommands() {
   // The search stands in front of everything; its own key closes it.
   if (ui.search) return ["commandSearch"];
   if (!showsCourt()) return ["tools", "commandSearch", "terminal"];
-  const commands = ["tools", "commandSearch", "newOrder", "orderBox", "findPastWork", "terminal"];
+  const commands = ["tools", "commandSearch", "newOrder", "orderBox", "terminal", "tour", "whatChanged"];
+  // A later feature is not there until the court has finished a few tasks (welcome.js).
+  if (hasFeature("findPastWork")) commands.push("findPastWork");
   if (!runningRecords().length) commands.push("chooseFolder");
   if (court.keptWorktrees.length) commands.push("keptFolders");
   if (orderToStop()) commands.push("stopOrder");
@@ -125,7 +138,13 @@ function orderToStop() {
 }
 
 let told = null;
+let toldHidden = "";
 function tellMenu() {
+  const hidden = hiddenCommands();
+  if (toldHidden !== String(hidden)) {
+    toldHidden = String(hidden);
+    post("hideCommands", { _0: hidden });
+  }
   const commands = usableCommands();
   if (told === String(commands)) return;
   told = String(commands);
@@ -143,6 +162,8 @@ function runCommand(name) {
   if (name === "stopOrder") ACTIONS.stopOrder(orderToStop().order.id);
   if (name === "terminal") ACTIONS.toggleTerminal();
   if (name === "commandSearch") toggleSearch();
+  if (name === "tour") takeTour();
+  if (name === "whatChanged") showWhatChanged();
   const toBox = name === "newOrder" || name === "orderBox";
   if (toBox) Object.assign(ui, { page: null, card: null, cardOpener: null, member: null });
   draw();
@@ -290,6 +311,12 @@ function mergesChanged(before) {
     tell(`Work is ready to merge: ${merge.summary}`);
     caption(`${nameOf(merge.persona)}'s work is ready to merge`);
   }
+  // Kept work the King asked to merge is on its card now: the card opens, for Seal and merge.
+  for (const id of ui.puttingBack) {
+    if (!mergeOf(id)) continue;
+    ui.puttingBack.delete(id);
+    ACTIONS.openMerge(id);
+  }
   reviewsChanged(before);
   // Changes on show that were of work told again are read again.
   for (const id of Object.keys(ui.showsChanges)) {
@@ -389,6 +416,8 @@ function draw() {
   keepReplies();
   loadActivity();
   drawnBlocker = orderBlocker();
+  const takeBackGone = takeBackGoneUnderFocus();
+  startTourIfDue();
   drawSetup();
   drawBar();
   drawNotices();
@@ -403,11 +432,19 @@ function draw() {
   drawTerminal();
   drawFinder();
   drawWindowState();
+  drawWelcome();
   drawSearch();
+  // A figure and its task's row stay lit together across the drawing (watch.js).
+  relink();
   for (const flight of flights) Scene.spark(...flight);
   flights = [];
   ringIfDue();
   keepFocus();
+  // The way to take an order back went from under the focus: it goes to the box, and the reason is said.
+  if (takeBackGone) {
+    $("#order-text").focus({ preventScroll: true });
+    tell(takeBackGone);
+  }
   tellMenu();
 }
 
@@ -416,6 +453,8 @@ setInterval(() => {
   tick();
   // A resting account frees up by the clock, with no event to say so.
   if (court.isLoaded && orderBlocker() !== drawnBlocker) draw();
+  // The time left to take an order back counts down, and then says why it is gone (exchange.js).
+  else if (court.isLoaded && takeBackMoves()) draw();
 }, 1000);
 
 /** Says a change aloud to a screen reader. */
@@ -484,13 +523,23 @@ document.addEventListener("focusin", ({ target }) => {
 const ACTIONS = {
   ...ALLOWANCE_ACTIONS,
   ...VIEWER_ACTIONS,
+  // A panel folded for want of room opens when its heading is pressed, and the other folds in its place.
   toggleActivity() {
-    ui.showsActivity = !ui.showsActivity;
-    if (isNarrow() && ui.showsActivity) ui.showsOrders = false;
+    if (panelsOpen().activity) ui.showsActivity = false;
+    else [ui.showsActivity, ui.lastPanel] = [true, "activity"];
   },
   toggleOrders() {
-    ui.showsOrders = !ui.showsOrders;
-    if (isNarrow() && ui.showsOrders) ui.showsActivity = false;
+    if (panelsOpen().orders) ui.showsOrders = false;
+    else [ui.showsOrders, ui.lastPanel] = [true, "orders"];
+  },
+  zoomIn() {
+    Scene.zoomIn();
+  },
+  zoomOut() {
+    Scene.zoomOut();
+  },
+  zoomReset() {
+    Scene.resetView();
   },
   findCommand() {
     toggleSearch();
@@ -595,6 +644,12 @@ const ACTIONS = {
     send({ discardWork: { delegationID } });
   },
   closeCard() {
+    // Choices made on the card and not yet sent are never left behind unasked (cards.js).
+    if (asksBeforeClosing()) return;
+    ACTIONS.shutCard();
+  },
+  /** Closes the card with no question asked. */
+  shutCard() {
     // An ended order's tasks leave the court once its card has been read.
     if (ui.card === ui.lastEnded) ui.lastEnded = null;
     ui.card = null;
@@ -602,7 +657,7 @@ const ACTIONS = {
     ui.cardTask = null;
     ui.replyError = null;
     ui.replyMoved = null;
-    ui.isCardFull = false;
+    ui.isCardFull = opensFull(ui.isCardFull);
     Object.assign(ui, { pastCard: null, cardFind: null, change: -1 });
   },
   resizeCard() {
@@ -650,6 +705,10 @@ const ACTIONS = {
   askToDelete(orderID) {
     ui.dialog = { kind: "deleteOrder", id: orderID };
   },
+  putBackOnMergeCard(delegationID) {
+    ui.puttingBack.add(delegationID);
+    send({ putBackOnMergeCard: { delegationID } });
+  },
   askToRemove(delegationID) {
     ui.dialog = { kind: "removeKept", id: delegationID };
   },
@@ -659,13 +718,19 @@ const ACTIONS = {
   askToDiscard(delegationID) {
     ui.dialog = { kind: "discardWork", id: delegationID };
   },
+  askToClear(kind) {
+    ui.dialog = { kind };
+  },
   cancel() {
     ui.dialog = null;
   },
   confirm() {
     const { kind, id } = ui.dialog;
     ui.dialog = null;
+    if (kind === "unsentChoices") return sendBeforeClosing(id);
     if (kind === "resetKeys") return resetKeys();
+    if (kind === "deleteAllContent") return send({ deleteAllContent: {} });
+    if (kind === "resetEverything") return send({ resetEverything: {} });
     if (kind === "discardWork") return ACTIONS.discardWork(id);
     if (kind === "mergeWithoutReview") {
       ui.answered.set(id, "merge");
@@ -714,7 +779,7 @@ const ACTIONS = {
   },
 };
 
-Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS, KEY_ACTIONS, READING_ACTIONS);
+Object.assign(ACTIONS, THREAD_ACTIONS, EXCHANGE_ACTIONS, FOLDER_ACTIONS, CARD_ACTIONS, STANDING_ACTIONS, MOTION_ACTIONS, APPEARANCE_ACTIONS, KEY_ACTIONS, READING_ACTIONS);
 
 function copy(text) {
   post("copy", { _0: text });
@@ -748,6 +813,12 @@ document.addEventListener("click", (event) => {
   }
   pressed = event.target.closest("[data-action]");
   if (!pressed) return;
+  // A button that cannot be used now only says why (draw.js button).
+  if (pressed.dataset.off !== undefined) {
+    tell(pressed.dataset.tip || "That cannot be used now.");
+    pressed = null;
+    return;
+  }
   const isOpen = !!ui.dialog;
   ACTIONS[pressed.dataset.action](pressed.dataset.value);
   if (!isOpen && ui.dialog) ui.dialogOpener = placeOf(pressed);
@@ -757,8 +828,23 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("change", (event) => {
   // The window's own choice, kept by the app: the court has no say in it.
+  if (event.target.dataset.sendKey !== undefined) {
+    chooseSendKey(event.target.value);
+    draw();
+    return;
+  }
   if (event.target.dataset.figureLabel !== undefined) {
     chooseFigureLabel(event.target.value);
+    draw();
+    return;
+  }
+  if (event.target.dataset.font !== undefined) {
+    chooseFont(event.target.dataset.font, event.target.value);
+    draw();
+    return;
+  }
+  if (event.target.dataset.cardSize !== undefined) {
+    chooseCardSize(event.target.value);
     draw();
     return;
   }
@@ -782,6 +868,18 @@ document.addEventListener("change", (event) => {
   }
   if (event.target.dataset.decisions !== undefined) {
     send({ setDecisionMode: { mode: event.target.value } });
+    return;
+  }
+  if (event.target.dataset.keepFor !== undefined) {
+    const days = event.target.value;
+    send({ setKeepFor: days ? { days: Number(days) } : {} });
+    return;
+  }
+  if (event.target.dataset.accountFor !== undefined) {
+    const { accountFor: use, tool: backend } = event.target.dataset;
+    const command = { backend, use };
+    if (event.target.value) command.accountID = event.target.value;
+    send({ chooseAccount: command });
     return;
   }
   if (event.target.dataset.switching !== undefined) {
@@ -880,10 +978,14 @@ $("#order-text").addEventListener("input", (event) => {
 $("#order-text").addEventListener("keydown", (event) => {
   // A Return that picks a word in an input method is not a Return.
   if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
-  if (event.shiftKey) return;
-  event.preventDefault();
-  if (event.altKey) document.execCommand("insertText", false, "\n");
-  else giveOrder();
+  if (event.altKey) {
+    event.preventDefault();
+    document.execCommand("insertText", false, "\n");
+  } else if (givesOrder(event)) {
+    event.preventDefault();
+    giveOrder();
+  }
+  // Any other Return makes a new line, as the box itself does.
 });
 $("#give").addEventListener("click", giveOrder);
 
@@ -938,6 +1040,7 @@ function escapeKey() {
   const panel = document.activeElement.closest("#activity.open, #orders.open");
   const toggle = { activity: "toggleActivity", orders: "toggleOrders" }[panel?.id];
   if (ui.search) closeSearch();
+  else if (ui.dialog?.kind === "tour") endTour();
   else if (ui.dialog) ui.dialog = null;
   // The first Escape clears what is typed in Find a setting; the next leaves the settings.
   else if (ui.page && document.activeElement?.id === "find-setting" && ui.findQuery) ui.findQuery = "";
@@ -961,7 +1064,7 @@ function escapeKey() {
 
 /** Keeps Tab inside the dialog. */
 function turnInDialog(isBackwards) {
-  const buttons = [...$("#scrim").querySelectorAll("button")];
+  const buttons = [...$("#scrim").querySelectorAll("button, input")];
   const next = buttons.indexOf(document.activeElement) + (isBackwards ? -1 : 1);
   buttons.at(next % buttons.length).focus();
 }
@@ -977,6 +1080,9 @@ function runKeys(command) {
   if (command === "nextRegion" || command === "previousRegion") moveRegion(command === "nextRegion" ? 1 : -1);
   else if (command === "toggleActivity" || command === "toggleOrders") {
     if (!showsCourt()) return false;
+    ACTIONS[command]();
+  } else if (command === "zoomIn" || command === "zoomOut" || command === "zoomReset") {
+    if (!showsCourt() || ui.card || ui.page) return false;
     ACTIONS[command]();
   } else if (command === "copyReport") {
     if (ui.page || !shownReport(recordOf(ui.card))) return false;
@@ -1009,7 +1115,7 @@ document.addEventListener("keydown", (event) => {
     const first = findSettings(ui.findQuery)[0];
     if (first) ACTIONS.goToSetting(`${first.page}/${first.id}`);
   } else if (ui.page && !ui.dialog && metaKey && code === "KeyF") $("#find-setting").focus();
-  else if (metaKey && ctrlKey && !altKey && !shiftKey && /^Digit[1-3]$/.test(code)) ACTIONS.showView(VIEWS[Number(code.slice(5)) - 1].id);
+  else if (metaKey && ctrlKey && !altKey && !shiftKey && /^Digit[1-3]$/.test(code)) ACTIONS.showView(shownViews()[Number(code.slice(5)) - 1]?.id);
   else if (isPlain && LIST_KEYS.has(key)) isHandled = moveInList(key);
   else if (isPlain && (key === "PageUp" || key === "PageDown")) isHandled = pageTheCard(key);
   else isHandled = cardKey(event) || readingKey(event);
@@ -1031,12 +1137,72 @@ function setStillness() {
 prefersStillness.addEventListener("change", setStillness);
 
 Scene.start($("#sky"), $("#bodies"), placeOverlay);
+// Pointing at a task on the court, or reaching it by keyboard, lights the lines that meet it; its tip names both ends (draw.js).
+for (const [kind, isOn] of [["pointerover", true], ["pointerout", false], ["focusin", true], ["focusout", false]]) {
+  $("#bodies").addEventListener(kind, (event) => {
+    const body = event.target.closest?.("[data-body]");
+    if (body) Scene.point(isOn ? body.dataset.body : null);
+  });
+}
 setStillness();
-new ResizeObserver(() => {
-  if (!court.isLoaded) return;
-  if (isNarrow() && ui.showsActivity && ui.showsOrders) ui.showsActivity = false;
-  draw();
-}).observe($("#app"));
+// A panel folds while the window is too narrow for it, and opens again when it is wide enough (panelsOpen, draw.js).
+new ResizeObserver(() => court.isLoaded && draw()).observe($("#app"));
+
+/* ---------- Dragging the court about, and drawing it larger or smaller ---------- */
+
+// Dragged by its empty part; the top strip stays the window's title bar.
+$("#sky").addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || event.clientY < 44) return;
+  const sky = event.currentTarget;
+  let [x, y] = [event.clientX, event.clientY];
+  sky.setPointerCapture(event.pointerId);
+  sky.classList.add("dragging");
+  const move = (e) => {
+    Scene.panBy(e.clientX - x, e.clientY - y);
+    [x, y] = [e.clientX, e.clientY];
+  };
+  const end = () => {
+    sky.classList.remove("dragging");
+    sky.removeEventListener("pointermove", move);
+    sky.removeEventListener("pointerup", end);
+    sky.removeEventListener("pointercancel", end);
+  };
+  sky.addEventListener("pointermove", move);
+  sky.addEventListener("pointerup", end);
+  sky.addEventListener("pointercancel", end);
+});
+// A pinch on the trackpad, or Control and the scroll wheel, draws it larger or smaller round the pointer;
+// two fingers moving on the trackpad drag it.
+$("#court").addEventListener(
+  "wheel",
+  (event) => {
+    if (!event.target.closest("#sky, #bodies") || $("#court").classList.contains("covered")) return;
+    event.preventDefault();
+    if (event.ctrlKey) Scene.zoomBy(Math.exp(-event.deltaY / 100), { x: event.clientX, y: event.clientY });
+    else Scene.panBy(-event.deltaX, -event.deltaY);
+  },
+  { passive: false },
+);
+// A figure reached by the keyboard while the court is drawn large and out of sight is brought into the room.
+$("#bodies").addEventListener("focusin", ({ target }) => {
+  const body = target.closest?.("[data-body]");
+  if (!body) return;
+  const box = body.getBoundingClientRect();
+  const room = Scene.area;
+  const dx = Math.max(0, room.x - box.left) - Math.max(0, box.right - (room.x + room.w));
+  const dy = Math.max(0, room.y - box.top) - Math.max(0, box.bottom - (room.y + room.h));
+  if (dx || dy) Scene.panBy(dx, dy);
+});
+let pinched = 1;
+$("#court").addEventListener("gesturestart", (event) => {
+  event.preventDefault();
+  pinched = 1;
+});
+$("#court").addEventListener("gesturechange", (event) => {
+  event.preventDefault();
+  Scene.zoomBy(event.scale / pinched, { x: event.clientX, y: event.clientY });
+  pinched = event.scale;
+});
 // The म at the centre is drawn with a font that may come after the first picture.
 document.fonts.ready.then(() => court.isLoaded && draw());
 if (keysLetGo) post("setKeys", { keys: { ...keyChanges } });

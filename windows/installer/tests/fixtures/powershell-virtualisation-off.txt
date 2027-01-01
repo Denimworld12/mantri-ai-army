@@ -1,0 +1,3 @@
+HypervisorPresent=False
+VirtualizationFirmwareEnabled=False
+LastBootUpTime=2026-12-17T08:12:44Z

@@ -1,9 +1,10 @@
 import Foundation
 
-/// What a member said it checked, and what it did not, read from the words
-/// it handed back. A member whose work waits for the King's merge is asked
-/// to end its report with a line `Checked: …` and a line `Not checked: …`;
-/// the Merge card shows them.
+/// What a member said it checked, what it did not, and what it said could
+/// go wrong, read from the words it handed back. A member whose work waits
+/// for the King's merge is asked to end its report with a line `Checked: …`
+/// and a line `Not checked: …`, and may add a line `Risks: …`; the Merge
+/// card shows them (the risks through `MergeRisks`).
 ///
 /// Each line may name several things, split by semicolons, or be followed
 /// by a list, one thing to an item. Markdown emphasis around the label and a
@@ -11,10 +12,12 @@ import Foundation
 struct MergeNotes: Equatable, Sendable {
     var checked: [String] = []
     var notChecked: [String] = []
+    var risks: [String] = []
 
-    init(checked: [String] = [], notChecked: [String] = []) {
+    init(checked: [String] = [], notChecked: [String] = [], risks: [String] = []) {
         self.checked = checked
         self.notChecked = notChecked
+        self.risks = risks
     }
 
     init(reading report: String) {
@@ -38,7 +41,7 @@ struct MergeNotes: Equatable, Sendable {
         if let item = listItem(line) { text = Substring(item) }
         text = text.drop { $0 == "*" || $0 == "_" }
         let labels: [(String, WritableKeyPath<MergeNotes, [String]>)] = [
-            ("not checked", \.notChecked), ("unchecked", \.notChecked), ("checked", \.checked),
+            ("not checked", \.notChecked), ("unchecked", \.notChecked), ("checked", \.checked), ("risks", \.risks), ("risk", \.risks),
         ]
         for (label, part) in labels where text.lowercased().hasPrefix(label) {
             var rest = text.dropFirst(label.count).drop { $0 == "*" || $0 == "_" || $0 == " " }
