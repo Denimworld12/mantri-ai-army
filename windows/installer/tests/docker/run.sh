@@ -51,9 +51,10 @@ docker run -d --name "$build" swift:6.4.4-noble sleep infinity >/dev/null
     docker exec -i "$build" sh -c 'mkdir -p /src && tar -xf - -C /src'
 docker exec "$build" sh -c 'apt-get update -q >/dev/null && apt-get install -y -q --no-install-recommends libsqlite3-dev python3 >/dev/null'
 docker exec "$build" sh -c 'cd /src && nice -n 10 swift build -c release --product mantri-court --static-swift-stdlib -j 4' 2>&1 | tail -n 3
-docker cp "$build:/src/.build/release/mantri-court" "$out/mantri-court"
+docker exec "$build" sh -c 'cd /src && Scripts/package-linux-engine.sh .build/release /tmp/engine.tar.gz'
+docker cp "$build:/tmp/engine.tar.gz" "$out/mantri-court.tar.gz"
 uname_m=$(docker exec "$build" uname -m)
-echo "engine: $out/mantri-court ($uname_m, $(wc -c <"$out/mantri-court" | tr -d ' ') bytes)"
+echo "engine: $out/mantri-court.tar.gz ($uname_m, $(wc -c <"$out/mantri-court.tar.gz" | tr -d ' ') bytes)"
 
 if [ "$engine_tests" = --engine-tests ]; then
     step "The engine's test suite on Linux, as an ordinary user"
@@ -82,7 +83,7 @@ docker run -d --name "$distro" --hostname mantri-distro \
 
 step "The installer, run twice"
 set +e
-(cd "$installer" && nice -n 10 cargo run -q -j 4 --example docker_distro -- "$distro" "$out/mantri-court") >"$out/installer-run.json" 2>"$out/installer-run.err"
+(cd "$installer" && nice -n 10 cargo run -q -j 4 --example docker_distro -- "$distro" "$out/mantri-court.tar.gz") >"$out/installer-run.json" 2>"$out/installer-run.err"
 code=$?
 set -e
 cat "$out/installer-run.err"
@@ -102,8 +103,8 @@ echo "installer exit: $code"
 [ "$code" -eq 0 ] || exit 1
 
 step "What it left in the Linux system"
-docker exec "$distro" sh -c 'cat /etc/wsl.conf; echo; grep -A1 MANTRI /etc/fstab; echo; id mantri; ls -l /opt/mantri/bin /usr/local/bin/mantri-court; sha256sum /opt/mantri/bin/mantri-court; su - mantri -c "~/.local/bin/claude --version; ~/.local/bin/codex --version"' | tee "$out/distro-state.txt"
-echo "bundled engine: $(shasum -a 256 "$out/mantri-court" | cut -d' ' -f1)" | tee -a "$out/distro-state.txt"
+docker exec "$distro" sh -c 'cat /etc/wsl.conf; echo; grep -A1 MANTRI /etc/fstab; echo; id mantri; ls -l /opt/mantri/bin /usr/local/bin/mantri-court; cat /opt/mantri/bin/engine.sha256; su - mantri -c "~/.local/bin/claude --version; ~/.local/bin/codex --version"' | tee "$out/distro-state.txt"
+echo "bundled engine: $(shasum -a 256 "$out/mantri-court.tar.gz" | cut -d' ' -f1)" | tee -a "$out/distro-state.txt"
 
 step "The engine's probe, with Windows programs off"
 docker exec -u mantri -w /home/mantri "$distro" /usr/local/bin/mantri-court probe | tee "$out/probe-off.txt"
@@ -122,7 +123,7 @@ docker exec -u root "$distro" unshare --user --map-root-user --mount sh -c '
     MANTRI_DATA_DIR=/tmp/leak /usr/local/bin/mantri-court probe; echo "probe exit: $?";
     echo "--- as JSON:" && MANTRI_DATA_DIR=/tmp/leak /usr/local/bin/mantri-court probe --json;
     echo "--- inside Codex sandbox:" &&
-    cd /tmp/leak && CODEX_HOME=/tmp/leak/codex-home /home/mantri/.local/bin/codex sandbox linux --full-auto -- /mnt/c/Windows/System32/cmd.exe /c echo MANTRI-MARK 2>&1 | tail -n 3' >"$out/probe-interop-on.txt" 2>&1
+    cd /tmp/leak && CODEX_HOME=/tmp/leak/codex-home /home/mantri/.local/bin/codex sandbox -P :workspace -- /mnt/c/Windows/System32/cmd.exe /c echo MANTRI-MARK 2>&1 | tail -n 3' >"$out/probe-interop-on.txt" 2>&1
 set -e
 cat "$out/probe-interop-on.txt"
 grep -q '^probe exit: 1$' "$out/probe-interop-on.txt" || { echo "FAILED: the probe did not refuse with interop on"; exit 1; }

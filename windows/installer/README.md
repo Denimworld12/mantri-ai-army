@@ -16,7 +16,7 @@ This is a Rust crate of its own. It is not part of a Cargo workspace: the Window
 | Linux user | - | `mantri`, an ordinary user with no administrator rights and a locked password |
 | Linux programs | - | `bubblewrap socat git ca-certificates curl tar gzip libsqlite3-0 libstdc++6 ...` |
 | Windows programs switched off | - | `/etc/wsl.conf`: `[interop] enabled = false`, `appendWindowsPath = false`, no drive mounted by itself; `/etc/fstab` mounts only the system drive, read-only and with nothing started from it. Applied with `wsl.exe --shutdown`, which restarts WSL so the shared kernel drops Windows-program interop |
-| MANTRI's engine | - | Sent on standard input (no Windows drive needed) and checked against its SHA-256 before it replaces the old one |
+| MANTRI's engine | - | A `.tar.gz` of `mantri-court` and its resource bundle (`Scripts/package-linux-engine.sh`), sent on standard input (no Windows drive needed) and checked against its SHA-256 before it replaces the old one |
 | Claude Code, Codex, GitHub Copilot | - | Each from its maker, for the `mantri` user: Claude's installer, Codex's release for Linux (a pinned version, checked against its pinned SHA-256), GitHub's Copilot installer. Copilot must be 1.0.125 or later (the first that takes instructions mid-task); an older one is updated. Copilot's download is tried up to three times. If one of the three cannot be installed but another can, setup goes on without it (the card shows why, and the next run tries it again); it fails only when none installs |
 | Project toolchains | - | Git comes with the Linux programs. Node.js (the long-term support line, from nodejs.org, checked against its published SHA-256) and Python 3 with venv and pip, each only when missing; the frame can leave either out (`Config::toolchains`). Building work has no internet, so a project's own packages must already be in its folder |
 | Protection check | - | See below; its Windows-programs part again each time MANTRI opens; the whole of it again after Claude, Codex or Copilot is updated and after a session was stopped for safety |
@@ -69,7 +69,7 @@ Each `Card` has a step, a title, a state (`ready`, `missing`, `needs_approval`, 
 ```text
 mantri-installer detect             what the PC has, as JSON
 mantri-installer plan               the setup screen's cards, as JSON
-mantri-installer run [--approve] [--engine <file>] [--resume-setup]
+mantri-installer run [--approve] [--engine <engine .tar.gz>] [--resume-setup]
 mantri-installer probe              the protection check, as JSON
 mantri-installer launch-check       what MANTRI checks each time it opens (--after-stop: with the full probe)
 mantri-installer provision-script   the script run inside Linux
@@ -102,5 +102,5 @@ When `run` needs the restart, Windows is set to start it again at the next sign-
 - **Windows' own sign-ins are not shared.** Git in MANTRI's Linux system cannot use the Windows Git credential helper; pushing needs its own sign-in.
 - **Claude's sign-in shows a link to open**, since MANTRI's Linux system cannot open a browser; the frame should offer to open it.
 - **WSL shuts an idle Linux system down after 15 seconds.** The frame keeps MANTRI's running by holding its `wsl.exe` child; known WSL 3.0.3 bug: it stops taking new commands (microsoft/WSL#42029).
-- **Codex's sandbox command** (`codex sandbox linux --full-auto`) is read as Codex 0.166 names it; a later Codex that renames it makes that check say "unknown", not "passed".
+- **Codex's sandbox command** (`codex sandbox -P :workspace`) is read as Codex 0.180.0, the pinned version, names it. An installed Codex that rejects those arguments makes the check say "unknown"; any other failure says "did not hold". "Windows programs blocked" is reported only when a command did run in that sandbox.
 - **Copilot on Linux is unproven here.** Its installer (`gh.io/copilot-install`), its sign-in and its sandbox inside WSL have not been run: the Docker proof has not run (the Mac's disk was full), and Copilot's sandbox can only be seen in a real session. Whether a Copilot session is confined is checked by the engine each time, once pull request 87 lands. Copilot's sign-in state is read the way the engine reads it (an ACP session that lists the account's models; nothing goes to a model).
