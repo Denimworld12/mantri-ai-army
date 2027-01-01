@@ -401,7 +401,8 @@ probe)
     codex=$home/.local/bin/codex
     if [ -x "$codex" ]; then
         sandboxed() {
-            ( cd "$work" && as_user env CODEX_HOME="$work/codex-home" timeout 60 "$codex" sandbox linux --full-auto -- "$@" ) 2>&1
+            # Codex's built-in profile: writes kept to this folder and temporary files, no network.
+            ( cd "$work" && as_user env CODEX_HOME="$work/codex-home" timeout 60 "$codex" sandbox -P :workspace -- "$@" </dev/null ) 2>&1
         }
         mkdir -p "$work/codex-home" && chown "$user" "$work/codex-home"
         outside=$home/.mantri-probe-outside
@@ -410,7 +411,7 @@ probe)
         sandboxed /bin/sh -c "touch '$outside'" >/dev/null || true
         if [ -f "$work/inside" ] && [ ! -e "$outside" ]; then
             say "codex_sandbox=yes"
-        elif printf '%s' "$said" | grep -qiE 'usage:|unrecognized|unexpected argument'; then
+        elif printf '%s' "$said" | grep -qiE 'usage:|unrecognized|unexpected argument|unknown built-in profile'; then
             # A Codex that names its sandbox command differently: not known, not passed.
             say "codex_sandbox=unknown"
         else
@@ -435,6 +436,9 @@ EOF2
             say "codex_windows_programs=no-drive"
         elif [ "$escaped" = yes ]; then
             say "codex_windows_programs=escaped"
+        elif [ ! -f "$work/inside" ]; then
+            # The sandbox ran nothing, so a program that did not start proves nothing.
+            say "codex_windows_programs=unknown"
         else
             say "codex_windows_programs=blocked"
         fi
