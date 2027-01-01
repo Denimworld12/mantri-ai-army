@@ -18,7 +18,7 @@
 #card-thread {
   position: relative;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   min-height: 0;
   border-left: 1px solid var(--line);
   background: color-mix(in srgb, var(--well) 45%, transparent);
@@ -326,11 +326,15 @@
   padding: 6px 6px 6px 12px;
   border: 1px solid var(--line-2);
   border-radius: 12px;
-  background: var(--bg);
+  background: var(--well);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition:
+    background var(--quick),
+    border-color var(--quick);
 }
 #reply-field:focus-within {
-  border-color: #7287b5;
-  box-shadow: 0 0 18px rgba(var(--glow), 0.16);
+  border-color: #7c808a;
+  background: var(--bg);
 }
 #reply-text {
   resize: none;
@@ -507,6 +511,7 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   background: color-mix(in srgb, var(--well) 70%, transparent);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 .view-part {
   height: 18px;
@@ -525,7 +530,7 @@
 .view-part[aria-pressed="true"] {
   background: var(--raise);
   color: var(--text);
-  box-shadow: inset 0 -1px 0 var(--cyan);
+  box-shadow: var(--rim), 0 1px 2px rgba(0, 0, 0, 0.4);
 }
 .view-part[aria-disabled="true"] {
   opacity: 0.45;

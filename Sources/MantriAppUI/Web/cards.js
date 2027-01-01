@@ -13,7 +13,8 @@
    Decisions, Attention (a task gone quiet, an order that failed) and Notes
    (a report not yet read). The card in front shows where it is in the stack
    and how many the King has not yet seen ("2 unseen").
-   Something kept for later leaves the stack until it changes. */
+   Something kept for later leaves the stack until it changes; a card put to
+   sleep leaves it until its time, and comes back marked Back (sleep.js). */
 
 /* ---------- Questions ---------- */
 
@@ -94,7 +95,7 @@ function deliverAnswer(q, answer) {
 
 /** Sends a choice card's answer as it stands. */
 function sendChoices(q, note = null) {
-  if (ui.sentAnswers[q.id] !== undefined) return;
+  if (ui.sentAnswers[q.id] !== undefined) return tell(onItsWay(q));
   const { choices, reason } = choicesOf(q);
   if (reason) {
     ui.answerError = { questionID: q.id, reason };
@@ -107,7 +108,7 @@ function sendChoices(q, note = null) {
 /** Approves a plan, sends it back (verdict "critique") or lets it go (verdict "abandon").
     Sending it back takes its words from the reply box. */
 function judgePlan(q, verdict) {
-  if (ui.sentAnswers[q.id] !== undefined) return;
+  if (ui.sentAnswers[q.id] !== undefined) return tell(onItsWay(q));
   const key = `answer:${q.id}`;
   const note = (ui.replies[key] || "").trim();
   if (verdict === "critique" && !note) {
@@ -150,11 +151,13 @@ function questionChanged(q, wasOpen) {
     if (ui.answerError?.questionID === q.id) ui.answerError = null;
     if (q.status === "answered" && said !== undefined) toast(`${nameOf(q.persona)} has your answer`);
     if (q.status === "withdrawn") tell(`${nameOf(q.persona)}'s question was withdrawn: ${q.withdrawnBecause || ""}`);
+    // A card withdrawn while it waited stays where it was, ended, until the King dismisses it.
+    if (q.status === "withdrawn" && wasOpen) ui.ended[q.id] = true;
     return;
   }
   if (wasOpen) return;
   fly(q.delegationID, "mid");
-  tell(`${nameOf(q.persona)} ${q.kind === "plan" ? "proposes a plan" : "has a question"}: ${q.title}`);
+  tell(`${nameOf(q.persona)} ${q.kind === "plan" ? "proposes a plan" : "asks you"}: ${q.title}`);
   caption(`${nameOf(q.persona)} ${q.kind === "plan" ? "has a plan for you" : "has a question for you"}`);
   // Opened in front, unless the King is in the middle of something; then it waits in the list.
   const isBusy = ui.card || ui.draft || ui.page || ui.dialog || ui.member;
@@ -191,6 +194,34 @@ function waitingItems() {
     pill: kindWord(q),
     at: toDate(q.askedAt),
   }));
+  // A task waiting for a sign-in needs the King as much as a question does (waits.js).
+  const signIns = court.signInWaits
+    .filter((w) => recordOf(w.orderID))
+    .map((w) => ({
+      key: `signin:${w.delegationID}`,
+      stamp: String(w.since),
+      kind: "attention",
+      orderID: w.orderID,
+      taskID: w.delegationID,
+      persona: w.persona,
+      title: `needs a sign-in to ${toolName(w.backend)}`,
+      pill: "Sign-in",
+      at: toDate(w.since),
+    }));
+  // So does a task the court stopped trying (waits.js).
+  const held = court.stuckTasks
+    .filter((s) => recordOf(s.orderID))
+    .map((s) => ({
+      key: `held:${s.delegationID}`,
+      stamp: `${s.since}|${s.triesAgainAt ?? ""}`,
+      kind: "attention",
+      orderID: s.orderID,
+      taskID: s.delegationID,
+      persona: s.persona,
+      title: isCrashLoop(s) ? `keeps crashing on ${toolName(s.backend)}` : `is held: ${toolName(s.backend)} keeps failing`,
+      pill: "Held",
+      at: toDate(s.since),
+    }));
   const attention = court.stalls
     .filter((s) => recordOf(s.orderID))
     .map((s) => ({
@@ -222,13 +253,17 @@ function waitingItems() {
         at: toDate(r.order.endedAt) || toDate(r.order.createdAt),
       };
     });
-  return [...decisions, ...attention.concat(reports.filter((i) => i.kind === "attention")), ...reports.filter((i) => i.kind === "note")];
+  return [...decisions, ...signIns, ...held, ...attention.concat(reports.filter((i) => i.kind === "attention")), ...reports.filter((i) => i.kind === "note")];
 }
 
 const isAside = (item) => ui.aside[item.key] === item.stamp;
 const isSeen = (item) => ui.seen[item.key] === item.stamp;
-/** The stack: what waits on the King and was not kept for later. */
-const stack = () => waitingItems().filter((i) => !isAside(i));
+/** Asleep until its time, unless it changed meanwhile (sleep.js). */
+const isAsleep = (item) => ui.sleeping[item.key]?.stamp === item.stamp;
+/** Back from sleep, and not yet seen. */
+const isBack = (item) => ui.back[item.key] === item.stamp && !isSeen(item);
+/** The stack: what waits on the King and was neither kept for later nor put to sleep. */
+const stack = () => waitingItems().filter((i) => !isAside(i) && !isAsleep(i));
 
 /** Where the card in front is in the stack, or -1 when it is not in it. */
 function frontIndex(items) {
@@ -261,35 +296,47 @@ function waitingRow(item, index) {
   const breathes = item.kind === "decision" ? " breathes" : "";
   const mark = !isSeen(item) ? dot(`cyan unread${breathes}`) : breathes ? dot("cyan breathes") : othersWork(item) ? dot("warm working") : dot("mute");
   const key = index < 4 && !ui.card && !ui.page ? `<kbd>⌘${index + 1}</kbd>` : "";
-  const state = !isSeen(item) ? "new" : othersWork(item) ? "the rest of its order is at work" : "seen";
+  const state = isBack(item) ? "back from sleep" : !isSeen(item) ? "new" : othersWork(item) ? "the rest of its order is at work" : "seen";
+  const back = isBack(item) ? '<span class="back-tag">Back</span> ' : "";
   return button(
     "openWaiting",
     item.key,
-    `${mark}<span class="kind for-${item.kind}">${item.pill}</span> <b>${escape(nameOf(item.persona))}</b> <span class="clip">${escape(item.title)}</span><span class="spacer"></span> ${key} <time class="mono">${clock(item.at)}</time>`,
+    `${mark}${back}<span class="kind for-${item.kind}">${item.pill}</span> <b>${escape(nameOf(item.persona))}</b> <span class="clip">${escape(item.title)}</span><span class="spacer"></span> ${key} <time class="mono">${clock(item.at)}</time>`,
     { look: `wait-row is-${item.kind}`, name: `${item.pill}, ${state}: ${nameOf(item.persona)}, ${item.title}. Open it` },
   );
 }
 
-/** The "Awaits your word" list: decisions and what needs attention, and the fold of what was kept for later.
+/** The "Awaits your word" list: decisions and what needs attention, and the folds of what was kept for later and what sleeps.
     Reports not yet read keep their own rows (unreadRow); a stall is told of by MANTRI's line, except over a card. */
 function waitingList({ isCovered }) {
   const items = stack();
-  const shown = items.filter((i) => i.kind === "decision" || (isCovered && i.kind === "attention" && i.key.startsWith("stall:")));
+  const shown = items.filter((i) => i.kind === "decision" || i.key.startsWith("signin:") || i.key.startsWith("held:") || (isCovered && i.kind === "attention" && i.key.startsWith("stall:")));
   const front = frontIndex(items);
   const rows = shown.filter((i) => items.indexOf(i) !== front);
   const aside = waitingItems().filter(isAside);
-  if (!rows.length && !aside.length) return "";
+  const asleep = sleepingNow();
+  const ended = endedRows();
+  if (!rows.length && !aside.length && !ended.length && !asleep.length) return "";
   const fresh = items.filter((i, n) => n !== front && !isSeen(i)).length;
   const head = `<div class="wait-head"><span class="caps">Awaits your word</span> <span class="mono mute">${items.length}</span> ${
     fresh ? button("showNew", "", `${fresh} unseen`, { look: "new-pill", name: `${fresh} unseen. Open the first` }) : ""
-  }<span class="spacer"></span>${aside.length ? button("toggleAside", "", `${aside.length} set aside for later`, { look: "text-button", more: `aria-expanded="${!!ui.showsAside}"` }) : ""}</div>`;
+  }<span class="spacer"></span>${asleep.length ? button("toggleAsleep", "", `${asleep.length} asleep`, { look: "text-button", name: `${plural(asleep.length, "card")} asleep`, more: `aria-expanded="${!!ui.showsAsleep}"` }) : ""}${
+    aside.length ? button("toggleAside", "", `${aside.length} set aside for later`, { look: "text-button", more: `aria-expanded="${!!ui.showsAside}"` }) : ""
+  }</div>`;
   const asideRows = ui.showsAside
     ? aside.map(
         (i) =>
           `<div class="aside-row"><span class="kind for-${i.kind}">${i.pill}</span> <span class="clip">${escape(i.title)}</span>${button("bringBack", i.key, "Bring back", { look: "text-button", name: `Bring back: ${i.title}` })}</div>`,
       )
     : [];
-  return `<div class="waiting" role="group" aria-label="Awaits your word">${head}${rows.map((i) => waitingRow(i, items.indexOf(i))).join("")}${asideRows.join("")}</div>`;
+  // What sleeps, soonest to wake first, each with when it wakes and a way to wake it now.
+  const asleepRows = ui.showsAsleep
+    ? asleep.map((s) => {
+        const when = sleepWhen(new Date(s.until));
+        return `<div class="aside-row asleep-row"><span class="kind for-${escape(s.kind)}">${escape(s.pill)}</span> <span class="clip">${escape(s.title)}</span> <span class="mono wakes">wakes ${escape(when)}</span>${button("wakeNow", s.key, "Wake it now", { look: "text-button", name: `Wake it now: ${s.title}, which wakes ${when}` })}</div>`;
+      })
+    : [];
+  return `<div class="waiting" role="group" aria-label="Awaits your word">${head}${rows.map((i) => waitingRow(i, items.indexOf(i))).join("")}${ended.join("")}${asleepRows.join("")}${asideRows.join("")}</div>`;
 }
 
 /** The kind of the open card, the pager through the stack and the "N unseen" pill, for its head. */
@@ -299,7 +346,7 @@ function cardStackParts(record) {
   const asks = threadQuestions(record).length;
   const kind = asks
     ? `<span class="kind for-decision">${kindWord(threadQuestions(record)[0])}</span>`
-    : court.stalls.some((s) => s.orderID === record.order.id) || record.order.status === "failed"
+    : court.stalls.some((s) => s.orderID === record.order.id) || court.signInWaits.some((w) => w.orderID === record.order.id) || court.stuckTasks.some((s) => s.orderID === record.order.id) || record.order.status === "failed"
       ? '<span class="kind for-attention">Attention</span>'
       : closingAsk(record)
         ? '<span class="kind for-decision">MANTRI asks</span>'
@@ -330,17 +377,169 @@ function activeQuestion(record) {
   return asks.find((q) => q.id === ui.activeQuestion) || asks[0] || null;
 }
 
-/** The decision cards at the top of an order's card, or of the open task's work. */
+/** The decision cards at the top of an order's card, or of the open task's work, and under them its ended cards. */
 function askCards(record, task) {
   const asks = threadQuestions(record).filter((q) => !task || q.delegationID === task.id);
-  return asks.map((q) => (q.kind === "plan" ? planCard(q, asks.length > 1) : choiceCard(q, asks.length > 1))).join("");
+  const ended = endedCards(record).filter((q) => !task || q.delegationID === task.id);
+  return asks.map((q) => (q.kind === "plan" ? planCard(q, asks.length > 1) : choiceCard(q, asks.length > 1))).join("") + ended.map(endedCard).join("");
 }
 
-function askTop(q) {
-  const verb = q.kind === "plan" ? "proposes a plan" : "has a question";
-  return `<div class="decision-top"><span class="kind for-decision">${kindWord(q)}</span> <span class="emblem cyan">${emblem(q.persona, 0.1)}</span><b>${escape(nameOf(q.persona))}</b> <span class="mute">${verb}</span><span class="spacer"></span> <span class="mono mute">${clock(toDate(q.askedAt))}</span></div>
-  <h3 id="ask-${escape(q.id)}">${escape(q.title)}</h3>${q.context ? `<div class="prose context">${markdown(q.context)}</div>` : ""}`;
+/* ---------- Ended cards: withdrawn by the member, or because its task ended ---------- */
+
+/** The ended cards still in view, oldest first: of an order's thread, or of every order. A card its member
+    asked again in place of is gone: the new one stands where it was. */
+function endedCards(record = null) {
+  const records = record ? [record, ...followUpsOf(record.order.id)] : court.records;
+  // A task waits on one question at a time: an open one of the same task was asked after this one ended.
+  const isAskedAgain = (q) => openQuestions().some((o) => o.delegationID === q.delegationID);
+  return records
+    .flatMap((r) => r.questions || [])
+    .filter((q) => q.status === "withdrawn" && ui.ended[q.id] && !isAskedAgain(q))
+    .sort((a, b) => a.askedAt - b.askedAt);
 }
+
+/** A card that can no longer be answered: dimmed, marked Ended, with whose it was and why it ended. */
+function endedCard(q) {
+  const who = nameOf(q.persona);
+  const what = q.kind === "plan" ? "plan" : "question";
+  const why = q.withdrawnBecause || "It was withdrawn.";
+  const dismiss = button("dismissEnded", q.id, "Dismiss", { look: "button small", name: `Dismiss the ended card: ${q.title}` });
+  return `<section class="decision ended" data-ended="${escape(q.id)}" aria-labelledby="ended-${escape(q.id)}" aria-describedby="ended-why-${escape(q.id)}">
+  <div class="decision-top"><span class="kind for-ended">Ended</span> <span class="emblem">${emblem(q.persona, 0.1)}</span><b>${escape(who)}</b> <span class="mute">withdrew this ${what}</span><span class="spacer"></span> <span class="mono mute">${clock(toDate(q.endedAt || q.askedAt))}</span></div>
+  <h3 id="ended-${escape(q.id)}">${escape(q.title)}</h3>
+  <p class="ended-why" id="ended-why-${escape(q.id)}">${escape(why)}</p>
+  <footer class="decision-foot"><span class="mono mute count">It can no longer be answered</span><span class="spacer"></span>${dismiss}</footer></section>`;
+}
+
+/** The ended cards of orders not on show, as rows of the "Awaits your word" list, each with a way to it and Dismiss. */
+function endedRows() {
+  return endedCards()
+    .filter((q) => q.orderID !== ui.card && !isInThreadOf(ui.card, q.orderID))
+    .map((q) => {
+      const open = button("openEnded", q.id, `<span class="kind for-ended">Ended</span> <b>${escape(nameOf(q.persona))}</b> <span class="clip">${escape(q.title)}</span>`, {
+        look: "wait-row is-ended",
+        name: `Ended: ${nameOf(q.persona)} withdrew ${q.title}. ${q.withdrawnBecause || ""} Open its card`,
+      });
+      return `<div class="ended-row">${open}${button("dismissEnded", q.id, "Dismiss", { look: "text-button", name: `Dismiss the ended card: ${q.title}` })}</div>`;
+    });
+}
+
+/** The card's top: who asks, when, and what about. `context` is the member's words, drawn already when questions sit among them. */
+function askTop(q, context = q.context ? laidOutOrPlain(() => `<div class="prose context">${markdown(q.context)}</div>`, q.context) : "") {
+  const verb = q.kind === "plan" ? "proposes a plan" : "asks you";
+  return `<div class="decision-top"><span class="kind for-decision">${kindWord(q)}</span> <span class="emblem cyan">${emblem(q.persona, 0.1)}</span><b>${escape(nameOf(q.persona))}</b> <span class="mute">${verb}</span><span class="spacer"></span> <span class="mono mute">${clock(toDate(q.askedAt))}</span></div>
+  <h3 id="ask-${escape(q.id)}">${escape(q.title)}</h3>${context}`;
+}
+
+/* ---------- Questions among the parts of a long card ---------- */
+
+/** A heading as the member may name it: its marks, case and spacing aside (KingsQuestion.sectionKey). */
+const sectionKey = (heading) => heading.replace(/^#+\s*/, "").replace(/[*_`]/g, "").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+
+/** The member's words with each question about one part of them drawn at the end of that part, before the
+    next heading as high; `items` holds each question's HTML. Returns that, and which questions it placed:
+    the rest follow the words, as every question did before questions named a part. */
+function contextWithQuestions(q, items) {
+  const placed = new Set();
+  const plain = { html: q.context ? laidOutOrPlain(() => `<div class="prose context">${markdown(q.context)}</div>`, q.context) : "", placed };
+  if (!q.context || q.context.length > LAYOUT_LIMIT || !q.items.some((item) => item.section)) return plain;
+  const words = document.createElement("template");
+  try {
+    words.innerHTML = markdown(q.context);
+  } catch (error) {
+    console.error(error);
+    return plain; // laid out plain, with its note, as any card whose words fail to be
+  }
+  const parts = [...words.content.children];
+  const levelOf = (el) => (/^H[3-6]$/.test(el.tagName) ? Number(/\bh(\d)\b/.exec(el.className)?.[1] || 6) : 0);
+  const after = new Map(); // the element a part ends at, and the questions drawn there
+  q.items.forEach((item, i) => {
+    if (!item.section) return;
+    const at = parts.findIndex((el) => levelOf(el) && sectionKey(el.textContent) === sectionKey(item.section));
+    if (at < 0) return;
+    let end = at + 1;
+    while (end < parts.length && !(levelOf(parts[end]) && levelOf(parts[end]) <= levelOf(parts[at]))) end++;
+    after.set(end - 1, [...(after.get(end - 1) || []), i]);
+    placed.add(i);
+  });
+  if (!placed.size) return plain;
+  let html = "";
+  let run = "";
+  parts.forEach((el, n) => {
+    run += el.outerHTML;
+    if (!after.has(n)) return;
+    html += `<div class="prose context">${run}</div><ol class="ask-items in-part">${after.get(n).map((i) => items[i]).join("")}</ol>`;
+    run = "";
+  });
+  return { html: html + (run ? `<div class="prose context">${run}</div>` : ""), placed };
+}
+
+/* ---------- New wording: what goes struck through, what comes marked ---------- */
+
+/** The words and the spaces between them, each a piece the change is reckoned in. */
+const wordPieces = (text) => text.match(/\s+|[^\s]+/g) || [];
+/** Pieces beyond this many on each side are not compared one by one: the old words are struck as a whole. */
+const REWORDING_LIMIT = 600;
+
+/** The pieces of `before` and `after` in reading order, each kept, taken out or put in: [kind, text]. */
+function rewordingPieces(before, after) {
+  const a = wordPieces(before);
+  const b = wordPieces(after);
+  if (a.length > REWORDING_LIMIT || b.length > REWORDING_LIMIT) return [["out", before], ["in", after]];
+  // The longest run of pieces both share, counted from the end of each.
+  const shared = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) shared[i][j] = a[i] === b[j] ? shared[i + 1][j + 1] + 1 : Math.max(shared[i + 1][j], shared[i][j + 1]);
+  }
+  const steps = []; // [kind, piece], in reading order
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      steps.push(["kept", a[i++]]);
+      j++;
+    } else if (j >= b.length || (i < a.length && shared[i + 1][j] >= shared[i][j + 1])) steps.push(["out", a[i++]]);
+    else steps.push(["in", b[j++]]);
+  }
+  // Each change is read as all that goes, then all that comes; a lone space between two changes is part of them.
+  const pieces = [];
+  let out = "";
+  let put = "";
+  const endChange = () => {
+    if (out) pieces.push(["out", out]);
+    if (put) pieces.push(["in", put]);
+    out = put = "";
+  };
+  steps.forEach(([kind, piece], n) => {
+    const isBetween = kind === "kept" && !piece.trim() && (out || put) && steps[n + 1] && steps[n + 1][0] !== "kept";
+    if (kind === "out" || isBetween) out += piece;
+    if (kind === "in" || isBetween) put += piece;
+    if (kind !== "kept" || isBetween) return;
+    endChange();
+    if (pieces.at(-1)?.[0] === "kept") pieces.at(-1)[1] += piece;
+    else pieces.push(["kept", piece]);
+  });
+  endChange();
+  return pieces;
+}
+
+/** The new wording a question is about: the words taken out struck through, those put in marked, and both
+    said to a screen reader, which reads neither mark. */
+function rewordingView({ current, proposed }) {
+  const words = rewordingPieces(current, proposed)
+    .map(([kind, text]) =>
+      kind === "out"
+        ? `<del><span class="spoken">[taken out: </span>${escape(text)}<span class="spoken">]</span></del>`
+        : kind === "in"
+          ? `<ins><span class="spoken">[put in: </span>${escape(text)}<span class="spoken">]</span></ins>`
+          : escape(text),
+    )
+    .join("");
+  return `<figure class="rewording"><figcaption class="label">The words, changed as proposed</figcaption><p>${words}</p></figure>`;
+}
+
+/** Why a card's buttons are off once its answer is sent, until the court takes it. */
+const onItsWay = (q) => `Your answer is on its way to ${nameOf(q.persona)}.`;
 
 function askError(q) {
   return ui.answerError?.questionID === q.id ? `<p class="red" role="alert">${escape(ui.answerError.reason)}</p>` : "";
@@ -350,49 +549,53 @@ function choiceCard(q, isOneOfMany) {
   const d = draftOf(q);
   const isActive = activeQuestionID() === q.id;
   const isSent = ui.sentAnswers[q.id] !== undefined;
-  const items = q.items
-    .map((item, i) => {
-      const isItemActive = isActive && d.active === i;
-      const tiles = shownOrder(item).map((o, position) => {
-        const option = item.options[o];
-        const isPicked = d.picks[i] === o;
-        const tags =
-          [option.isRecommended ? '<span class="tag recommended">Recommended</span>' : "", option.isDefault ? '<span class="tag">Default</span>' : ""].filter(Boolean).join(" ");
-        const key = isItemActive && position < 4 ? `<kbd>⌘${position + 1}</kbd>` : "";
-        return button(
-          "pickOption",
-          `${q.id}|${i}|${o}`,
-          `<span class="tile-top"><b>${escape(option.label)}</b> ${key}</span>${tags ? ` <span class="tags">${tags}</span>` : ""}${option.detail ? ` <span class="tile-detail">${escape(option.detail)}</span>` : ""}`,
-          {
-            look: `tile${isPicked ? " picked" : ""}${option.isRecommended ? " recommended" : ""}`,
-            name: `${option.label}${option.isRecommended ? ", recommended" : ""}${option.isDefault ? ", default" : ""}${option.detail ? `: ${option.detail}` : ""}`,
-            more: `role="radio" aria-checked="${isPicked}"${isSent ? " disabled" : ""}`,
-          },
-        );
-      });
-      const isOther = d.picks[i] === "other";
-      tiles.push(
-        button("pickOther", `${q.id}|${i}`, `<span class="tile-top"><b>Your own answer…</b></span> <span class="tile-detail">Say it in your own words</span>`, {
-          look: `tile other${isOther ? " picked" : ""}`,
-          name: "Your own answer: say it in your own words",
-          more: `role="radio" aria-checked="${isOther}"${isSent ? " disabled" : ""}`,
-        }),
+  const off = isSent ? onItsWay(q) : "";
+  const items = q.items.map((item, i) => {
+    const isItemActive = isActive && d.active === i;
+    const tiles = shownOrder(item).map((o, position) => {
+      const option = item.options[o];
+      const isPicked = d.picks[i] === o;
+      const tags =
+        [option.isRecommended ? '<span class="tag recommended">Recommended</span>' : "", option.isDefault ? '<span class="tag">Default</span>' : ""].filter(Boolean).join(" ");
+      const key = isItemActive && position < 4 ? `<kbd>⌘${position + 1}</kbd>` : "";
+      return button(
+        "pickOption",
+        `${q.id}|${i}|${o}`,
+        `<span class="tile-top"><b>${escape(option.label)}</b> ${key}</span>${tags ? ` <span class="tags">${tags}</span>` : ""}${option.detail ? ` <span class="tile-detail">${escape(option.detail)}</span>` : ""}`,
+        {
+          look: `tile${isPicked ? " picked" : ""}${option.isRecommended ? " recommended" : ""}`,
+          name: `${option.label}${option.isRecommended ? ", recommended" : ""}${option.isDefault ? ", default" : ""}${option.detail ? `: ${option.detail}` : ""}`,
+          more: `role="radio" aria-checked="${isPicked}"`,
+          off,
+        },
       );
-      const other = isOther
-        ? `<input class="other-text" type="text" data-key="other:${escape(q.id)}:${i}" data-other="${escape(q.id)}|${i}" aria-label="Your own answer to: ${escape(item.prompt)}" placeholder="Your own answer"${isSent ? " disabled" : ""}>`
-        : "";
-      const table = item.tradeoff ? tradeoffTable(q, i, item.tradeoff) : "";
-      const number = q.items.length > 1 ? `<span class="mono mute">${i + 1}/${q.items.length}</span> ` : "";
-      return `<li class="ask-item${isItemActive ? " active" : ""}"><p class="prompt" id="prompt-${escape(q.id)}-${i}">${number}${escape(item.prompt)}</p><div class="tiles" role="radiogroup" aria-labelledby="prompt-${escape(q.id)}-${i}">${tiles.join("")}</div>${other}${table}</li>`;
-    })
-    .join("");
+    });
+    const isOther = d.picks[i] === "other";
+    tiles.push(
+      button("pickOther", `${q.id}|${i}`, `<span class="tile-top"><b>Your own answer…</b></span> <span class="tile-detail">Say it in your own words</span>`, {
+        look: `tile other${isOther ? " picked" : ""}`,
+        name: "Your own answer: say it in your own words",
+        more: `role="radio" aria-checked="${isOther}"`,
+        off,
+      }),
+    );
+    const other = isOther
+      ? `<input class="other-text" type="text" data-key="other:${escape(q.id)}:${i}" data-other="${escape(q.id)}|${i}" aria-label="Your own answer to: ${escape(item.prompt)}" placeholder="Your own answer"${isSent ? " disabled" : ""}>`
+      : "";
+    const table = item.tradeoff ? tradeoffTable(q, i, item.tradeoff) : "";
+    const number = q.items.length > 1 ? `<span class="mono mute">${i + 1}/${q.items.length}</span> ` : "";
+    const reworded = item.rewording ? rewordingView(item.rewording) : "";
+    return `<li class="ask-item${isItemActive ? " active" : ""}"><p class="prompt" id="prompt-${escape(q.id)}-${i}">${number}${escape(item.prompt)}</p>${reworded}<div class="tiles" role="radiogroup" aria-labelledby="prompt-${escape(q.id)}-${i}">${tiles.join("")}</div>${other}${table}</li>`;
+  });
+  const context = contextWithQuestions(q, items);
+  const rest = items.filter((_, i) => !context.placed.has(i)).join("");
   const send = button("sendAnswer", q.id, isSent ? "Sending…" : `Send answer${isActive ? " <kbd>⌘⏎</kbd>" : ""}`, {
     look: "button main",
     name: `Send your answer to ${nameOf(q.persona)}`,
-    more: isSent ? "disabled" : "",
+    off,
   });
   const aside = button("putAside", `task:${q.delegationID}`, `Set aside for later${isActive ? keyCap("putAside") : ""}`, { look: "button ghost", name: "Set aside for later: it returns when it changes" });
-  return `<section class="decision${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="ask-items">${items}</ol>${askError(q)}
+  return `<section class="decision${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q, context.html)}${rest ? `<ol class="ask-items">${rest}</ol>` : ""}${askError(q)}
   <footer class="decision-foot"><span class="mono mute count">${pickedWords(q)}</span><span class="spacer"></span>${aside}${send}</footer></section>`;
 }
 
@@ -409,13 +612,13 @@ function planCard(q, isOneOfMany) {
   const k = (n) => (isActive ? ` <kbd>⌘${n}</kbd>` : "");
   const steps = q.steps.map((s) => `<li><b>${escape(s.title)}</b>${stepMarks(s)}${s.detail ? `<p class="note">${escape(s.detail)}</p>` : ""}</li>`).join("");
   const yours = q.steps.filter((s) => s.byKing).length;
-  const off = isSent ? "disabled" : "";
+  const off = isSent ? onItsWay(q) : "";
   const buttons =
-    button("judgePlan", `${q.id}|abandon`, `Let it go${k(3)}`, { look: "button bad", name: "Let the plan go", more: off }) +
+    button("judgePlan", `${q.id}|abandon`, `Let it go${k(3)}`, { look: "button bad", name: "Let the plan go", off }) +
     button("putAside", `task:${q.delegationID}`, `Set aside for later${k(4)}`, { look: "button ghost", name: "Set aside for later: the plan returns when it changes" }) +
-    button("judgePlan", `${q.id}|critique`, `Send back${k(2)}`, { name: "Send back, with what is written in the box below", more: off }) +
-    button("judgePlan", `${q.id}|approve`, isSent ? "Sending…" : `Approve and carry out${k(1)}`, { look: "button main", name: "Approve the plan and carry it out", more: off });
-  return `<section class="decision plan${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="plan-steps">${steps}</ol>${startChart(q.steps)}
+    button("judgePlan", `${q.id}|critique`, `Send back${k(2)}`, { name: "Send back, with what is written in the box below", off }) +
+    button("judgePlan", `${q.id}|approve`, isSent ? "Sending…" : `Approve and carry out${k(1)}`, { look: "button main", name: "Approve the plan and carry it out", off });
+  return `<section class="decision plan${isActive && isOneOfMany ? " active" : ""}" data-question="${escape(q.id)}" aria-labelledby="ask-${escape(q.id)}">${askTop(q)}<ol class="plan-steps">${steps}</ol>${startChart(q.steps)}${splitsNote(q.steps)}
   ${yours ? `<p class="note">${yours === 1 ? "One step is yours" : `${yours} steps are yours`}: ${escape(nameOf(q.persona))} leaves ${yours === 1 ? "it" : "them"} for you, and you are asked to do ${yours === 1 ? "it" : "them"} once the work is merged.</p>` : ""}
   <p class="note">To send it back, write what should change in the box below the thread.</p>${askError(q)}
   <footer class="decision-foot"><span class="mono mute count">${plural(q.steps.length, "step")}${yours ? ` · ${yours} yours` : ""}</span><span class="spacer"></span>${buttons}</footer></section>`;
@@ -448,6 +651,16 @@ function startWords(s, i) {
   const waits = waitsOf(s, i);
   if (!waits.length) return "Starts at once";
   return waits.length === 1 ? `Starts when step ${waits[0]} is done` : `Starts when steps ${listWords(waits.map(String))} are done`;
+}
+
+/** Whether approving gives each step a task of its own, as the court decides it: the member said what some step
+    waits for, and more than one step is not the King's. */
+const planSplits = (steps) => steps.some((s) => s.after !== undefined && s.after !== null) && steps.filter((s) => !s.byKing).length > 1;
+
+function splitsNote(steps) {
+  if (!planSplits(steps)) return "";
+  const count = steps.filter((s) => !s.byKing).length;
+  return `<p class="note splits">Approved, its ${count} steps${steps.some((s) => s.byKing) ? " that are not yours" : ""} each go to a task of their own, and each starts by itself once the steps it waits for are merged.</p>`;
 }
 
 /** When each step starts, as a chart: steps in one column start together. Drawn only when the member said
@@ -499,8 +712,8 @@ function closingAskBlock(ask, { inCard }) {
     look: "button small main",
     name: inCard ? "Type a reply to MANTRI in the box below" : "Type a reply to MANTRI in the order box",
   });
-  return `<section class="ask closing" aria-label="MANTRI has a question" data-key="closing:${escape(ask.reportID)}" data-report="${escape(ask.reportID)}">
-    <div class="ask-top">${emblem("mantri", 0.08)}<b>MANTRI</b> <span class="note">has a question</span></div>
+  return `<section class="ask closing" aria-label="MANTRI asks you" data-key="closing:${escape(ask.reportID)}" data-report="${escape(ask.reportID)}">
+    <div class="ask-top">${emblem("mantri", 0.08)}<b>MANTRI</b> <span class="note">asks you</span></div>
     <p class="ask-what">${escape(ask.words)}</p>
     <div class="actions"><span class="spacer"></span>${type}</div></section>`;
 }
@@ -566,6 +779,7 @@ function openWaiting(key) {
     ui.activeQuestion = q?.id || null;
     ui.cardTask = null;
   } else if (item.taskID && item.key.startsWith("stall:")) Object.assign(ui, { cardTask: item.taskID, cardTaskIsInner: false });
+  else if (item.key.startsWith("signin:") || item.key.startsWith("held:")) ui.cardTask = null;
 }
 
 const CARD_ACTIONS = {
@@ -574,7 +788,8 @@ const CARD_ACTIONS = {
   pickOption(value) {
     const [id, i, o] = value.split("|");
     const q = openQuestions().find((x) => x.id === id);
-    if (!q || ui.sentAnswers[id] !== undefined) return;
+    if (!q) return;
+    if (ui.sentAnswers[id] !== undefined) return tell(onItsWay(q));
     const d = draftOf(q);
     const n = Number(i);
     d.picks[n] = Number(o);
@@ -615,8 +830,21 @@ const CARD_ACTIONS = {
     if (ui.card === item.orderID || isInThreadOf(ui.card, item.orderID)) {
       const next = stack()[0];
       if (next) openWaiting(next.key);
-      else ACTIONS.closeCard();
+      // What was chosen on it is kept with it, so closing asks nothing.
+      else ACTIONS.shutCard();
     }
+  },
+  dismissEnded(id) {
+    const hadFocus = !!pressed?.closest(".decision.ended");
+    delete ui.ended[id];
+    // From the card itself, the focus stays on the card.
+    if (hadFocus) setTimeout(() => mainPlace()?.focus({ preventScroll: true }), 0);
+  },
+  openEnded(id) {
+    const q = endedCards().find((x) => x.id === id);
+    if (!q) return;
+    ACTIONS.openCard(q.orderID);
+    ui.cardTask = null;
   },
   bringBack(key) {
     delete ui.aside[key];
@@ -638,6 +866,15 @@ const CARD_ACTIONS = {
     const next = front < 0 ? (n > 0 ? 0 : items.length - 1) : (front + n + items.length) % items.length;
     if (next !== front) pageTo(items[next], n);
   },
+  /** Closes the card and forgets what was chosen on it and not sent. */
+  dropChoices() {
+    const { id } = ui.dialog || {};
+    ui.dialog = null;
+    if (id !== ui.card) return;
+    for (const q of unsentChoices()) delete ui.answers[q.id];
+    ACTIONS.shutCard();
+    tell("Your choices were not sent.");
+  },
   gotIt(orderID) {
     ui.unread = ui.unread.filter((id) => id !== orderID);
     ACTIONS.closeCard();
@@ -645,6 +882,52 @@ const CARD_ACTIONS = {
     if (next) openWaiting(next.key);
   },
 };
+
+/* ---------- Closing a card with choices not yet sent ---------- */
+
+/** The questions on the open card that the King has chosen on, or written an answer to, and not sent. */
+function unsentChoices() {
+  const record = recordOf(ui.card);
+  if (!record) return [];
+  return threadQuestions(record).filter((q) => {
+    const d = ui.answers[q.id];
+    if (q.kind !== "choice" || !d || ui.sentAnswers[q.id] !== undefined) return false;
+    return d.touched.some(Boolean) || d.others.some((words) => words.trim());
+  });
+}
+
+/** Closing a card with choices on it not yet sent asks first: send them, drop them, or stay.
+    Returns whether it asked. */
+function asksBeforeClosing() {
+  if (!unsentChoices().length) return false;
+  ui.dialog = { kind: "unsentChoices", id: ui.card };
+  // Asked from a key as well as a button: the focus comes back to where it was.
+  ui.dialogOpener = placeOf(pressed || document.activeElement);
+  return true;
+}
+
+function unsentWords() {
+  const asks = unsentChoices();
+  const names = [...new Set(asks.map((q) => nameOf(q.persona)))];
+  const waits = `${listWords(names)} ${names.length === 1 ? "is" : "are"} still waiting for your ${asks.length === 1 ? "answer" : "answers"}`;
+  return {
+    title: asks.length === 1 ? "Send what you chose?" : `Send what you chose on ${asks.length} questions?`,
+    text: `You chose on this card but have not sent it, and ${waits}. Send it now, drop what you chose, or stay on the card.`,
+    yes: "Send and close",
+    drop: "Drop and close",
+    stay: "Stay on the card",
+  };
+}
+
+/** Send and close: each answer goes as it stands. One that cannot go yet keeps the card open, with why. */
+function sendBeforeClosing(orderID) {
+  if (orderID !== ui.card) return;
+  const asks = unsentChoices();
+  const notReady = asks.find((q) => choicesOf(q).reason);
+  if (notReady) return sendChoices(notReady);
+  for (const q of asks) sendChoices(q);
+  ACTIONS.shutCard();
+}
 
 /** Brings another card of the stack to the front, sliding in from the side it is on. */
 function pageTo(item, direction) {
@@ -677,6 +960,8 @@ function numberKey(n) {
     CARD_ACTIONS.pickOption(`${q.id}|${d.active}|${o}`);
     return true;
   }
+  // A Sign-in or Stuck card (waits.js).
+  if (waitKey(record, n)) return true;
   if (n === 1 && record.report && record.order.status !== "running" && !ui.cardTask) {
     CARD_ACTIONS.gotIt(record.order.id);
     return true;

@@ -19,6 +19,9 @@ import Foundation
 ///   can never wait for a person who is not there.
 /// - `GIT_*` variables from the app's own environment are dropped, so git
 ///   acts on the folder it is given and nothing else.
+/// - On Windows, paths longer than Windows' old limit of 260 characters
+///   are allowed (`core.longpaths`), since a task's copy sits deep in the
+///   app's folder.
 ///
 /// Another git process at work on the same repository (an editor checking
 /// the folder's status, say) holds a lock file for a moment, and git
@@ -36,7 +39,7 @@ struct Git: Sendable {
         }
     }
 
-    private let environment: [String: String]
+    private var environment: [String: String]
     /// How long a command waits, all told, for another git process's lock.
     var lockPatience: TimeInterval = 3
     /// Calls this `Git`'s commands off, for the few that may be cut short.
@@ -44,8 +47,9 @@ struct Git: Sendable {
 
     /// `searchPath` is where to look for `git`; `nil` keeps the environment's own `PATH`.
     init(environment: [String: String] = ProcessInfo.processInfo.environment, searchPath: String? = nil) {
-        var cleaned = environment.filter { !$0.key.hasPrefix("GIT_") }
-        if let searchPath { cleaned["PATH"] = searchPath }
+        // Windows' variable names are the same whatever their case.
+        var cleaned = environment.filter { !(Host.isNativeWindows ? $0.key.uppercased() : $0.key).hasPrefix("GIT_") }
+        if let searchPath { Host.set("PATH", to: searchPath, in: &cleaned) }
         cleaned["LC_ALL"] = "C"
         cleaned["GIT_TERMINAL_PROMPT"] = "0"
         cleaned["GIT_EDITOR"] = "true"
@@ -60,9 +64,30 @@ struct Git: Sendable {
         return git
     }
 
-    private static let safetyArguments = [
-        "-c", "core.hooksPath=/dev/null", "-c", "safe.bareRepository=explicit", "-c", "commit.gpgsign=false",
-    ]
+    /// The same git, taking no lock it can do without: what it reads in a
+    /// copy a task is at work in never keeps the court's own commit waiting.
+    func withoutOptionalLocks() -> Git {
+        var git = self
+        Host.set("GIT_OPTIONAL_LOCKS", to: "0", in: &git.environment)
+        return git
+    }
+
+    private static var safetyArguments: [String] {
+        var arguments = [
+            "-c", "core.hooksPath=\(Host.nullDevice)", "-c", "safe.bareRepository=explicit", "-c", "commit.gpgsign=false",
+        ]
+        if Host.isNativeWindows { arguments += ["-c", "core.longpaths=true"] }
+        return arguments
+    }
+
+    /// `git.exe` on Windows, which has no `env` to find it: the first on
+    /// the `PATH`, or where Git for Windows installs itself.
+    private var windowsProgram: URL? {
+        let programFiles = Host.value(of: "ProgramFiles", in: environment).flatMap { $0.isEmpty ? nil : $0 } ?? "C:/Program Files"
+        let folders = Host.pathFolders(Host.value(of: "PATH", in: environment)) + ["\(programFiles)/Git/cmd"]
+        return folders.lazy.map { "\($0)/git.exe" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+            .map { URL(fileURLWithPath: $0) }
+    }
 
     /// Runs `git <arguments>` in `folder` and returns what it printed, trimmed.
     @discardableResult
@@ -99,21 +124,30 @@ struct Git: Sendable {
 
     private func runOnce(_ arguments: [String], in folder: URL) throws -> String {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["git"] + Self.safetyArguments + ["-C", folder.path] + arguments
+        let command = arguments.first ?? ""
+        if Host.isNativeWindows {
+            guard let program = windowsProgram else {
+                throw Failure(command: command, output: "git was not found on \(Host.thisComputer). Install Git for Windows.")
+            }
+            process.executableURL = program
+            process.arguments = Self.safetyArguments + ["-C", folder.path] + arguments
+        } else {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["git"] + Self.safetyArguments + ["-C", folder.path] + arguments
+        }
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
         // Apart, so a warning is never taken for what was asked for. Both are
         // read to the end at once and before waiting, so a chatty command can
         // never fill a pipe nobody is reading.
-        let (output, errors) = (Pipe(), Pipe())
+        let (output, errors) = (Spawning.pipe(), Spawning.pipe())
         process.standardOutput = output
         process.standardError = errors
 
-        let command = arguments.first ?? ""
-        let start = Date()
+        // Lock files made since then are this command's: see `removeLocks`.
+        let start = FileSystem.timeNoLaterThanTheNextFile()
         do {
-            try process.run()
+            try Spawning.run(process)
         } catch {
             throw Failure(command: command, output: "git could not be started (\(error.localizedDescription))")
         }

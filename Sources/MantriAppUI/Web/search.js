@@ -9,6 +9,9 @@
 
 /** Why a command cannot be used while the court is not on show. */
 const NOT_READY = "MANTRI's tool is not ready yet. The setup screen says what it needs.";
+/** Why the court cannot be drawn larger or smaller now: as its keys, only while the court itself is on show. */
+const courtViewWhy = () =>
+  !showsCourt() ? NOT_READY : ui.page ? "Settings is open. Go back to the court first." : ui.card ? "A card is open over the court. Close it first." : null;
 
 /** Every command the search knows, in the order they are listed. `keys` is
     what the King presses, as macOS writes it, for a key that stays as it is; a
@@ -36,7 +39,8 @@ const COMMANDS = [
     id: "findPastWork",
     name: () => "Find past work…",
     words: "search history reports tasks old earlier",
-    why: () => (showsCourt() ? null : NOT_READY),
+    isShown: () => hasFeature("findPastWork"),
+    why: () => (!showsCourt() ? NOT_READY : hasFeature("findPastWork") ? null : NOT_YET),
     run: () => runCommand("findPastWork"),
   },
   {
@@ -95,6 +99,7 @@ const COMMANDS = [
     name: () => ({ list: "Show the list", card: "Show the card", chronicle: "Read the chronicle" })[v.id],
     keys: v.keys,
     words: { list: "view close awaits", card: "view stack open order", chronicle: "view whole exchange conversation history read full day decisions" }[v.id],
+    isShown: () => shownViews().includes(v),
     why: () => {
       if (!showsCourt()) return NOT_READY;
       if (ui.page) return "Settings is open. Go back to the court first.";
@@ -118,14 +123,14 @@ const COMMANDS = [
   },
   {
     id: "toggleActivity",
-    name: () => (ui.showsActivity ? "Hide the Activity panel" : "Show the Activity panel"),
+    name: () => (panelsOpen().activity ? "Hide the Activity panel" : "Show the Activity panel"),
     words: "log lines what happened",
     why: () => (showsCourt() ? null : NOT_READY),
     run: () => ACTIONS.toggleActivity(),
   },
   {
     id: "toggleOrders",
-    name: () => (ui.showsOrders ? "Hide the Orders panel" : "Show the Orders panel"),
+    name: () => (panelsOpen().orders ? "Hide the Orders panel" : "Show the Orders panel"),
     words: "list recent",
     why: () => (showsCourt() ? null : NOT_READY),
     run: () => ACTIONS.toggleOrders(),
@@ -136,6 +141,27 @@ const COMMANDS = [
     words: "pause play motion animation stop moving",
     why: () => null,
     run: () => ACTIONS.hold(),
+  },
+  {
+    id: "zoomIn",
+    name: () => "Draw the court larger",
+    words: "zoom in bigger closer magnify",
+    why: courtViewWhy,
+    run: () => ACTIONS.zoomIn(),
+  },
+  {
+    id: "zoomOut",
+    name: () => "Draw the court smaller",
+    words: "zoom out further shrink",
+    why: courtViewWhy,
+    run: () => ACTIONS.zoomOut(),
+  },
+  {
+    id: "zoomReset",
+    name: () => "The whole court in view again",
+    words: "zoom reset fit centre center actual size",
+    why: courtViewWhy,
+    run: () => ACTIONS.zoomReset(),
   },
   {
     id: "dismissAll",
@@ -179,6 +205,20 @@ const COMMANDS = [
     words: "preferences tools accounts",
     why: () => null,
     run: () => runCommand("tools"),
+  },
+  {
+    id: "tour",
+    name: () => "Take the court tour",
+    words: "help welcome guide start introduction learn",
+    why: () => (showsCourt() ? null : NOT_READY),
+    run: () => runCommand("tour"),
+  },
+  {
+    id: "whatChanged",
+    name: () => "What changed in this version",
+    words: "help new update release latest changes",
+    why: () => (showsCourt() ? null : NOT_READY),
+    run: () => runCommand("whatChanged"),
   },
 ];
 

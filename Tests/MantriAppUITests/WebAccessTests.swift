@@ -132,12 +132,17 @@ private let checks = """
       }
     }
 
-    /** Every fact shown on hover is on something Tab reaches, and its name or its words say it too. */
+    /** Every fact shown on hover is on something Tab reaches, or in a long list Tab reaches whose arrow keys
+        reach it (access.js, data-roves), and its name or its words say it too. */
+    const isRoved = (el) => {
+      const list = el.closest("[data-roves]");
+      return !!list && list.tabIndex >= 0 && el.matches(list.dataset.roves);
+    };
     window.tipProblems = () => {
       const problems = [...document.querySelectorAll("#app [title]")].map((el) => `${nameOfElement(el)}: a title, which only a pointer finds`);
       for (const el of document.querySelectorAll("#app [data-tip]")) {
         if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || el.closest("[inert]")) continue;
-        if (el.tabIndex < 0 || el.disabled) problems.push(`${nameOfElement(el)}: Tab does not reach it`);
+        if ((el.tabIndex < 0 && !isRoved(el)) || el.disabled) problems.push(`${nameOfElement(el)}: Tab does not reach it`);
         const said = normal(el.getAttribute("aria-label") || el.textContent);
         for (const line of el.dataset.tip.split("\\n")) if (!said.includes(normal(line))) problems.push(`${nameOfElement(el)}: "${line}" is not read out`);
       }

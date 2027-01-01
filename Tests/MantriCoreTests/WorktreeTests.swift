@@ -311,8 +311,7 @@ import Testing
         // A folder with no `.git` of its own, dressed as a bare repository whose config names a command.
         let marker = worktrees.appendingPathComponent("command-ran")
         let command = worktrees.appendingPathComponent("command.sh")
-        try "#!/bin/sh\ntouch '\(marker.path)'\n".write(to: command, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
+        try TestSupport.writeProgram("#!/bin/sh\ntouch '\(marker.path)'\n", to: command)
         try write("ref: refs/heads/main\n", to: "HEAD", in: worktree.url)
         try write("", to: "objects/.keep", in: worktree.url)
         try write("", to: "refs/.keep", in: worktree.url)
@@ -903,8 +902,7 @@ import Testing
         let worktree = try workspace.prepareWorktree(taskID: "t1", under: worktrees, git: git)
         let marker = worktrees.appendingPathComponent("command-ran")
         let command = worktrees.appendingPathComponent("command.sh")
-        try "#!/bin/sh\ntouch '\(marker.path)'\n".write(to: command, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: command.path)
+        try TestSupport.writeProgram("#!/bin/sh\ntouch '\(marker.path)'\n", to: command)
         try makeRepository("vendor/lib", in: worktree.url)
         try git.run(["config", "core.fsmonitor", command.path], in: worktree.url.appendingPathComponent("vendor/lib"))
 
@@ -1487,7 +1485,7 @@ import Testing
         let real = try #require(path.split(separator: ":").map { "\($0)/git" }.first { FileManager.default.isExecutableFile(atPath: $0) })
         let script = bin.appendingPathComponent("git")
         let touches = locks.map { "mkdir -p \"$(dirname '\(folder.path)/.git/\($0)')\"; : > '\(folder.path)/.git/\($0)'" }
-        try """
+        try TestSupport.writeProgram("""
             #!/bin/sh
             case " $* " in \(lookingInside ? "*mantri-look-*' \(words) '*" : "*mantri-look-*) ;; *' \(words) '*"))
                 trap '' TERM
@@ -1498,8 +1496,7 @@ import Testing
                 exit 1 ;;
             esac
             exec '\(real)' "$@"
-            """.write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+            """, to: script)
         return (Git(searchPath: "\(bin.path):\(path)"), reached)
     }
 
@@ -1568,5 +1565,22 @@ import Testing
         let (slow, reached) = try stubborn(at: "status --porcelain", leaving: [])
         try await stopPreparing(with: slow, at: reached)
         #expect(try FileManager.default.contentsOfDirectory(atPath: worktrees.path) == ["t0"])
+    }
+}
+
+/// The time a git command started, against the lock files it makes: a lock
+/// made after the start is the command's, and is removed if it is killed.
+@Suite(.removesItsFolders) struct LockTimeTests {
+    @Test func aFileMadeJustAfterTheStartIsNeverReadAsOlderThanIt() throws {
+        let folder = try TestSupport.temporaryFolder()
+        var older = 0
+        for number in 0..<500 {
+            let start = FileSystem.timeNoLaterThanTheNextFile()
+            let file = folder.appendingPathComponent("\(number).lock")
+            #expect(FileManager.default.createFile(atPath: file.path, contents: nil))
+            let made = try #require(try file.resourceValues(forKeys: [.creationDateKey]).creationDate)
+            if made < start { older += 1 }
+        }
+        #expect(older == 0)
     }
 }

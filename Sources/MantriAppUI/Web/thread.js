@@ -53,11 +53,18 @@ const isTellable = (record, task) => task.status === "running" && record.order.s
     {kind: "none", words} when nothing can be told from here now. */
 function replyTarget(record) {
   const task = ui.cardTask && record.delegations.find((t) => t.id === ui.cardTask);
+  // A task gone quiet is prompted from here; one with no session keeps the words until it carries on (waits.js).
   const tellTask = (t) => ({
     kind: "task",
     task: t,
     key: `task:${t.id}`,
-    hint: t.interruptedAt ? `Tell ${nameOf(t.persona)} what to do instead` : `Your command to ${nameOf(t.persona)}`,
+    hint: isHeldTask(t)
+      ? `Write to ${nameOf(t.persona)}; it reads it when it carries on`
+      : t.interruptedAt
+        ? `Tell ${nameOf(t.persona)} what to do instead`
+        : stallOf(t.id)
+          ? `Prompt ${nameOf(t.persona)} in your own words`
+          : `Your command to ${nameOf(t.persona)}`,
   });
   // A question waiting on the King is answered here, in the King's own words.
   const asking = (!task || questionOf(task.id)) && activeQuestion(record);
@@ -115,7 +122,8 @@ function sendReply() {
   if (target.kind === "task") send({ tellTask: { delegationID: target.task.id, text } });
   else send({ followUp: { orderID: target.orderID, text } });
   echo(text, record, target);
-  tell(target.kind === "task" ? `Sent to ${nameOf(target.task.persona)}.` : "Sent to MANTRI as a follow-up.");
+  const who = target.kind === "task" && nameOf(target.task.persona);
+  tell(target.kind === "task" ? (isHeldTask(target.task) ? `Saved for ${who}.` : `Sent to ${who}.`) : "Sent to MANTRI as a follow-up.");
   draw();
   $("#reply-text")?.focus({ preventScroll: true });
 }
@@ -146,14 +154,15 @@ function threadRow(row) {
   if (row.text != null) {
     const isLong = row.text.length > 5 * THREAD_WIDTH || row.text.split("\n").length > 5;
     const isOpen = !!ui.opened[row.id];
-    const body = row.isMarkdown ? `<div class="prose">${richMarkdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`;
+    const body = row.isMarkdown ? proseOrPlain(row.text) : `<p>${inline(row.text)}</p>`;
     message =
       (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") +
       `<div class="${isLong && !isOpen ? "cut" : ""}">${body}</div>` +
       (isLong ? button("toggleRow", row.id, isOpen ? "Show less" : "Show all", { look: "text-button", name: lineToggleName(isOpen, row.who, row.text) }) : "");
   }
   if (row.after) message += row.after;
-  return `<div class="trow is-${row.kind}${row.isBad ? " bad" : ""}${row.isWriting ? " is-writing" : ""}" data-row="${escape(row.id)}"><span class="who mono">${escape(row.who)}</span><div class="msg">${message}</div><time class="mono">${time}</time></div>`;
+  const tag = row.tag ? `<span class="tag mono">${escape(row.tag)}</span>` : "";
+  return `<div class="trow is-${row.kind}${row.isBad ? " bad" : ""}${row.isWriting ? " is-writing" : ""}${row.tag ? ` is-${row.tag}` : ""}" data-row="${escape(row.id)}"><span class="who mono">${escape(row.who)}</span><div class="msg">${tag}${message}</div><time class="mono">${time}</time></div>`;
 }
 
 /** Sorts rows by time, the live rows last, each kept in the order it was added when two share a time. */
@@ -210,6 +219,18 @@ const carryOnButton = (task) =>
     `isInTaskThread` is for the task's own thread, which shows its words already and sits beside its work. */
 function workingRow(record, task, isInTaskThread = false) {
   const who = escape(nameOf(task.persona));
+  // Waiting for a sign-in, even after an interruption: it carries on by itself once signed in (waits.js).
+  const signIn = signInWaitOf(task.id);
+  if (signIn) {
+    return {
+      id: `working:${task.id}`,
+      kind: "held",
+      who: "sign-in",
+      at: Infinity,
+      since: toDate(signIn.since),
+      html: `<p class="sign-in-wait"><b>${who}</b> · waits for a sign-in to ${escape(toolName(signIn.backend))}. It carries on by itself once you sign in, or move it to another tool, on its Sign-in card.</p>`,
+    };
+  }
   if (task.interruptedAt) {
     return {
       id: `working:${task.id}`,
@@ -300,6 +321,8 @@ function orderThread(record) {
         html: `<p>MANTRI gave ${escape(nameOf(task.persona))} a task: ${escape(task.summary)}</p>${button("openTask", `${order.id}|${task.id}`, "Open its work", { look: "text-button", name: `Open its work: ${nameOf(task.persona)}, ${task.summary}` })}`,
       });
       rows.push(...taskEndRows(task));
+      // What the King wrote for it that it has not been told yet (waits.js).
+      rows.push(...heldRows(task, true));
     }
     rows.push(...questionRows(r));
     if (holdsActivity(r)) {
@@ -374,6 +397,7 @@ function taskThread(record, task) {
       else if (line.kind === "said") rows.push({ id: line.id, kind: "member", who, at, text: line.text });
     }
   }
+  rows.push(...heldRows(task, false));
   rows.push(...taskEndRows(task));
   const writing = task.status === "running" && writingOf(record.order.id, task.id);
   if (writing) rows.push(writingRow(task.id, who, writing));
@@ -391,43 +415,67 @@ function sessionView(record, task) {
   const isLoaded = court.loadedOrderID === record.order.id;
   const lines = isLoaded ? record.activity.filter((a) => a.delegationID === task.id && a.kind !== "assigned" && a.kind !== "finished") : [];
   const isLive = isTellable(record, task);
-  const steps = [];
-  lines.slice(-STEP_LIMIT).forEach((line, i, shown) => {
-    const next = shown[i + 1];
-    if (line.kind === "tool") {
+  // Edits made one after another are one step, with a count, that opens to show each (draw.js foldEdits).
+  const entries = foldEdits(lines.slice(-STEP_LIMIT));
+  const firstLine = (entry) => entry?.edits?.[0] || entry;
+  const lastLine = (entry) => entry?.edits?.at(-1) || entry;
+  const steps = entries.map((entry, i) => {
+    const line = lastLine(entry);
+    const next = firstLine(entries[i + 1]);
+    const when = timeTag(toDate(line.at), true);
+    const branchAfter = () => {
       const branch = next?.kind === "refused" ? null : next ? "done" : isLive && !task.interruptedAt ? "running…" : "done";
-      steps.push(`<li class="work-step is-tool"><span class="cmd mono">${escapeCommand(line.text)}</span>${branch ? ` <span class="branch mono">└ ${branch}</span>` : ""}</li>`);
-    } else if (line.kind === "refused") {
-      const after = shown[i - 1]?.kind === "tool";
-      steps.push(`<li class="work-step is-refused"><span class="branch mono red">${after ? "└ " : ""}refused or failed</span> <span class="mono">${escapeCommand(line.text)}</span></li>`);
-    } else if (line.kind === "said") {
-      steps.push(`<li class="work-step is-said"><p>${inline(line.text)}</p></li>`);
-    } else if (line.kind === "told" || line.kind === "steered" || line.kind === "answered") {
-      steps.push(`<li class="work-step is-told"><span class="mono mute">${line.kind === "steered" ? "MANTRI" : "King"} ›</span> <span>${inline(line.text)}</span></li>`);
-    } else if (line.kind === "interrupted") {
-      steps.push(`<li class="work-step is-told"><span class="mono mute">King ›</span> <span>interrupted the work</span></li>`);
-    } else if (line.kind === "asked") {
-      steps.push(`<li class="work-step is-asked"><span class="mono cyan">asked the King ›</span> <span>${inline(line.text)}</span></li>`);
-    } else {
-      steps.push(`<li class="work-step is-note"><span>${inline(line.text)}</span></li>`);
+      return branch ? ` <span class="branch mono">└ ${branch}</span>` : "";
+    };
+    if (entry.edits) {
+      const key = `edits:${entry.edits[0].id}`;
+      const each = entry.edits.map((edit) => editItem(edit, true)).join("");
+      return `<li class="work-step is-tool is-edits"><details data-opens="${escape(key)}" ${ui.opened[key] ? "open" : ""}><summary class="cmd mono" data-key="${escape(key)}"><span class="count">${plural(entry.edits.length, "edit")}</span> ${escape(editedFiles(entry.edits))}</summary><ol class="edit-run">${each}</ol></details>${branchAfter()}${when}</li>`;
     }
+    if (line.kind === "tool") return `<li class="work-step is-tool"><span class="cmd mono">${escapeCommand(line.text)}</span>${branchAfter()}${when}</li>`;
+    if (line.kind === "refused") {
+      const after = lastLine(entries[i - 1])?.kind === "tool";
+      return `<li class="work-step is-refused"><span class="branch mono red">${after ? "└ " : ""}refused or failed</span> <span class="mono">${escapeCommand(line.text)}</span>${when}</li>`;
+    }
+    if (line.kind === "said") return `<li class="work-step is-said"><p>${inline(line.text)}</p>${when}</li>`;
+    if (line.kind === "told" || line.kind === "steered" || line.kind === "answered") {
+      return `<li class="work-step is-told"><span class="mono mute">${line.kind === "steered" ? "MANTRI" : "King"} ›</span> <span>${inline(line.text)}</span>${when}</li>`;
+    }
+    if (line.kind === "interrupted") return `<li class="work-step is-told"><span class="mono mute">King ›</span> <span>interrupted the work</span>${when}</li>`;
+    if (line.kind === "asked") return `<li class="work-step is-asked"><span class="mono cyan">asked the King ›</span> <span>${inline(line.text)}</span>${when}</li>`;
+    // A merge is one line: what became of the work, with the rest of what the court said of it a click away.
+    if (isMergeLine(line)) {
+      const key = `merge:${line.id}`;
+      const head = mergeHeadline(line.text);
+      const rest = line.text.slice(head.length).trim();
+      return `<li class="work-step is-merge">${
+        rest
+          ? `<details data-opens="${escape(key)}" ${ui.opened[key] ? "open" : ""}><summary data-key="${escape(key)}">${inline(head)}</summary><p>${inline(rest)}</p></details>`
+          : `<span>${inline(head)}</span>`
+      }${when}</li>`;
+    }
+    return `<li class="work-step is-note"><span>${inline(line.text)}</span>${when}</li>`;
   });
   const writing = isLive && writingOf(record.order.id, task.id);
   if (writing) steps.push(`<li class="work-step is-said is-writing"><p>${inline(writing)}</p></li>`);
   const earlier = lines.length > STEP_LIMIT ? `<p class="note">${plural(lines.length - STEP_LIMIT, "earlier step")} are in the Activity panel.</p>` : "";
   const nothing = isLoaded ? (isLive && !task.interruptedAt ? "Starting…" : "Nothing was recorded.") : "Fetching what happened…";
   const report = task.result
-    ? `<div class="prose">${richMarkdown(task.result)}</div>`
+    ? proseOrPlain(task.result, { folder: record.order.workspacePath })
     : `<p class="note">${
         !isLive
           ? "Nothing was handed back."
-          : task.interruptedAt
+          : signInWaitOf(task.id)
+            ? `Waiting for a sign-in to ${escape(toolName(signInWaitOf(task.id).backend))}. ${escape(who)} carries on by itself once signed in, with what it did kept.`
+            : stuckOf(task.id)
+            ? `Held, with what it did kept: ${escape(toolName(stuckOf(task.id).backend))} kept failing. Wait and try again, move it to another tool, or stop it, from the Held card.`
+            : task.interruptedAt
             ? `Interrupted. ${escape(who)} waits for your word, with what it did kept. Tell it what to do instead, or let it carry on.`
             : `Working. ${escape(who)} hands its report to MANTRI when it is done.`
       }</p>`;
   const flag = stall ? `<div class="fact bad">${ICONS.warning}<span>${escape(stallWords([stall]))}</span></div>` : "";
   const outcome = task.outcome ? `<div class="fact">${ICONS.tray}<span>${escape(task.outcome)}</span></div>` : "";
-  const activity = `${flag}<p class="label">Its work</p>${earlier}<ol class="work-steps">${steps.join("") || `<li class="work-step is-note"><span>${nothing}</span></li>`}</ol>
+  const activity = `${flag}<p class="label" id="work-steps-title">Its work</p><p id="work-steps-keys" class="spoken">The arrow keys go from one step's time to the next.</p>${earlier}<ol class="work-steps" tabindex="0" data-roves="time.when" aria-labelledby="work-steps-title" aria-describedby="work-steps-keys">${steps.join("") || `<li class="work-step is-note"><span>${nothing}</span></li>`}</ol>
     <div class="report-block"><span class="chip ${task.result ? "cyan" : "mute"}">${dot()}Report</span> ${report}</div>${outcome}`;
   return taskRecord(record, task, activity);
 }
@@ -479,6 +527,7 @@ function drawThread(record) {
   $(".card-main").classList.toggle("is-folded", ui.foldsThread);
   log.hidden = ui.foldsThread;
   $("#card-reply").hidden = ui.foldsThread;
+  $("#thread-wait").hidden = ui.foldsThread;
   if (ui.foldsThread) {
     // The focus is not lost under the fold: it goes to the head that opens it again.
     if (hadFocus) refocus(withKey("toggleThread:"));
@@ -502,6 +551,7 @@ function drawThread(record) {
   }
   log.view = view;
   drawNewMark(log, log.unseen);
+  drawSavedLine(record, task);
   drawReply(record);
 }
 
@@ -592,22 +642,38 @@ function drawReply(record) {
     text.placeholder = target.hint;
     $("#reply-label").textContent =
       target.kind === "task"
-        ? target.task.interruptedAt
-          ? `${target.hint}. ${nameOf(target.task.persona)} takes up its work again with your words.`
-          : `${target.hint}. It goes straight to ${nameOf(target.task.persona)}, without waiting for MANTRI.`
+        ? isHeldTask(target.task)
+          ? `${target.hint}. ${nameOf(target.task.persona)} has no session now, so it is saved and told to it first.`
+          : target.task.interruptedAt
+            ? `${target.hint}. ${nameOf(target.task.persona)} takes up its work again with your words.`
+            : `${target.hint}. It goes straight to ${nameOf(target.task.persona)}, without waiting for MANTRI.`
         : target.kind === "answer"
           ? `${target.hint}. It goes straight to ${nameOf(target.question.persona)} as your answer.`
           : `${target.hint}. MANTRI takes it up as a follow-up.`;
   }
   text.style.height = "auto";
   text.style.height = `${Math.min(140, Math.max(36, text.scrollHeight))}px`;
-  $("#reply-send").disabled = !draft.trim();
+  // With nothing written, Give is off and says why, as every button that cannot be used does (draw.js button).
+  const give = $("#reply-send");
+  const isEmpty = !draft.trim();
+  give.toggleAttribute("data-off", isEmpty);
+  if (isEmpty) {
+    give.setAttribute("aria-disabled", "true");
+    give.dataset.tip = NOTHING_TO_GIVE;
+  } else {
+    give.removeAttribute("aria-disabled");
+    delete give.dataset.tip;
+  }
+  give.setAttribute("aria-label", isEmpty ? `Give (Return). ${NOTHING_TO_GIVE}` : "Give (Return)");
 }
+
+const NOTHING_TO_GIVE = "Write something in the box first.";
 
 /** The parts of the card the thread needs, put in place with the card. */
 const THREAD_PARTS = `<aside id="card-thread" aria-labelledby="thread-title"><header id="thread-head"></header>
   <div class="scroll" id="thread-rows" data-key="thread-rows" tabindex="0" role="log" aria-labelledby="thread-title"></div>
   <button class="thread-new" id="thread-new" data-action="jumpToNew" data-value="" data-key="jumpToNew:" hidden></button>
+  <p id="thread-wait" class="is-empty" role="status"></p>
   <div id="card-reply"><p id="reply-note" class="note"></p><div id="reply-field"><label class="spoken" id="reply-label" for="reply-text">Add to this order</label><textarea id="reply-text" rows="1" data-key="reply-text"></textarea><button class="button small main" id="reply-send" data-key="reply-send" aria-label="Give (Return)">Give <kbd>⏎</kbd></button></div><p id="reply-error" class="red" role="alert" hidden></p></div></aside>`;
 
 /** The chips above the order box: the King's last words on cards, each opening the card it was said on.
@@ -635,6 +701,9 @@ const VIEWS = [
   { id: "chronicle", word: "Chronicle", keys: "⌃⌘3", name: "The chronicle: the order's whole exchange, in full, by day" },
 ];
 
+/** The ways the court can be shown now: the chronicle only once it is out (welcome.js). */
+const shownViews = () => VIEWS.filter((v) => v.id !== "chronicle" || hasFeature("chronicle"));
+
 /** Whether the open card is read as its chronicle. A task's own work, opened from it, is shown on the card. */
 const readsChronicle = () => ui.reads && !!recordOf(ui.card) && !ui.cardTask;
 
@@ -656,7 +725,7 @@ function chronicleRow(row) {
   const said =
     row.text == null
       ? row.html
-      : (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") + (row.isMarkdown ? `<div class="prose">${richMarkdown(row.text)}</div>` : `<p>${inline(row.text)}</p>`);
+      : (row.to ? `<span class="to mono">to ${escape(row.to)}</span>` : "") + (row.isMarkdown ? proseOrPlain(row.text) : `<p>${inline(row.text)}</p>`);
   return `<li class="chron-row is-${row.kind}${row.isBad ? " bad" : ""}${row.isWriting ? " is-writing" : ""}" data-row="${escape(row.id)}"><div class="chron-who"><span class="who mono">${escape(row.who)}</span><time class="mono">${time}</time></div><div class="msg">${said}${row.after || ""}</div></li>`;
 }
 
@@ -743,7 +812,7 @@ const THREAD_ACTIONS = {
   },
   /** Shows the court one way: "list" closes the card; "card" and "chronicle" open one if none is open. */
   showView(view) {
-    if (!showsCourt() || ui.page || ui.dialog || !VIEWS.some((v) => v.id === view)) return;
+    if (!showsCourt() || ui.page || ui.dialog || !shownViews().some((v) => v.id === view)) return;
     if (view === "list") {
       if (ui.card) ACTIONS.closeCard();
       return;
@@ -821,5 +890,7 @@ document.addEventListener("keydown", (event) => {
   else sendReply();
 });
 document.addEventListener("click", (event) => {
-  if (event.target.closest("#reply-send")) sendReply();
+  const give = event.target.closest("#reply-send");
+  if (give?.dataset.off !== undefined) tell(NOTHING_TO_GIVE);
+  else if (give) sendReply();
 });

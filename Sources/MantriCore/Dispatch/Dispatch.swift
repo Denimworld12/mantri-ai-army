@@ -24,7 +24,7 @@ struct Dispatch: Sendable {
         guard let poster else { return false }
         if let asks = report.asks {
             return await poster.post(
-                title: Self.title("\(orchestrator.name) has a question", in: order.workspacePath), body: "“\(Self.body(for: asks))” Open it to answer.",
+                title: Self.title("\(orchestrator.name) asks you", in: order.workspacePath), body: "“\(Self.body(for: asks))” Open it to answer.",
                 identifier: report.id, orderID: order.id)
         }
         return await poster.post(
@@ -68,6 +68,26 @@ struct Dispatch: Sendable {
             body: "\(member)'s work on “\(Self.body(for: merge.summary))” changes \(files). Merge or discard it on its card.",
             identifier: "merge:\(merge.delegationID)",
             orderID: merge.orderID)
+    }
+
+    /// Posts a notification that a member's task waits for a sign-in to its tool. Returns `true` if the system took it.
+    func deliverSignInWait(who: String, tool: String, orderID: String, identifier: String) async -> Bool {
+        guard let poster else { return false }
+        return await poster.post(
+            title: "\(who) needs a sign-in to \(tool)",
+            body: "Nobody is signed in to \(tool), so \(who)'s task waits, with its work kept. Sign in or move it on its card.",
+            identifier: identifier,
+            orderID: orderID)
+    }
+
+    /// Word that the court has stopped trying a task, and holds it for the King.
+    func deliverStuckTask(title: String, orderID: String, identifier: String) async -> Bool {
+        guard let poster else { return false }
+        return await poster.post(
+            title: title,
+            body: "The task waits, with its work kept. Move it to another tool, wait and try again, or stop it, on its card.",
+            identifier: identifier,
+            orderID: orderID)
     }
 
     /// A text cut down to notification size: plain sentences, one paragraph.

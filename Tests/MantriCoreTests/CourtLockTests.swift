@@ -101,11 +101,11 @@ import Testing
 /// Another process holding, or trying for, the lock on a court's records.
 private final class LockHolder {
     private let process = Process()
-    private let input = Pipe()
+    private let input = Spawning.pipe()
 
     /// Starts a process that takes the lock at `path` and keeps it until `end`.
     init(path: String) throws {
-        let output = Pipe()
+        let output = Spawning.pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
         process.arguments = [
             "-MFcntl=:flock", "-e",
@@ -114,7 +114,7 @@ private final class LockHolder {
         ]
         process.standardInput = input
         process.standardOutput = output
-        try process.run()
+        try Spawning.run(process)
         let line = String(decoding: output.fileHandleForReading.readData(ofLength: 5), as: UTF8.self)
         guard line == "held\n" else { throw CourtLockError.unusable(path: path, reason: "holder said \(line)") }
     }
@@ -134,7 +134,7 @@ private final class LockHolder {
             #"open(my $f, ">>", $ARGV[0]) or die; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 3);"#,
             path,
         ]
-        try process.run()
+        try Spawning.run(process)
         process.waitUntilExit()
         return process.terminationStatus == 0
     }

@@ -121,7 +121,7 @@ extension CourtCore {
             Self.reviewer,
             "Reviewing the work of task \(id) (\(merge.summary)) before it is merged\(why). \(persona.info.name) only reads; "
                 + "nothing is merged by the review.",
-            orderID: merge.orderID, delegationID: id)
+            orderID: merge.orderID, delegationID: id, lane: .review)
         announceWaitingMerges()
 
         let token = session.token
@@ -238,7 +238,7 @@ extension CourtCore {
             return finishReview(session, of: id, exitCode: exitCode, errorOutput: errorOutput)
 
         case .said, .saying, .toolUsed, .delegateStarted, .delegateRejected, .delegateFinished, .toolStarted, .toolReturned, .toolRefused,
-            .inputAcknowledged, .heartbeat, .conversationLost:
+            .inputAcknowledged, .heartbeat, .conversationLost, .summarised, .contextFull:
             break
         }
         reviewSessions[id] = session
@@ -275,7 +275,8 @@ extension CourtCore {
             }
         }
         persist { try store.saveMergeReview(review, forDelegation: id) }
-        note(Self.reviewer, Self.reviewWords(review, by: reviewer), orderID: merge.orderID, delegationID: id)
+        // The work waits for the King again, whatever the review said.
+        note(Self.reviewer, Self.reviewWords(review, by: reviewer), orderID: merge.orderID, delegationID: id, lane: .waiting)
         announceWaitingMerges()
     }
 
@@ -340,7 +341,7 @@ extension CourtCore {
         }
         let files = merge.files.map(\.path).joined(separator: ", ")
         return """
-            [Court note] The King wants your careful review of finished work before deciding whether to merge it. \
+            [Court note] The King asks you for a careful review of finished work before deciding whether to merge it. \
             You are in \(folder): a copy of the King's working folder, \(merge.workspacePath), holding the work on branch \
             \(merge.branch). Read whatever you need there. Change nothing, and ask nothing of anyone: your word goes \
             straight to the King, on the work's Merge card, and the King decides.

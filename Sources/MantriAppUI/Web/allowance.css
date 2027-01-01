@@ -7,7 +7,7 @@
   display: block;
   height: 5px;
   border-radius: 4px;
-  background: #1b2238;
+  background: #202228;
   overflow: hidden;
 }
 .meter i {
@@ -27,7 +27,7 @@
   z-index: 3;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: rgba(14, 18, 36, 0.88);
+  background: rgba(19, 20, 23, 0.88);
   transition: opacity var(--move) var(--ease);
 }
 #court.covered > #allowance {
@@ -63,8 +63,6 @@
 #allowance thead th,
 #allowance .tool th {
   font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--mute);
 }
 #allowance .tool th {
@@ -121,7 +119,7 @@
   background: var(--card);
   border: 1px solid #7b4248;
   border-radius: 12px;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--rim), var(--lift-2);
   animation: fade var(--quick) both;
 }
 .out-card header {

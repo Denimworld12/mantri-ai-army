@@ -4,12 +4,10 @@
 .kind {
   display: inline-flex;
   align-items: center;
-  font: 500 10.5px var(--sans);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 5px;
-  border: 1px solid currentColor;
+  font: 600 11.5px var(--sans);
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 13%, transparent);
   flex: none;
   color: var(--soft);
 }
@@ -21,6 +19,9 @@
 }
 .kind.for-note {
   color: var(--soft);
+}
+.kind.for-ended {
+  color: var(--mute);
 }
 
 /* ---------- Awaits your word ---------- */
@@ -54,10 +55,8 @@
   padding: 0 4px;
 }
 .wait-head .caps {
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--mute);
+  font-size: 12.5px;
+  color: var(--soft);
 }
 .wait-row {
   display: flex;
@@ -69,6 +68,9 @@
   border-radius: 8px;
   text-align: left;
   color: var(--soft);
+}
+.wait-row {
+  transition: background var(--quick);
 }
 .wait-row:hover {
   background: var(--raise);
@@ -103,16 +105,21 @@
   min-width: 0;
 }
 .new-pill {
-  font: 600 10.5px var(--mono);
-  letter-spacing: 0.06em;
-  padding: 3px 8px;
+  font: 600 11.5px var(--sans);
+  padding: 2px 9px;
   border-radius: 999px;
-  background: var(--cyan);
-  color: var(--cyan-ink);
+  background: color-mix(in srgb, var(--cyan) 14%, transparent);
+  color: var(--cyan);
   flex: none;
+  transition:
+    background var(--quick),
+    transform 160ms var(--ease-out);
 }
 .new-pill:hover {
-  background: #a5e5ff;
+  background: color-mix(in srgb, var(--cyan) 22%, transparent);
+}
+.new-pill:active {
+  transform: scale(0.96);
 }
 
 /* ---------- The stack, and its pager ---------- */
@@ -135,24 +142,26 @@
     0 6px 0 -2px var(--line),
     0 12px 0 -6px var(--well),
     0 12px 0 -5px var(--line),
-    0 24px 90px rgba(0, 0, 0, 0.6);
+    var(--rim),
+    var(--lift-3);
 }
+/* Paging through the stack is a short, firm step: a nudge in the direction of travel, not a sweep. */
 .card.slides-next {
-  animation: slide-next var(--move) var(--ease) both;
+  animation: slide-next 240ms var(--ease-out) both;
 }
 .card.slides-previous {
-  animation: slide-previous var(--move) var(--ease) both;
+  animation: slide-previous 240ms var(--ease-out) both;
 }
 @keyframes slide-next {
   from {
     opacity: 0;
-    transform: translateX(28px);
+    transform: translateX(16px);
   }
 }
 @keyframes slide-previous {
   from {
     opacity: 0;
-    transform: translateX(-28px);
+    transform: translateX(-16px);
   }
 }
 
@@ -175,6 +184,32 @@
 }
 .decision.active {
   border-color: var(--cyan);
+}
+/* A card that can no longer be answered: dimmed, all but the way to put it away. */
+.decision.ended {
+  border-color: var(--line);
+  border-style: dashed;
+  background: var(--card);
+}
+.decision.ended > :not(.decision-foot),
+.decision.ended .count {
+  opacity: 0.62;
+}
+.ended-why {
+  margin: 0;
+  font-size: 14px;
+  color: var(--soft);
+}
+.ended-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ended-row .wait-row {
+  flex: 1;
+  min-width: 0;
+  opacity: 0.75;
 }
 .decision-top {
   display: flex;
@@ -239,9 +274,13 @@
   color: var(--text);
   box-shadow: inset 0 0 0 1px var(--cyan);
 }
-.tile[disabled] {
+.tile[disabled],
+.tile[data-off] {
   cursor: default;
   opacity: 0.7;
+}
+.tile[data-off]:not(.picked):hover {
+  background: var(--card);
 }
 .tile-top {
   display: flex;
@@ -265,8 +304,6 @@
 }
 .tag {
   font-size: 10.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--mute);
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -314,6 +351,38 @@
 .tradeoff thead th {
   color: var(--mute);
   font-weight: 500;
+}
+/* A question drawn inside the part of the member's words it is about: set in from the words, with a rule beside it. */
+.ask-items.in-part {
+  padding: 4px 0 4px 12px;
+  border-left: 2px solid color-mix(in srgb, var(--cyan) 55%, var(--line));
+}
+/* New wording: what goes is struck through, what comes is marked; neither by colour alone. */
+.rewording {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--well);
+}
+.rewording p {
+  margin: 0;
+  font-family: var(--read);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rewording del {
+  color: var(--red);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+.rewording ins {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--cyan);
+  text-underline-offset: 3px;
+  background: color-mix(in srgb, var(--cyan) 16%, transparent);
 }
 .tradeoff tbody th {
   color: var(--text);
@@ -492,4 +561,19 @@
 }
 .kings-steps .note {
   margin: 2px 0 0;
+}
+
+/* ---------- A card shown as plain text (draw.js laidOutOrPlain) ---------- */
+.plain-why {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warm);
+}
+.plain-words {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.5 var(--mono);
+  color: var(--text);
 }

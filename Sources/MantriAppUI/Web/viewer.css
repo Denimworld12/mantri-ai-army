@@ -100,7 +100,7 @@
   display: grid;
   place-items: center;
   padding: 32px;
-  background: rgba(5, 6, 11, 0.82);
+  background: rgba(8, 8, 10, 0.82);
 }
 #file-view[hidden] {
   display: none;
@@ -113,7 +113,7 @@
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--card);
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--rim), var(--lift-3);
   overflow: hidden;
 }
 #file-view header {
@@ -186,7 +186,7 @@
   flex: none;
   max-width: none;
   image-rendering: auto;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--rim), var(--lift-2);
 }
 #file-view video.shown {
   max-width: 100%;
@@ -210,7 +210,7 @@
 #file-view .pdf-page {
   flex: none;
   background: #fff;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--rim), var(--lift-2);
 }
 #file-view .pdf-page img {
   display: block;

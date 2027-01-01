@@ -26,6 +26,8 @@ const court = {
   waitingMerges: [],
   /** What held work changes, line by line, as the court read it when asked: HeldChanges, by task id. */
   heldChanges: {},
+  /** What a task's work changes, line by line, as the court last read it for its record's Files tab: TaskChanges, by task id. */
+  taskChanges: {},
   /** Whether the working folder has ACHARYA review each piece of held work as soon as it is held. */
   reviewsBeforeMerging: false,
   /** Who is signed in to GitHub's own program, gh: {state, version, path, logins, problem}. */
@@ -36,6 +38,20 @@ const court = {
   signIns: {},
   /** The working folder's directions with their history and its own rules, and the King's saved orders (standing.js). */
   standing: { directions: [], history: [], folderRules: null, templates: [], stepMode: "askEveryTime", stepRules: {}, decisionMode: "bringToKing" },
+  /** Tasks waiting for a sign-in to their member's tool, oldest first (waits.js). */
+  signInWaits: [],
+  /** The King's words held for tasks that had no session to take them, oldest first. */
+  heldWords: [],
+  /** Tasks whose failed session waits to be tried again, oldest first. */
+  retryingTaskIDs: [],
+  /** Tasks that wait for room on this Mac before they start, oldest first (waits.js). They are among retryingTaskIDs too. */
+  roomWaits: [],
+  /** Tasks the court stopped trying, held for the King to move, wait on or stop, oldest first (waits.js). */
+  stuckTasks: [],
+  /** Each task's processes as last read, by task id (record.js). */
+  taskProcesses: {},
+  /** How long ended orders are kept, in days; null until the King deletes them (records.js). */
+  keepForDays: null,
   /** Newest last, each {text, isFolderRefusal}, and each told once. */
   notices: [],
   /** The order whose activity is held. The rest have none: an order can have thousands of lines. */
@@ -76,6 +92,15 @@ const member = (id) => court.members.find((m) => m.id === id) || { id, name: id.
 const nameOf = (id) => member(id).name;
 const stallOf = (delegationID) => court.stalls.find((s) => s.delegationID === delegationID) || null;
 const keptUnder = (orderID) => court.keptWorktrees.filter((k) => k.orderID === orderID);
+/** The sign-in a task waits for, if it waits for one. */
+const signInWaitOf = (delegationID) => court.signInWaits.find((w) => w.delegationID === delegationID) || null;
+/** The room on this Mac a task waits for before it starts, if it waits for it. */
+const roomWaitOf = (delegationID) => court.roomWaits.find((w) => w.delegationID === delegationID) || null;
+/** Whether a task waits for the King's word after an interruption. One whose tool was signed out meanwhile waits for
+    a sign-in instead, and carries on by itself once it has one. */
+const isInterruptedTask = (task) => !!task.interruptedAt && !signInWaitOf(task.id) && !stuckOf(task.id);
+/** The hold on a task the court stopped trying, if it is held. */
+const stuckOf = (delegationID) => court.stuckTasks.find((s) => s.delegationID === delegationID) || null;
 const mergeOf = (delegationID) => court.waitingMerges.find((m) => m.delegationID === delegationID) || null;
 /** A task of any order on record, by its id. */
 const taskOf = (id) => court.records.flatMap((r) => r.delegations).find((t) => t.id === id) || null;
@@ -92,6 +117,38 @@ function mergesUnder(merge) {
 }
 /** The held work built on this task's, directly or on work built on it: discarding it discards them too. */
 const mergesOver = (delegationID) => court.waitingMerges.filter((m) => mergesUnder(m).some((u) => u.delegationID === delegationID));
+
+/* A step of an approved plan, given out as a task that waits for the tasks of earlier steps to be merged. */
+
+/** What a waiting part waits for, each `{id, task, standing}`: "atWork" (at work or waiting itself), "held" (waiting
+    for the King's merge), "merged", or "dropped" (stopped, failed, kept aside, or gone from the records). */
+function partWaits(task) {
+  return (task.waitsFor || []).map((id) => {
+    const earlier = taskOf(id);
+    let standing = "dropped";
+    if (earlier?.status === "running" || earlier?.status === "waiting") standing = "atWork";
+    else if (earlier?.status === "completed" && earlier.delivery?.way !== "kept") standing = mergeOf(id) ? "held" : "merged";
+    return { id, task: earlier, standing };
+  });
+}
+/** What a part still waits for: none once it has started. */
+const openWaits = (task) => (task.status === "waiting" ? partWaits(task).filter((w) => w.standing !== "merged") : []);
+/** The tasks a waiting part waits for that will never be merged: the King chooses whether it starts. */
+const droppedWaits = (task) => openWaits(task).filter((w) => w.standing === "dropped");
+/** Tasks as the King knows them, such as "MAA-2 (Build it)" or "MAA-2 and MAA-3". */
+function waitNames(waits, { withSummary = false } = {}) {
+  const names = waits.map((w) => (w.task ? `${taskKey(w.task)}${withSummary ? ` (${w.task.summary})` : ""}` : "a task no longer on record"));
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] || "";
+}
+/** What a waiting part waits for, in a few words: "Waits for MAA-2 to be merged". */
+function partWaitWords(task) {
+  const open = openWaits(task);
+  const dropped = open.filter((w) => w.standing === "dropped");
+  if (dropped.length) return `Waits for ${waitNames(dropped)}, which ${dropped.length === 1 ? "was" : "were"} not merged`;
+  const held = open.filter((w) => w.standing === "held");
+  if (held.length) return `Waits for you to merge ${waitNames(held)}`;
+  return open.length ? `Waits for ${waitNames(open)} to be merged` : "Starts in a moment";
+}
 
 /** The court is on show, not the setup screen: once MANTRI's tool is found ready, and while it is
     first looked for, so the King can begin typing at once. A later check leaves it there unless it
@@ -150,7 +207,11 @@ function toolsUsed(record) {
       const said =
         use.switchReason === "limit"
           ? `${from} reached its limit, so it went on on ${to}.`
-          : `No ${from} account was signed in, so it went on on ${to}.`;
+          : use.switchReason === "keptFailing"
+            ? `${from} kept failing, so it went on on ${to}.`
+            : use.switchReason === "notOnThisComputer"
+              ? `${from} cannot be relied on to confine commands on this PC, so it went on on ${to}.`
+              : `No ${from} account was signed in, so it went on on ${to}.`;
       if (!line.switches.includes(said)) line.switches.push(said);
     }
   }
@@ -236,15 +297,24 @@ const TAKE = {
       asksBeforeMerging: !!s.asksBeforeMerging,
       waitingMerges: s.waitingMerges ?? [],
       heldChanges: {},
+      taskChanges: {},
       reviewsBeforeMerging: !!s.reviewsBeforeMerging,
       github: s.github ?? { state: "unknown", logins: [] },
       githubActions: s.githubActions ?? [],
       signIns: Object.fromEntries((s.signIns ?? []).map((p) => [p.id, p])),
       standing: standingOf(s.standing),
+      signInWaits: s.signInWaits ?? [],
+      heldWords: s.heldWords ?? [],
+      retryingTaskIDs: s.retryingTaskIDs ?? [],
+      roomWaits: s.roomWaits ?? [],
+      stuckTasks: s.stuckTasks ?? [],
+      taskProcesses: {},
+      keepForDays: s.keepForDays ?? null,
       loadedOrderID: null,
       writing: {},
     });
     court.askedFor.clear();
+    forgetWatch();
     setReadiness(s.readiness);
     setBackends(s.backends, s.backendChoice);
   },
@@ -274,7 +344,9 @@ const TAKE = {
       }
       // A new order has no activity yet, so it is all here.
       holdActivity(added);
-      filesSent(order.id, attachmentsGiven(order.text));
+      const given = attachmentsGiven(order.text);
+      filesSent(order.id, given);
+      keepGivenFiles(order.id, given);
       orderGiven();
       return;
     }
@@ -304,6 +376,8 @@ const TAKE = {
     // An order whose activity is not held gets it all when it is loaded.
     const record = recordOf(line.orderID);
     if (record && holdsActivity(record)) record.activity.push(line);
+    // The page of the court at work counts every order's lines (watch.js).
+    watchHears(line);
   },
   replyWriting({ _0: draft }) {
     const key = writingKey(draft.orderID, draft.delegationID);
@@ -332,6 +406,7 @@ const TAKE = {
     const i = court.records.findIndex((r) => r.order.id === record.order.id);
     court.askedFor.delete(record.order.id);
     if (i < 0) return;
+    watchLoaded(record);
     const loaded = { ...record, report: record.report ?? null, toolUses: record.toolUses ?? [], questions: record.questions ?? [], attachments: record.attachments ?? [] };
     // Only the order on show holds its activity, with the follow-ups in its card's thread; the King may have moved on.
     if (orderOnShow() === court.records[i]) {
@@ -352,19 +427,27 @@ const TAKE = {
     fileCame(loaded);
   },
   orderDeleted({ orderID }) {
+    const taken = recordOf(orderID);
     court.records = court.records.filter((r) => r.order.id !== orderID);
     court.waitingOrderIDs = court.waitingOrderIDs.filter((id) => id !== orderID);
     court.stalls = court.stalls.filter((s) => s.orderID !== orderID);
     court.keptWorktrees = court.keptWorktrees.filter((k) => k.orderID !== orderID);
     court.waitingMerges = court.waitingMerges.filter((m) => m.orderID !== orderID);
     court.githubActions = court.githubActions.filter((a) => a.orderID !== orderID || a.status === "running");
+    court.signInWaits = court.signInWaits.filter((w) => w.orderID !== orderID);
+    court.roomWaits = court.roomWaits.filter((w) => w.orderID !== orderID);
+    court.heldWords = court.heldWords.filter((w) => w.orderID !== orderID);
+    court.stuckTasks = court.stuckTasks.filter((s) => s.orderID !== orderID);
     court.askedFor.delete(orderID);
     if (court.loadedOrderID === orderID) court.loadedOrderID = null;
     filesForgotten(orderID);
     orderForgotten(orderID);
+    orderTakenBack(taken);
   },
   keptWorktreesChanged({ _0: kept }) {
     court.keptWorktrees = kept;
+    // Kept work asked back onto a Merge card that is still kept was not put there: the court said why.
+    for (const id of ui.puttingBack) if (!mergeOf(id) && kept.some((k) => k.delegationID === id)) ui.puttingBack.delete(id);
   },
   askBeforeMergingChanged({ asks }) {
     court.asksBeforeMerging = asks;
@@ -386,6 +469,11 @@ const TAKE = {
     if (mergeOf(changes.delegationID)?.commit === changes.commit) court.heldChanges[changes.delegationID] = changes;
     changesRead(changes.delegationID);
   },
+  taskChangesRead({ _0: changes }) {
+    // Kept with what the window took the task to be when it asked, so a reading that says why it could not be made answers that ask.
+    court.taskChanges[changes.delegationID] = { ...changes, askedAs: ui.askedTaskChanges.get(changes.delegationID) };
+    ui.askedTaskChanges.delete(changes.delegationID);
+  },
   reviewBeforeMergingChanged({ reviews }) {
     court.reviewsBeforeMerging = reviews;
   },
@@ -401,6 +489,29 @@ const TAKE = {
   },
   signInChanged({ _0: progress }) {
     court.signIns[progress.id] = progress;
+  },
+  signInWaitsChanged({ _0: waits }) {
+    const before = court.signInWaits;
+    court.signInWaits = waits;
+    signInWaitsChanged(before);
+  },
+  heldWordsChanged({ _0: words }) {
+    court.heldWords = words;
+  },
+  retryingTasksChanged({ _0: ids }) {
+    court.retryingTaskIDs = ids;
+  },
+  roomWaitsChanged({ _0: waits }) {
+    court.roomWaits = waits;
+  },
+  stuckTasksChanged({ _0: stuck }) {
+    const before = court.stuckTasks;
+    court.stuckTasks = stuck;
+    stuckTasksChanged(before);
+  },
+  taskProcessesRead({ _0: read }) {
+    court.taskProcesses[read.delegationID] = read;
+    processesAsked.delete(read.delegationID);
   },
   notice({ _0: text }) {
     addNotice(text);
@@ -432,6 +543,10 @@ const TAKE = {
   },
   standingChanged({ _0: standing }) {
     court.standing = standingOf(standing);
+    settingsAnswered();
+  },
+  keepForChanged({ days }) {
+    court.keepForDays = days ?? null;
     settingsAnswered();
   },
   orderRefused({ text, reason }) {

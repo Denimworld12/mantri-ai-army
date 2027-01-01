@@ -1,0 +1,23 @@
+[package]
+name = "mantri-installer"
+version = "0.1.0"
+edition = "2021"
+description = "MANTRI for Windows: the guided installer for the WSL2 (full protection) route"
+license = "MIT"
+publish = false
+
+# A crate of its own, not part of a workspace: the Windows frame
+# (windows/frame) is another, and links this one as a library later.
+
+[lib]
+name = "mantri_installer"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mantri-installer"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

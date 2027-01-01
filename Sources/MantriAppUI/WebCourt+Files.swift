@@ -25,3 +25,30 @@ extension WebCourt: WKUIDelegate {
         }
     }
 }
+
+/// What was dropped on the window, told apart: folders, which may become the
+/// working folder, and files, which go with an order. A package, such as an
+/// app, is a file here, as Finder shows it.
+struct DroppedItems: Equatable {
+    var folders: [URL] = []
+    var files: [URL] = []
+
+    init(_ urls: [URL]) {
+        for url in urls {
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+            if values?.isDirectory == true, values?.isPackage != true {
+                folders.append(url)
+            } else {
+                files.append(url)
+            }
+        }
+    }
+}
+
+extension WebCourt {
+    /// A folder dropped on the window: the page offers to make it the working folder.
+    func folderDropped(_ folder: URL, files: Int) {
+        webView.callAsyncJavaScript(
+            "folderDropped(path, files)", arguments: ["path": folder.path, "files": files], in: nil, in: .page)
+    }
+}

@@ -36,8 +36,7 @@ struct StandInGitHub {
               *) echo "unknown command: $*" >&2; exit 1 ;;
             esac
             """
-        try script.write(to: program, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        try TestSupport.writeProgram(script, to: program)
     }
 
     var cli: GitHubCLI {
@@ -936,7 +935,7 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
         let folder = try TestSupport.temporaryFolder()
         let codexHome = folder.appendingPathComponent("codex-home")
         let script = folder.appendingPathComponent("codex")
-        try """
+        try TestSupport.writeProgram("""
         #!/bin/sh
         case "$1" in
           --version) echo 'codex-cli 0.166.0'; exit 0 ;;
@@ -952,8 +951,7 @@ final class FakeDesktop: DesktopOpening, @unchecked Sendable {
               esac
             done ;;
         esac
-        """.write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        """, to: script)
         let codex = CodexAppServerBackend(
             locator: ProgramLocator(
                 program: "codex", explicitPath: script.path, environment: ["PATH": "/usr/bin:/bin", "CODEX_HOME": codexHome.path]),

@@ -139,8 +139,10 @@ struct ContextModeLocator: Sendable {
 
     /// Context Mode ready to wire into a session, or `nil` to run without it.
     /// `searchPath` is the `PATH` the session's own `claude` is given.
+    /// Never on native Windows, where its hooks and server are not proven.
     func locate(searchPath: String) async -> ContextMode? {
-        let folders = searchPath.split(separator: ":").map(String.init)
+        if Host.isNativeWindows { return nil }
+        let folders = Host.pathFolders(searchPath)
         guard let (folder, version) = install(pathFolders: folders) else { return nil }
         for candidate in folders.map({ URL(fileURLWithPath: $0).appendingPathComponent("node") }) {
             guard FileManager.default.isExecutableFile(atPath: candidate.path) else { continue }

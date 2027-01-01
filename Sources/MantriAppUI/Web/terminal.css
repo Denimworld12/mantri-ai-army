@@ -38,8 +38,6 @@ body.has-terminal #app {
 }
 #terminal .label {
   color: var(--soft);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
 }
 #terminal .whose {
   color: var(--warm);

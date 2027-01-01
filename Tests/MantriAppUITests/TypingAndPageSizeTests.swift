@@ -261,6 +261,20 @@ private func snapshot(readiness: BackendReadiness = ready, folder: String? = "/w
         try await waitFor("the menu to follow") { !page.web.canDo(.orderBox) }
     }
 
+    @Test func whatIsTypedInTheOrderBoxStaysAsTypedThoughTheMacMakesDashesAndCurlsQuotes() async throws {
+        let page = try await TypingPage()
+        let window = page.inWindow()
+        defer { window.close() }
+        #expect(try await page.focused == "order-text")
+
+        // Key by key, as the Mac types: each word is checked as it ends.
+        let typed = "Add a --lines option, run \"make test\" and 'lint' as it's done "
+        for character in typed { page.web.webView.insertText(String(character)) }
+        try await page.say()
+        try await waitFor("the words to land") { try await page.box.count >= typed.count - 1 }
+        #expect(try await page.box == typed)
+    }
+
     @Test func theFallbackWindowTakesCommandLAsItsOwnOrderBox() {
         let model = CourtViewModel(client: ListeningCourt())
         #expect(!model.canDo(.orderBox))

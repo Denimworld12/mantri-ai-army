@@ -325,6 +325,7 @@ import Testing
         #expect(kept.branch == branch)
         #expect(FileManager.default.fileExists(atPath: root.path))
         #expect(branchExists(branch))
+        #expect(!kept.mergeable)
 
         let seen = await log.events.count
         await core.send(.removeKeptWorktree(delegationID: task.id))
@@ -349,6 +350,19 @@ import Testing
         let after = try await log.settled(core)
         #expect(Array(await log.events[before..<(after - 1)]) == [.keptWorktreesChanged([]), .keptWorktreesChanged([])])
         #expect(await log.notices.isEmpty)
+    }
+
+    @Test func theKeptFolderOfATaskThatDidNotFinishDoesNotGoOnAMergeCard() async throws {
+        let (core, log) = try await fixture.readyCore()
+        let (_, task) = try await orderWithAKeptTask(core, log)
+
+        // A failed task's work was never committed, so there is nothing on its branch to merge.
+        await core.send(.putBackOnMergeCard(delegationID: task.id))
+        _ = try await log.settled(core)
+        #expect(await log.notices.contains("Only the work of a task that finished can go on a Merge card. This folder can be looked at or removed."))
+        let snapshot = try await log.snapshot(from: core)
+        #expect(snapshot.waitingMerges.isEmpty)
+        #expect(snapshot.keptWorktrees.map(\.delegationID) == [task.id])
     }
 
     @Test func aKeptFolderWhoseKingsFolderIsGoneIsStillRemoved() async throws {

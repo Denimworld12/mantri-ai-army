@@ -23,7 +23,7 @@ final class GitCrash: Sendable {
         let real = try #require(
             path.split(separator: ":").map { "\($0)/git" }.first { FileManager.default.isExecutableFile(atPath: $0) })
         let script = folder.appendingPathComponent("git")
-        try """
+        try TestSupport.writeProgram("""
             #!/bin/sh
             case " $* " in *' \(words) '*)
                 '\(real)' "$@"
@@ -33,8 +33,7 @@ final class GitCrash: Sendable {
             esac
             exec '\(real)' "$@"
 
-            """.write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+            """, to: script)
         git = Git(searchPath: "\(folder.path):\(path)")
     }
 
@@ -114,6 +113,7 @@ final class GitCrash: Sendable {
         #expect(
             await log.activity.contains {
                 $0.delegationID == task.id && $0.text.hasPrefix("The work had been handed back when the app closed")
+                    && $0.lane == .merging
             })
     }
 

@@ -18,6 +18,9 @@ import MantriCore
 //   mantri-court order --workspace <folder> [--attach <file>]... "<order>"
 //   mantri-court merge <task id>
 //   mantri-court discard <task id>
+//   mantri-court serve --stdio
+//   mantri-court codex-sandbox setup
+//   mantri-court probe [--json]
 //
 // Records are kept where the app keeps them unless MANTRI_DATA_DIR is set. A
 // debug build refuses the app's own records unless MANTRI_USE_APP_RECORDS=1.
@@ -45,6 +48,28 @@ import MantriCore
 // Like the app, `order` holds the court's records while it runs, and refuses
 // to start while the app or another `order` is at work on them, so the same
 // unfinished work is never taken up twice. The others need no such hold.
+//
+// `probe` proves whether a command run here can start a Windows program, as
+// the court does each time it opens: in WSL2 a Windows program runs outside
+// the sandbox, so SENAPATI is refused unless none can. It opens no records,
+// prints what it found (as JSON with --json, for MANTRI's installer for
+// Windows), and exits 0 when no Windows program can be started, else 1.
+//
+// Closing the terminal, Ctrl-C and `kill` end the command the way a finished
+// order does: the court is shut down first, which stops every session it
+// started. Only a kill that cannot be caught (`kill -9`) leaves them running;
+// the next `order` or the app ends them then. On Windows, closing the console
+// window, Ctrl-C and Ctrl-Break do the same, and every session is in a job
+// object that ends it with this command however the command ends.
+//
+// `serve --stdio` is the court for a window that holds this process: JSON
+// lines in and out, any number of orders, no network port. Serve.swift says
+// how it is spoken. It takes up work and holds the records as `order` does.
+//
+// `codex-sandbox setup` sets up Codex's Windows sandbox, which MANTRI needs
+// before Codex may work on Windows, for each Codex account. Windows asks to
+// allow it, with administrator rights, once for each. Elsewhere there is
+// nothing to set up and it exits 1.
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
@@ -82,6 +107,9 @@ let usage = """
       mantri-court order --workspace <folder> [--attach <file>]... "<order>"
       mantri-court merge <task id>
       mantri-court discard <task id>
+      mantri-court serve --stdio
+      mantri-court codex-sandbox setup
+      mantri-court probe [--json]
     """
 
 var arguments = Array(CommandLine.arguments.dropFirst())
@@ -109,6 +137,27 @@ case "account":
     }
 case "folder", "merge", "discard":
     guard arguments.count == 1 else { fail(usage) }
+case "codex-sandbox":
+    guard arguments == ["setup"] else { fail(usage) }
+case "probe":
+    guard arguments.isEmpty || arguments == ["--json"] else { fail(usage) }
+    let finding: WindowsPrograms.Finding
+    do {
+        finding = try CourtCore.probeWindowsPrograms(configuration: .standard())
+    } catch {
+        fail("\(error)")
+    }
+    if arguments == ["--json"] {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        print(String(decoding: (try? encoder.encode(finding)) ?? Data(), as: UTF8.self))
+    } else {
+        print(finding.summary)
+        for attempt in finding.attempts {
+            print("  \(attempt.program) (\(attempt.way.rawValue)): \(attempt.detail)")
+        }
+    }
+    exit(finding.shut ? 0 : 1)
 case "order":
     guard arguments.count >= 3, arguments.count % 2 == 1, arguments[0] == "--workspace",
         stride(from: 2, to: arguments.count - 1, by: 2).allSatisfy({ arguments[$0] == "--attach" })
@@ -117,6 +166,9 @@ case "order":
     guard !arguments[arguments.count - 1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         fail("The order is empty. Say what MANTRI is to do.")
     }
+case "serve":
+    guard arguments == ["--stdio"] else { fail(usage) }
+    await Serve.run()
 default:
     fail(usage)
 }
@@ -136,8 +188,61 @@ do {
     fail("\(error)")
 }
 
+// Each session runs in a process group of its own, so neither a closed
+// terminal (SIGHUP) nor Ctrl-C (SIGINT) nor `kill` (SIGTERM) reaches it. Each
+// shuts the court down, which stops the sessions with everything they
+// started, and only then ends the command. With the terminal or a pipe gone,
+// printing must fail quietly, not end the command before that (SIGPIPE).
+#if os(macOS) || os(Linux)
+signal(SIGPIPE, SIG_IGN)
+let endingSignals = [SIGHUP, SIGINT, SIGTERM]
+let ending = NSLock()
+nonisolated(unsafe) var endingBy: Int32?
+let signalSources = endingSignals.map { number in
+    signal(number, SIG_IGN)
+    // On the main queue: this file's code belongs to the main actor, and the
+    // Mac's runtime stops a process whose main-actor code runs elsewhere.
+    let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+    source.setEventHandler {
+        let first = ending.withLock {
+            guard endingBy == nil else { return false }
+            endingBy = number
+            return true
+        }
+        guard first else { return }
+        Task {
+            await core.shutdown()
+            exit(128 + number)
+        }
+    }
+    source.resume()
+    return source
+}
+#elseif os(Windows)
+ConsoleEnding.onEnd {
+    Task {
+        await core.shutdown()
+        // As a shell reports a command ended by Ctrl-C.
+        exit(130)
+    }
+}
+#else
+#error("Shut the court down when this platform's terminal closes or the command is stopped.")
+#endif
+
 func line(_ label: String, _ text: String) {
     print("[\(label)] \(text)")
+}
+
+/// Says once what is missing when Claude Code could not confine a session
+/// of `persona` to the working folder. Nothing on the Mac.
+var sandboxHelpGiven = false
+@MainActor func helpIfNotConfined(_ failure: String?, persona: PersonaID, choice: BackendChoice?) {
+    guard !sandboxHelpGiven, failure?.hasPrefix(SandboxHelp.notConfined) == true, choice?.backend(for: persona) ?? .claude == .claude,
+        let help = SandboxHelp.afterStop()
+    else { return }
+    sandboxHelpGiven = true
+    line("HELP", help)
 }
 
 /// What a court member put to the King, printed. In a terminal the King
@@ -159,8 +264,17 @@ func answer(_ question: CourtQuestion, from names: [PersonaID: String]) -> Court
         print("\(number + 1). \(step.title)" + (step.detail.map { " - \($0)" } ?? ""))
     }
     return TerminalAnswer.answer(
-        question, who: who, inTerminal: isatty(fileno(stdin)) != 0,
+        question, who: who, inTerminal: standardInputIsATerminal(),
         readLine: { readLine() }, prompt: { print($0, terminator: " ") }, notice: { line("ANSWER", $0) })
+}
+
+/// Whether the King can be asked here: standard input is a terminal.
+func standardInputIsATerminal() -> Bool {
+    #if os(Windows)
+    return _isatty(0) != 0
+    #else
+    return isatty(STDIN_FILENO) != 0
+    #endif
 }
 
 func describe(_ readiness: BackendReadiness) -> String {
@@ -238,6 +352,8 @@ case "check":
         if case .readinessChanged(let readiness) = event, readiness != .checking {
             print(describe(readiness))
             print(await core.contextModeStatus())
+            if let windows = await core.windowsProgramsStatus() { print(windows) }
+            if let help = SandboxHelp.whatToInstall() { print(help) }
             exit(readiness.isReady ? 0 : 1)
         }
     }
@@ -399,6 +515,12 @@ case "merge", "discard":
         }
     }
 
+case "codex-sandbox":
+    line("CODEX", "Setting up Codex's Windows sandbox. Allow the Windows prompt when it appears.")
+    let (allSetUp, lines) = await core.setUpCodexWindowsSandbox()
+    for text in lines { line("CODEX", text) }
+    exit(allSetUp ? 0 : 1)
+
 case "folder":
     await core.send(.chooseWorkspace(path: arguments[0]))
     for await event in events {
@@ -421,6 +543,7 @@ case "order":
     await core.send(.chooseWorkspace(path: folder))
     await core.send(.refresh)
     var names: [PersonaID: String] = [:]
+    var choice: BackendChoice?
     var orderID: String?
     var sent = false
     var accepted: String?
@@ -429,6 +552,7 @@ case "order":
         switch event {
         case .snapshot(let snapshot):
             names = Dictionary(uniqueKeysWithValues: snapshot.court.map { ($0.id, $0.name) })
+            choice = snapshot.backendChoice
             guard !sent else {
                 // The tool was signed out under another order's work, so
                 // nothing will take this one up while this command waits.
@@ -459,6 +583,7 @@ case "order":
             }
             line("ORDER", "\(order.status.rawValue): \(order.text)")
             if let failure = order.failure { line("ORDER", failure) }
+            helpIfNotConfined(order.failure, persona: .mantri, choice: choice)
             if order.id == orderID, order.status != .running, order.status != .reported {
                 // Stops whatever else is still at work, so nothing outlives this command.
                 await core.shutdown()
@@ -473,6 +598,7 @@ case "order":
                 "TASK \(delegation.id)",
                 "\(names[delegation.persona] ?? "?") \(delegation.status.rawValue): \(delegation.summary)"
                     + (delegation.outcome.map { " (\($0))" } ?? ""))
+            helpIfNotConfined(delegation.result, persona: delegation.persona, choice: choice)
             if delegation.orderID == orderID, delegation.status != .running { await core.send(.refresh) }
         case .stallsChanged(let flags):
             line(
@@ -522,10 +648,27 @@ case "order":
             await core.send(.declineGitHubAction(actionID: action.id))
         case .githubActionChanged(let action) where action.ranByItself && action.status == .running:
             line("GITHUB", "Runs by itself, without a click (\(action.ranBecause ?? "Auto for safe steps")): \(action.command)")
+        case .signInWaitsChanged(let waits):
+            // Nobody here can sign in from a card: the task is stopped, and MANTRI hears which tool needs one.
+            for wait in waits where wait.orderID == orderID {
+                line(
+                    "SIGN-IN", "\(names[wait.persona] ?? "?") needs a sign-in to \(wait.backend.rawValue). The terminal court cannot "
+                        + "wait for one, so the task is stopped. Sign in from the Terminal, or in the app, and give the order again.")
+                await core.send(.stopTask(delegationID: wait.delegationID, intent: .signInNeeded))
+            }
         case .readinessChanged, .backendsChanged, .orderLoaded, .orderDeleted, .askBeforeMergingChanged, .githubChanged,
-            .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .reviewBeforeMergingChanged,
-            .attachmentsKept, .attachmentLoaded:
+            .githubActionChanged, .signInChanged, .standingChanged, .heldChangesRead, .taskChangesRead, .reviewBeforeMergingChanged,
+            .attachmentsKept, .attachmentLoaded, .heldWordsChanged, .retryingTasksChanged, .taskProcessesRead, .roomWaitsChanged,
+            .keepForChanged, .courtReset:
             break
+        case .stuckTasksChanged(let stuck):
+            // Nobody here can choose from a card: the held task is stopped, and MANTRI hears why.
+            for task in stuck where task.orderID == orderID {
+                line(
+                    "HELD", "\(names[task.persona] ?? "?")'s task kept failing on \(task.backend.rawValue): \(task.lastError) The terminal "
+                        + "court cannot wait for a choice, so the task is stopped.")
+                await core.send(.stopTask(delegationID: task.delegationID))
+            }
         case .replyWriting:
             // A line is printed once its words are finished, as an `activity`.
             break

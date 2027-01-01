@@ -54,9 +54,23 @@ import Testing
 
     @Test func aJobDoesNotRunOnTheCallersActor() async {
         let lane = GitLane()
+        // While the job runs, the caller's actor is free to do other work:
+        // the job waits for it to, which a job holding that actor never could.
+        let callerWasFree = await Task { @MainActor in
+            await lane.run {
+                let ran = DispatchSemaphore(value: 0)
+                Task { @MainActor in ran.signal() }
+                return ran.wait(timeout: .now() + 10) == .success
+            }
+        }.value
+        #expect(callerWasFree)
+        #if os(macOS)
+        // On the Mac the main actor is the main thread, so this says it too.
+        // Linux's test runner does not keep the main actor on the main thread.
         let onMain = await MainActor.run { Thread.isMainThread }
         let jobOnMain = await Task { @MainActor in await lane.run { Thread.isMainThread } }.value
         #expect(onMain)
         #expect(!jobOnMain)
+        #endif
     }
 }

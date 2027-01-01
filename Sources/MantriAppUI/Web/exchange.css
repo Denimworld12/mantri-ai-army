@@ -21,6 +21,18 @@
 .round.ended.reads-whole {
   opacity: 1;
 }
+/* The way to take back the order just given, under its bubble, and why it went. */
+.take-back {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin: 0;
+  font-size: 12px;
+}
+.take-back.gone {
+  font-style: italic;
+}
 /* MANTRI's line on an ended order opens to the whole of it. */
 .answer-line {
   min-width: 0;

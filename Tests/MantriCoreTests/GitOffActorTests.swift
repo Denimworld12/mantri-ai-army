@@ -349,6 +349,20 @@ import Testing
         #expect(try Git().run(["status", "--porcelain"], in: workspace).isEmpty)
         // MANTRI is not woken for a stopped order.
         #expect(backend.sessions(of: .mantri).count == 1)
+
+        // With its next turn MANTRI hears that only the other task was stopped, then where the work brought in went.
+        backend.script(.mantri, fixture.turn(saying: "My King, yes."))
+        await core.send(.issueOrder(text: "Next"))
+        try await TestSupport.eventually { backend.sessions(of: .mantri).count == 2 }
+        let told = backend.sessions(of: .mantri)[1].request.message
+        let stopNote = try #require(told.range(of: "it is kept in their own copies: task \(second.task.id) (\"Two\")."))
+        let handedBack = try #require(
+            told.range(
+                of: "- Task \(first.task.id) (\"One\") had handed its work back as the King stopped the order \"Build two things\", "
+                    + "and that work was not stopped: The work is recorded as commit"))
+        #expect(stopNote.lowerBound < handedBack.lowerBound)
+        #expect(told.contains("is now in the King's working folder"))
+        #expect(!told[..<handedBack.lowerBound].contains(first.task.id))
     }
 
     // MARK: Shutdown

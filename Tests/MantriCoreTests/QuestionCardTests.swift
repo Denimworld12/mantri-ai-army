@@ -102,6 +102,8 @@ import Testing
         #expect(await questions(log, .open).isEmpty)
         #expect(answered.answer?.choices == [QuestionChoice(option: 1), QuestionChoice(option: 0)])
         #expect(answered.answer?.byItself == true)
+        // The answer reaches the session just after the card says it was given.
+        try await TestSupport.eventually { senapati.answer(to: "ask-1") != nil }
         let words = try #require(senapati.answer(to: "ask-1"))
         #expect(!words.isError)
         #expect(words.text.hasPrefix("\"How to install\" was not put to the King: in this folder the King takes the answer you recommended"))
@@ -113,7 +115,7 @@ import Testing
             await log.activity.contains { $0.text == "Took the recommended answer by itself: “pnpm”, “Yes”" }
         }
         try await Task.sleep(for: .milliseconds(200))
-        #expect(!fixture.notifier.posted.contains { $0.title.hasPrefix("Decision needed") })
+        #expect(!fixture.notifier.posted.contains { $0.title == "SENAPATI asks you" })
 
         // "Keep the lock file?" has neither in the usual questions: it waits on the King.
         senapati.push([asks("ask-2", "How to install, again")])
@@ -209,6 +211,8 @@ import Testing
         let answered = try await question(log, .answered)
         #expect(answered.id == asked.id)
         #expect(answered.answer?.choices == [QuestionChoice(option: 1), QuestionChoice(other: "Only if it is small")])
+        // The answer reaches the session just after the card says it was given.
+        try await TestSupport.eventually { senapati.answer(to: "ask-1") != nil }
         let words = try #require(senapati.answer(to: "ask-1"))
         #expect(!words.isError)
         #expect(words.text.hasPrefix("The King has answered \"How to install\"."))
@@ -463,7 +467,9 @@ import Testing
         #expect(snapshot.orders.first?.delegations.first?.status == .running)
         #expect(snapshot.runningOrderIDs == [asked.orderID])
         try await TestSupport.eventually {
-            await log.activity.contains { $0.text.hasPrefix("The task was waiting for the King's answer to \"How to install\" when the app closed.") }
+            await log.activity.contains {
+                $0.text.hasPrefix("The task was waiting for the King's answer to \"How to install\" when the app closed.") && $0.lane == .waiting
+            }
         }
         try await Task.sleep(for: .milliseconds(100))
         #expect(backend.sessions(of: .senapati).count == 1)
@@ -567,6 +573,56 @@ import Testing
         let item = try #require(((CourtTool.propose.inputSchema["properties"] as? [String: Any])?["steps"] as? [String: Any])?["items"] as? [String: Any])
         #expect(Set((item["properties"] as? [String: Any])?.keys.map { $0 } ?? []) == ["title", "detail", "king", "after", "careful"])
         #expect(CourtTool.propose.summary.contains("Mark a step `king` when only the King can do it"))
+    }
+
+    @Test func aQuestionNamesThePartOfTheContextItIsAboutAndTheWordsItWouldChange() throws {
+        let context = """
+            What I found.
+
+            ## Install **steps**
+            The README says npm.
+
+            ```sh
+            # Tests
+            ```
+
+            ## The tests ##
+            They run on CI.
+            """
+        let read = try KingsQuestion.read(
+            .ask,
+            [
+                "title": "Tidy the README",
+                "context": context,
+                "questions": #"""
+                    [{"question": "Which manager?", "options": ["npm", "pnpm"], "section": "install  STEPS"},
+                     {"question": "Reword it?", "options": ["Yes", "No"], "section": "## The tests",
+                      "rewording": {"current": "Run the tests on CI.", "proposed": "Run every test on CI."}},
+                     {"question": "Anything else?", "options": ["No", "Yes"]}]
+                    """#,
+            ]
+        ).get()
+        #expect(read.items.map(\.section) == ["install  STEPS", "The tests", nil])
+        #expect(read.items.map(\.rewording) == [nil, Rewording(current: "Run the tests on CI.", proposed: "Run every test on CI."), nil])
+        #expect(KingsQuestion.headingsOf(context) == ["Install **steps**", "The tests"])
+        // The member is told of both.
+        let item = try #require(
+            ((CourtTool.ask.inputSchema["properties"] as? [String: Any])?["questions"] as? [String: Any])?["items"] as? [String: Any])
+        #expect(Set((item["properties"] as? [String: Any])?.keys.map { $0 } ?? []) == ["question", "options", "tradeoff", "section", "rewording"])
+        // A question kept before either was recorded reads as one about the whole card.
+        let old = try JSONDecoder().decode(QuestionItem.self, from: Data(#"{"prompt": "Q", "options": [{"label": "A", "isRecommended": false, "isDefault": false}]}"#.utf8))
+        #expect(old.section == nil && old.rewording == nil)
+    }
+
+    @Test(arguments: [
+        (#"[{"question": "Q", "options": ["A", "B"], "section": "Usage"}]"#, "Question 1's section \"Usage\" is not a heading of your context. Give a heading as it is written there, or leave the section out."),
+        (#"[{"question": "Q", "options": ["A", "B"], "section": "Tests"}]"#, "Question 1's section \"Tests\" is not a heading of your context. Give a heading as it is written there, or leave the section out."),
+        (#"[{"question": "Q", "options": ["A", "B"], "rewording": {"current": "a", "proposed": "a"}}]"#, "Question 1's rewording needs \"current\" and \"proposed\" words, and they must differ."),
+        (#"[{"question": "Q", "options": ["A", "B"], "rewording": {"proposed": "a"}}]"#, "Question 1's rewording needs \"current\" and \"proposed\" words, and they must differ."),
+    ])
+    func aSectionMustBeAHeadingAndARewordingMustChangeSomething(questions: String, reason: String) {
+        let arguments = ["title": "T", "context": "## Install\n\n```\n# Tests\n```", "questions": questions]
+        #expect(throws: KingsQuestion.Refusal(reason)) { try KingsQuestion.read(.ask, arguments).get() }
     }
 
     @Test func approvedTheMemberIsToldToLeaveTheKingsStepsToTheKing() {

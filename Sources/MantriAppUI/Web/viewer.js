@@ -98,7 +98,7 @@ async function makeThumb(key, file) {
     canvas.height = Math.max(1, Math.round(height * scale));
     const pen = canvas.getContext("2d");
     // A clear part of the picture shows on the window's own raised colour.
-    pen.fillStyle = "#151b33";
+    pen.fillStyle = "#1b1c20";
     pen.fillRect(0, 0, canvas.width, canvas.height);
     pen.drawImage(picture, 0, 0, canvas.width, canvas.height);
     sent.thumbs[key] = canvas.toDataURL("image/jpeg", 0.84);

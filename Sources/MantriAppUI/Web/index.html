@@ -15,15 +15,24 @@
 <link rel="stylesheet" href="states.css">
 <link rel="stylesheet" href="tasks.css">
 <link rel="stylesheet" href="record.css">
+<link rel="stylesheet" href="timeline.css">
+<link rel="stylesheet" href="taskpages.css">
 <link rel="stylesheet" href="allowance.css">
 <link rel="stylesheet" href="attach.css">
 <link rel="stylesheet" href="viewer.css">
 <link rel="stylesheet" href="search.css">
 <link rel="stylesheet" href="access.css">
 <link rel="stylesheet" href="motion.css">
+<link rel="stylesheet" href="appearance.css">
 <link rel="stylesheet" href="standing.css">
 <link rel="stylesheet" href="notify.css">
 <link rel="stylesheet" href="keys.css">
+<link rel="stylesheet" href="waits.css">
+<link rel="stylesheet" href="watch.css">
+<link rel="stylesheet" href="sleep.css">
+<link rel="stylesheet" href="welcome.css">
+<link rel="stylesheet" href="orderbox.css">
+<link rel="stylesheet" href="records.css">
 </head>
 <body>
 <!-- The window's fixed parts. draw.js, settings.js and finder.js fill them. -->
@@ -39,13 +48,15 @@
       <div id="lines" role="group" aria-label="Your last orders and MANTRI's word on them"></div>
       <div id="order-box">
         <label class="spoken" for="order-text">Your order for MANTRI</label>
-        <span class="hint" aria-hidden="true">Your order for MANTRI</span>
+        <span class="hint" aria-hidden="true"><span class="roomy">Your order for MANTRI</span><span class="narrow">Your order</span></span>
         <div id="attached" hidden></div>
-        <textarea id="order-text" rows="1" aria-describedby="blocker"></textarea>
+        <div id="box-list" role="listbox" hidden></div>
+        <p id="box-tip" aria-live="polite" hidden></p>
+        <textarea id="order-text" rows="1" aria-describedby="blocker" aria-controls="box-list" aria-expanded="false"></textarea>
         <button id="clip" aria-label="Add files: pictures, text, PDFs. Or drop or paste them here." data-tip="Add files: pictures, text, PDFs. Or drop or paste them here."></button>
         <input id="files" type="file" multiple hidden tabindex="-1">
         <button id="give" aria-label="Give Order (Return)" data-tip="Give Order (Return)"></button>
-        <p class="keys" aria-hidden="true"><kbd>⏎</kbd> give · <kbd>⌥⏎</kbd> new line</p>
+        <p class="keys" aria-hidden="true"><kbd>⏎</kbd> give<span class="roomy"> · <kbd>⌥⏎</kbd> new line</span></p>
       </div>
     </div>
     <section id="activity" aria-label="Activity"></section>
@@ -57,6 +68,7 @@
   <div id="page" hidden></div>
   <div id="news" role="region" aria-label="Reports ready" hidden></div>
   <div id="window-state" role="region" aria-label="The window" hidden></div>
+  <div id="welcome" role="region" aria-label="Notes for you" hidden></div>
   <div id="setup" hidden></div>
   <div id="finder" tabindex="-1" hidden></div>
   <div id="scrim" hidden></div>
@@ -80,6 +92,7 @@
   <header></header>
   <div id="terminal-screen"></div>
 </section>
+<script src="transport.js"></script>
 <script src="state.js"></script>
 <script src="markdown.js"></script>
 <script src="words.js"></script>
@@ -94,6 +107,7 @@
 <script src="viewer.js"></script>
 <script src="standing.js"></script>
 <script src="settings.js"></script>
+<script src="records.js"></script>
 <script src="thread.js"></script>
 <script src="exchange.js"></script>
 <script src="cards.js"></script>
@@ -104,13 +118,21 @@
 <script src="search.js"></script>
 <script src="notify.js"></script>
 <script src="motion.js"></script>
+<script src="appearance.js"></script>
 <script src="window.js"></script>
 <script src="regions.js"></script>
+<script src="welcome.js"></script>
 <script src="xterm/xterm.js"></script>
 <script src="xterm/addon-fit.js"></script>
 <script src="terminal.js"></script>
 <script src="tasks.js"></script>
 <script src="record.js"></script>
+<script src="timeline.js"></script>
+<script src="taskpages.js"></script>
 <script src="typing.js"></script>
+<script src="orderbox.js"></script>
+<script src="waits.js"></script>
+<script src="watch.js"></script>
+<script src="sleep.js"></script>
 </body>
 </html>

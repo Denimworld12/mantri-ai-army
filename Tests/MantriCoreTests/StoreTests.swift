@@ -22,6 +22,10 @@ import Testing
             id: "d1", orderID: "o1", persona: .acharya, summary: "Plan", brief: "Plan it",
             status: .completed, result: "The plan", startedAt: date(110), endedAt: date(120))
         let activity = Activity(id: "a1", orderID: "o1", persona: .senapati, kind: .tool, text: "Write: a.txt", at: date(130))
+        // A line that starts a stretch of the task's timeline keeps its lane.
+        let paused = Activity(
+            id: "a2", orderID: "o1", persona: .acharya, delegationID: "d1", kind: .note, text: "Trying again in 1 seconds.", at: date(131),
+            lane: .queued)
         let report = Report(id: "r1", orderID: "o1", text: "My King, it is done.", createdAt: date(200))
 
         do {
@@ -29,11 +33,12 @@ import Testing
             try store.save(order)
             try store.save(delegation)
             try store.save(activity)
+            try store.save(paused)
             try store.save(report)
         }
 
         let records = try CourtStore(url: databaseURL).loadRecords()
-        #expect(records == [OrderRecord(order: order, delegations: [delegation], activity: [activity], report: report)])
+        #expect(records == [OrderRecord(order: order, delegations: [delegation], activity: [activity, paused], report: report)])
     }
 
     @Test func aTimeReadBackEqualsTheTimeWritten() throws {
@@ -97,6 +102,37 @@ import Testing
         #expect(try reopened.loadRecords().first?.delegations == [finished])
         #expect(try reopened.delegationExists("t1"))
         #expect(try !reopened.delegationExists("t2"))
+    }
+
+    @Test func recordsFromBeforeTimelineLanesOpenWithNoLanesAndKeepTheLanesSavedAfter() throws {
+        let order = Order(id: "o1", text: "Build it", workspacePath: "/work/almanac", status: .running, createdAt: date(100))
+        let before = Activity(id: "a1", orderID: "o1", persona: .senapati, delegationID: "d1", kind: .tool, text: "Bash: ls", at: date(110))
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(order)
+            try store.save(before)
+        }
+        // As a build from before timeline lanes left them: no lane column.
+        try SQLiteDatabase(url: databaseURL).execute("ALTER TABLE activity DROP COLUMN lane")
+
+        let opened = try #require(try CourtStore(url: databaseURL).loadRecords().first)
+        #expect(opened.activity == [before])
+
+        let paused = Activity(
+            id: "a2", orderID: "o1", persona: .senapati, delegationID: "d1", kind: .note, text: "Trying again in 5 seconds.",
+            at: date(120), lane: .queued)
+        let unknown = Activity(id: "a3", orderID: "o1", persona: .senapati, delegationID: "d1", kind: .note, text: "Resting.", at: date(130))
+        do {
+            let store = try CourtStore(url: databaseURL)
+            try store.save(paused)
+            try store.save(unknown)
+        }
+        // A lane a newer build wrote, which this one does not know, reads as none.
+        try SQLiteDatabase(url: databaseURL).execute("UPDATE activity SET lane = 'resting' WHERE id = 'a3'")
+
+        let reopened = try #require(try CourtStore(url: databaseURL).loadRecords().first)
+        #expect(reopened.activity == [before, paused, unknown])
+        #expect(reopened.activity.map(\.lane) == [nil, .queued, nil])
     }
 
     @Test func recordsWithTaskKeysButNoInterruptionsKeepBothOnceOpenedAndAnInterruptionIsSaved() throws {
@@ -825,7 +861,12 @@ import Testing
 
 @Suite(.removesItsFolders) struct DispatchTests {
     @Test func theNotificationBodyIsOnePlainShortParagraph() {
+        #if os(macOS)
         #expect(Dispatch.body(for: "My King,\n\n**Done.** See `todo.py`.") == "My King, Done. See todo.py.")
+        #else
+        // Linux's Foundation has no markdown reader: the marks stay.
+        #expect(Dispatch.body(for: "My King,\n\n**Done.** See `todo.py`.") == "My King, **Done.** See `todo.py`.")
+        #endif
         let long = Dispatch.body(for: String(repeating: "word ", count: 100))
         #expect(long.count == Dispatch.bodyLimit)
         #expect(long.hasSuffix("…"))
@@ -839,10 +880,18 @@ import Testing
             .stopTask(delegationID: "t1"), .loadOrder(orderID: "o1"), .deleteOrder(orderID: "o1"),
             .removeKeptWorktree(delegationID: "t1"), .tellTask(delegationID: "t1", text: "Use pnpm."),
             .followUp(orderID: "o1", text: "And the README."), .setAskBeforeMerging(asks: true), .mergeWork(delegationID: "t1"),
-            .discardWork(delegationID: "t1"),
+            .discardWork(delegationID: "t1"), .putBackOnMergeCard(delegationID: "t1"),
         ]
         let decodedCommands = try JSONDecoder().decode([CourtCommand].self, from: JSONEncoder().encode(commands))
         #expect(decodedCommands == commands)
+
+        // A kept folder from a sender that does not say whether its work can be merged is not offered for merging.
+        let kept = KeptWorktree(
+            delegationID: "t1", orderID: "o1", persona: .senapati, summary: "Build it", status: .completed, path: "/kept/t1",
+            branch: "mantri/task-t1", endedAt: nil, mergeable: true)
+        #expect(try JSONDecoder().decode(KeptWorktree.self, from: JSONEncoder().encode(kept)) == kept)
+        let older = #"{"delegationID":"t1","orderID":"o1","persona":"senapati","summary":"Build it","status":"completed","path":"/kept/t1","branch":"mantri/task-t1"}"#
+        #expect(try JSONDecoder().decode(KeptWorktree.self, from: Data(older.utf8)).mergeable == false)
 
         let at = Date(timeIntervalSince1970: 1000)
         let events: [CourtEvent] = [

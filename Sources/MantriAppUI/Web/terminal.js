@@ -11,7 +11,8 @@
                    resizeTerminal {id, columns, rows}, closeTerminal {id}
      from the app  terminalStarted(id, folder), terminalOutput(id, data), which
                    answers once the bytes are written, and terminalEnded(id, how),
-                   with how one of {code}, {signal} or {failure}
+                   with how one of {code}, {signal} or {failure};
+                   and setScreenReader(isOn), whether a screen reader runs
 
    A frame for another system runs its own shell behind the same messages. */
 
@@ -23,41 +24,47 @@ const pane = {
   count: 0,
   folder: null, // where it started, as the app says
   height: 260,
+  // A screen reader such as VoiceOver runs, as the app says (setScreenReader).
+  screenReader: false,
 };
 
 const TERMINAL_INTRO = "This is your own terminal, not the court's: your shell, run as you, outside every sandbox. No member of the court can see it or type in it.";
 
 /* ---------- Showing it ---------- */
 
+// Said by a screen reader when a command prints more than it reads aloud.
+Terminal.strings.tooMuchOutput = "More came than can be read aloud; move through the lines to read it.";
+
 function makeTerminal() {
   const term = new Terminal({
-    fontFamily: '"MANTRI Mono", ui-monospace, Menlo, monospace',
+    fontFamily: fontStack("code"),
     fontSize: 12.5,
     lineHeight: 1.2,
     cursorBlink: true,
     scrollback: 5000,
+    screenReaderMode: pane.screenReader,
     theme: {
-      background: "#080b16",
-      foreground: "#dfe3ef",
+      background: "#0d0e10",
+      foreground: "#e0e1e6",
       cursor: "#7cd9ff",
       cursorAccent: "#04202d",
       selectionBackground: "#1d3044",
-      black: "#151b33",
+      black: "#1b1c20",
       red: "#ff7f6e",
       green: "#8fdcaa",
       yellow: "#f7c56e",
       blue: "#7ca8ff",
       magenta: "#d59cff",
       cyan: "#7cd9ff",
-      white: "#b9bfd3",
-      brightBlack: "#5b6b90",
+      white: "#b6b8c0",
+      brightBlack: "#6b6f7a",
       brightRed: "#ffa597",
       brightGreen: "#b2f0c6",
       brightYellow: "#ffdc9a",
       brightBlue: "#a9c6ff",
       brightMagenta: "#e6c1ff",
       brightCyan: "#b4ebff",
-      brightWhite: "#f3f5fc",
+      brightWhite: "#ededf0",
     },
     // A link a program prints opens in the King's browser, as a link in a report does.
     linkHandler: { activate: (event, uri) => post("openLink", { _0: uri }) },
@@ -117,6 +124,14 @@ function drawTerminal() {
     `<span class="label">Terminal</span><span class="whose">your own, not the court's</span>${where}` +
       `<span class="tools">${iconButton("newShell", "", "New Shell", "restart")}${iconButton("toggleTerminal", "", withKeys("Hide Terminal", "terminal"), "down")}</span>`,
   );
+}
+
+/** From the app: whether a screen reader runs. While one does, the pane keeps a
+    copy of its lines that the reader can move through, and reads aloud what a
+    command prints. Otherwise it keeps none: the copy costs time on every line drawn. */
+function setScreenReader(isOn) {
+  pane.screenReader = !!isOn;
+  if (pane.term) pane.term.options.screenReaderMode = pane.screenReader;
 }
 
 /* ---------- The shell ---------- */

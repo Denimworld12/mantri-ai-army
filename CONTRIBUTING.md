@@ -12,7 +12,7 @@ Thank you for wanting to help. MANTRI AI Army is early and changes quickly, so a
 
 The app runs on macOS today, and Windows work is in progress. To build it you need macOS 15 or later, Xcode 16 or later (Swift 6); only Apple silicon is built and tested. To try the app with real orders you also need [Claude Code](https://code.claude.com/docs) installed and signed in; Codex and GitHub Copilot are optional. See [Requirements](README.md#requirements).
 
-Windows contributions are welcome. The Windows work is in open pull requests ([#90](https://github.com/Denimworld12/mantri-ai-army/pull/90), [#92](https://github.com/Denimworld12/mantri-ai-army/pull/92), [#93](https://github.com/Denimworld12/mantri-ai-army/pull/93)); review, testing and changes there are the way in.
+Windows contributions are welcome. The Windows work (the window and guided installer in `windows/`, and the native engine) is in this repository and has not been run on a real Windows PC yet; testing and changes there are the way in.
 
 ```sh
 swift build                    # build every target
@@ -63,3 +63,14 @@ This project is licensed under the [Apache License, Version 2.0](LICENSE). Unles
 ## Conduct
 
 Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md), and [GitHub's Community Guidelines](https://docs.github.com/site-policy/github-terms/github-community-guidelines) in issues, pull requests and discussions.
+
+## Running CI locally
+
+Run `Scripts/ci-local.sh` before opening a pull request. It runs the
+`linux-contract` and `linux-engine` jobs of `.github/workflows/ci.yml` with
+the `swift` on your PATH (Swift 6.4.4, plus `libsqlite3-dev`, `python3` and
+`netcat`), as an ordinary user.
+
+The macOS and Windows jobs cost more to run, so on a pull request they run
+only when it carries the `full-macos-tests` label. They always run on pushes
+to `main`.
