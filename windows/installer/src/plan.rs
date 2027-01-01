@@ -140,7 +140,9 @@ pub struct Report {
     pub protection: Option<Protection>,
 }
 
-/// The engine binary shipped with MANTRI for Windows, for this PC's Linux.
+/// The engine shipped with MANTRI for Windows, for this PC's Linux: a
+/// `.tar.gz` of `mantri-court` and its resource bundle
+/// (`Scripts/package-linux-engine.sh`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EngineBundle {
     pub path: PathBuf,
@@ -148,7 +150,7 @@ pub struct EngineBundle {
 }
 
 impl EngineBundle {
-    /// Reads the binary at `path` and works out its SHA-256.
+    /// Reads the archive at `path` and works out its SHA-256.
     pub fn from_file(path: PathBuf) -> std::io::Result<EngineBundle> {
         let bytes = std::fs::read(&path)?;
         Ok(EngineBundle { path, sha256: sha256_hex(&bytes) })
@@ -903,10 +905,19 @@ impl<'r> Installer<'r> {
         }
         // Sent on standard input, so no Windows drive need be mounted, and
         // checked against its SHA-256 before it replaces the old one.
+        // `engine.sha256` is written last, so a half-done install is not
+        // taken for a whole one; `engine.files` is what `check` verifies.
         let script = format!(
-            "set -e; mkdir -p /opt/mantri/bin; cat > /opt/mantri/bin/.mantri-court.new; \
-             echo '{sha}  /opt/mantri/bin/.mantri-court.new' | sha256sum -c - >/dev/null; \
-             chmod 755 /opt/mantri/bin/.mantri-court.new; mv -f /opt/mantri/bin/.mantri-court.new /opt/mantri/bin/mantri-court; \
+            "set -e; mkdir -p /opt/mantri/bin; cd /opt/mantri/bin; rm -rf .engine.new; mkdir .engine.new; \
+             cat > .engine.new/engine.tar.gz; \
+             echo '{sha}  .engine.new/engine.tar.gz' | sha256sum -c - >/dev/null; \
+             tar -xzf .engine.new/engine.tar.gz -C .engine.new --no-same-owner; \
+             test -f .engine.new/mantri-court; test -f .engine.new/MantriAIArmy_MantriCore.bundle/Resources/court.json; \
+             rm -rf engine.sha256 MantriAIArmy_MantriCore.bundle; \
+             mv .engine.new/MantriAIArmy_MantriCore.bundle .; chmod -R u=rwX,go=rX MantriAIArmy_MantriCore.bundle; \
+             chmod 755 .engine.new/mantri-court; mv -f .engine.new/mantri-court mantri-court; rm -rf .engine.new; \
+             find mantri-court MantriAIArmy_MantriCore.bundle -type f -exec sha256sum {{}} + > engine.files; \
+             echo '{sha}' > engine.sha256; \
              ln -sf /opt/mantri/bin/mantri-court /usr/local/bin/mantri-court",
             sha = bundle.sha256
         );

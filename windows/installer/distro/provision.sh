@@ -218,8 +218,9 @@ check)
     fi
     if wsl_conf_applied; then say "wslconf_applied=yes"; else say "wslconf_applied=no"; fi
     if drive_mounted; then say "drive_mounted=yes"; else say "drive_mounted=no"; fi
-    if [ -f /opt/mantri/bin/mantri-court ]; then
-        say "engine_sha256=$(sha256sum /opt/mantri/bin/mantri-court | cut -d' ' -f1)"
+    # The SHA-256 of the installed archive, if every file from it is still whole.
+    if [ -f /opt/mantri/bin/engine.sha256 ] && (cd /opt/mantri/bin && sha256sum -c --status engine.files 2>/dev/null); then
+        say "engine_sha256=$(cat /opt/mantri/bin/engine.sha256)"
     else
         say "engine_sha256=none"
     fi

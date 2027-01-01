@@ -150,12 +150,50 @@ jobs:
       - name: Build
         run: |
           swift build -c release --product mantri-court --static-swift-stdlib
+          Scripts/package-linux-engine.sh .build/release mantri-court-linux-x86_64.tar.gz
 
       - uses: actions/upload-artifact@v4
         with:
           name: mantri-court-linux-x86_64
-          path: .build/release/mantri-court
+          path: mantri-court-linux-x86_64.tar.gz
           if-no-files-found: error
+
+  # The shipped engine on its own: a fresh Ubuntu 24.04 with no checkout, no
+  # build tree and no Swift, only the libraries the installer adds. A binary
+  # that cannot find its files here cannot find them on a user's PC.
+  linux-engine-artifact:
+    needs: linux-engine-binary
+    if: ${{ github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'full-macos-tests') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: ubuntu:24.04
+    steps:
+      - name: System packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates libsqlite3-0 libstdc++6 libcurl4t64 libxml2
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: mantri-court-linux-x86_64
+          path: artifact
+
+      - name: The engine starts from the shipped archive alone
+        run: |
+          clean=$(mktemp -d)
+          tar -xzf artifact/mantri-court-linux-x86_64.tar.gz -C "$clean"
+          export HOME="$clean/home" MANTRI_DATA_DIR="$clean/data"
+          mkdir -p "$HOME"
+          cd "$clean"
+          # No tool is installed, so `check` says not ready (exit 1); a crash is any other code.
+          code=0
+          ./mantri-court check >check.txt 2>&1 || code=$?
+          cat check.txt
+          [ "$code" -le 1 ]
+          grep -q '^Context Mode:' check.txt
+          ./mantri-court serve --stdio </dev/null >serve.txt
+          cat serve.txt
+          grep -q '^{"hello":' serve.txt
 
   # The guided installer's WSL route on a real Windows, as an administrator
   # (hosted runners are), with the engine built above. WSL's Windows
@@ -207,13 +245,21 @@ jobs:
 
       - name: The WSL route
         run: |
-          cargo run --manifest-path windows/installer/Cargo.toml --locked -- run --approve --engine engine\mantri-court | Tee-Object recorded\run.json
+          cargo run --manifest-path windows/installer/Cargo.toml --locked -- run --approve --engine engine\mantri-court-linux-x86_64.tar.gz | Tee-Object recorded\run.json
           # 0: ready; 1: only sign-in is left, which needs a person.
           if ($LASTEXITCODE -gt 1) { throw "the WSL route did not finish" }
           $report = Get-Content recorded\run.json -Raw | ConvertFrom-Json
           if ($report.outcome -ne "needs_sign_in" -and $report.outcome -ne "ready") { throw "outcome: $($report.outcome)" }
           if (-not $report.protection.senapati_allowed) { throw "the protection probe refused SENAPATI" }
+          $sandboxes = $report.protection.sandboxes
+          if ($sandboxes.codex -ne "yes" -or $sandboxes.codex_windows_programs -ne "yes") { throw "Codex's sandbox check: $($sandboxes | ConvertTo-Json -Compress)" }
           $global:LASTEXITCODE = 0
+
+      - name: The installed engine starts
+        run: |
+          wsl.exe -d MANTRI -u mantri --cd ~ --exec /bin/sh -c '/usr/local/bin/mantri-court serve --stdio </dev/null' | Tee-Object recorded\serve.txt
+          if ($LASTEXITCODE -ne 0) { throw "the installed engine did not serve" }
+          if (-not (Select-String -Path recorded\serve.txt -Pattern '^\{"hello":' -Quiet)) { throw "the installed engine said no hello" }
 
       - name: A second run changes nothing
         run: |
