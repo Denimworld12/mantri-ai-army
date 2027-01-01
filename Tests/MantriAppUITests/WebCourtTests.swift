@@ -909,7 +909,7 @@ private let kept = KeptWorktree(
         // that the keyboard reaches too.
         let badge = try await page.bool("!!$('.still-badge')") ? ["bar-right/still-badge"] : []
         let expected =
-            ["order-box/clip", "activity/toggleActivity:", "orders/openPage:orders", "orders/openPage:watch", "orders/toggleOrders:", "/", "bar-left/chooseFolder:"]
+            ["order-box/clip", "activity/toggleActivity:", "orders/orders-summary", "orders/openPage:orders", "orders/openPage:watch", "orders/toggleOrders:", "/", "bar-left/chooseFolder:"]
             + badge
             + [
                 "bar-right/showView:list", "bar-right/showView:card", "bar-right/showView:chronicle", "bar-right/findCommand:", "bar-right/findPastWork:", "bar-right/hold:", "bar-right/toggleTerminal:",

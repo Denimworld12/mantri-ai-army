@@ -332,7 +332,9 @@ private func snapshot(
         #expect(try await page.text("#orders [data-action=openPage].text-button") == "All 3 orders")
         try await page.press("#group-done")
         #expect(try await page.groups() == "At work1: w | Done2last 7 days: d2,d1")
-        #expect(try await page.text("#orders .panel > .panel-head .mono") == "1 at work")
+        // The head counts only what is under way, with the words in its tip.
+        #expect(try await page.text("#orders .panel > .panel-head .mono") == "1")
+        #expect(try await page.string("$('#orders .panel > .panel-head .mono').dataset.tip") == "1 at work")
     }
 
     @Test func thePlaceInLineIsWrittenAsPeopleSayIt() async throws {
