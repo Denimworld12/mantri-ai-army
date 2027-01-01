@@ -531,7 +531,10 @@ time,
 #lines {
   display: grid;
   gap: 7px;
-  padding: 0 16px;
+  /* A scrolling box cuts off what is outside it: room above and below for a focus ring, taking none from the talk. */
+  padding: 4px 16px;
+  margin-block: -4px;
+  scroll-padding-block: 4px;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
