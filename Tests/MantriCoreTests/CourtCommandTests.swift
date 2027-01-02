@@ -75,6 +75,20 @@ import Testing
         if ProcessTree.isAlive(member, startedAt: started) { kill(member, SIGKILL) }
     }
 
+    /// DOOT also notes word it carries mid-order, a member's question here; that must not end the command.
+    @Test func theOrderCommandPrintsTheReportAfterADootNoteFromWhileTheOrderWasAtWork() async throws {
+        try claude.plan(.mantri, [["delegate": ["acharya"], "say": "At work."], ["wait": 3, "say": "My King, all is done."]])
+        try claude.plan(.acharya, [["ask": "Which file?", "report": "Chosen."]])
+        let process = try startOrder("Think")
+        defer { if process.isRunning { process.terminate() } }
+        try await TestSupport.eventually(within: 30) { !process.isRunning }
+
+        let printed = try String(contentsOf: output, encoding: .utf8)
+        #expect(process.terminationStatus == 0, "\(printed)")
+        #expect(printed.contains("the question is on its card"), "\(printed)")
+        #expect(printed.contains("[REPORT] \nMy King, all is done."), "\(printed)")
+    }
+
     @Test func aSessionWithoutItsSandboxIsStoppedAndOnLinuxTheKingIsToldWhatIsMissing() async throws {
         _ = FileManager.default.createFile(atPath: claude.folder.appendingPathComponent("unconfined").path, contents: nil)
         try claude.plan(.mantri, [["say": "My King."]])

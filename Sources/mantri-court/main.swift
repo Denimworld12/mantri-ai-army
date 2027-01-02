@@ -547,6 +547,7 @@ case "order":
     var orderID: String?
     var sent = false
     var accepted: String?
+    var reported = false
 
     for await event in events {
         switch event {
@@ -609,6 +610,7 @@ case "order":
         case .reportArrived(let report):
             line("REPORT", "")
             print(report.text)
+            if report.orderID == orderID { reported = true }
         case .questionChanged(let question):
             switch question.status {
             case .open: await core.send(answer(question, from: names))
@@ -673,8 +675,9 @@ case "order":
             // A line is printed once its words are finished, as an `activity`.
             break
         }
-        // DOOT's delivery note is the last thing that happens for an order.
-        if case .activity(let activity) = event, activity.persona == .doot, activity.orderID == orderID {
+        // DOOT's delivery note for the report is the last thing that happens for an order. It
+        // notes other word too (a question, work to merge), so only one after the report counts.
+        if reported, case .activity(let activity) = event, activity.persona == .doot, activity.orderID == orderID {
             await core.shutdown()
             exit(0)
         }

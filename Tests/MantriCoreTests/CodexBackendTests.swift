@@ -346,6 +346,8 @@ struct CodexBackendTests {
         let config = try String(contentsOf: home.folder.appendingPathComponent("config.toml"), encoding: .utf8)
         #expect(config.contains("project_doc_max_bytes = 0"))
         #expect(config.contains("[skills.bundled]"))
+        // Codex's newer models start helpers unless agents are off too; the `multi_agent` feature does not stop them.
+        #expect(config.contains("\n[agents]\nenabled = false\n"))
 
         // A refresh that wrote a file in place of the link is copied back to the sign-in.
         try FileManager.default.removeItem(at: auth)
