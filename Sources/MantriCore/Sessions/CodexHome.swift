@@ -41,8 +41,9 @@ struct CodexHome: Sendable {
 
     /// What every court session's Codex is configured with. Everything that
     /// could give a session a tool the court did not choose is off: helpers
-    /// of Codex's own (`multi_agent`), plugins, apps, browser and computer
-    /// use, hooks, memories. The project's own `AGENTS.md` is not read
+    /// of Codex's own (`multi_agent`, and `[agents]` for the models whose
+    /// helpers that feature does not govern), plugins, apps, browser and
+    /// computer use, hooks, memories. The project's own `AGENTS.md` is not read
     /// (`project_doc_max_bytes = 0`): a persona's instructions are the court's.
     /// Skills are switched off one by one when each session starts, because
     /// Codex finds them in the working folder; see `CodexAppServerBackend`.
@@ -66,6 +67,9 @@ struct CodexHome: Sendable {
         skill_search = false
         memories = false
         sleep_tool = false
+
+        [agents]
+        enabled = false
 
         [skills.bundled]
         enabled = false

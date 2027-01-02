@@ -112,6 +112,8 @@ struct FakeClaude {
             sys.exit(0)
         for member in step.get("delegate", []):
             call("delegate", {"to": member, "summary": "Work for " + member, "brief": "Do the work."})
+        if "ask" in step:
+            call("ask", {"title": step["ask"], "questions": [{"question": "Which?", "options": ["A", "B"]}]})
         if "report" in step: call("report", {"result": step["report"]})
         if "limited" in step:
             reset = step["limited"]
